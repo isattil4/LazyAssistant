@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.BrightnessLow
+import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Forward10
@@ -94,6 +97,8 @@ fun DashboardScreen(
     onSetVolume: (Int) -> Unit,
     onStepVolume: (Int) -> Unit,
     onToggleMute: () -> Unit,
+    onSetBrightness: (Int) -> Unit,
+    onStepBrightness: (Int) -> Unit,
     onVlcTogglePlayPause: () -> Unit,
     onVlcStop: () -> Unit,
     onVlcNext: () -> Unit,
@@ -169,7 +174,21 @@ fun DashboardScreen(
             )
         }
 
-        // 5. VLC Media Player Quick Remote Section
+        // 5. Display Brightness Control Section
+        item {
+            SectionHeader(
+                title = "DISPLAY BRIGHTNESS",
+                subtitle = "Monitor backlight and illumination controls"
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            DisplayBrightnessCard(
+                brightness = state.displayBrightness,
+                onBrightnessChange = onSetBrightness,
+                onStepBrightness = onStepBrightness
+            )
+        }
+
+        // 6. VLC Media Player Quick Remote Section
         item {
             SectionHeader(
                 title = "VLC MEDIA PLAYER",
@@ -383,6 +402,42 @@ private fun ConnectionStatusCard(
                                 fontSize = 10.sp
                             )
                         )
+                    }
+                }
+
+                // Security E2EE Badge
+                if (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(PulseEmerald.copy(alpha = 0.18f))
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(10.dp))
+                            Text("E2EE", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                        }
+                    }
+                } else if (profile?.authToken?.isNotBlank() == true) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(PulseCyan.copy(alpha = 0.18f))
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) {
+                        Text("AUTH", color = PulseCyan, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(PulseEmerald.copy(alpha = 0.12f))
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) {
+                        Text("OPEN LAN", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp)
                     }
                 }
 
@@ -821,6 +876,180 @@ private fun VolumeStepChip(label: String, onClick: () -> Unit, modifier: Modifie
                 fontWeight = FontWeight.Bold
             )
         )
+    }
+}
+
+@Composable
+private fun DisplayBrightnessCard(
+    brightness: Int,
+    onBrightnessChange: (Int) -> Unit,
+    onStepBrightness: (Int) -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("display_brightness_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // Header Row with glowing Amber Sun Icon, Title, and Value readout
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(PulseAmber.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                brightness < 30 -> Icons.Default.BrightnessLow
+                                brightness < 70 -> Icons.Default.BrightnessMedium
+                                else -> Icons.Default.BrightnessHigh
+                            },
+                            contentDescription = "Display Brightness Icon",
+                            tint = PulseAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Column {
+                        Text(
+                            text = "$brightness%",
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PulseAmber
+                            )
+                        )
+                        Text(
+                            text = "Monitor Brightness",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                        )
+                    }
+                }
+
+                // Quick Mode Dim / Max Toggle Button
+                FilledTonalButton(
+                    onClick = {
+                        val next = if (brightness > 50) 25 else 100
+                        onBrightnessChange(next)
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseCardBgElevated,
+                        contentColor = PulseAmber
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("brightness_quick_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (brightness > 50) Icons.Default.BrightnessLow else Icons.Default.BrightnessHigh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (brightness > 50) "Dim (25%)" else "Max (100%)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Brightness Slider with sun endpoint icons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.BrightnessLow,
+                    contentDescription = "Min Brightness",
+                    tint = TextMutedDark,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Slider(
+                    value = brightness.toFloat(),
+                    onValueChange = { onBrightnessChange(it.toInt()) },
+                    valueRange = 0f..100f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("brightness_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = PulseAmber,
+                        activeTrackColor = PulseAmber,
+                        inactiveTrackColor = PulseCardBgElevated
+                    )
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Default.BrightnessHigh,
+                    contentDescription = "Max Brightness",
+                    tint = PulseAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Steppers Row (-10%, -5%, +5%, +10%)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VolumeStepChip(label = "-10%", onClick = { onStepBrightness(-10) }, modifier = Modifier.weight(1f))
+                VolumeStepChip(label = "-5%", onClick = { onStepBrightness(-5) }, modifier = Modifier.weight(1f))
+                VolumeStepChip(label = "+5%", onClick = { onStepBrightness(5) }, modifier = Modifier.weight(1f))
+                VolumeStepChip(label = "+10%", onClick = { onStepBrightness(10) }, modifier = Modifier.weight(1f))
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Quick Preset percentages
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    0 to "Off",
+                    25 to "25%",
+                    50 to "50%",
+                    75 to "75%",
+                    100 to "100%"
+                ).forEach { (targetVal, label) ->
+                    val isSelected = brightness == targetVal
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
+                            .clickable { onBrightnessChange(targetVal) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (isSelected) PulseAmber else TextMutedDark,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

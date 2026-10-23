@@ -16,7 +16,11 @@ data class PcProfileEntity(
     val vlcPassword: String = "",
     val macAddress: String = "",
     val osType: String = "WINDOWS",
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val authToken: String = "",
+    val isE2eeEnabled: Boolean = false,
+    val encryptionKey: String = "",
+    val useHttps: Boolean = false
 ) {
     fun toDomain(): PcProfile {
         val parsedOs = try {
@@ -33,7 +37,11 @@ data class PcProfileEntity(
             vlcPassword = vlcPassword,
             macAddress = macAddress,
             osType = parsedOs,
-            isDefault = isDefault
+            isDefault = isDefault,
+            authToken = authToken,
+            isE2eeEnabled = isE2eeEnabled,
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
     }
 
@@ -48,7 +56,11 @@ data class PcProfileEntity(
                 vlcPassword = domain.vlcPassword,
                 macAddress = domain.macAddress,
                 osType = domain.osType.name,
-                isDefault = domain.isDefault
+                isDefault = domain.isDefault,
+                authToken = domain.authToken,
+                isE2eeEnabled = domain.isE2eeEnabled,
+                encryptionKey = domain.encryptionKey,
+                useHttps = domain.useHttps
             )
         }
     }

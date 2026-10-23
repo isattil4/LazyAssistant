@@ -58,6 +58,7 @@ import com.example.ui.theme.PulseBorder
 import com.example.ui.theme.PulseCardBg
 import com.example.ui.theme.PulseCardBgElevated
 import com.example.ui.theme.PulseCyan
+import com.example.ui.theme.PulseEmerald
 import com.example.ui.theme.PulseRose
 import com.example.ui.theme.TextMutedDark
 import com.example.ui.theme.TextPrimaryDark
@@ -268,8 +269,11 @@ private fun PcProfileItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // OS & MAC Info
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // OS, MAC, and Security Info
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -282,6 +286,56 @@ private fun PcProfileItemCard(
                         )
                     }
 
+                    if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PulseEmerald.copy(alpha = 0.2f))
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "E2EE AES-256",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    } else if (profile.authToken.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PulseCyan.copy(alpha = 0.2f))
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "AUTH",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PulseEmerald.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "OPEN LAN",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+
                     if (profile.macAddress.isNotBlank()) {
                         Box(
                             modifier = Modifier
@@ -290,7 +344,7 @@ private fun PcProfileItemCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "WOL: ${profile.macAddress}",
+                                text = "WOL",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                             )
                         }

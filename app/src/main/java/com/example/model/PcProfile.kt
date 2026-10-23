@@ -17,5 +17,9 @@ data class PcProfile(
     val osType: OsType = OsType.WINDOWS,
     val isDefault: Boolean = false,
     val isReachable: Boolean = false,
-    val latencyMs: Long? = null
+    val latencyMs: Long? = null,
+    val authToken: String = "",
+    val isE2eeEnabled: Boolean = false,
+    val encryptionKey: String = "",
+    val useHttps: Boolean = false
 )

@@ -8,79 +8,128 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = PrimaryDark,
-    onPrimary = OnPrimaryDark,
-    primaryContainer = PrimaryContainerDark,
-    onPrimaryContainer = OnPrimaryContainerDark,
-    secondary = SecondaryDark,
-    onSecondary = OnSecondaryDark,
-    secondaryContainer = SecondaryContainerDark,
-    onSecondaryContainer = OnSecondaryContainerDark,
-    tertiary = TertiaryDark,
-    onTertiary = OnTertiaryDark,
-    tertiaryContainer = TertiaryContainerDark,
-    onTertiaryContainer = OnTertiaryContainerDark,
-    error = ErrorDark,
-    onError = OnErrorDark,
-    errorContainer = ErrorContainerDark,
-    onErrorContainer = OnErrorContainerDark,
-    background = BackgroundDark,
-    onBackground = OnBackgroundDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceVariantDark,
-    onSurfaceVariant = OnSurfaceVariantDark,
-    outline = OutlineDark
+    primary = RawPulseCyanDark,
+    onPrimary = Color(0xFF00363F),
+    primaryContainer = Color(0xFF083344),
+    onPrimaryContainer = Color(0xFFCFFAFE),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF003548),
+    secondaryContainer = Color(0xFF0C4A6E),
+    onSecondaryContainer = Color(0xFFE0F2FE),
+    tertiary = RawPulseEmeraldDark,
+    onTertiary = Color(0xFF003822),
+    tertiaryContainer = Color(0xFF064E3B),
+    onTertiaryContainer = Color(0xFFD1FAE5),
+    error = RawPulseRoseDark,
+    onError = Color(0xFF4C0519),
+    errorContainer = Color(0xFF881337),
+    onErrorContainer = Color(0xFFFFE4E6),
+    background = RawDarkBg,
+    onBackground = RawDarkTextPrimary,
+    surface = RawDarkCardBg,
+    onSurface = RawDarkTextPrimary,
+    surfaceVariant = RawDarkCardBgElevated,
+    onSurfaceVariant = RawDarkTextSecondary,
+    outline = RawDarkBorder
 )
 
-// DeskPulse is ideally styled as a dark command dashboard
-private val LightColorScheme = darkColorScheme(
-    primary = PrimaryDark,
-    onPrimary = OnPrimaryDark,
-    primaryContainer = PrimaryContainerDark,
-    onPrimaryContainer = OnPrimaryContainerDark,
-    secondary = SecondaryDark,
-    onSecondary = OnSecondaryDark,
-    background = BackgroundDark,
-    onBackground = OnBackgroundDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceVariantDark,
-    onSurfaceVariant = OnSurfaceVariantDark,
-    outline = OutlineDark
+private val AmoledDarkColorScheme = darkColorScheme(
+    primary = RawPulseCyanDark,
+    onPrimary = Color(0xFF00363F),
+    primaryContainer = Color(0xFF083344),
+    onPrimaryContainer = Color(0xFFCFFAFE),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF003548),
+    secondaryContainer = Color(0xFF0C4A6E),
+    onSecondaryContainer = Color(0xFFE0F2FE),
+    tertiary = RawPulseEmeraldDark,
+    onTertiary = Color(0xFF003822),
+    tertiaryContainer = Color(0xFF064E3B),
+    onTertiaryContainer = Color(0xFFD1FAE5),
+    error = RawPulseRoseDark,
+    onError = Color(0xFF4C0519),
+    errorContainer = Color(0xFF881337),
+    onErrorContainer = Color(0xFFFFE4E6),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF000000),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF0E1116),
+    onSurfaceVariant = Color(0xFFA1A1AA),
+    outline = Color(0xFF202632)
+)
+
+private val LightColorScheme = lightColorScheme(
+    primary = RawPulseCyanLight,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFE0F2FE),
+    onPrimaryContainer = Color(0xFF0369A1),
+    secondary = Color(0xFF0EA5E9),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFBAE6FD),
+    onSecondaryContainer = Color(0xFF075985),
+    tertiary = RawPulseEmeraldLight,
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFD1FAE5),
+    onTertiaryContainer = Color(0xFF065F46),
+    error = RawPulseRoseLight,
+    onError = Color.White,
+    errorContainer = Color(0xFFFFE4E6),
+    onErrorContainer = Color(0xFF9F1239),
+    background = RawLightBg,
+    onBackground = RawLightTextPrimary,
+    surface = RawLightCardBg,
+    onSurface = RawLightTextPrimary,
+    surfaceVariant = RawLightCardBgElevated,
+    onSurfaceVariant = RawLightTextSecondary,
+    outline = RawLightBorder
 )
 
 @Composable
 fun DeskPulseTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    amoledDark: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val isAmoled = darkTheme && amoledDark
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+        isAmoled -> AmoledDarkColorScheme
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    val customColors = when {
+        isAmoled -> AmoledDeskPulseColors
+        darkTheme -> DarkDeskPulseColors
+        else -> LightDeskPulseColors
+    }
+
+    CompositionLocalProvider(LocalDeskPulseColors provides customColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }
 
 // Backwards-compatible alias if needed
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    amoledDark: Boolean = false,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    DeskPulseTheme(darkTheme = true, dynamicColor = false, content = content)
+    DeskPulseTheme(darkTheme = darkTheme, amoledDark = amoledDark, dynamicColor = dynamicColor, content = content)
 }

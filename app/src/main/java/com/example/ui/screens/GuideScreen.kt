@@ -3,8 +3,13 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,23 +23,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -58,22 +72,38 @@ import com.example.ui.theme.PulseCardBg
 import com.example.ui.theme.PulseCardBgElevated
 import com.example.ui.theme.PulseCyan
 import com.example.ui.theme.PulseEmerald
+import com.example.ui.theme.PulseRose
 import com.example.ui.theme.TextMutedDark
 import com.example.ui.theme.TextPrimaryDark
 import com.example.ui.theme.TextSecondaryDark
 import com.example.viewmodel.DeskPulseViewModel
 
+enum class GuideTab(val title: String, val icon: ImageVector) {
+    SECURITY("Security & E2EE", Icons.Default.Security),
+    COMPANION("PC Server", Icons.Default.Terminal),
+    VLC("VLC Player", Icons.Default.OndemandVideo),
+    WOL("Wake-on-LAN", Icons.Default.Bolt)
+}
+
 @Composable
 fun GuideScreen() {
     val context = LocalContext.current
-    var copiedScript by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableStateOf(GuideTab.SECURITY) }
+    var copiedItem by remember { mutableStateOf<String?>(null) }
+
+    fun copyToClipboard(label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText(label, text)
+        clipboard.setPrimaryClip(clip)
+        copiedItem = label
+    }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Column {
@@ -86,244 +116,810 @@ fun GuideScreen() {
                     )
                 )
                 Text(
-                    text = "Follow these quick steps to connect your computer and VLC media player",
+                    text = "Complete guide for connection modes, encryption, and PC integration",
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                 )
             }
         }
 
-        // Section 1: 1-File Python PC Companion Server
+        // Tab Selector Row
         item {
-            Card(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("companion_server_guide_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder)))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PulseCardBgElevated)
+                    .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                GuideTab.values().forEach { tab ->
+                    val isSelected = selectedTab == tab
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) PulseCyan.copy(alpha = 0.22f) else Color.Transparent)
+                            .border(
+                                1.dp,
+                                if (isSelected) PulseCyan.copy(alpha = 0.6f) else Color.Transparent,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable { selectedTab = tab }
+                            .padding(vertical = 8.dp)
+                            .testTag("guide_tab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(PulseCyan.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(Icons.Default.Terminal, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(22.dp))
-                        }
-
-                        Column {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                tint = if (isSelected) PulseCyan else TextMutedDark,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "1. PC Companion Server",
+                                text = tab.title,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (isSelected) PulseCyan else TextSecondaryDark,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB CONTENT
+        when (selectedTab) {
+            GuideTab.SECURITY -> {
+                // Section: Connection Security Overview
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("security_overview_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Security, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Connection Security Modes",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Choose the right balance of speed and security",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "DeskPulse supports 3 distinct connection security tiers. You can switch between them at any time per PC in Profile Settings:",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // 3-Tiers Comparison Box
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SecurityTierRow(
+                                    badge = "NON-SECURE",
+                                    badgeColor = PulseEmerald,
+                                    title = "Open Local LAN (Default)",
+                                    desc = "Plain HTTP JSON, zero credentials needed. Zero setup, fastest execution (<5ms)."
+                                )
+                                SecurityTierRow(
+                                    badge = "TOKEN AUTH",
+                                    badgeColor = PulseCyan,
+                                    title = "Bearer Token & HMAC-SHA256",
+                                    desc = "Authenticates requests and signs payloads to reject unauthorized control calls."
+                                )
+                                SecurityTierRow(
+                                    badge = "E2EE AES-256",
+                                    badgeColor = PulseAmber,
+                                    title = "End-to-End Encrypted",
+                                    desc = "AES-256-GCM AEAD encryption. Zero plaintext commands on the network."
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // MODE 1: Non-Secure Connection (Detailed Guide)
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("non_secure_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseEmerald.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseEmerald.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.LockOpen, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Mode 1: Non-Secure Connection (Open LAN)",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Quickest setup for trusted home Wi-Fi networks",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = PulseEmerald)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "• How it works: Commands are sent as plain JSON over local HTTP. No authentication tokens, HMAC signatures, or encryption keys are required.\n• When to use: When your phone and PC are connected to your private, password-protected home Wi-Fi.\n• Android Cleartext Traffic: Already enabled in DeskPulse's manifest, so unencrypted local connections (e.g. http://192.168.1.xxx:5000) will never be blocked by Android OS.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // Command Snippet Box
+                            CodeSnippetBox(
+                                title = "# Run on PC in Non-Secure Mode:",
+                                code = "python deskpulse_server.py",
+                                onCopy = { copyToClipboard("non_secure_cmd", "python deskpulse_server.py") },
+                                isCopied = copiedItem == "non_secure_cmd"
+                            )
+
+                            // App Setup Steps
+                            GuideStepItem(
+                                number = "✓",
+                                title = "App Setup",
+                                description = "In DeskPulse > Target PCs > Edit Profile > Select 'Non-Secure (Open LAN)' and tap Save. You're ready to control!"
+                            )
+                        }
+                    }
+                }
+
+                // MODE 2: Token Authentication Guide
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("token_auth_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Key, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Mode 2: Token Authentication & HMAC",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Prevents unauthorized control and replay attacks",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = PulseCyan)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "• Header Authentication: DeskPulse attaches 'Authorization: Bearer <token>' and 'X-DeskPulse-Token' with each request.\n• HMAC-SHA256 Request Signing: The app cryptographically signs every request timestamp and body. If any packet is tampered with or delayed, the PC companion instantly rejects it.\n• Zero Dependencies: Uses standard Python library (hmac, hashlib).",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // Windows CMD
+                            CodeSnippetBox(
+                                title = "# Windows Command Prompt (CMD):",
+                                code = "set DESKPULSE_AUTH_TOKEN=my_secret_token\npython deskpulse_server.py",
+                                onCopy = { copyToClipboard("win_cmd_token", "set DESKPULSE_AUTH_TOKEN=my_secret_token && python deskpulse_server.py") },
+                                isCopied = copiedItem == "win_cmd_token"
+                            )
+
+                            // Windows PowerShell
+                            CodeSnippetBox(
+                                title = "# Windows PowerShell:",
+                                code = "\$env:DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\npython deskpulse_server.py",
+                                onCopy = { copyToClipboard("win_ps_token", "\$env:DESKPULSE_AUTH_TOKEN=\"my_secret_token\"; python deskpulse_server.py") },
+                                isCopied = copiedItem == "win_ps_token"
+                            )
+
+                            // Linux / macOS
+                            CodeSnippetBox(
+                                title = "# Linux / macOS (Bash / Zsh):",
+                                code = "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\npython3 deskpulse_server.py",
+                                onCopy = { copyToClipboard("linux_bash_token", "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\" && python3 deskpulse_server.py") },
+                                isCopied = copiedItem == "linux_bash_token"
+                            )
+                        }
+                    }
+                }
+
+                // MODE 3: End-to-End Encryption (AES-256-GCM AEAD)
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("e2ee_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseAmber.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Mode 3: End-to-End Encryption (AES-256)",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Galois/Counter Mode (GCM) with 128-bit AEAD tag",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = PulseAmber)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "• Full Payload Confidentiality: JSON command bodies and PC status responses are encrypted. Packet sniffers on Wi-Fi only see encrypted ciphertext.\n• Fresh 96-Bit Random IV: Every single request generates a cryptographically secure 12-byte initialization vector to prevent pattern analysis.\n• AEAD Integrity Verification: Tampering with any byte causes decryption to fail before command execution.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // Step 1: Install cryptography
+                            CodeSnippetBox(
+                                title = "# Step 1: Install cryptography dependency on PC:",
+                                code = "pip install cryptography",
+                                onCopy = { copyToClipboard("pip_crypto", "pip install cryptography") },
+                                isCopied = copiedItem == "pip_crypto"
+                            )
+
+                            // Step 2: Run with Auth & Key (Windows CMD)
+                            CodeSnippetBox(
+                                title = "# Step 2: Windows CMD (Auth + AES-256 Key):",
+                                code = "set DESKPULSE_AUTH_TOKEN=my_secret_token\nset DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase\npython deskpulse_server.py",
+                                onCopy = {
+                                    copyToClipboard(
+                                        "win_cmd_e2ee",
+                                        "set DESKPULSE_AUTH_TOKEN=my_secret_token && set DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase && python deskpulse_server.py"
+                                    )
+                                },
+                                isCopied = copiedItem == "win_cmd_e2ee"
+                            )
+
+                            // Step 2: Run with Auth & Key (Linux / macOS)
+                            CodeSnippetBox(
+                                title = "# Step 2: Linux / macOS Bash (Auth + AES-256 Key):",
+                                code = "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\nexport DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\"\npython3 deskpulse_server.py",
+                                onCopy = {
+                                    copyToClipboard(
+                                        "linux_bash_e2ee",
+                                        "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\" && export DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\" && python3 deskpulse_server.py"
+                                    )
+                                },
+                                isCopied = copiedItem == "linux_bash_e2ee"
+                            )
+                        }
+                    }
+                }
+
+                // Ready-to-Use 1-Click Starter Scripts
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("starter_scripts_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "One-Click Starter Scripts (.bat / .sh)",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
                                 )
                             )
                             Text(
-                                text = "Handles Shutdown, Hibernate, Sleep & Volume",
+                                text = "Save these script files in the same folder as deskpulse_server.py on your PC for double-click launching:",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                             )
+
+                            // Windows .bat generator
+                            val windowsBatScript = """@echo off
+title DeskPulse PC Companion
+echo ====================================================
+echo Select DeskPulse Security Mode:
+echo [1] Non-Secure (Open LAN - Quick Start)
+echo [2] Token Authenticated (HMAC-SHA256)
+echo [3] Full End-to-End Encrypted (AES-256-GCM)
+echo ====================================================
+set /p mode="Enter choice (1-3): "
+
+if "%mode%"=="1" (
+    echo Starting in Non-Secure Mode...
+    python deskpulse_server.py
+)
+if "%mode%"=="2" (
+    set /p token="Enter Auth Token: "
+    set DESKPULSE_AUTH_TOKEN=%token%
+    python deskpulse_server.py
+)
+if "%mode%"=="3" (
+    set /p token="Enter Auth Token: "
+    set /p key="Enter AES Encryption Key: "
+    set DESKPULSE_AUTH_TOKEN=%token%
+    set DESKPULSE_ENCRYPTION_KEY=%key%
+    python deskpulse_server.py
+)
+pause
+"""
+                            Button(
+                                onClick = { copyToClipboard("win_bat_script", windowsBatScript) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (copiedItem == "win_bat_script") PulseEmerald else PulseCyan,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("copy_windows_bat_button")
+                            ) {
+                                Icon(if (copiedItem == "win_bat_script") Icons.Default.Done else Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (copiedItem == "win_bat_script") "Windows start_deskpulse.bat Copied!" else "Copy Windows Starter Script (start_deskpulse.bat)", fontWeight = FontWeight.Bold)
+                            }
+
+                            // Linux .sh generator
+                            val linuxShScript = """#!/usr/bin/env bash
+echo "===================================================="
+echo "Select DeskPulse Security Mode:"
+echo "[1] Non-Secure (Open LAN - Quick Start)"
+echo "[2] Token Authenticated (HMAC-SHA256)"
+echo "[3] Full End-to-End Encrypted (AES-256-GCM)"
+echo "===================================================="
+read -p "Enter choice (1-3): " mode
+
+if [ "${'$'}mode" = "1" ]; then
+    echo "Starting in Non-Secure Mode..."
+    python3 deskpulse_server.py
+elif [ "${'$'}mode" = "2" ]; then
+    read -p "Enter Auth Token: " token
+    export DESKPULSE_AUTH_TOKEN="${'$'}token"
+    python3 deskpulse_server.py
+elif [ "${'$'}mode" = "3" ]; then
+    read -p "Enter Auth Token: " token
+    read -p "Enter AES Encryption Key: " key
+    export DESKPULSE_AUTH_TOKEN="${'$'}token"
+    export DESKPULSE_ENCRYPTION_KEY="${'$'}key"
+    python3 deskpulse_server.py
+fi
+"""
+                            OutlinedButton(
+                                onClick = { copyToClipboard("linux_sh_script", linuxShScript) },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
+                                modifier = Modifier.fillMaxWidth().testTag("copy_linux_sh_button")
+                            ) {
+                                Icon(if (copiedItem == "linux_sh_script") Icons.Default.Done else Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (copiedItem == "linux_sh_script") "Linux start_deskpulse.sh Copied!" else "Copy Linux / macOS Starter Script (start_deskpulse.sh)")
+                            }
                         }
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = "DeskPulse communicates with a tiny 1-file Python script on your PC. It works seamlessly on Windows, macOS, and Linux without any bloat.",
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Code snippet box
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0A0F1A))
-                            .border(1.dp, PulseBorder, RoundedCornerShape(8.dp))
-                            .padding(12.dp)
+                // Security Troubleshooting Card
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("troubleshooting_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
                     ) {
-                        Column {
-                            Text(
-                                text = "# Step 1: Install requirements (in terminal/cmd)",
-                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontFamily = FontFamily.Monospace)
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Info, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Security Troubleshooting & FAQs",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                )
+                            }
+                            TroubleshootItem(
+                                title = "HTTP 401 Unauthorized",
+                                solution = "The Auth Token on your phone does not match DESKPULSE_AUTH_TOKEN on your PC. Either update the token in PC Profile or select 'Non-Secure (Open LAN)' on both."
                             )
-                            Text(
-                                text = "pip install flask pycaw",
-                                style = MaterialTheme.typography.bodySmall.copy(color = PulseCyan, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            TroubleshootItem(
+                                title = "HTTP 403 Forbidden (HMAC mismatch)",
+                                solution = "HMAC timestamp drift. Ensure both PC and phone have automatic network time synchronization enabled."
                             )
-                            Text(
-                                text = "# (pycaw enables native Windows Core Audio volume)",
-                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            TroubleshootItem(
+                                title = "Decryption Failed (Bad MAC / Tag)",
+                                solution = "The AES-256 Shared Secret on your phone does not match DESKPULSE_ENCRYPTION_KEY on the PC, or 'cryptography' library is not installed (pip install cryptography)."
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "# Step 2: Run server",
-                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontFamily = FontFamily.Monospace)
-                            )
-                            Text(
-                                text = "python deskpulse_server.py",
-                                style = MaterialTheme.typography.bodySmall.copy(color = PulseEmerald, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            TroubleshootItem(
+                                title = "Cleartext HTTP Connection",
+                                solution = "Android allows unencrypted HTTP connections by default in DeskPulse via 'android:usesCleartextTraffic=true'. No custom certificates or root certificates needed."
                             )
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Button(
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("deskpulse_server.py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
-                            clipboard.setPrimaryClip(clip)
-                            copiedScript = true
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (copiedScript) PulseEmerald else PulseCyan,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("copy_server_script_button")
+            GuideTab.COMPANION -> {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("companion_server_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder)))
                     ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Terminal, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(22.dp))
+                                }
+
+                                Column {
+                                    Text(
+                                        text = "Python PC Companion Server",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Handles Power, Volume & Display Brightness",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "DeskPulse communicates with a tiny 1-file Python script on your PC. It controls PC power, master volume, and display brightness on Windows, macOS, and Linux without bloat.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                            )
+
+                            CodeSnippetBox(
+                                title = "# Step 1: Install requirements (terminal / cmd)",
+                                code = "pip install flask pycaw cryptography screen_brightness_control",
+                                onCopy = { copyToClipboard("pip_req", "pip install flask pycaw cryptography screen_brightness_control") },
+                                isCopied = copiedItem == "pip_req"
+                            )
+
+                            CodeSnippetBox(
+                                title = "# Step 2: Run server (open LAN mode)",
+                                code = "python deskpulse_server.py",
+                                onCopy = { copyToClipboard("py_run", "python deskpulse_server.py") },
+                                isCopied = copiedItem == "py_run"
+                            )
+
+                            Button(
+                                onClick = { copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (copiedItem == "server_py") PulseEmerald else PulseCyan,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("copy_server_script_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedItem == "server_py") Icons.Default.Done else Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (copiedItem == "server_py") "Server Script Copied to Clipboard!" else "Copy Python Server Script (deskpulse_server.py)",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            GuideTab.VLC -> {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("vlc_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder)))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseAmber.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.OndemandVideo, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(22.dp))
+                                }
+
+                                Column {
+                                    Text(
+                                        text = "Enable VLC Web Interface",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Built into VLC — no third-party plugins needed",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            GuideStepItem(
+                                number = "1",
+                                title = "Open Preferences in VLC",
+                                description = "Launch VLC on your PC and press Ctrl+P (or Tools > Preferences)."
+                            )
+                            GuideStepItem(
+                                number = "2",
+                                title = "Show All Settings",
+                                description = "At the bottom left under 'Show settings', select the 'All' radio button."
+                            )
+                            GuideStepItem(
+                                number = "3",
+                                title = "Enable Web Interface",
+                                description = "In the left panel, click Interface > Main interfaces, then check the 'Web' checkbox."
+                            )
+                            GuideStepItem(
+                                number = "4",
+                                title = "Set Lua HTTP Password",
+                                description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password (e.g. 'admin') and click Save. Restart VLC!"
+                            )
+                        }
+                    }
+                }
+            }
+
+            GuideTab.WOL -> {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("wol_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseEmerald.copy(alpha = 0.4f), PulseBorder)))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseEmerald.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(22.dp))
+                                }
+
+                                Column {
+                                    Text(
+                                        text = "Wake-on-LAN & Network Setup",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Power on PC remotely from standby or sleep",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "• Finding PC IP Address: Open Command Prompt / Terminal on PC and type 'ipconfig' (Windows) or 'ip a' (Linux). Note your IPv4 Address (e.g. 192.168.1.100).\n• Finding MAC Address: In 'ipconfig /all', check Physical Address (e.g. 00:1A:2B:3C:4D:5E). Enter this into your PC profile in DeskPulse.\n• BIOS / UEFI Setting: Enable 'Wake on Magic Packet' and 'PCIe Wake' in motherboard BIOS power management.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityTierRow(badge: String, badgeColor: Color, title: String, desc: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(PulseCardBgElevated)
+            .border(1.dp, PulseBorder, RoundedCornerShape(8.dp))
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(badgeColor.copy(alpha = 0.2f))
+                .padding(horizontal = 7.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = badgeColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp
+                )
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, color = TextPrimaryDark))
+            Text(desc, style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, fontSize = 11.sp))
+        }
+    }
+}
+
+@Composable
+private fun CodeSnippetBox(
+    title: String,
+    code: String,
+    onCopy: () -> Unit,
+    isCopied: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0A0F1A))
+            .border(1.dp, PulseBorder, RoundedCornerShape(8.dp))
+            .padding(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isCopied) PulseEmerald.copy(alpha = 0.2f) else PulseCyan.copy(alpha = 0.15f))
+                        .clickable(onClick = onCopy)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(
-                            imageVector = if (copiedScript) Icons.Default.Done else Icons.Default.ContentCopy,
+                            imageVector = if (isCopied) Icons.Default.Done else Icons.Default.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            tint = if (isCopied) PulseEmerald else PulseCyan,
+                            modifier = Modifier.size(11.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (copiedScript) "Server Script Copied to Clipboard!" else "Copy Python Server Script (40 lines)",
+                            text = if (isCopied) "Copied" else "Copy",
+                            color = if (isCopied) PulseEmerald else PulseCyan,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
+            Text(
+                text = code,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = PulseCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            )
         }
+    }
+}
 
-        // Section 2: VLC HTTP Web Interface Setup
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("vlc_guide_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder)))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(PulseAmber.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.OndemandVideo, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(22.dp))
-                        }
-
-                        Column {
-                            Text(
-                                text = "2. Enable VLC Web Interface",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimaryDark
-                                )
-                            )
-                            Text(
-                                text = "Built into VLC — no third-party plugins needed",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    GuideStepItem(
-                        number = "1",
-                        title = "Open Preferences in VLC",
-                        description = "Launch VLC on your PC and press Ctrl+P (or Tools > Preferences)."
-                    )
-                    GuideStepItem(
-                        number = "2",
-                        title = "Show All Settings",
-                        description = "At the bottom left under 'Show settings', select the 'All' radio button."
-                    )
-                    GuideStepItem(
-                        number = "3",
-                        title = "Enable Web Interface",
-                        description = "In the left panel, click Interface > Main interfaces, then check the 'Web' checkbox."
-                    )
-                    GuideStepItem(
-                        number = "4",
-                        title = "Set Lua HTTP Password",
-                        description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password (e.g. 'admin') and click Save. Restart VLC!"
-                    )
-                }
-            }
-        }
-
-        // Section 3: Wake-on-LAN & Finding IP
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(PulseEmerald.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(22.dp))
-                        }
-
-                        Column {
-                            Text(
-                                text = "3. Wake-on-LAN & IP Finding",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimaryDark
-                                )
-                            )
-                            Text(
-                                text = "Power on PC from sleep over Wi-Fi",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = "• Finding PC IP: Open command prompt/terminal on your PC and run 'ipconfig' (Windows) or 'ip a' (Linux). Look for IPv4 Address (e.g. 192.168.1.100).",
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "• Finding MAC Address: In 'ipconfig /all', check Physical Address (e.g. 00:1A:2B:3C:4D:5E). Enter this in DeskPulse's PC Profile to wake your PC remotely!",
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
-                    )
-                }
-            }
-        }
+@Composable
+private fun TroubleshootItem(title: String, solution: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF0F1524))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = "• $title",
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Bold,
+                color = PulseAmber
+            )
+        )
+        Text(
+            text = solution,
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = TextSecondaryDark,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+        )
     }
 }
 
@@ -332,21 +928,21 @@ private fun GuideStepItem(number: String, title: String, description: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(24.dp)
                 .clip(CircleShape)
-                .background(PulseAmber.copy(alpha = 0.2f)),
+                .background(PulseCyan.copy(alpha = 0.2f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = number,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
-                    color = PulseAmber
+                    color = PulseCyan
                 )
             )
         }

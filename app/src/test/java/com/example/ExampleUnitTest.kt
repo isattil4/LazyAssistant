@@ -96,4 +96,245 @@ class ExampleUnitTest {
         assertEquals(200, vlcStatus200.volumePercent)
         assertEquals(512, vlcStatus200.volume)
     }
+
+    @Test
+    fun testAppThemeModeDetection() {
+        val defaultState = DeskPulseUiState()
+        assertEquals(com.example.model.AppThemeMode.SYSTEM, defaultState.themeMode)
+
+        // When mode is SYSTEM, it reflects phone's mode
+        val systemIsDark = true
+        val isDarkInSystemDark = when (defaultState.themeMode) {
+            com.example.model.AppThemeMode.SYSTEM -> systemIsDark
+            com.example.model.AppThemeMode.LIGHT -> false
+            com.example.model.AppThemeMode.DARK -> true
+        }
+        assertTrue(isDarkInSystemDark)
+
+        val systemIsLight = false
+        val isDarkInSystemLight = when (defaultState.themeMode) {
+            com.example.model.AppThemeMode.SYSTEM -> systemIsLight
+            com.example.model.AppThemeMode.LIGHT -> false
+            com.example.model.AppThemeMode.DARK -> true
+        }
+        assertFalse(isDarkInSystemLight)
+
+        // When mode is explicitly LIGHT
+        val lightState = defaultState.copy(themeMode = com.example.model.AppThemeMode.LIGHT)
+        val isDarkForcedLight = when (lightState.themeMode) {
+            com.example.model.AppThemeMode.SYSTEM -> systemIsDark
+            com.example.model.AppThemeMode.LIGHT -> false
+            com.example.model.AppThemeMode.DARK -> true
+        }
+        assertFalse(isDarkForcedLight)
+
+        // When mode is explicitly DARK
+        val darkState = defaultState.copy(themeMode = com.example.model.AppThemeMode.DARK)
+        val isDarkForcedDark = when (darkState.themeMode) {
+            com.example.model.AppThemeMode.SYSTEM -> systemIsLight
+            com.example.model.AppThemeMode.LIGHT -> false
+            com.example.model.AppThemeMode.DARK -> true
+        }
+        assertTrue(isDarkForcedDark)
+    }
+
+    @Test
+    fun testAmoledDarkModeState() {
+        val defaultState = DeskPulseUiState()
+        assertFalse("AMOLED dark mode should be disabled by default", defaultState.isAmoledDark)
+
+        val amoledEnabledState = defaultState.copy(isAmoledDark = true)
+        assertTrue("AMOLED dark mode should be true when enabled", amoledEnabledState.isAmoledDark)
+
+        // Verify active AMOLED calculation (only active when theme resolves to dark)
+        val isDark = true
+        val isAmoledActive = isDark && amoledEnabledState.isAmoledDark
+        assertTrue(isAmoledActive)
+
+        val isLight = false
+        val isAmoledActiveInLight = isLight && amoledEnabledState.isAmoledDark
+        assertFalse(isAmoledActiveInLight)
+    }
+
+    @Test
+    fun testAes256GcmEncryptionDecryptionRoundtrip() {
+        val secret = "my-super-secret-deskpulse-passkey-2026"
+        val originalPlaintext = """{"action":"shutdown","delay":60,"volume":80}"""
+
+        val encrypted = com.example.util.CryptoUtil.encryptAesGcm(originalPlaintext, secret)
+        assertTrue(encrypted.isEncrypted)
+        assertTrue(encrypted.iv.isNotBlank())
+        assertTrue(encrypted.ciphertext.isNotBlank())
+
+        val decrypted = com.example.util.CryptoUtil.decryptAesGcm(encrypted.iv, encrypted.ciphertext, secret)
+        assertEquals(originalPlaintext, decrypted)
+    }
+
+    @Test
+    fun testAes256GcmRandomIvDifferentCiphertext() {
+        val secret = "shared-secret"
+        val plaintext = "same-payload"
+
+        val enc1 = com.example.util.CryptoUtil.encryptAesGcm(plaintext, secret)
+        val enc2 = com.example.util.CryptoUtil.encryptAesGcm(plaintext, secret)
+
+        // Random IVs guarantee different ciphertexts even for identical plaintexts
+        org.junit.Assert.assertNotEquals(enc1.iv, enc2.iv)
+        org.junit.Assert.assertNotEquals(enc1.ciphertext, enc2.ciphertext)
+
+        // Both decrypt to the same original text
+        assertEquals(plaintext, com.example.util.CryptoUtil.decryptAesGcm(enc1.iv, enc1.ciphertext, secret))
+        assertEquals(plaintext, com.example.util.CryptoUtil.decryptAesGcm(enc2.iv, enc2.ciphertext, secret))
+    }
+
+    @Test(expected = Exception::class)
+    fun testAes256GcmWrongKeyThrowsException() {
+        val secret = "correct-key"
+        val wrongSecret = "wrong-key"
+        val plaintext = "classified-command"
+
+        val enc = com.example.util.CryptoUtil.encryptAesGcm(plaintext, secret)
+        // Decrypting with wrong key must fail (AEAD authentication tag mismatch)
+        com.example.util.CryptoUtil.decryptAesGcm(enc.iv, enc.ciphertext, wrongSecret)
+    }
+
+    @Test
+    fun testHmacSha256SignatureComputation() {
+        val token = "deskpulse_auth_token_xyz"
+        val payload = "1774261800000\nPOST\n/power/shutdown\n{\"delay\":0}"
+
+        val sig1 = com.example.util.CryptoUtil.computeHmacSha256(payload, token)
+        val sig2 = com.example.util.CryptoUtil.computeHmacSha256(payload, token)
+        assertEquals(sig1, sig2)
+        assertEquals(64, sig1.length) // SHA-256 produces 32 bytes = 64 hex characters
+
+        // Modifying any byte of the payload alters the signature
+        val tamperedPayload = "1774261800000\nPOST\n/power/shutdown\n{\"delay\":60}"
+        val tamperedSig = com.example.util.CryptoUtil.computeHmacSha256(tamperedPayload, token)
+        org.junit.Assert.assertNotEquals(sig1, tamperedSig)
+    }
+
+    @Test
+    fun testJsonWrappingAndUnwrapping() {
+        val key = "encryption-passphrase"
+        val plainJson = """{"volume":75}"""
+
+        val wrapped = com.example.util.CryptoUtil.wrapJsonIfEncrypted(plainJson, key, isE2eeEnabled = true)
+        assertTrue(wrapped.contains("\"encrypted\":true"))
+
+        val unwrapped = com.example.util.CryptoUtil.unwrapJsonIfEncrypted(wrapped, key)
+        assertEquals(plainJson, unwrapped)
+
+        // If E2EE is disabled, it leaves JSON plaintext
+        val plainWrapped = com.example.util.CryptoUtil.wrapJsonIfEncrypted(plainJson, key, isE2eeEnabled = false)
+        assertEquals(plainJson, plainWrapped)
+    }
+
+    @Test
+    fun testTokenAndKeyGenerators() {
+        val token = com.example.util.CryptoUtil.generateRandomToken()
+        assertEquals(32, token.length) // 16 bytes = 32 hex chars
+
+        val strongKey = com.example.util.CryptoUtil.generateStrongEncryptionKey()
+        assertEquals(64, strongKey.length) // 32 bytes = 64 hex chars
+    }
+
+    @Test
+    fun testPcProfileSecurityFields() {
+        val profile = PcProfile(
+            name = "Secure Gaming Rig",
+            host = "192.168.1.150",
+            authToken = "tok_abc123",
+            isE2eeEnabled = true,
+            encryptionKey = "key_xyz789",
+            useHttps = true
+        )
+
+        assertEquals("tok_abc123", profile.authToken)
+        assertTrue(profile.isE2eeEnabled)
+        assertEquals("key_xyz789", profile.encryptionKey)
+        assertTrue(profile.useHttps)
+
+        val entity = com.example.data.PcProfileEntity.fromDomain(profile)
+        assertEquals("tok_abc123", entity.authToken)
+        assertTrue(entity.isE2eeEnabled)
+        assertEquals("key_xyz789", entity.encryptionKey)
+        assertTrue(entity.useHttps)
+
+        val domainBack = entity.toDomain()
+        assertEquals(profile.authToken, domainBack.authToken)
+        assertEquals(profile.isE2eeEnabled, domainBack.isE2eeEnabled)
+        assertEquals(profile.encryptionKey, domainBack.encryptionKey)
+        assertEquals(profile.useHttps, domainBack.useHttps)
+    }
+
+    @Test
+    fun testNonSecureProfileMode() {
+        val nonSecureProfile = PcProfile(
+            name = "Living Room HTPC",
+            host = "192.168.1.105",
+            authToken = "",
+            isE2eeEnabled = false,
+            encryptionKey = "",
+            useHttps = false
+        )
+
+        // Verify non-secure profile has empty auth/key and plaintext HTTP
+        assertTrue("Auth token must be blank for non-secure mode", nonSecureProfile.authToken.isBlank())
+        assertFalse("E2EE must be disabled for non-secure mode", nonSecureProfile.isE2eeEnabled)
+        assertTrue("Encryption key must be blank for non-secure mode", nonSecureProfile.encryptionKey.isBlank())
+        assertFalse("HTTPS must be false for non-secure mode", nonSecureProfile.useHttps)
+
+        // Verify entity roundtrip
+        val entity = com.example.data.PcProfileEntity.fromDomain(nonSecureProfile)
+        assertEquals("", entity.authToken)
+        assertFalse(entity.isE2eeEnabled)
+        assertEquals("", entity.encryptionKey)
+        assertFalse(entity.useHttps)
+
+        val restored = entity.toDomain()
+        assertEquals(nonSecureProfile, restored)
+    }
+
+    @Test
+    fun testDisplayBrightnessClampingAndState() {
+        val stateDefault = DeskPulseUiState()
+        assertEquals(80, stateDefault.displayBrightness)
+
+        // Clamping logic tests
+        val over = 150
+        val clampedOver = over.coerceIn(0, 100)
+        assertEquals(100, clampedOver)
+
+        val under = -25
+        val clampedUnder = under.coerceIn(0, 100)
+        assertEquals(0, clampedUnder)
+
+        val valid = 65
+        val clampedValid = valid.coerceIn(0, 100)
+        assertEquals(65, clampedValid)
+
+        val updatedState = stateDefault.copy(displayBrightness = clampedValid)
+        assertEquals(65, updatedState.displayBrightness)
+    }
+
+    @Test
+    fun testDisplayBrightnessStepping() {
+        var brightness = 80
+        val stepDown = (-10).coerceIn(-100, 100)
+        brightness = (brightness + stepDown).coerceIn(0, 100)
+        assertEquals(70, brightness)
+
+        val stepUp = (5).coerceIn(-100, 100)
+        brightness = (brightness + stepUp).coerceIn(0, 100)
+        assertEquals(75, brightness)
+
+        // Clamping at boundaries
+        brightness = (brightness + 50).coerceIn(0, 100)
+        assertEquals(100, brightness)
+
+        brightness = (brightness - 120).coerceIn(0, 100)
+        assertEquals(0, brightness)
+    }
 }
+

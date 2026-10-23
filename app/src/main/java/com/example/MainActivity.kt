@@ -9,6 +9,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,12 +29,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import com.example.model.AppThemeMode
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -110,8 +114,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            DeskPulseTheme {
-                val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val systemInDark = isSystemInDarkTheme()
+            val isDarkTheme = when (state.themeMode) {
+                AppThemeMode.SYSTEM -> systemInDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            DeskPulseTheme(darkTheme = isDarkTheme, amoledDark = state.isAmoledDark) {
                 var currentTab by remember { mutableStateOf(DeskPulseNavTab.DASHBOARD) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -155,6 +166,7 @@ class MainActivity : ComponentActivity() {
                     bottomBar = {
                         DeskPulseBottomNav(
                             currentTab = currentTab,
+                            isDarkTheme = isDarkTheme,
                             onSelectTab = {
                                 viewModel.triggerClickHaptic()
                                 currentTab = it
@@ -177,6 +189,8 @@ class MainActivity : ComponentActivity() {
                                 onSetVolume = { viewModel.setSystemVolume(it) },
                                 onStepVolume = { viewModel.stepSystemVolume(it) },
                                 onToggleMute = { viewModel.toggleSystemMute() },
+                                onSetBrightness = { viewModel.setDisplayBrightness(it) },
+                                onStepBrightness = { viewModel.stepDisplayBrightness(it) },
                                 onVlcTogglePlayPause = { viewModel.vlcTogglePlayPause() },
                                 onVlcStop = { viewModel.vlcStop() },
                                 onVlcNext = { viewModel.vlcNext() },
@@ -233,6 +247,10 @@ class MainActivity : ComponentActivity() {
                 if (showSettingsDialog) {
                     SettingsDialog(
                         state = state,
+                        isSystemInDark = systemInDark,
+                        isDarkTheme = isDarkTheme,
+                        onSetThemeMode = { viewModel.setThemeMode(it) },
+                        onSetAmoledDark = { viewModel.setAmoledDark(it) },
                         onSetHapticEnabled = { viewModel.setHapticEnabled(it) },
                         onSetHapticIntensity = { viewModel.setHapticIntensity(it) },
                         onSetHapticOnButtons = { viewModel.setHapticOnButtons(it) },
@@ -402,6 +420,7 @@ private fun DeskPulseTopBar(
 @Composable
 private fun DeskPulseBottomNav(
     currentTab: DeskPulseNavTab,
+    isDarkTheme: Boolean,
     onSelectTab: (DeskPulseNavTab) -> Unit
 ) {
     NavigationBar(
@@ -433,7 +452,7 @@ private fun DeskPulseBottomNav(
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = Color.Black,
+                    selectedIconColor = if (isDarkTheme) Color.Black else Color.White,
                     selectedTextColor = PulseCyan,
                     indicatorColor = PulseCyan,
                     unselectedIconColor = TextSecondaryDark,

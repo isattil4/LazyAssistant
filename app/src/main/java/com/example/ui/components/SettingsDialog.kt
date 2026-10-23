@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
@@ -44,8 +49,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AppThemeMode
 import com.example.ui.theme.PulseAmber
 import com.example.ui.theme.PulseBorder
+import com.example.ui.theme.PulseCardBg
 import com.example.ui.theme.PulseCardBgElevated
 import com.example.ui.theme.PulseCyan
 import com.example.ui.theme.PulseEmerald
@@ -58,6 +65,10 @@ import com.example.viewmodel.DeskPulseUiState
 @Composable
 fun SettingsDialog(
     state: DeskPulseUiState,
+    isSystemInDark: Boolean,
+    isDarkTheme: Boolean,
+    onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetAmoledDark: (Boolean) -> Unit,
     onSetHapticEnabled: (Boolean) -> Unit,
     onSetHapticIntensity: (HapticIntensity) -> Unit,
     onSetHapticOnButtons: (Boolean) -> Unit,
@@ -102,7 +113,7 @@ fun SettingsDialog(
                         )
                     )
                     Text(
-                        text = "Haptic feedback & network preferences",
+                        text = "Theme, haptics & network preferences",
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -115,6 +126,171 @@ fun SettingsDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Section 0: Appearance & Theme
+                SectionHeaderLabel(title = "APPEARANCE & THEME", icon = Icons.Default.Palette)
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("theme_settings_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // AMOLED Pitch Black Mode Toggle Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "AMOLED Dark Mode",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    if (state.isAmoledDark) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(PulseCyan.copy(alpha = 0.2f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "PITCH BLACK",
+                                                color = PulseCyan,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = if (isDarkTheme) {
+                                        "Pure black (#000000) surfaces for OLED battery savings"
+                                    } else {
+                                        "Applies pure black (#000000) whenever dark mode is active"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+                            Switch(
+                                checked = state.isAmoledDark,
+                                onCheckedChange = { onSetAmoledDark(it) },
+                                colors = switchColors(),
+                                modifier = Modifier.testTag("amoled_dark_mode_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // 3-Way Mode Selection (System Auto, Light, Dark)
+                        Text(
+                            text = "THEME MODE PREFERENCE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = PulseCyan,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AppThemeMode.values().forEach { mode ->
+                                val isSelected = state.themeMode == mode
+                                val (icon, label) = when (mode) {
+                                    AppThemeMode.SYSTEM -> Pair(Icons.Default.BrightnessAuto, "Auto")
+                                    AppThemeMode.LIGHT -> Pair(Icons.Default.LightMode, "Light")
+                                    AppThemeMode.DARK -> Pair(Icons.Default.DarkMode, "Dark")
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) PulseCyan.copy(alpha = 0.2f) else PulseCardBg)
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) PulseCyan else PulseBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { onSetThemeMode(mode) }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp)
+                                        .testTag("theme_mode_button_${mode.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) PulseCyan else TextSecondaryDark,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) PulseCyan else TextMutedDark
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Informational status badge for device theme detection
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(PulseCyan.copy(alpha = 0.12f))
+                                .border(1.dp, PulseCyan.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSystemInDark) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                    contentDescription = null,
+                                    tint = PulseCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (state.themeMode == AppThemeMode.SYSTEM) {
+                                        val amoledInfo = if (isDarkTheme && state.isAmoledDark) " • AMOLED Pure Black" else ""
+                                        "Phone detected: ${if (isSystemInDark) "Dark Mode" else "Light Mode"}$amoledInfo"
+                                    } else {
+                                        val amoledInfo = if (isDarkTheme && state.isAmoledDark) " (AMOLED Pure Black)" else ""
+                                        "App theme: ${state.themeMode.displayName}$amoledInfo • Phone: ${if (isSystemInDark) "Dark" else "Light"}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = PulseCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Section 1: Haptic Feedback
                 SectionHeaderLabel(title = "HAPTIC FEEDBACK", icon = Icons.Default.Vibration)
 
@@ -178,7 +354,7 @@ fun SettingsDialog(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else Color(0xFF0F172A))
+                                            .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBg)
                                             .clickable {
                                                 onSetHapticIntensity(intensity)
                                                 onTestHaptic(intensity)
@@ -286,7 +462,7 @@ fun SettingsDialog(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else Color(0xFF0F172A))
+                                            .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBg)
                                             .clickable { onSetHeartbeatInterval(interval) }
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center
@@ -313,15 +489,35 @@ fun SettingsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Simulator Demo Mode",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimaryDark
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Interactive Demo Mode",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
                                     )
-                                )
+                                    if (state.isSimulatedMode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(PulseAmber.copy(alpha = 0.2f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "ACTIVE",
+                                                color = PulseAmber,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = if (state.isSimulatedMode) "Interactive test mode active" else "Real local network communication",
+                                    text = "Simulates PC and VLC responses when testing without a physical PC nearby",
                                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                                 )
                             }
@@ -339,9 +535,9 @@ fun SettingsDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("close_settings_button")
+                modifier = Modifier.testTag("settings_done_button")
             ) {
                 Text("Done", fontWeight = FontWeight.Bold)
             }
@@ -364,14 +560,14 @@ private fun GranularToggleRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodySmall.copy(
+                style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimaryDark
                 )
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
             )
         }
         Switch(
@@ -402,8 +598,8 @@ private fun SectionHeaderLabel(title: String, icon: androidx.compose.ui.graphics
 
 @Composable
 private fun switchColors() = SwitchDefaults.colors(
-    checkedThumbColor = Color.Black,
+    checkedThumbColor = Color.White,
     checkedTrackColor = PulseCyan,
     uncheckedThumbColor = TextMutedDark,
-    uncheckedTrackColor = Color(0xFF0F172A)
+    uncheckedTrackColor = PulseCardBg
 )
