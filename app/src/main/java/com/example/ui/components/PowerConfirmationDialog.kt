@@ -1,0 +1,199 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NightlightRound
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.PowerAction
+import com.example.ui.theme.PulseAmber
+import com.example.ui.theme.PulseBorder
+import com.example.ui.theme.PulseCardBgElevated
+import com.example.ui.theme.PulseCyan
+import com.example.ui.theme.PulseRose
+import com.example.ui.theme.TextMutedDark
+import com.example.ui.theme.TextPrimaryDark
+import com.example.ui.theme.TextSecondaryDark
+
+@Composable
+fun PowerConfirmationDialog(
+    action: PowerAction,
+    pcName: String,
+    onConfirm: (delayMinutes: Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedDelayMinutes by remember { mutableIntStateOf(0) }
+
+    val (actionColor, actionIcon) = when (action) {
+        PowerAction.SHUTDOWN -> Pair(PulseRose, Icons.Default.PowerSettingsNew)
+        PowerAction.HIBERNATE -> Pair(PulseAmber, Icons.Default.Bedtime)
+        PowerAction.SLEEP -> Pair(Color(0xFF818CF8), Icons.Default.NightlightRound)
+        PowerAction.RESTART -> Pair(PulseCyan, Icons.Default.RestartAlt)
+        PowerAction.LOCK -> Pair(Color(0xFF94A3B8), Icons.Default.Lock)
+        PowerAction.WAKE_ON_LAN -> Pair(Color(0xFF10B981), Icons.Default.PowerSettingsNew)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("power_confirmation_dialog"),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(actionColor.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = actionIcon,
+                        contentDescription = null,
+                        tint = actionColor,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Confirm ${action.title}",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimaryDark
+                        )
+                    )
+                    Text(
+                        text = "Target: $pcName",
+                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = when (action) {
+                        PowerAction.SHUTDOWN -> "Are you sure you want to shut down this computer? Any unsaved files may be lost."
+                        PowerAction.HIBERNATE -> "Are you sure you want to hibernate this computer? Current sessions and windows will be saved to disk before powering down."
+                        PowerAction.SLEEP -> "Put this computer into sleep standby mode?"
+                        PowerAction.RESTART -> "Restart the computer operating system now?"
+                        PowerAction.LOCK -> "Lock the user session on this computer?"
+                        PowerAction.WAKE_ON_LAN -> "Broadcast Wake-on-LAN magic packet to wake this computer?"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                )
+
+                if (action.supportsTimer) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "SCHEDULE TIMER",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = PulseCyan,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val timerOptions = listOf(
+                        0 to "Immediately",
+                        15 to "in 15 min",
+                        30 to "in 30 min",
+                        60 to "in 1 hour"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        timerOptions.forEach { (mins, label) ->
+                            val isSelected = selectedDelayMinutes == mins
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
+                                    .clickable { selectedDelayMinutes = mins }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = if (isSelected) PulseCyan else TextMutedDark,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(selectedDelayMinutes)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = actionColor,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.testTag("confirm_power_action_button")
+            ) {
+                Text(
+                    text = if (selectedDelayMinutes > 0) "Schedule ${action.title}" else "Execute ${action.title}",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}

@@ -1,0 +1,6 @@
+{
+  "name": "DeskPulse",
+  "description": "Remote PC power, audio, and VLC media dashboard to shutdown, hibernate, play/pause media, and adjust system volume.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
