@@ -1,6 +1,6 @@
 {
-  "name": "DeskPulse",
-  "description": "Remote PC power, audio, and VLC media dashboard to shutdown, hibernate, play/pause media, and adjust system volume.",
+  "name": "Lazy Assistant (Lazy Ass)",
+  "description": "Remote PC power, audio, display brightness, and VLC media companion dashboard with security and custom controls.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

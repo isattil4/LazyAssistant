@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,9 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Power
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -34,6 +38,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -47,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppThemeMode
@@ -77,6 +83,7 @@ fun SettingsDialog(
     onTestHaptic: (HapticIntensity) -> Unit,
     onSetAutoHeartbeat: (Boolean) -> Unit,
     onSetHeartbeatInterval: (Int) -> Unit,
+    onSetVlcSeekSeconds: (Int) -> Unit,
     onToggleSimulator: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -443,20 +450,33 @@ fun SettingsDialog(
                         if (state.autoHeartbeatEnabled) {
                             HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
-                            Text(
-                                text = "CHECK INTERVAL",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PulseCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "POLLING INTERVAL",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = PulseCyan,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    )
                                 )
-                            )
+                                Text(
+                                    text = "${state.heartbeatIntervalSeconds}s",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = PulseCyan,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                listOf(3 to "3s (Fast)", 5 to "5s (Balanced)", 15 to "15s (Power)").forEach { (interval, label) ->
+                                listOf(2 to "2s", 3 to "3s", 5 to "5s", 10 to "10s", 30 to "30s").forEach { (interval, label) ->
                                     val isSelected = state.heartbeatIntervalSeconds == interval
                                     Box(
                                         modifier = Modifier
@@ -464,7 +484,7 @@ fun SettingsDialog(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBg)
                                             .clickable { onSetHeartbeatInterval(interval) }
-                                            .padding(vertical = 8.dp),
+                                            .padding(vertical = 7.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -472,9 +492,45 @@ fun SettingsDialog(
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 color = if (isSelected) PulseCyan else TextMutedDark,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 10.sp
+                                                fontSize = 11.sp
                                             )
                                         )
+                                    }
+                                }
+                            }
+
+                            // Fine interval stepper
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Fine Tune Interval",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onSetHeartbeatInterval((state.heartbeatIntervalSeconds - 1).coerceAtLeast(1)) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                    ) {
+                                        Icon(Icons.Default.Remove, contentDescription = "Decrease interval", modifier = Modifier.size(12.dp))
+                                    }
+                                    Text(
+                                        text = "${state.heartbeatIntervalSeconds}s",
+                                        style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    OutlinedButton(
+                                        onClick = { onSetHeartbeatInterval((state.heartbeatIntervalSeconds + 1).coerceAtMost(120)) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "Increase interval", modifier = Modifier.size(12.dp))
                                     }
                                 }
                             }
@@ -482,23 +538,26 @@ fun SettingsDialog(
 
                         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
-                        // Simulator Mode Toggle Row
+                        // Simulator Mode Toggle Row (FIXED: ACTIVE badge wrapping prevention)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
                                         text = "Interactive Demo Mode",
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = FontWeight.Bold,
                                             color = TextPrimaryDark
-                                        )
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (state.isSimulatedMode) {
                                         Box(
@@ -511,7 +570,9 @@ fun SettingsDialog(
                                                 text = "ACTIVE",
                                                 color = PulseAmber,
                                                 fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }
@@ -527,6 +588,122 @@ fun SettingsDialog(
                                 colors = switchColors(),
                                 modifier = Modifier.testTag("simulator_mode_switch")
                             )
+                        }
+                    }
+                }
+
+                // Section 3: VLC Media Remote Controls & Seek Time Customization
+                SectionHeaderLabel(title = "VLC PLAYBACK CONTROLS", icon = Icons.Default.OndemandVideo)
+
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("vlc_settings_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Rewind / Fast-Forward Step",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                )
+                                Text(
+                                    text = "Time skipped when tapping rewind or forward buttons in VLC remote",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(PulseAmber.copy(alpha = 0.2f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "±${state.vlcSeekSeconds}s",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = PulseAmber,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        // Presets
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(5, 10, 15, 30, 60).forEach { seconds ->
+                                val isSelected = state.vlcSeekSeconds == seconds
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBg)
+                                        .clickable { onSetVlcSeekSeconds(seconds) }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${seconds}s",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (isSelected) PulseAmber else TextMutedDark,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        // Stepper for custom seconds
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Custom Seek Interval",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onSetVlcSeekSeconds((state.vlcSeekSeconds - 5).coerceAtLeast(1)) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = "Decrease seek time", modifier = Modifier.size(12.dp))
+                                }
+                                Text(
+                                    text = "${state.vlcSeekSeconds}s",
+                                    style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                OutlinedButton(
+                                    onClick = { onSetVlcSeekSeconds((state.vlcSeekSeconds + 5).coerceAtMost(300)) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Increase seek time", modifier = Modifier.size(12.dp))
+                                }
+                            }
                         }
                     }
                 }

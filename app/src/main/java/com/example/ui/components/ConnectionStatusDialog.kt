@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.PulseAmber
@@ -250,7 +251,8 @@ fun ConnectionStatusDialog(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -267,17 +269,19 @@ fun ConnectionStatusDialog(
                                     )
                                 }
                                 Text(
-                                    text = "API Security & Encryption",
+                                    text = "API Security",
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimaryDark
-                                    )
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         when {
                                             isE2ee -> PulseAmber.copy(alpha = 0.2f)
@@ -288,12 +292,14 @@ fun ConnectionStatusDialog(
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = if (isE2ee) "E2EE ACTIVE" else if (isAuth) "TOKEN AUTH" else "NON-SECURE (OPEN LAN)",
+                                    text = if (isE2ee) "E2EE ACTIVE" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         color = if (isE2ee) PulseAmber else if (isAuth) PulseCyan else PulseEmerald,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp
-                                    )
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

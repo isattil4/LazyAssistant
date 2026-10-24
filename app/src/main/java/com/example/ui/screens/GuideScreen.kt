@@ -3,6 +3,9 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -96,6 +100,31 @@ fun GuideScreen() {
         val clip = ClipData.newPlainText(label, text)
         clipboard.setPrimaryClip(clip)
         copiedItem = label
+    }
+
+    fun shareScriptFile() {
+        try {
+            val scriptFile = File(context.cacheDir, "lazy_assistant_server.py")
+            scriptFile.writeText(DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                scriptFile
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/x-python"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Lazy Assistant PC Companion Server (lazy_assistant_server.py)")
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Here is the PC companion server script for Lazy Assistant. Run it on your PC with:\npython lazy_assistant_server.py"
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Share Python Server Script"))
+        } catch (_: Exception) {
+            copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
+        }
     }
 
     LazyColumn(
@@ -642,7 +671,7 @@ fi
                             }
 
                             Text(
-                                text = "DeskPulse communicates with a tiny 1-file Python script on your PC. It controls PC power, master volume, and display brightness on Windows, macOS, and Linux without bloat.",
+                                text = "Lazy Assistant communicates with a tiny 1-file Python script on your PC. It controls PC power, master volume, and display brightness on Windows, macOS, and Linux without bloat.",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
                             )
 
@@ -660,11 +689,33 @@ fi
                                 isCopied = copiedItem == "py_run"
                             )
 
+                            // Action 1: Share script as file (Sends directly to PC via WhatsApp, Drive, Bluetooth, Email, etc.)
                             Button(
-                                onClick = { copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT) },
+                                onClick = { shareScriptFile() },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (copiedItem == "server_py") PulseEmerald else PulseCyan,
+                                    containerColor = PulseCyan,
                                     contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("share_server_script_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Share Python Script as File (.py)",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            // Action 2: Copy code to clipboard (Preserved as requested)
+                            OutlinedButton(
+                                onClick = { copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT) },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = if (copiedItem == "server_py") PulseEmerald else PulseCyan
                                 ),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth().testTag("copy_server_script_button")
@@ -676,7 +727,7 @@ fi
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (copiedItem == "server_py") "Server Script Copied to Clipboard!" else "Copy Python Server Script (deskpulse_server.py)",
+                                    text = if (copiedItem == "server_py") "Server Script Copied to Clipboard!" else "Copy Python Server Code to Clipboard",
                                     fontWeight = FontWeight.Bold
                                 )
                             }

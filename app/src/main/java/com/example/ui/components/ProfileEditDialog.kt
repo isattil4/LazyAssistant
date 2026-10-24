@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -485,17 +486,19 @@ fun ProfileEditDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Tokens are verified via HMAC-SHA256 signatures",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp)
+                                        text = "HMAC-SHA256 signatures verified",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp),
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
                                     )
-                                    FilledTonalButton(
+                                    OutlinedButton(
                                         onClick = { authToken = CryptoUtil.generateRandomToken() },
                                         shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.testTag("generate_auth_token_button")
                                     ) {
-                                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(13.dp), tint = PulseCyan)
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Generate Token", fontSize = 11.sp)
+                                        Text("Generate", fontSize = 11.sp, color = PulseCyan, fontWeight = FontWeight.Bold, softWrap = false)
                                     }
                                 }
                             }
@@ -530,17 +533,19 @@ fun ProfileEditDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "All JSON payloads encrypted with AES-256-GCM AEAD",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp)
+                                        text = "AES-256-GCM AEAD encryption",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp),
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
                                     )
-                                    FilledTonalButton(
+                                    OutlinedButton(
                                         onClick = { encryptionKey = CryptoUtil.generateStrongEncryptionKey() },
                                         shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.testTag("generate_encryption_key_button")
                                     ) {
-                                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(13.dp), tint = PulseAmber)
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Generate Key", fontSize = 11.sp)
+                                        Text("Generate", fontSize = 11.sp, color = PulseAmber, fontWeight = FontWeight.Bold, softWrap = false)
                                     }
                                 }
                             }

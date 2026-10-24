@@ -27,14 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -72,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.PlaybackState
+import com.example.ui.components.SeekJumpIcon
 import com.example.ui.theme.PulseAmber
 import com.example.ui.theme.PulseBorder
 import com.example.ui.theme.PulseCardBg
@@ -96,7 +95,8 @@ fun VlcScreen(
     onSetVlcVolume: (Int) -> Unit,
     onToggleFullscreen: () -> Unit,
     onSetPlaybackRate: (Float) -> Unit,
-    onOpenConnectionDetails: () -> Unit
+    onOpenConnectionDetails: () -> Unit,
+    onSetSeekSeconds: ((Int) -> Unit)? = null
 ) {
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
@@ -285,16 +285,16 @@ fun VlcScreen(
                     )
                 }
 
-                // Jump -10s
+                // Jump -vlcSeekSeconds
                 IconButton(
-                    onClick = { onSeekDelta(-10) },
+                    onClick = { onSeekDelta(-state.vlcSeekSeconds) },
                     modifier = Modifier.testTag("vlc_full_rewind_10_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Replay10,
-                        contentDescription = "Seek -10s",
+                    SeekJumpIcon(
+                        seconds = state.vlcSeekSeconds,
+                        isForward = false,
                         tint = PulseCyan,
-                        modifier = Modifier.size(28.dp)
+                        size = 30.dp
                     )
                 }
 
@@ -318,16 +318,16 @@ fun VlcScreen(
                     )
                 }
 
-                // Jump +10s
+                // Jump +vlcSeekSeconds
                 IconButton(
-                    onClick = { onSeekDelta(10) },
+                    onClick = { onSeekDelta(state.vlcSeekSeconds) },
                     modifier = Modifier.testTag("vlc_full_forward_10_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Forward10,
-                        contentDescription = "Seek +10s",
+                    SeekJumpIcon(
+                        seconds = state.vlcSeekSeconds,
+                        isForward = true,
                         tint = PulseCyan,
-                        modifier = Modifier.size(28.dp)
+                        size = 30.dp
                     )
                 }
 
@@ -355,6 +355,44 @@ fun VlcScreen(
                         tint = if (vlc.isFullscreen) PulseAmber else TextSecondaryDark,
                         modifier = Modifier.size(28.dp)
                     )
+                }
+            }
+        }
+
+        // Quick Seek Step Selector Row
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Seek Interval",
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontWeight = FontWeight.SemiBold)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(5, 10, 15, 30, 60).forEach { sec ->
+                        val isSelected = state.vlcSeekSeconds == sec
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
+                                .border(1.dp, if (isSelected) PulseAmber else Color.Transparent, RoundedCornerShape(6.dp))
+                                .clickable { onSetSeekSeconds?.invoke(sec) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${sec}s",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (isSelected) PulseAmber else TextSecondaryDark,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }

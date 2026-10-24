@@ -54,7 +54,8 @@ data class DeskPulseUiState(
     val systemAudio: SystemAudioStatus = SystemAudioStatus(volume = 55, isMuted = false),
     val displayBrightness: Int = 80,
     val vlcStatus: VlcStatus = VlcStatus(),
-    val isSimulatedMode: Boolean = true, // Defaults to simulated for instant interactive testing out-of-the-box
+    val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled
+    val demoModeUserExplicitlyEnabled: Boolean = false,
     val scheduledShutdownSecondsRemaining: Int? = null,
     val isExecutingAction: Boolean = false,
     val lastNotification: UiNotification? = null,
@@ -67,6 +68,8 @@ data class DeskPulseUiState(
     // Connection Monitoring settings
     val autoHeartbeatEnabled: Boolean = true,
     val heartbeatIntervalSeconds: Int = 5,
+    // VLC Settings
+    val vlcSeekSeconds: Int = 10,
     // Theme Mode & AMOLED Pure Black
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isAmoledDark: Boolean = false
@@ -116,6 +119,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         val hapticPower = prefs.getBoolean("haptic_power", true)
         val heartbeatEnabled = prefs.getBoolean("heartbeat_enabled", true)
         val heartbeatInterval = prefs.getInt("heartbeat_interval", 5)
+        val vlcSeek = prefs.getInt("vlc_seek_seconds", 10)
+        val demoExplicit = prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
         val themeModeStr = prefs.getString("theme_mode", AppThemeMode.SYSTEM.name) ?: AppThemeMode.SYSTEM.name
         val themeMode = try { AppThemeMode.valueOf(themeModeStr) } catch (_: Exception) { AppThemeMode.SYSTEM }
         val amoledDark = prefs.getBoolean("amoled_dark", false)
@@ -129,6 +134,9 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 hapticOnPowerActions = hapticPower,
                 autoHeartbeatEnabled = heartbeatEnabled,
                 heartbeatIntervalSeconds = heartbeatInterval,
+                vlcSeekSeconds = vlcSeek,
+                isSimulatedMode = demoExplicit,
+                demoModeUserExplicitlyEnabled = demoExplicit,
                 themeMode = themeMode,
                 isAmoledDark = amoledDark
             )
@@ -222,10 +230,37 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setHeartbeatInterval(seconds: Int) {
-        prefs.edit().putInt("heartbeat_interval", seconds).apply()
-        _uiState.update { it.copy(heartbeatIntervalSeconds = seconds) }
+        val clamped = seconds.coerceIn(1, 120)
+        prefs.edit().putInt("heartbeat_interval", clamped).apply()
+        _uiState.update { it.copy(heartbeatIntervalSeconds = clamped) }
         triggerClickHaptic()
         startHeartbeat()
+        showNotification("Heartbeat check interval: ${clamped}s")
+    }
+
+    fun setVlcSeekSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(1, 300)
+        prefs.edit().putInt("vlc_seek_seconds", clamped).apply()
+        _uiState.update { it.copy(vlcSeekSeconds = clamped) }
+        triggerClickHaptic()
+        showNotification("VLC skip step: ${clamped}s")
+    }
+
+    fun setDemoModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("demo_mode_user_explicitly_enabled", enabled).apply()
+        triggerClickHaptic()
+        _uiState.update {
+            it.copy(
+                isSimulatedMode = enabled,
+                demoModeUserExplicitlyEnabled = enabled,
+                lastNotification = UiNotification(
+                    message = if (enabled) "Demo mode enabled from settings" else "Real network mode enabled (connecting to PC IP)"
+                )
+            )
+        }
+        if (!enabled) {
+            refreshConnectionStatus(isManual = true)
+        }
     }
 
     // --- THEME SETTINGS ---
@@ -254,7 +289,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         heartbeatJob = viewModelScope.launch {
             while (isActive) {
                 val state = _uiState.value
-                val interval = state.heartbeatIntervalSeconds.coerceAtLeast(3)
+                val interval = state.heartbeatIntervalSeconds.coerceAtLeast(1)
                 delay(interval * 1000L)
                 if (_uiState.value.autoHeartbeatEnabled && !_uiState.value.isSimulatedMode) {
                     refreshConnectionStatus(isManual = false)
@@ -286,10 +321,15 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                         ?: domainProfiles.find { it.isDefault }
                         ?: domainProfiles.firstOrNull()
 
+                    // Ensure demo mode does not start unless user explicitly enabled it in settings
+                    val userExplicitlyWantsDemo = prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
+
                     _uiState.update {
                         it.copy(
                             profiles = domainProfiles,
-                            selectedProfile = selected
+                            selectedProfile = selected,
+                            isSimulatedMode = userExplicitlyWantsDemo,
+                            demoModeUserExplicitlyEnabled = userExplicitlyWantsDemo
                         )
                     }
 
@@ -308,15 +348,17 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleSimulatedMode() {
         triggerClickHaptic()
+        val next = !_uiState.value.isSimulatedMode
+        prefs.edit().putBoolean("demo_mode_user_explicitly_enabled", next).apply()
         _uiState.update {
-            val next = !it.isSimulatedMode
-            val msg = if (next) "Simulator mode enabled (interactive mock data)" else "Real network mode enabled (connecting to PC IP)"
+            val msg = if (next) "Demo mode enabled (interactive mock data)" else "Real network mode enabled (connecting to PC IP)"
             it.copy(
                 isSimulatedMode = next,
+                demoModeUserExplicitlyEnabled = next,
                 lastNotification = UiNotification(message = msg)
             )
         }
-        if (!_uiState.value.isSimulatedMode) {
+        if (!next) {
             refreshConnectionStatus(isManual = true)
         }
     }
@@ -863,6 +905,12 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 showNotification("Updated PC profile: ${profile.name}")
             }
+            // Disable demo mode after PC configurations are saved, unless explicitly enabled by user
+            val userExplicitlyWantsDemo = prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
+            if (!userExplicitlyWantsDemo) {
+                _uiState.update { it.copy(isSimulatedMode = false) }
+                refreshConnectionStatus(isManual = false)
+            }
         }
     }
 
@@ -1200,6 +1248,17 @@ def set_brightness_route():
     set_system_brightness(b)
     return format_response({"brightness": max(0, min(100, b))}, is_enc)
 
+def _delayed_exec(cmd, delay_sec=1.5):
+    import threading
+    def worker():
+        try:
+            time.sleep(delay_sec)
+            subprocess.run(cmd, shell=True)
+        except Exception as e:
+            print(f"[Power Error] Delayed command execution failed: {e}")
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+
 @app.route('/power/shutdown', methods=['POST'])
 def shutdown():
     raw_data = request.get_json(silent=True) or {}
@@ -1207,42 +1266,45 @@ def shutdown():
     delay = int(data.get('delay', 0))
 
     if 'windows' in OS_NAME:
-        subprocess.run(f"shutdown /s /t {delay}", shell=True)
+        if delay > 0:
+            subprocess.run(f"shutdown /s /t {delay}", shell=True)
+        else:
+            _delayed_exec("shutdown /s /t 0", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("sudo shutdown -h now", shell=True)
+        _delayed_exec("sudo shutdown -h now", 1.5 if delay == 0 else delay)
     else:
-        subprocess.run("systemctl poweroff", shell=True)
-    return jsonify({"result": "shutdown initiated", "delay": delay})
+        _delayed_exec("systemctl poweroff", 1.5 if delay == 0 else delay)
+    return jsonify({"result": "shutdown initiated", "delay": delay, "status": "scheduled"})
 
 @app.route('/power/hibernate', methods=['POST'])
 def hibernate():
     if 'windows' in OS_NAME:
-        subprocess.run("shutdown /h", shell=True)
+        _delayed_exec("shutdown /h", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("pmset sleepnow", shell=True)
+        _delayed_exec("pmset sleepnow", 1.5)
     else:
-        subprocess.run("systemctl hibernate", shell=True)
-    return jsonify({"result": "hibernate initiated"})
+        _delayed_exec("systemctl hibernate", 1.5)
+    return jsonify({"result": "hibernate initiated", "status": "scheduled"})
 
 @app.route('/power/sleep', methods=['POST'])
 def sleep():
     if 'windows' in OS_NAME:
-        subprocess.run("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", shell=True)
+        _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("pmset sleepnow", shell=True)
+        _delayed_exec("pmset sleepnow", 1.5)
     else:
-        subprocess.run("systemctl suspend", shell=True)
-    return jsonify({"result": "sleep initiated"})
+        _delayed_exec("systemctl suspend", 1.5)
+    return jsonify({"result": "sleep initiated", "status": "scheduled"})
 
 @app.route('/power/restart', methods=['POST'])
 def restart():
     if 'windows' in OS_NAME:
-        subprocess.run("shutdown /r /t 0", shell=True)
+        _delayed_exec("shutdown /r /t 0", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("sudo shutdown -r now", shell=True)
+        _delayed_exec("sudo shutdown -r now", 1.5)
     else:
-        subprocess.run("systemctl reboot", shell=True)
-    return jsonify({"result": "restart initiated"})
+        _delayed_exec("systemctl reboot", 1.5)
+    return jsonify({"result": "restart initiated", "status": "scheduled"})
 
 @app.route('/power/lock', methods=['POST'])
 def lock():
@@ -1262,7 +1324,7 @@ def cancel_shutdown():
 
 if __name__ == '__main__':
     print("======================================================")
-    print(" DeskPulse Universal PC Companion Server")
+    print(" Lazy Assistant (Lazy Ass) Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
     print(f" Authentication: {'[ENABLED]' if AUTH_TOKEN else '[DISABLED - Open LAN]'}")
     print(f" E2EE Encryption: {'[ENABLED AES-256-GCM]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[DISABLED - Plaintext]'}")

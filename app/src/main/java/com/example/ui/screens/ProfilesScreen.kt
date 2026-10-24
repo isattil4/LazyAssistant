@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.PcProfile
@@ -187,7 +188,8 @@ private fun PcProfileItemCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -204,7 +206,7 @@ private fun PcProfileItemCard(
                         )
                     }
 
-                    Column {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -214,7 +216,9 @@ private fun PcProfileItemCard(
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
-                                )
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (profile.isDefault) {
                                 Box(
@@ -229,7 +233,9 @@ private fun PcProfileItemCard(
                                             color = PulseCyan,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 9.sp
-                                        )
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -237,25 +243,34 @@ private fun PcProfileItemCard(
 
                         Text(
                             text = "${profile.host} (Agent: ${profile.agentPort} | VLC: ${profile.vlcPort})",
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Selected Checkmark Pill
+                // Selected Checkmark Pill (Prevent wrapping into Activ\ne)
                 if (isSelected) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .background(PulseCyan.copy(alpha = 0.15f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(14.dp))
-                            Text("Active", color = PulseCyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text(
+                                text = "Active",
+                                color = PulseCyan,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }

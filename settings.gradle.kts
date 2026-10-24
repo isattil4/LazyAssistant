@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "DeskPulse"
+rootProject.name = "Lazy Assistant"
 
 include(":app")

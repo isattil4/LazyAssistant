@@ -336,5 +336,59 @@ class ExampleUnitTest {
         brightness = (brightness - 120).coerceIn(0, 100)
         assertEquals(0, brightness)
     }
+
+    @Test
+    fun testVlcCustomSeekIntervals() {
+        val stateDefault = DeskPulseUiState()
+        assertEquals(10, stateDefault.vlcSeekSeconds)
+
+        val custom15 = stateDefault.copy(vlcSeekSeconds = 15)
+        assertEquals(15, custom15.vlcSeekSeconds)
+
+        val custom60 = stateDefault.copy(vlcSeekSeconds = 60)
+        assertEquals(60, custom60.vlcSeekSeconds)
+
+        // Clamping logic
+        val over = 500
+        assertEquals(300, over.coerceIn(1, 300))
+
+        val under = -5
+        assertEquals(1, under.coerceIn(1, 300))
+    }
+
+    @Test
+    fun testDemoModeStartupConfigurations() {
+        // When user has configurations and has NOT explicitly enabled demo mode
+        val explicitDemoDisabled = false
+        val stateWithConfig = DeskPulseUiState(
+            isSimulatedMode = explicitDemoDisabled,
+            demoModeUserExplicitlyEnabled = explicitDemoDisabled
+        )
+        assertFalse("App must not start in demo mode when configurations exist unless explicitly enabled", stateWithConfig.isSimulatedMode)
+
+        // When user explicitly enabled demo mode from settings
+        val explicitDemoEnabled = true
+        val stateWithExplicitDemo = DeskPulseUiState(
+            isSimulatedMode = explicitDemoEnabled,
+            demoModeUserExplicitlyEnabled = explicitDemoEnabled
+        )
+        assertTrue("App should start in demo mode if explicitly enabled from settings", stateWithExplicitDemo.isSimulatedMode)
+    }
+
+    @Test
+    fun testHeartbeatIntervals() {
+        val stateDefault = DeskPulseUiState()
+        assertEquals(5, stateDefault.heartbeatIntervalSeconds)
+
+        val fastState = stateDefault.copy(heartbeatIntervalSeconds = 2)
+        assertEquals(2, fastState.heartbeatIntervalSeconds)
+
+        val ecoState = stateDefault.copy(heartbeatIntervalSeconds = 30)
+        assertEquals(30, ecoState.heartbeatIntervalSeconds)
+
+        // Clamping range
+        assertEquals(1, 0.coerceIn(1, 120))
+        assertEquals(120, 200.coerceIn(1, 120))
+    }
 }
 

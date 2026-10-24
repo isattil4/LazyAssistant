@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +31,6 @@ import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.OpenInNew
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.PlaybackState
 import com.example.model.PowerAction
 import com.example.ui.components.PowerConfirmationDialog
+import com.example.ui.components.SeekJumpIcon
 import com.example.ui.theme.PulseAmber
 import com.example.ui.theme.PulseBorder
 import com.example.ui.theme.PulseCardBg
@@ -308,9 +309,11 @@ private fun ConnectionStatusCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Badges row
+            // Badges row (horizontal scrollable to avoid crushing)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -344,7 +347,9 @@ private fun ConnectionStatusCard(
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = statusColor,
                                 fontWeight = FontWeight.Bold
-                            )
+                            ),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -372,7 +377,9 @@ private fun ConnectionStatusCard(
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (companionOnline) TextPrimaryDark else TextMutedDark,
                                 fontSize = 10.sp
-                            )
+                            ),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -400,12 +407,14 @@ private fun ConnectionStatusCard(
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (vlcOnline) TextPrimaryDark else TextMutedDark,
                                 fontSize = 10.sp
-                            )
+                            ),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
-                // Security E2EE Badge
+                // Security E2EE / Auth / Open LAN Badge
                 if (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank()) {
                     Box(
                         modifier = Modifier
@@ -418,7 +427,7 @@ private fun ConnectionStatusCard(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(10.dp))
-                            Text("E2EE", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                            Text("E2EE", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
                         }
                     }
                 } else if (profile?.authToken?.isNotBlank() == true) {
@@ -428,7 +437,7 @@ private fun ConnectionStatusCard(
                             .background(PulseCyan.copy(alpha = 0.18f))
                             .padding(horizontal = 7.dp, vertical = 5.dp)
                     ) {
-                        Text("AUTH", color = PulseCyan, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                        Text("AUTH", color = PulseCyan, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
                     }
                 } else {
                     Box(
@@ -437,28 +446,27 @@ private fun ConnectionStatusCard(
                             .background(PulseEmerald.copy(alpha = 0.12f))
                             .padding(horizontal = 7.dp, vertical = 5.dp)
                     ) {
-                        Text("OPEN LAN", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                        Text("OPEN LAN", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.weight(1f))
-
-                // Wake-on-LAN quick action if offline or sleeping
-                if (!state.isCompanionOnline || state.isSimulatedMode) {
-                    FilledTonalButton(
-                        onClick = onWakeOnLan,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = PulseEmerald.copy(alpha = 0.2f),
-                            contentColor = PulseEmerald
-                        ),
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("wake_on_lan_button")
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Wake PC", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+            // Wake-on-LAN quick action banner if target PC is offline
+            if (!state.isCompanionOnline && !state.isSimulatedMode) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = onWakeOnLan,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseEmerald.copy(alpha = 0.2f),
+                        contentColor = PulseEmerald
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("wake_on_lan_button")
+                ) {
+                    Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Wake PC via Wake-on-LAN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1182,12 +1190,17 @@ private fun VlcQuickPlayerCard(
                     Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Track", tint = TextPrimaryDark)
                 }
 
-                // Jump -10s
+                // Jump -vlcSeekSeconds
                 IconButton(
-                    onClick = { onSeekDelta(-10) },
+                    onClick = { onSeekDelta(-state.vlcSeekSeconds) },
                     modifier = Modifier.testTag("vlc_jump_back_button")
                 ) {
-                    Icon(Icons.Default.Replay10, contentDescription = "Jump Back 10s", tint = TextSecondaryDark)
+                    SeekJumpIcon(
+                        seconds = state.vlcSeekSeconds,
+                        isForward = false,
+                        tint = TextSecondaryDark,
+                        size = 28.dp
+                    )
                 }
 
                 // Play / Pause Main Button
@@ -1210,12 +1223,17 @@ private fun VlcQuickPlayerCard(
                     )
                 }
 
-                // Jump +10s
+                // Jump +vlcSeekSeconds
                 IconButton(
-                    onClick = { onSeekDelta(10) },
+                    onClick = { onSeekDelta(state.vlcSeekSeconds) },
                     modifier = Modifier.testTag("vlc_jump_forward_button")
                 ) {
-                    Icon(Icons.Default.Forward10, contentDescription = "Jump Forward 10s", tint = TextSecondaryDark)
+                    SeekJumpIcon(
+                        seconds = state.vlcSeekSeconds,
+                        isForward = true,
+                        tint = TextSecondaryDark,
+                        size = 28.dp
+                    )
                 }
 
                 // Next

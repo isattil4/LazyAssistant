@@ -214,7 +214,8 @@ class MainActivity : ComponentActivity() {
                                 onSetVlcVolume = { viewModel.vlcSetVolume(it) },
                                 onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
                                 onSetPlaybackRate = { viewModel.vlcSetPlaybackRate(it) },
-                                onOpenConnectionDetails = { showConnectionDialog = true }
+                                onOpenConnectionDetails = { showConnectionDialog = true },
+                                onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) }
                             )
 
                             DeskPulseNavTab.PROFILES -> ProfilesScreen(
@@ -259,6 +260,7 @@ class MainActivity : ComponentActivity() {
                         onTestHaptic = { viewModel.testHapticFeedback(it) },
                         onSetAutoHeartbeat = { viewModel.setAutoHeartbeatEnabled(it) },
                         onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
+                        onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
                         onToggleSimulator = { viewModel.toggleSimulatedMode() },
                         onDismiss = { showSettingsDialog = false }
                     )
@@ -296,7 +298,7 @@ private fun DeskPulseTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Computer,
-                        contentDescription = "DeskPulse Logo",
+                        contentDescription = "Lazy Assistant Logo",
                         tint = PulseCyan,
                         modifier = Modifier.size(20.dp)
                     )
@@ -304,7 +306,7 @@ private fun DeskPulseTopBar(
 
                 Column {
                     Text(
-                        text = "DeskPulse",
+                        text = "Lazy Assistant",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimaryDark,

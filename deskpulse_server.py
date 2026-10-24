@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-DeskPulse Universal PC Companion Server
----------------------------------------
-Lightweight cross-platform companion server for the DeskPulse Android App.
+Lazy Assistant (Lazy Ass) Universal PC Companion Server
+------------------------------------------------------
+Lightweight cross-platform companion server for the Lazy Assistant Android App.
 Works on Windows, macOS, and Linux.
 
 Supported Features:
@@ -351,6 +351,17 @@ def set_brightness_route():
     set_system_brightness(b)
     return format_response({"brightness": max(0, min(100, b))}, is_enc)
 
+def _delayed_exec(cmd, delay_sec=1.5):
+    import threading
+    def worker():
+        try:
+            time.sleep(delay_sec)
+            subprocess.run(cmd, shell=True)
+        except Exception as e:
+            print(f"[Power Error] Delayed command execution failed: {e}")
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+
 @app.route('/power/shutdown', methods=['POST'])
 def shutdown():
     raw_data = request.get_json(silent=True) or {}
@@ -358,42 +369,45 @@ def shutdown():
     delay = int(data.get('delay', 0))
 
     if 'windows' in OS_NAME:
-        subprocess.run(f"shutdown /s /t {delay}", shell=True)
+        if delay > 0:
+            subprocess.run(f"shutdown /s /t {delay}", shell=True)
+        else:
+            _delayed_exec("shutdown /s /t 0", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("sudo shutdown -h now", shell=True)
+        _delayed_exec("sudo shutdown -h now", 1.5 if delay == 0 else delay)
     else:
-        subprocess.run("systemctl poweroff", shell=True)
-    return jsonify({"result": "shutdown initiated", "delay": delay})
+        _delayed_exec("systemctl poweroff", 1.5 if delay == 0 else delay)
+    return jsonify({"result": "shutdown initiated", "delay": delay, "status": "scheduled"})
 
 @app.route('/power/hibernate', methods=['POST'])
 def hibernate():
     if 'windows' in OS_NAME:
-        subprocess.run("shutdown /h", shell=True)
+        _delayed_exec("shutdown /h", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("pmset sleepnow", shell=True)
+        _delayed_exec("pmset sleepnow", 1.5)
     else:
-        subprocess.run("systemctl hibernate", shell=True)
-    return jsonify({"result": "hibernate initiated"})
+        _delayed_exec("systemctl hibernate", 1.5)
+    return jsonify({"result": "hibernate initiated", "status": "scheduled"})
 
 @app.route('/power/sleep', methods=['POST'])
 def sleep():
     if 'windows' in OS_NAME:
-        subprocess.run("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", shell=True)
+        _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("pmset sleepnow", shell=True)
+        _delayed_exec("pmset sleepnow", 1.5)
     else:
-        subprocess.run("systemctl suspend", shell=True)
-    return jsonify({"result": "sleep initiated"})
+        _delayed_exec("systemctl suspend", 1.5)
+    return jsonify({"result": "sleep initiated", "status": "scheduled"})
 
 @app.route('/power/restart', methods=['POST'])
 def restart():
     if 'windows' in OS_NAME:
-        subprocess.run("shutdown /r /t 0", shell=True)
+        _delayed_exec("shutdown /r /t 0", 1.5)
     elif 'darwin' in OS_NAME:
-        subprocess.run("sudo shutdown -r now", shell=True)
+        _delayed_exec("sudo shutdown -r now", 1.5)
     else:
-        subprocess.run("systemctl reboot", shell=True)
-    return jsonify({"result": "restart initiated"})
+        _delayed_exec("systemctl reboot", 1.5)
+    return jsonify({"result": "restart initiated", "status": "scheduled"})
 
 @app.route('/power/lock', methods=['POST'])
 def lock():
@@ -413,7 +427,7 @@ def cancel_shutdown():
 
 if __name__ == '__main__':
     print("=" * 60)
-    print(" DeskPulse Universal PC Companion Server")
+    print(" Lazy Assistant (Lazy Ass) Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
     print(f" Security Mode: {'[TOKEN AUTHENTICATED]' if AUTH_TOKEN else '[NON-SECURE - Open LAN]'}")
     print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
