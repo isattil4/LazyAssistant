@@ -297,6 +297,33 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun testPcProfileWakeOnLanToggle() {
+        val wolEnabledProfile = PcProfile(
+            name = "WOL Supported PC",
+            host = "192.168.1.55",
+            macAddress = "00:11:22:33:44:55",
+            isWolEnabled = true
+        )
+        assertTrue("WOL should be enabled by default", wolEnabledProfile.isWolEnabled)
+
+        val wolDisabledProfile = PcProfile(
+            name = "Non-WOL Laptop",
+            host = "192.168.1.66",
+            macAddress = "AA:BB:CC:DD:EE:FF",
+            isWolEnabled = false
+        )
+        assertFalse("WOL should be disabled", wolDisabledProfile.isWolEnabled)
+
+        // Verify entity roundtrip for WOL disabled
+        val entityDisabled = com.example.data.PcProfileEntity.fromDomain(wolDisabledProfile)
+        assertFalse("Entity must persist isWolEnabled = false", entityDisabled.isWolEnabled)
+
+        val restored = entityDisabled.toDomain()
+        assertFalse("Restored domain must have isWolEnabled = false", restored.isWolEnabled)
+        assertEquals("AA:BB:CC:DD:EE:FF", restored.macAddress)
+    }
+
+    @Test
     fun testDisplayBrightnessClampingAndState() {
         val stateDefault = DeskPulseUiState()
         assertEquals(80, stateDefault.displayBrightness)

@@ -451,8 +451,8 @@ private fun ConnectionStatusCard(
                 }
             }
 
-            // Wake-on-LAN quick action banner if target PC is offline
-            if (!state.isCompanionOnline && !state.isSimulatedMode) {
+            // Wake-on-LAN quick action banner if target PC is offline and WOL is enabled for this profile
+            if (!state.isCompanionOnline && !state.isSimulatedMode && profile?.isWolEnabled == true) {
                 Spacer(modifier = Modifier.height(10.dp))
                 FilledTonalButton(
                     onClick = onWakeOnLan,

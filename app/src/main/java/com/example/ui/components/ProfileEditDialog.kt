@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -53,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +69,7 @@ import com.example.model.OsType
 import com.example.model.PcProfile
 import com.example.ui.theme.PulseAmber
 import com.example.ui.theme.PulseBorder
+import com.example.ui.theme.PulseCardBg
 import com.example.ui.theme.PulseCardBgElevated
 import com.example.ui.theme.PulseCyan
 import com.example.ui.theme.PulseEmerald
@@ -90,6 +96,7 @@ fun ProfileEditDialog(
     var vlcPort by remember { mutableStateOf((initialProfile?.vlcPort ?: 8080).toString()) }
     var vlcPassword by remember { mutableStateOf(initialProfile?.vlcPassword ?: "") }
     var macAddress by remember { mutableStateOf(initialProfile?.macAddress ?: "") }
+    var isWolEnabled by remember { mutableStateOf(initialProfile?.isWolEnabled ?: true) }
     var osType by remember { mutableStateOf(initialProfile?.osType ?: OsType.WINDOWS) }
     var isDefault by remember { mutableStateOf(initialProfile?.isDefault ?: false) }
 
@@ -210,15 +217,93 @@ fun ProfileEditDialog(
                     colors = textFieldColors()
                 )
 
-                OutlinedTextField(
-                    value = macAddress,
-                    onValueChange = { macAddress = it.trim() },
-                    label = { Text("MAC Address (Optional, for WOL)") },
-                    placeholder = { Text("00:1A:2B:3C:4D:5E") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pc_mac_input"),
-                    colors = textFieldColors()
-                )
+                // Wake-on-LAN (WOL) Configuration Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isWolEnabled) PulseEmerald.copy(alpha = 0.2f) else PulseCardBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bolt,
+                                        contentDescription = null,
+                                        tint = if (isWolEnabled) PulseEmerald else TextMutedDark,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Wake-on-LAN (WOL)",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = if (isWolEnabled) "Enabled for this PC" else "Disabled (device does not support WOL)",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = if (isWolEnabled) PulseEmerald else TextMutedDark
+                                        )
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = isWolEnabled,
+                                onCheckedChange = { isWolEnabled = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PulseEmerald,
+                                    checkedTrackColor = PulseEmerald.copy(alpha = 0.35f),
+                                    uncheckedThumbColor = TextMutedDark,
+                                    uncheckedTrackColor = PulseCardBg
+                                ),
+                                modifier = Modifier.testTag("pc_wol_toggle")
+                            )
+                        }
+
+                        if (isWolEnabled) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = macAddress,
+                                onValueChange = { macAddress = it.trim() },
+                                label = { Text("Target MAC Address") },
+                                placeholder = { Text("00:1A:2B:3C:4D:5E") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("pc_mac_input"),
+                                colors = textFieldColors()
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Required to broadcast magic packets over LAN to wake this machine.",
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 11.sp)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Wake-on-LAN action buttons will not be shown on the dashboard for this device.",
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 11.sp)
+                            )
+                        }
+                    }
+                }
 
                 // OS Selector
                 Text(
@@ -630,6 +715,7 @@ fun ProfileEditDialog(
                         vlcPort = validVlcPort,
                         vlcPassword = vlcPassword,
                         macAddress = macAddress,
+                        isWolEnabled = isWolEnabled,
                         osType = osType,
                         isDefault = isDefault,
                         authToken = finalAuthToken,

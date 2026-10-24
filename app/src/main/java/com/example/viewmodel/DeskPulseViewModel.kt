@@ -860,6 +860,12 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         val profile = _uiState.value.selectedProfile ?: return
         triggerPowerHaptic()
 
+        if (!profile.isWolEnabled) {
+            triggerErrorHaptic()
+            showNotification("Wake-on-LAN is disabled for this PC in configurations", isError = true)
+            return
+        }
+
         if (profile.macAddress.isBlank()) {
             triggerErrorHaptic()
             showNotification("Please set MAC address in Profile settings to use Wake-on-LAN", isError = true)

@@ -351,7 +351,19 @@ private fun PcProfileItemCard(
                         }
                     }
 
-                    if (profile.macAddress.isNotBlank()) {
+                    if (profile.isWolEnabled && profile.macAddress.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PulseEmerald.copy(alpha = 0.15f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "WOL",
+                                style = MaterialTheme.typography.labelSmall.copy(color = PulseEmerald, fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    } else if (!profile.isWolEnabled) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -359,7 +371,7 @@ private fun PcProfileItemCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "WOL",
+                                text = "NO WOL",
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                             )
                         }

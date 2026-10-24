@@ -14,6 +14,7 @@ data class PcProfile(
     val vlcPort: Int = 8080,
     val vlcPassword: String = "",
     val macAddress: String = "",
+    val isWolEnabled: Boolean = true,
     val osType: OsType = OsType.WINDOWS,
     val isDefault: Boolean = false,
     val isReachable: Boolean = false,
