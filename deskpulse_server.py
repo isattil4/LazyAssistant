@@ -45,10 +45,16 @@ import base64
 import hashlib
 import hmac
 import time
+import socket
+import json
+import threading
+import re
+import ipaddress
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 OS_NAME = platform.system().lower()
+DISCOVERY_PORT = 5001
 
 # Security & Authentication Configuration (Read from environment variables)
 AUTH_TOKEN = os.environ.get("DESKPULSE_AUTH_TOKEN", "").strip()
@@ -253,8 +259,22 @@ def format_response(data_dict, request_was_encrypted=False):
             print(f"[Security] Response encryption error: {e}")
     return jsonify(data_dict)
 
+# Connection tracking for Auto-Discovery Beacon:
+# Stops broadcasting when connected, restarts if idle > 3 hours
+LAST_CONNECTION_TIME = 0.0
+IS_CONNECTED = False
+IDLE_RESTART_THRESHOLD = int(os.environ.get("DESKPULSE_IDLE_RESTART_SEC", 3 * 3600))  # 3 hours (10,800s)
+
 @app.before_request
 def authenticate_request():
+    global LAST_CONNECTION_TIME, IS_CONNECTED
+    now = time.time()
+    LAST_CONNECTION_TIME = now
+    if not IS_CONNECTED:
+        IS_CONNECTED = True
+        print(f"\n[Auto-Discovery] Connection established with client {request.remote_addr} ({request.method} {request.path}).")
+        print("  -> Stopping UDP broadcast beacon (device is now connected).")
+
     if AUTH_TOKEN:
         auth_header = request.headers.get("Authorization", "")
         custom_token = request.headers.get("X-DeskPulse-Token", "")
@@ -351,6 +371,74 @@ def set_brightness_route():
     set_system_brightness(b)
     return format_response({"brightness": max(0, min(100, b))}, is_enc)
 
+def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
+    if 'windows' in OS_NAME:
+        try:
+            import ctypes
+            KEYEVENTF_EXTENDEDKEY = 0x0001
+            KEYEVENTF_KEYUP = 0x0002
+            ctypes.windll.user32.keybd_event(key_code_win, 0, KEYEVENTF_EXTENDEDKEY, 0)
+            time.sleep(0.05)
+            ctypes.windll.user32.keybd_event(key_code_win, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0)
+            return True
+        except Exception as e:
+            print(f"[Media] Windows keybd_event error: {e}")
+            return False
+    elif 'darwin' in OS_NAME:
+        try:
+            subprocess.run(mac_cmd, shell=True, timeout=2)
+            return True
+        except Exception as e:
+            print(f"[Media] macOS error: {e}")
+            return False
+    else:
+        try:
+            subprocess.run(linux_cmd, shell=True, timeout=2)
+            return True
+        except Exception as e:
+            print(f"[Media] Linux error: {e}")
+            return False
+
+@app.route('/media/play_pause', methods=['POST'])
+def media_play_pause():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    send_system_media_key(
+        0xB3, # VK_MEDIA_PLAY_PAUSE
+        "osascript -e 'tell application \"System Events\" to key code 16'",
+        "playerctl play-pause || xdotool key XF86AudioPlay"
+    )
+    return format_response({"action": "play_pause", "status": "ok"}, is_enc)
+
+@app.route('/media/next', methods=['POST'])
+def media_next():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    send_system_media_key(
+        0xB0, # VK_MEDIA_NEXT_TRACK
+        "osascript -e 'tell application \"Spotify\" to next track' 2>/dev/null || osascript -e 'tell application \"Music\" to next track'",
+        "playerctl next || xdotool key XF86AudioNext"
+    )
+    return format_response({"action": "next", "status": "ok"}, is_enc)
+
+@app.route('/media/previous', methods=['POST'])
+def media_previous():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    send_system_media_key(
+        0xB1, # VK_MEDIA_PREV_TRACK
+        "osascript -e 'tell application \"Spotify\" to previous track' 2>/dev/null || osascript -e 'tell application \"Music\" to previous track'",
+        "playerctl previous || xdotool key XF86AudioPrev"
+    )
+    return format_response({"action": "previous", "status": "ok"}, is_enc)
+
+@app.route('/media/stop', methods=['POST'])
+def media_stop():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    send_system_media_key(
+        0xB2, # VK_MEDIA_STOP
+        "osascript -e 'tell application \"Spotify\" to pause' 2>/dev/null",
+        "playerctl stop || xdotool key XF86AudioStop"
+    )
+    return format_response({"action": "stop", "status": "ok"}, is_enc)
+
 def _delayed_exec(cmd, delay_sec=1.5):
     import threading
     def worker():
@@ -425,12 +513,306 @@ def cancel_shutdown():
         subprocess.run("shutdown /a", shell=True)
     return jsonify({"result": "cancelled"})
 
+def detect_adapters():
+    """
+    Detects local IPv4 network adapters and their broadcast addresses cross-platform.
+    Supports Windows (PowerShell / ipconfig), macOS (ifconfig), and Linux (ip / ifconfig).
+    """
+    adapters = []
+
+    # 1. Try psutil if available
+    try:
+        import psutil
+        for iface_name, addrs in psutil.net_if_addrs().items():
+            for addr in addrs:
+                if addr.family == socket.AF_INET and addr.address != '127.0.0.1':
+                    bcast = addr.broadcast or '255.255.255.255'
+                    adapters.append({
+                        'name': iface_name,
+                        'ip': addr.address,
+                        'broadcast': bcast
+                    })
+        if adapters:
+            return adapters
+    except Exception:
+        pass
+
+    os_type = platform.system().lower()
+
+    # 2. Windows: PowerShell Get-NetIPAddress or ipconfig
+    if 'windows' in os_type:
+        try:
+            cmd = 'powershell -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -Property InterfaceAlias, IPAddress, PrefixLength | ConvertTo-Json"'
+            raw = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, text=True).strip()
+            if raw:
+                import json
+                items = json.loads(raw)
+                if isinstance(items, dict):
+                    items = [items]
+                for item in items:
+                    ip = item.get('IPAddress')
+                    alias = item.get('InterfaceAlias', 'Adapter')
+                    prefix = item.get('PrefixLength', 24)
+                    if ip and ip != '127.0.0.1' and 'loopback' not in alias.lower():
+                        try:
+                            net = ipaddress.IPv4Network(f'{ip}/{prefix}', strict=False)
+                            bcast = str(net.broadcast_address)
+                        except Exception:
+                            bcast = '255.255.255.255'
+                        adapters.append({'name': alias, 'ip': ip, 'broadcast': bcast})
+        except Exception:
+            pass
+
+        if not adapters:
+            try:
+                out = subprocess.check_output('ipconfig /all', shell=True, text=True, stderr=subprocess.DEVNULL)
+                current_adapter = 'Ethernet/Wi-Fi'
+                current_ip = None
+                current_mask = '255.255.255.0'
+                for line in out.splitlines():
+                    line_s = line.strip()
+                    if line and not line.startswith(' ') and ':' in line:
+                        current_adapter = line.split(':')[0].strip()
+                        current_ip = None
+                    elif 'IPv4 Address' in line_s or 'IP Address' in line_s:
+                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
+                        if m:
+                            current_ip = m.group(1)
+                    elif 'Subnet Mask' in line_s:
+                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
+                        if m:
+                            current_mask = m.group(1)
+                    if current_ip and current_ip != '127.0.0.1':
+                        try:
+                            net = ipaddress.IPv4Network(f'{current_ip}/{current_mask}', strict=False)
+                            bcast = str(net.broadcast_address)
+                        except Exception:
+                            bcast = '255.255.255.255'
+                        adapters.append({'name': current_adapter, 'ip': current_ip, 'broadcast': bcast})
+                        current_ip = None
+            except Exception:
+                pass
+
+    # 3. macOS: ifconfig
+    elif 'darwin' in os_type:
+        try:
+            out = subprocess.check_output('ifconfig', shell=True, text=True, stderr=subprocess.DEVNULL)
+            current_iface = 'en0'
+            for line in out.splitlines():
+                if line and not line.startswith('\t') and not line.startswith(' '):
+                    current_iface = line.split(':')[0]
+                elif 'inet ' in line:
+                    parts = line.strip().split()
+                    ip = parts[1]
+                    bcast = '255.255.255.255'
+                    if 'broadcast' in parts:
+                        bcast = parts[parts.index('broadcast') + 1]
+                    if ip != '127.0.0.1':
+                        adapters.append({'name': current_iface, 'ip': ip, 'broadcast': bcast})
+        except Exception:
+            pass
+
+    # 4. Linux: ip -4 -o addr show
+    else:
+        try:
+            out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show'], text=True, stderr=subprocess.DEVNULL)
+            for line in out.splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 4:
+                    iface = parts[1]
+                    ip = parts[3].split('/')[0]
+                    bcast = '255.255.255.255'
+                    if 'brd' in parts:
+                        bcast = parts[parts.index('brd') + 1]
+                    if iface != 'lo' and ip != '127.0.0.1':
+                        adapters.append({'name': iface, 'ip': ip, 'broadcast': bcast})
+        except Exception:
+            pass
+
+    # 5. Standard library fallback
+    if not adapters:
+        try:
+            host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
+            for i, ip in enumerate(host_ips):
+                if ip != '127.0.0.1':
+                    adapters.append({'name': f'Interface {i+1}', 'ip': ip, 'broadcast': '255.255.255.255'})
+        except Exception:
+            pass
+
+    # Deduplicate by IP
+    seen_ips = set()
+    deduped = []
+    for ad in adapters:
+        if ad['ip'] not in seen_ips:
+            seen_ips.add(ad['ip'])
+            deduped.append(ad)
+    return deduped
+
+def select_network_adapter():
+    """
+    Presents an interactive menu to choose which network adapter to use for the UDP beacon.
+    Also supports non-interactive execution and the DESKPULSE_BROADCAST_ADAPTER env variable.
+    """
+    adapters = detect_adapters()
+
+    print("\n" + "=" * 60)
+    print(" Network Adapter Selection for UDP Auto-Discovery Beacon")
+    print("=" * 60)
+    print("  [0] All Network Interfaces (Global Broadcast: 255.255.255.255) [Default]")
+    for idx, ad in enumerate(adapters, 1):
+        print(f"  [{idx}] {ad['name']} -> IP: {ad['ip']} (Broadcast: {ad['broadcast']})")
+    print("=" * 60)
+
+    # Check environment variable for headless/automated scripts
+    env_choice = os.environ.get("DESKPULSE_BROADCAST_ADAPTER", "").strip()
+    if env_choice:
+        if env_choice.isdigit():
+            c = int(env_choice)
+            if 1 <= c <= len(adapters):
+                chosen = adapters[c - 1]
+                print(f"[Selection] Selected via DESKPULSE_BROADCAST_ADAPTER: [{c}] {chosen['name']} ({chosen['ip']})\n")
+                return chosen
+        elif env_choice.lower() in ("0", "all"):
+            print("[Selection] Selected All Interfaces via DESKPULSE_BROADCAST_ADAPTER\n")
+            return None
+        for ad in adapters:
+            if env_choice.lower() in ad['name'].lower() or env_choice == ad['ip']:
+                print(f"[Selection] Selected via DESKPULSE_BROADCAST_ADAPTER: {ad['name']} ({ad['ip']})\n")
+                return ad
+
+    # If running non-interactively (e.g. background service or daemon)
+    if not sys.stdin or not sys.stdin.isatty():
+        print("[Selection] Non-interactive shell detected: Defaulting to [0] All Network Interfaces\n")
+        return None
+
+    try:
+        user_input = input("Enter adapter number to broadcast on (or press Enter for [0] All): ").strip()
+        if user_input.isdigit():
+            c = int(user_input)
+            if 1 <= c <= len(adapters):
+                chosen = adapters[c - 1]
+                print(f"[Selection] Active Broadcaster: [{c}] {chosen['name']} -> IP: {chosen['ip']} (Broadcast: {chosen['broadcast']})\n")
+                return chosen
+    except (EOFError, KeyboardInterrupt):
+        print("\n[Selection] Defaulting to [0] All Network Interfaces\n")
+    except Exception:
+        pass
+
+    print("[Selection] Active Broadcaster: [0] All Network Interfaces (255.255.255.255)\n")
+    return None
+
+def start_discovery_beacon(adapter=None):
+    """
+    Broadcasts lightweight UDP beacons on port 5001 and listens for discovery pings
+    from Lazy Assistant Android apps on the local network.
+    - Uses the selected network adapter (or all interfaces).
+    - Automatically stops broadcasting when a connection is made.
+    - Automatically restarts broadcasting if no connection was made for more than 3 hours.
+    """
+    def beacon_worker():
+        global IS_CONNECTED, LAST_CONNECTION_TIME
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        except Exception:
+            pass
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except Exception:
+            pass
+
+        bound = False
+        try:
+            sock.bind(('', DISCOVERY_PORT))
+            bound = True
+        except Exception as e:
+            print(f"[Discovery Warning] Could not bind UDP socket to port {DISCOVERY_PORT}: {e}")
+
+        sock.settimeout(1.0)
+        last_broadcast_time = 0
+
+        # Configure broadcast targets based on selected adapter
+        if adapter and adapter.get('broadcast'):
+            broadcast_targets = [adapter['broadcast']]
+            if adapter['broadcast'] != '255.255.255.255':
+                broadcast_targets.append('255.255.255.255')
+            adapter_ip = adapter.get('ip', '')
+        else:
+            broadcast_targets = ['255.255.255.255', '<broadcast>']
+            adapter_ip = ''
+
+        while True:
+            now = time.time()
+
+            # Check if 3 hours have elapsed without any connection activity
+            if IS_CONNECTED and LAST_CONNECTION_TIME > 0:
+                idle_duration = now - LAST_CONNECTION_TIME
+                if idle_duration >= IDLE_RESTART_THRESHOLD:
+                    IS_CONNECTED = False
+                    hours_idle = idle_duration / 3600.0
+                    print(f"\n[Auto-Discovery] No connection activity for {hours_idle:.1f} hours (> 3h threshold).")
+                    print("  -> Restarting UDP auto-discovery beacon.")
+
+            payload_dict = {
+                "service": "lazyass",
+                "app": "Lazy Assistant",
+                "hostname": platform.node(),
+                "os": OS_NAME,
+                "port": 5000,
+                "authenticated": bool(AUTH_TOKEN),
+                "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
+                "version": "1.0"
+            }
+            if adapter_ip:
+                payload_dict["ip"] = adapter_ip
+
+            payload_bytes = json.dumps(payload_dict).encode('utf-8')
+
+            # Periodic broadcast every 3 seconds ONLY IF NOT CONNECTED
+            if not IS_CONNECTED:
+                if now - last_broadcast_time >= 3.0:
+                    for target_ip in broadcast_targets:
+                        try:
+                            sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
+                        except Exception:
+                            pass
+                    last_broadcast_time = now
+
+            # If bound to port, listen for active discovery probes from Android app
+            if bound:
+                try:
+                    data, addr = sock.recvfrom(2048)
+                    if data:
+                        # Respond immediately to pinging Android device
+                        sock.sendto(payload_bytes, addr)
+                except socket.timeout:
+                    pass
+                except Exception as e:
+                    time.sleep(0.2)
+            else:
+                time.sleep(1.0)
+
+    t = threading.Thread(target=beacon_worker, daemon=True)
+    t.start()
+    target_desc = f"{adapter['name']} ({adapter['ip']}) -> {adapter['broadcast']}" if adapter else "All Interfaces (255.255.255.255)"
+    print(f"[Discovery] UDP auto-discovery beacon running on port {DISCOVERY_PORT} [{target_desc}]")
+
 if __name__ == '__main__':
+    selected_adapter = select_network_adapter()
+
     print("=" * 60)
     print(" Lazy Assistant (Lazy Ass) Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
     print(f" Security Mode: {'[TOKEN AUTHENTICATED]' if AUTH_TOKEN else '[NON-SECURE - Open LAN]'}")
     print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
+    print(f" Local Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
+    print(f" Broadcast Policy: Stops when connected | Restarts after 3h idle")
+    if selected_adapter:
+        print(f" Selected Adapter: {selected_adapter['name']} ({selected_adapter['ip']}) -> {selected_adapter['broadcast']}")
+    else:
+        print(" Selected Adapter: All Network Interfaces (Global Broadcast)")
     print(" Listening on http://0.0.0.0:5000")
     print("=" * 60)
+
+    start_discovery_beacon(selected_adapter)
     app.run(host='0.0.0.0', port=5000)

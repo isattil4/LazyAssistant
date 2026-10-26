@@ -1,0 +1,169 @@
+package satti.ibraheem.ui.theme
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+
+// Raw Static Color Definitions for Dark Palette
+val RawDarkBg = Color(0xFF0B0F17)
+val RawDarkCardBg = Color(0xFF141C2B)
+val RawDarkCardBgElevated = Color(0xFF1E293B)
+val RawDarkBorder = Color(0xFF2D3C52)
+val RawDarkTextPrimary = Color(0xFFF8FAFC)
+val RawDarkTextSecondary = Color(0xFF94A3B8)
+val RawDarkTextMuted = Color(0xFF64748B)
+
+// Raw Static Color Definitions for Light Palette
+val RawLightBg = Color(0xFFF8FAFC)               // Modern clean light background (Slate 50)
+val RawLightCardBg = Color(0xFFFFFFFF)           // Pure white cards
+val RawLightCardBgElevated = Color(0xFFF1F5F9)   // Slate 100 for chips and elevated panels
+val RawLightBorder = Color(0xFFE2E8F0)           // Slate 200 crisp border
+val RawLightTextPrimary = Color(0xFF0F172A)      // Slate 900 for high-contrast crisp text
+val RawLightTextSecondary = Color(0xFF475569)    // Slate 600
+val RawLightTextMuted = Color(0xFF94A3B8)        // Slate 400
+
+val RawPulseCyanDark = Color(0xFF06B6D4)
+val RawPulseCyanLight = Color(0xFF0284C7)        // Sky 600 for sharp contrast on light background
+
+val RawPulseAmberDark = Color(0xFFF59E0B)
+val RawPulseAmberLight = Color(0xFFD97706)
+
+val RawPulseEmeraldDark = Color(0xFF10B981)
+val RawPulseEmeraldLight = Color(0xFF059669)
+
+val RawPulseRoseDark = Color(0xFFF43F5E)
+val RawPulseRoseLight = Color(0xFFE11D48)
+
+val RawPulsePurple = Color(0xFF8B5CF6)
+
+// Theme Colors Container
+data class DeskPulseColors(
+    val background: Color,
+    val cardBg: Color,
+    val cardBgElevated: Color,
+    val border: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val cyan: Color,
+    val cyanGlow: Color,
+    val amber: Color,
+    val emerald: Color,
+    val rose: Color,
+    val isDark: Boolean
+)
+
+val DarkDeskPulseColors = DeskPulseColors(
+    background = RawDarkBg,
+    cardBg = RawDarkCardBg,
+    cardBgElevated = RawDarkCardBgElevated,
+    border = RawDarkBorder,
+    textPrimary = RawDarkTextPrimary,
+    textSecondary = RawDarkTextSecondary,
+    textMuted = RawDarkTextMuted,
+    cyan = RawPulseCyanDark,
+    cyanGlow = Color(0xFF22D3EE),
+    amber = RawPulseAmberDark,
+    emerald = RawPulseEmeraldDark,
+    rose = RawPulseRoseDark,
+    isDark = true
+)
+
+// AMOLED Pitch Black (#000000) Palette for maximum OLED battery savings
+val AmoledDeskPulseColors = DeskPulseColors(
+    background = Color(0xFF000000),
+    cardBg = Color(0xFF000000),
+    cardBgElevated = Color(0xFF0E1116),
+    border = Color(0xFF202632),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFFA1A1AA),
+    textMuted = Color(0xFF71717A),
+    cyan = RawPulseCyanDark,
+    cyanGlow = Color(0xFF22D3EE),
+    amber = RawPulseAmberDark,
+    emerald = RawPulseEmeraldDark,
+    rose = RawPulseRoseDark,
+    isDark = true
+)
+
+val LightDeskPulseColors = DeskPulseColors(
+    background = RawLightBg,
+    cardBg = RawLightCardBg,
+    cardBgElevated = RawLightCardBgElevated,
+    border = RawLightBorder,
+    textPrimary = RawLightTextPrimary,
+    textSecondary = RawLightTextSecondary,
+    textMuted = RawLightTextMuted,
+    cyan = RawPulseCyanLight,
+    cyanGlow = Color(0xFF0369A1),
+    amber = RawPulseAmberLight,
+    emerald = RawPulseEmeraldLight,
+    rose = RawPulseRoseLight,
+    isDark = false
+)
+
+val LocalDeskPulseColors = staticCompositionLocalOf { DarkDeskPulseColors }
+
+// Dynamic theme-aware accessors so all existing components seamlessly adopt Light & Dark themes
+val PulseDarkBg: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.background
+
+val PulseCardBg: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.cardBg
+
+val PulseCardBgElevated: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.cardBgElevated
+
+val PulseBorder: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.border
+
+val TextPrimaryDark: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.textPrimary
+
+val TextSecondaryDark: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.textSecondary
+
+val TextMutedDark: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.textMuted
+
+val PulseCyan: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.cyan
+
+val PulseCyanGlow: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.cyanGlow
+
+val PulseEmerald: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.emerald
+
+val PulseAmber: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.amber
+
+val PulseRose: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeskPulseColors.current.rose
+
+val PulsePurple: Color = RawPulsePurple

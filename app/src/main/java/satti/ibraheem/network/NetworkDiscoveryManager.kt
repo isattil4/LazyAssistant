@@ -1,0 +1,154 @@
+package satti.ibraheem.network
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import satti.ibraheem.model.DiscoveredPc
+import satti.ibraheem.model.OsType
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.SocketTimeoutException
+
+class NetworkDiscoveryManager(private val context: Context) {
+
+    companion object {
+        const val DISCOVERY_PORT = 5001
+        const val DISCOVERY_PROBE_MESSAGE = "LAZYASS_DISCOVERY_PING"
+    }
+
+    private fun getBroadcastAddresses(): List<InetAddress> {
+        val broadcastList = mutableListOf<InetAddress>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val networkInterface = interfaces.nextElement()
+                if (!networkInterface.isUp || networkInterface.isLoopback) continue
+                for (interfaceAddress in networkInterface.interfaceAddresses) {
+                    val broadcast = interfaceAddress.broadcast
+                    if (broadcast != null) {
+                        broadcastList.add(broadcast)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        try {
+            broadcastList.add(InetAddress.getByName("255.255.255.255"))
+        } catch (_: Exception) {}
+
+        return broadcastList.distinct()
+    }
+
+    suspend fun scanForPcs(
+        timeoutMs: Long = 3500L,
+        onPcFound: (DiscoveredPc) -> Unit = {}
+    ): List<DiscoveredPc> = withContext(Dispatchers.IO) {
+        val foundPcs = mutableMapOf<String, DiscoveredPc>()
+        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val multicastLock = wifiManager?.createMulticastLock("lazyass_multicast_lock")?.apply {
+            setReferenceCounted(true)
+        }
+
+        var socket: DatagramSocket? = null
+        try {
+            try {
+                multicastLock?.acquire()
+            } catch (_: Exception) {}
+
+            socket = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = 350
+            }
+
+            val probeBytes = DISCOVERY_PROBE_MESSAGE.toByteArray(Charsets.UTF_8)
+            val broadcastTargets = getBroadcastAddresses()
+
+            val startTime = System.currentTimeMillis()
+            var lastProbeSent = 0L
+
+            val buffer = ByteArray(2048)
+            val packet = DatagramPacket(buffer, buffer.size)
+
+            while (isActive && System.currentTimeMillis() - startTime < timeoutMs) {
+                val now = System.currentTimeMillis()
+                // Periodically transmit UDP broadcast probe packets
+                if (now - lastProbeSent >= 1000L) {
+                    for (target in broadcastTargets) {
+                        try {
+                            val sendPacket = DatagramPacket(probeBytes, probeBytes.size, target, DISCOVERY_PORT)
+                            socket.send(sendPacket)
+                        } catch (_: Exception) {}
+                    }
+                    lastProbeSent = now
+                }
+
+                try {
+                    socket.receive(packet)
+                    val senderIp = packet.address?.hostAddress ?: continue
+                    val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
+                    parseDiscoveredPc(text, senderIp)?.let { pc ->
+                        if (!foundPcs.containsKey(pc.ip)) {
+                            foundPcs[pc.ip] = pc
+                            withContext(Dispatchers.Main) {
+                                onPcFound(pc)
+                            }
+                        }
+                    }
+                } catch (_: SocketTimeoutException) {
+                    // Timeout expected when waiting for UDP datagrams
+                } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {}
+            try {
+                if (multicastLock?.isHeld == true) {
+                    multicastLock.release()
+                }
+            } catch (_: Exception) {}
+        }
+
+        foundPcs.values.toList()
+    }
+
+    private fun parseDiscoveredPc(payload: String, senderIp: String): DiscoveredPc? {
+        try {
+            val json = JSONObject(payload)
+            val service = json.optString("service", "")
+            val app = json.optString("app", "")
+            if (service == "lazyass" || service == "deskpulse" || app.contains("Lazy") || json.has("os")) {
+                val hostname = json.optString("hostname", json.optString("name", "Local PC"))
+                val osRaw = json.optString("os", "windows").lowercase()
+                val osType = when {
+                    osRaw.contains("mac") || osRaw.contains("darwin") -> OsType.MACOS
+                    osRaw.contains("linux") -> OsType.LINUX
+                    else -> OsType.WINDOWS
+                }
+                val port = json.optInt("port", 5000)
+                val authenticated = json.optBoolean("authenticated", false)
+                val e2ee = json.optBoolean("e2ee_enabled", false)
+
+                val explicitIp = json.optString("ip", "").trim()
+                val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp
+
+                return DiscoveredPc(
+                    ip = targetIp,
+                    hostname = hostname,
+                    osType = osType,
+                    port = port,
+                    isAuthenticated = authenticated,
+                    isE2eeEnabled = e2ee
+                )
+            }
+        } catch (_: Exception) {}
+        return null
+    }
+}
