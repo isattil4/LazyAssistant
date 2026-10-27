@@ -10,13 +10,9 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class VlcClient {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
-        .writeTimeout(3, TimeUnit.SECONDS)
-        .build()
+class VlcClient(
+    private val client: OkHttpClient = NetworkClientProvider.sharedClient
+) {
 
     suspend fun getStatus(host: String, port: Int, password: String): VlcStatus = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()

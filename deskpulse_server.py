@@ -229,7 +229,11 @@ def set_system_brightness(percent):
     return True
 
 def decrypt_payload_if_needed(raw_data):
+    if hasattr(request, '_decrypted_payload') and request._decrypted_payload is not None:
+        return request._decrypted_payload
     if not isinstance(raw_data, dict) or not raw_data.get('encrypted'):
+        if HAS_CRYPTO and ENCRYPTION_KEY:
+            raise ValueError("Unencrypted payload rejected in E2EE mode")
         return raw_data
     if not HAS_CRYPTO or not aes_gcm_cipher:
         return raw_data
@@ -241,7 +245,7 @@ def decrypt_payload_if_needed(raw_data):
         return json.loads(decrypted_bytes.decode('utf-8'))
     except Exception as e:
         print(f"[Security] E2EE Decryption error: {e}")
-        return raw_data
+        raise ValueError(f"Decryption failed: {e}")
 
 def format_response(data_dict, request_was_encrypted=False):
     if request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
@@ -275,6 +279,36 @@ def authenticate_request():
         print(f"\n[Auto-Discovery] Connection established with client {request.remote_addr} ({request.method} {request.path}).")
         print("  -> Stopping UDP broadcast beacon (device is now connected).")
 
+    # 1. Enforce End-to-End Encryption (E2EE) if server is running in Encrypted Mode
+    # Exempt /status so clients can probe availability, auth status, and E2EE capability
+    if HAS_CRYPTO and ENCRYPTION_KEY and request.path != '/status':
+        is_enc_header = request.headers.get("X-DeskPulse-Encrypted") == "true"
+        if not is_enc_header:
+            return jsonify({
+                "error": "Forbidden: Server is running in End-to-End Encrypted (E2EE) mode. Unencrypted requests are rejected."
+            }), 403
+
+        # For requests that carry a payload, require valid encrypted JSON envelope
+        if request.method in ('POST', 'PUT', 'PATCH') or (request.content_length and request.content_length > 0):
+            raw_data = request.get_json(silent=True)
+            if raw_data is not None:
+                if not isinstance(raw_data, dict) or not raw_data.get('encrypted') or not raw_data.get('iv') or not raw_data.get('ciphertext'):
+                    return jsonify({
+                        "error": "Forbidden: Unencrypted payload received in E2EE mode. Expected encrypted JSON wrapper."
+                    }), 403
+                try:
+                    iv = base64.b64decode(raw_data['iv'])
+                    ciphertext = base64.b64decode(raw_data['ciphertext'])
+                    decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
+                    import json
+                    request._decrypted_payload = json.loads(decrypted_bytes.decode('utf-8'))
+                except Exception as e:
+                    print(f"[Security] E2EE Decryption failure in before_request: {e}")
+                    return jsonify({
+                        "error": "Forbidden: Decryption failed. Encryption key mismatch or corrupted payload."
+                    }), 403
+
+    # 2. Enforce Auth Token and HMAC signature if configured
     if AUTH_TOKEN:
         auth_header = request.headers.get("Authorization", "")
         custom_token = request.headers.get("X-DeskPulse-Token", "")
@@ -453,6 +487,7 @@ def _delayed_exec(cmd, delay_sec=1.5):
 @app.route('/power/shutdown', methods=['POST'])
 def shutdown():
     raw_data = request.get_json(silent=True) or {}
+    is_enc = raw_data.get('encrypted', False) or request.headers.get("X-DeskPulse-Encrypted") == "true"
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
 
@@ -465,53 +500,58 @@ def shutdown():
         _delayed_exec("sudo shutdown -h now", 1.5 if delay == 0 else delay)
     else:
         _delayed_exec("systemctl poweroff", 1.5 if delay == 0 else delay)
-    return jsonify({"result": "shutdown initiated", "delay": delay, "status": "scheduled"})
+    return format_response({"result": "shutdown initiated", "delay": delay, "status": "scheduled"}, is_enc)
 
 @app.route('/power/hibernate', methods=['POST'])
 def hibernate():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
     if 'windows' in OS_NAME:
         _delayed_exec("shutdown /h", 1.5)
     elif 'darwin' in OS_NAME:
         _delayed_exec("pmset sleepnow", 1.5)
     else:
         _delayed_exec("systemctl hibernate", 1.5)
-    return jsonify({"result": "hibernate initiated", "status": "scheduled"})
+    return format_response({"result": "hibernate initiated", "status": "scheduled"}, is_enc)
 
 @app.route('/power/sleep', methods=['POST'])
 def sleep():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
     if 'windows' in OS_NAME:
         _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
     elif 'darwin' in OS_NAME:
         _delayed_exec("pmset sleepnow", 1.5)
     else:
         _delayed_exec("systemctl suspend", 1.5)
-    return jsonify({"result": "sleep initiated", "status": "scheduled"})
+    return format_response({"result": "sleep initiated", "status": "scheduled"}, is_enc)
 
 @app.route('/power/restart', methods=['POST'])
 def restart():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
     if 'windows' in OS_NAME:
         _delayed_exec("shutdown /r /t 0", 1.5)
     elif 'darwin' in OS_NAME:
         _delayed_exec("sudo shutdown -r now", 1.5)
     else:
         _delayed_exec("systemctl reboot", 1.5)
-    return jsonify({"result": "restart initiated", "status": "scheduled"})
+    return format_response({"result": "restart initiated", "status": "scheduled"}, is_enc)
 
 @app.route('/power/lock', methods=['POST'])
 def lock():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
     if 'windows' in OS_NAME:
         subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
     elif 'darwin' in OS_NAME:
         subprocess.run("pmset displaysleepnow", shell=True)
     else:
         subprocess.run("loginctl lock-session", shell=True)
-    return jsonify({"result": "lock initiated"})
+    return format_response({"result": "lock initiated"}, is_enc)
 
 @app.route('/power/cancel', methods=['POST'])
 def cancel_shutdown():
+    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
     if 'windows' in OS_NAME:
         subprocess.run("shutdown /a", shell=True)
-    return jsonify({"result": "cancelled"})
+    return format_response({"result": "cancelled"}, is_enc)
 
 def detect_adapters():
     """

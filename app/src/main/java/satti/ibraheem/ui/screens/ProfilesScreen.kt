@@ -320,7 +320,9 @@ private fun PcProfileItemCard(
                     ) {
                         Text(
                             text = profile.osType.name,
-                            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 

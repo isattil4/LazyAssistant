@@ -13,15 +13,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class PcCompanionClient {
+class PcCompanionClient(
+    private val client: OkHttpClient = NetworkClientProvider.sharedClient
+) {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(2500, TimeUnit.MILLISECONDS)
-        .writeTimeout(2500, TimeUnit.MILLISECONDS)
-        .build()
 
     private fun buildBaseUrl(host: String, port: Int, useHttps: Boolean): String {
         val scheme = if (useHttps) "https" else "http"

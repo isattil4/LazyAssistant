@@ -247,42 +247,6 @@ fun SettingsDialog(
                             }
                         }
 
-                        // Informational status badge for device theme detection
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(PulseCyan.copy(alpha = 0.12f))
-                                .border(1.dp, PulseCyan.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isSystemInDark) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                    contentDescription = null,
-                                    tint = PulseCyan,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (state.themeMode == AppThemeMode.SYSTEM) {
-                                        val amoledInfo = if (isDarkTheme && state.isAmoledDark) " • AMOLED Pure Black" else ""
-                                        "Phone detected: ${if (isSystemInDark) "Dark Mode" else "Light Mode"}$amoledInfo"
-                                    } else {
-                                        val amoledInfo = if (isDarkTheme && state.isAmoledDark) " (AMOLED Pure Black)" else ""
-                                        "App theme: ${state.themeMode.displayName}$amoledInfo • Phone: ${if (isSystemInDark) "Dark" else "Light"}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = PulseCyan,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                )
-                            }
-                        }
-
                         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
                         // Lock App to Portrait Mode Toggle Row
@@ -593,24 +557,6 @@ fun SettingsDialog(
                                         color = TextPrimaryDark
                                     )
                                 )
-                                if (state.isSimulatedMode) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(PulseAmber.copy(alpha = 0.2f))
-                                            .border(0.8.dp, PulseAmber.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "ACTIVE",
-                                            color = PulseAmber,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
                                 Text(
                                     text = "Simulates PC and VLC responses when testing without a physical PC nearby",
                                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
@@ -657,23 +603,13 @@ fun SettingsDialog(
                                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(PulseAmber.copy(alpha = 0.2f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "±${state.vlcSeekSeconds}s",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = PulseAmber,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false
+                            Text(
+                                text = "±${state.vlcSeekSeconds}s",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseAmber,
+                                    fontWeight = FontWeight.Bold
                                 )
-                            }
+                            )
                         }
 
                         // Presets

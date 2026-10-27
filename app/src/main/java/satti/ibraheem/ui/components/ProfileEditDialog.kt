@@ -416,13 +416,13 @@ fun ProfileEditDialog(
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(28.dp)
+                                                        .size(32.dp)
                                                         .clip(CircleShape)
                                                         .background(
                                                             when (pc.osType) {
-                                                                OsType.WINDOWS -> Color(0xFF0078D4).copy(alpha = 0.25f)
-                                                                OsType.LINUX -> Color(0xFFFFA500).copy(alpha = 0.25f)
-                                                                OsType.MACOS -> Color(0xFFA855F7).copy(alpha = 0.25f)
+                                                                OsType.WINDOWS -> Color(0xFF0078D4).copy(alpha = 0.22f)
+                                                                OsType.LINUX -> PulseAmber.copy(alpha = 0.22f)
+                                                                OsType.MACOS -> Color(0xFFA855F7).copy(alpha = 0.22f)
                                                             }
                                                         ),
                                                     contentAlignment = Alignment.Center
@@ -435,20 +435,68 @@ fun ProfileEditDialog(
                                                             OsType.LINUX -> Color(0xFFFBBF24)
                                                             OsType.MACOS -> Color(0xFFC084FC)
                                                         },
-                                                        modifier = Modifier.size(15.dp)
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
-                                                Column {
-                                                    Text(
-                                                        text = pc.hostname,
-                                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                                            color = TextPrimaryDark,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 13.sp
-                                                        ),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                                Column(
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = pc.hostname,
+                                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                                color = TextPrimaryDark,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 13.sp
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+
+                                                        val (osBg, osBorder, osText) = when (pc.osType) {
+                                                            OsType.WINDOWS -> Triple(
+                                                                Color(0xFF0078D4).copy(alpha = 0.22f),
+                                                                Color(0xFF0078D4).copy(alpha = 0.55f),
+                                                                Color(0xFF93C5FD)
+                                                            )
+                                                            OsType.LINUX -> Triple(
+                                                                PulseAmber.copy(alpha = 0.22f),
+                                                                PulseAmber.copy(alpha = 0.55f),
+                                                                Color(0xFFFDE68A)
+                                                            )
+                                                            OsType.MACOS -> Triple(
+                                                                Color(0xFFA855F7).copy(alpha = 0.22f),
+                                                                Color(0xFFA855F7).copy(alpha = 0.55f),
+                                                                Color(0xFFD8B4FE)
+                                                            )
+                                                        }
+
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(4.dp))
+                                                                .background(osBg)
+                                                                .border(0.8.dp, osBorder, RoundedCornerShape(4.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = when (pc.osType) {
+                                                                    OsType.WINDOWS -> "Windows"
+                                                                    OsType.LINUX -> "Linux"
+                                                                    OsType.MACOS -> "macOS"
+                                                                },
+                                                                fontSize = 10.sp,
+                                                                color = osText,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -458,24 +506,44 @@ fun ProfileEditDialog(
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 color = PulseCyan,
                                                                 fontSize = 11.sp
-                                                            )
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(3.dp))
-                                                                .background(PulseBorder)
-                                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = when (pc.osType) {
-                                                                    OsType.WINDOWS -> "Windows"
-                                                                    OsType.LINUX -> "Linux"
-                                                                    OsType.MACOS -> "macOS"
-                                                                },
-                                                                fontSize = 9.sp,
-                                                                color = TextSecondaryDark,
-                                                                fontWeight = FontWeight.Medium
-                                                            )
+                                                        if (pc.isE2eeEnabled) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(3.dp))
+                                                                    .background(PulseEmerald.copy(alpha = 0.2f))
+                                                                    .border(0.6.dp, PulseEmerald.copy(alpha = 0.4f), RoundedCornerShape(3.dp))
+                                                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "E2EE",
+                                                                    fontSize = 8.sp,
+                                                                    color = PulseEmerald,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                            }
+                                                        } else if (pc.isAuthenticated) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(3.dp))
+                                                                    .background(PulseCyan.copy(alpha = 0.2f))
+                                                                    .border(0.6.dp, PulseCyan.copy(alpha = 0.4f), RoundedCornerShape(3.dp))
+                                                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "AUTH",
+                                                                    fontSize = 8.sp,
+                                                                    color = PulseCyan,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }

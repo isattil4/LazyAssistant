@@ -1,0 +1,273 @@
+package satti.ibraheem.ui.components.dashboard
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import satti.ibraheem.model.*
+import satti.ibraheem.ui.components.SeekJumpIcon
+import satti.ibraheem.ui.theme.*
+import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.OverallConnectionStatus
+
+@Composable
+fun SectionHeader(
+    title: String,
+    subtitle: String,
+    isLocked: Boolean = false,
+    dragHandle: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = PulseCyan,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.2.sp
+                    )
+                )
+                if (isLocked) {
+                    // Explicit visual affordance reinforcing that power controls are locked in place
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = PulseCardBgElevated,
+                        border = BorderStroke(1.dp, PulseBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Locked section",
+                                tint = TextMutedDark,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "LOCKED",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextMutedDark,
+                                    letterSpacing = 0.5.sp
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+            )
+        }
+
+        if (dragHandle != null) {
+            dragHandle()
+        }
+    }
+}
+
+@Composable
+fun ReorderDragHandle(
+    element: DashboardControlElement,
+    isFirst: Boolean,
+    isLast: Boolean,
+    isBeingDragged: Boolean,
+    onStartDrag: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onEndDrag: () -> Unit,
+    onCancelDrag: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onResetOrder: () -> Unit
+) {
+    var showMenu by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (isBeingDragged) PulseCyan else PulseCardBgElevated,
+            border = BorderStroke(
+                1.dp,
+                if (isBeingDragged) PulseCyan else PulseBorder
+            ),
+            modifier = Modifier
+                .size(36.dp)
+                .pointerInput(element.id) {
+                    detectDragGestures(
+                        onDragStart = { onStartDrag() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount.y)
+                        },
+                        onDragEnd = { onEndDrag() },
+                        onDragCancel = { onCancelDrag() }
+                    )
+                }
+                .clickable { showMenu = true }
+                .testTag("drag_handle_${element.id}")
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DragHandle,
+                    contentDescription = "Drag to reorder ${element.title}",
+                    tint = if (isBeingDragged) Color.Black else PulseCyan,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            modifier = Modifier.background(PulseCardBgElevated)
+        ) {
+            if (!isFirst) {
+                DropdownMenuItem(
+                    text = { Text("Move Up", color = TextPrimaryDark) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = PulseCyan
+                        )
+                    },
+                    onClick = {
+                        onMoveUp()
+                        showMenu = false
+                    }
+                )
+            }
+            if (!isLast) {
+                DropdownMenuItem(
+                    text = { Text("Move Down", color = TextPrimaryDark) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = PulseCyan
+                        )
+                    },
+                    onClick = {
+                        onMoveDown()
+                        showMenu = false
+                    }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Reset Order", color = TextSecondaryDark) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = null,
+                        tint = TextSecondaryDark
+                    )
+                },
+                onClick = {
+                    onResetOrder()
+                    showMenu = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun DropIndicatorLine(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            PulseCyan.copy(alpha = 0.5f),
+                            PulseCyan,
+                            PulseCyan.copy(alpha = 0.5f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = PulseCyan,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DragIndicator,
+                    contentDescription = null,
+                    tint = Color.Black,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.Black,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.8.sp
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}

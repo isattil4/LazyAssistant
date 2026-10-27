@@ -1,0 +1,70 @@
+package satti.ibraheem.viewmodel
+
+import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.SystemAudioStatus
+import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.util.HapticIntensity
+
+data class UiNotification(
+    val id: Long = System.currentTimeMillis(),
+    val message: String,
+    val isError: Boolean = false
+)
+
+enum class OverallConnectionStatus {
+    ONLINE,       // Companion and/or VLC online
+    PARTIAL,      // One service online, other offline
+    OFFLINE,      // Neither service reachable
+    SIMULATED     // In interactive simulation demo mode
+}
+
+data class DeskPulseUiState(
+    val profiles: List<PcProfile> = emptyList(),
+    val selectedProfile: PcProfile? = null,
+    val isCompanionOnline: Boolean = false,
+    val companionLatencyMs: Long? = null,
+    val isVlcOnline: Boolean = false,
+    val vlcLatencyMs: Long? = null,
+    val isCheckingConnection: Boolean = false,
+    val lastCheckedTimestamp: Long? = null,
+    val connectionError: String? = null,
+    val systemAudio: SystemAudioStatus = SystemAudioStatus(volume = 55, isMuted = false),
+    val displayBrightness: Int = 80,
+    val vlcStatus: VlcStatus = VlcStatus(),
+    val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled
+    val demoModeUserExplicitlyEnabled: Boolean = false,
+    val scheduledShutdownSecondsRemaining: Int? = null,
+    val isExecutingAction: Boolean = false,
+    val lastNotification: UiNotification? = null,
+    // Haptic settings
+    val hapticEnabled: Boolean = true,
+    val hapticIntensity: HapticIntensity = HapticIntensity.MEDIUM,
+    val hapticOnButtons: Boolean = true,
+    val hapticOnSliders: Boolean = true,
+    val hapticOnPowerActions: Boolean = true,
+    // Connection Monitoring settings
+    val autoHeartbeatEnabled: Boolean = true,
+    val heartbeatIntervalSeconds: Int = 5,
+    // VLC Settings
+    val vlcSeekSeconds: Int = 10,
+    // Theme Mode & AMOLED Pure Black
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val isAmoledDark: Boolean = false,
+    // Screen Orientation
+    val isPortraitLocked: Boolean = false,
+    // Reorderable standard dashboard controls (Power Control is static and excluded)
+    val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+) {
+    val overallStatus: OverallConnectionStatus
+        get() = when {
+            isSimulatedMode -> OverallConnectionStatus.SIMULATED
+            isCompanionOnline && isVlcOnline -> OverallConnectionStatus.ONLINE
+            isCompanionOnline || isVlcOnline -> OverallConnectionStatus.PARTIAL
+            else -> OverallConnectionStatus.OFFLINE
+        }
+
+    val primaryLatencyMs: Long?
+        get() = companionLatencyMs ?: vlcLatencyMs
+}
