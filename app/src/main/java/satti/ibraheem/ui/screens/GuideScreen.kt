@@ -83,10 +83,11 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseViewModel
 
 enum class GuideTab(val title: String, val icon: ImageVector) {
-    SECURITY("Security & E2EE", Icons.Default.Security),
+    SECURITY("Security", Icons.Default.Security),
     COMPANION("PC Server", Icons.Default.Terminal),
+    TILES("Quick Tiles", Icons.Default.Bolt),
     VLC("VLC Player", Icons.Default.OndemandVideo),
-    WOL("Wake-on-LAN", Icons.Default.Bolt)
+    WOL("Wake-LAN", Icons.Default.Bolt)
 }
 
 @Composable
@@ -246,7 +247,7 @@ fun GuideScreen() {
                             }
 
                             Text(
-                                text = "DeskPulse supports 3 distinct connection security tiers. You can switch between them at any time per PC in Profile Settings:",
+                                text = "Lazy Assistant supports 3 distinct connection security tiers. You can switch between them at any time per PC in Profile Settings:",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
                             )
 
@@ -270,6 +271,27 @@ fun GuideScreen() {
                                     title = "End-to-End Encrypted",
                                     desc = "AES-256-GCM AEAD encryption. Zero plaintext commands on the network."
                                 )
+                            }
+
+                            // Mode Mismatch Notification Note
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PulseAmber.copy(alpha = 0.12f))
+                                    .border(1.dp, PulseAmber.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Automatic Mismatch Detection: If the app and PC use different modes (e.g. PC in E2EE mode, app in Open LAN), the server immediately rejects requests and Lazy Assistant shows an alert banner with a 1-tap 'Edit PC Profile' button.",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, fontSize = 11.sp, lineHeight = 16.sp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -315,7 +337,7 @@ fun GuideScreen() {
                             }
 
                             Text(
-                                text = "• How it works: Commands are sent as plain JSON over local HTTP. No authentication tokens, HMAC signatures, or encryption keys are required.\n• When to use: When your phone and PC are connected to your private, password-protected home Wi-Fi.\n• Android Cleartext Traffic: Already enabled in DeskPulse's manifest, so unencrypted local connections (e.g. http://192.168.1.xxx:5000) will never be blocked by Android OS.",
+                                text = "• How it works: Commands are sent as plain JSON over local HTTP. No authentication tokens, HMAC signatures, or encryption keys are required.\n• When to use: When your phone and PC are connected to your private, password-protected home Wi-Fi.\n• Android Cleartext Traffic: Already enabled in Lazy Assistant's manifest, so unencrypted local connections (e.g. http://192.168.1.xxx:5000) will never be blocked by Android OS.",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
                             )
 
@@ -331,7 +353,7 @@ fun GuideScreen() {
                             GuideStepItem(
                                 number = "✓",
                                 title = "App Setup",
-                                description = "In DeskPulse > Target PCs > Edit Profile > Select 'Non-Secure (Open LAN)' and tap Save. You're ready to control!"
+                                description = "In Lazy Assistant > Target PCs > Edit Profile > Select 'Non-Secure (Open LAN)' and tap Save. You're ready to control!"
                             )
                         }
                     }
@@ -377,13 +399,21 @@ fun GuideScreen() {
                             }
 
                             Text(
-                                text = "• Header Authentication: DeskPulse attaches 'Authorization: Bearer <token>' and 'X-DeskPulse-Token' with each request.\n• HMAC-SHA256 Request Signing: The app cryptographically signs every request timestamp and body. If any packet is tampered with or delayed, the PC companion instantly rejects it.\n• Zero Dependencies: Uses standard Python library (hmac, hashlib).",
+                                text = "• Header Authentication: Lazy Assistant attaches 'Authorization: Bearer <token>' and 'X-DeskPulse-Token' with each request.\n• HMAC-SHA256 Request Signing: The app cryptographically signs every request timestamp and body. If any packet is tampered with or delayed, the PC companion instantly rejects it.\n• Zero Dependencies: Uses standard Python library (hmac, hashlib).",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // CLI Flag (One-Liner - Easiest)
+                            CodeSnippetBox(
+                                title = "# Step 1: One-Liner CLI Flag (Windows / Linux / macOS):",
+                                code = "python deskpulse_server.py --token my_secret_token",
+                                onCopy = { copyToClipboard("cli_token", "python deskpulse_server.py --token my_secret_token") },
+                                isCopied = copiedItem == "cli_token"
                             )
 
                             // Windows CMD
                             CodeSnippetBox(
-                                title = "# Windows Command Prompt (CMD):",
+                                title = "# Alternative: Windows Command Prompt (CMD):",
                                 code = "set DESKPULSE_AUTH_TOKEN=my_secret_token\npython deskpulse_server.py",
                                 onCopy = { copyToClipboard("win_cmd_token", "set DESKPULSE_AUTH_TOKEN=my_secret_token && python deskpulse_server.py") },
                                 isCopied = copiedItem == "win_cmd_token"
@@ -391,7 +421,7 @@ fun GuideScreen() {
 
                             // Windows PowerShell
                             CodeSnippetBox(
-                                title = "# Windows PowerShell:",
+                                title = "# Alternative: Windows PowerShell:",
                                 code = "\$env:DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\npython deskpulse_server.py",
                                 onCopy = { copyToClipboard("win_ps_token", "\$env:DESKPULSE_AUTH_TOKEN=\"my_secret_token\"; python deskpulse_server.py") },
                                 isCopied = copiedItem == "win_ps_token"
@@ -399,7 +429,7 @@ fun GuideScreen() {
 
                             // Linux / macOS
                             CodeSnippetBox(
-                                title = "# Linux / macOS (Bash / Zsh):",
+                                title = "# Alternative: Linux / macOS (Bash / Zsh):",
                                 code = "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\npython3 deskpulse_server.py",
                                 onCopy = { copyToClipboard("linux_bash_token", "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\" && python3 deskpulse_server.py") },
                                 isCopied = copiedItem == "linux_bash_token"
@@ -460,31 +490,120 @@ fun GuideScreen() {
                                 isCopied = copiedItem == "pip_crypto"
                             )
 
-                            // Step 2: Run with Auth & Key (Windows CMD)
+                            // Step 2: Strict E2EE CLI Flag (Cross-Platform - Easiest & Safest)
                             CodeSnippetBox(
-                                title = "# Step 2: Windows CMD (Auth + AES-256 Key):",
-                                code = "set DESKPULSE_AUTH_TOKEN=my_secret_token\nset DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase\npython deskpulse_server.py",
+                                title = "# Step 2: Run in Strict E2EE Mode (Rejects unencrypted commands):",
+                                code = "python deskpulse_server.py --only-e2ee --key my_aes_passphrase\n# Or run without exposing key in terminal history (prompts interactively):\npython deskpulse_server.py --only-e2ee",
+                                onCopy = {
+                                    copyToClipboard(
+                                        "cli_e2ee",
+                                        "python deskpulse_server.py --only-e2ee --key my_aes_passphrase"
+                                    )
+                                },
+                                isCopied = copiedItem == "cli_e2ee"
+                            )
+
+                            // Step 3: Standard E2EE via CLI
+                            CodeSnippetBox(
+                                title = "# Standard E2EE via CLI flag:",
+                                code = "python deskpulse_server.py --key my_aes_passphrase",
+                                onCopy = {
+                                    copyToClipboard(
+                                        "cli_std_e2ee",
+                                        "python deskpulse_server.py --key my_aes_passphrase"
+                                    )
+                                },
+                                isCopied = copiedItem == "cli_std_e2ee"
+                            )
+
+                            // Step 4: Or via Environment Variables (Windows CMD)
+                            CodeSnippetBox(
+                                title = "# Alternative: Windows CMD via Environment Variables:",
+                                code = "set DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase\nset DESKPULSE_ONLY_E2EE=true\npython deskpulse_server.py",
                                 onCopy = {
                                     copyToClipboard(
                                         "win_cmd_e2ee",
-                                        "set DESKPULSE_AUTH_TOKEN=my_secret_token && set DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase && python deskpulse_server.py"
+                                        "set DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase && set DESKPULSE_ONLY_E2EE=true && python deskpulse_server.py"
                                     )
                                 },
                                 isCopied = copiedItem == "win_cmd_e2ee"
                             )
 
-                            // Step 2: Run with Auth & Key (Linux / macOS)
+                            // Alternative: Linux / macOS
                             CodeSnippetBox(
-                                title = "# Step 2: Linux / macOS Bash (Auth + AES-256 Key):",
-                                code = "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\nexport DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\"\npython3 deskpulse_server.py",
+                                title = "# Alternative: Linux / macOS Bash via Environment Variables:",
+                                code = "export DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\"\nexport DESKPULSE_ONLY_E2EE=\"true\"\npython3 deskpulse_server.py",
                                 onCopy = {
                                     copyToClipboard(
                                         "linux_bash_e2ee",
-                                        "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\" && export DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\" && python3 deskpulse_server.py"
+                                        "export DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\" && export DESKPULSE_ONLY_E2EE=\"true\" && python3 deskpulse_server.py"
                                     )
                                 },
                                 isCopied = copiedItem == "linux_bash_e2ee"
                             )
+                        }
+                    }
+                }
+
+                // NEW CARD: Connection Mode Mismatch & Rejection Notifications Guide
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("mismatch_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseRose.copy(alpha = 0.5f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseRose.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = PulseRose, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Connection Mode Mismatch & Alerts",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Automatic rejection handling and 1-tap resolution",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = PulseRose)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Lazy Assistant enforces strict security boundary protection between the Android app and PC server. When modes do not match, the server protects your PC by rejecting mismatched traffic:",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // Explanatory breakdown items
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TroubleshootItem(
+                                    title = "Server in E2EE Mode vs App in Open LAN",
+                                    solution = "Server returns HTTP 403: 'Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode, but the Android app sent an unencrypted request.' Unencrypted packets are immediately dropped."
+                                )
+                                TroubleshootItem(
+                                    title = "Server in Open LAN vs App in E2EE Mode",
+                                    solution = "Server returns HTTP 403: 'Connection Mode Mismatch: App is sending encrypted requests, but the PC server is running in unencrypted (Open LAN) mode.' Prevents payload misinterpretation."
+                                )
+                                TroubleshootItem(
+                                    title = "Proactive Detection & 1-Tap 'Edit PC Profile'",
+                                    solution = "The app continuously queries /status to detect mode conflicts before you even tap a control button. When a mismatch is found, a high-visibility alert banner appears on the dashboard with a direct 'Edit PC Profile' button to sync settings in 1 tap."
+                                )
+                            }
                         }
                     }
                 }
@@ -506,20 +625,21 @@ fun GuideScreen() {
                                 )
                             )
                             Text(
-                                text = "Save these script files in the same folder as deskpulse_server.py on your PC for double-click launching:",
+                                text = "Save these script files in the same folder as deskpulse_server.py on your PC for double-click launching with interactive mode selection:",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                             )
 
                             // Windows .bat generator
                             val windowsBatScript = """@echo off
-title DeskPulse PC Companion
+title Lazy Assistant PC Companion
 echo ====================================================
-echo Select DeskPulse Security Mode:
+echo Select Lazy Assistant Security Mode:
 echo [1] Non-Secure (Open LAN - Quick Start)
 echo [2] Token Authenticated (HMAC-SHA256)
 echo [3] Full End-to-End Encrypted (AES-256-GCM)
+echo [4] Strict E2EE Only (Rejects all unencrypted traffic)
 echo ====================================================
-set /p mode="Enter choice (1-3): "
+set /p mode="Enter choice (1-4): "
 
 if "%mode%"=="1" (
     echo Starting in Non-Secure Mode...
@@ -527,15 +647,15 @@ if "%mode%"=="1" (
 )
 if "%mode%"=="2" (
     set /p token="Enter Auth Token: "
-    set DESKPULSE_AUTH_TOKEN=%token%
-    python deskpulse_server.py
+    python deskpulse_server.py --token %token%
 )
 if "%mode%"=="3" (
-    set /p token="Enter Auth Token: "
     set /p key="Enter AES Encryption Key: "
-    set DESKPULSE_AUTH_TOKEN=%token%
-    set DESKPULSE_ENCRYPTION_KEY=%key%
-    python deskpulse_server.py
+    python deskpulse_server.py --key %key%
+)
+if "%mode%"=="4" (
+    set /p key="Enter AES Encryption Key: "
+    python deskpulse_server.py --only-e2ee --key %key%
 )
 pause
 """
@@ -556,26 +676,26 @@ pause
                             // Linux .sh generator
                             val linuxShScript = """#!/usr/bin/env bash
 echo "===================================================="
-echo "Select DeskPulse Security Mode:"
+echo "Select Lazy Assistant Security Mode:"
 echo "[1] Non-Secure (Open LAN - Quick Start)"
 echo "[2] Token Authenticated (HMAC-SHA256)"
 echo "[3] Full End-to-End Encrypted (AES-256-GCM)"
+echo "[4] Strict E2EE Only (Rejects all unencrypted traffic)"
 echo "===================================================="
-read -p "Enter choice (1-3): " mode
+read -p "Enter choice (1-4): " mode
 
 if [ "${'$'}mode" = "1" ]; then
     echo "Starting in Non-Secure Mode..."
     python3 deskpulse_server.py
 elif [ "${'$'}mode" = "2" ]; then
     read -p "Enter Auth Token: " token
-    export DESKPULSE_AUTH_TOKEN="${'$'}token"
-    python3 deskpulse_server.py
+    python3 deskpulse_server.py --token "${'$'}token"
 elif [ "${'$'}mode" = "3" ]; then
-    read -p "Enter Auth Token: " token
     read -p "Enter AES Encryption Key: " key
-    export DESKPULSE_AUTH_TOKEN="${'$'}token"
-    export DESKPULSE_ENCRYPTION_KEY="${'$'}key"
-    python3 deskpulse_server.py
+    python3 deskpulse_server.py --key "${'$'}key"
+elif [ "${'$'}mode" = "4" ]; then
+    read -p "Enter AES Encryption Key: " key
+    python3 deskpulse_server.py --only-e2ee --key "${'$'}key"
 fi
 """
                             OutlinedButton(
@@ -586,7 +706,7 @@ fi
                             ) {
                                 Icon(if (copiedItem == "linux_sh_script") Icons.Default.Done else Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (copiedItem == "linux_sh_script") "Linux start_deskpulse.sh Copied!" else "Copy Linux / macOS Starter Script (start_deskpulse.sh)")
+                                Text(if (copiedItem == "linux_sh_script") "Linux start_lazy_assistant.sh Copied!" else "Copy Linux / macOS Starter Script (start_lazy_assistant.sh)")
                             }
                         }
                     }
@@ -612,20 +732,102 @@ fi
                                 )
                             }
                             TroubleshootItem(
-                                title = "HTTP 401 Unauthorized",
-                                solution = "The Auth Token on your phone does not match DESKPULSE_AUTH_TOKEN on your PC. Either update the token in PC Profile or select 'Non-Secure (Open LAN)' on both."
+                                title = "HTTP 403 Forbidden: Connection Mode Mismatch",
+                                solution = "The PC companion server is running in a different mode than the active app profile (e.g. server with --only-e2ee while app profile has E2EE disabled, or vice-versa). Tap 'Edit PC Profile' on the alert banner to match modes."
                             )
                             TroubleshootItem(
-                                title = "HTTP 403 Forbidden (HMAC mismatch)",
-                                solution = "HMAC timestamp drift. Ensure both PC and phone have automatic network time synchronization enabled."
+                                title = "HTTP 403 Forbidden: Decryption Failed (Bad Key / Tag)",
+                                solution = "The AES-256 Shared Secret in your app profile does not match the PC server's key, or the 'cryptography' library is missing. Re-check the passphrase in your PC Profile (pip install cryptography)."
                             )
                             TroubleshootItem(
-                                title = "Decryption Failed (Bad MAC / Tag)",
-                                solution = "The AES-256 Shared Secret on your phone does not match DESKPULSE_ENCRYPTION_KEY on the PC, or 'cryptography' library is not installed (pip install cryptography)."
+                                title = "HTTP 401 Unauthorized: Authentication Mismatch",
+                                solution = "The PC server is configured with an Auth Token (--token), but the app profile is missing it or has a typo. Enter the matching token in Target PCs > Edit Profile."
+                            )
+                            TroubleshootItem(
+                                title = "HTTP 403 Forbidden: HMAC Timestamp Drift",
+                                solution = "The clock on your PC and phone differ by more than 5 minutes. Ensure automatic network time synchronization is enabled on both devices."
+                            )
+                            TroubleshootItem(
+                                title = "UDP Auto-Discovery Not Finding PC",
+                                solution = "Ensure PC and phone are on the same Wi-Fi subnet. On server startup, pick your active Wi-Fi/Ethernet adapter from the prompt, or pass '--adapter' with your interface name. Verify UDP port 5001 is allowed through your PC firewall."
                             )
                             TroubleshootItem(
                                 title = "Cleartext HTTP Connection",
-                                solution = "Android allows unencrypted HTTP connections by default in DeskPulse via 'android:usesCleartextTraffic=true'. No custom certificates or root certificates needed."
+                                solution = "Android allows unencrypted HTTP connections by default in Lazy Assistant via 'android:usesCleartextTraffic=true'. No custom certificates or root certificates needed."
+                            )
+                        }
+                    }
+                }
+
+                // HTTPS Server Setup Card
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("https_setup_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Server-Side HTTPS Setup",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "TLS/SSL configuration options for deskpulse_server.py",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = PulseCyan)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "To enable HTTPS on your Python companion server, you have 3 options:",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                            )
+
+                            // Method 1: Self-Signed OpenSSL Cert
+                            CodeSnippetBox(
+                                title = "# Method 1: Generate Self-Signed Cert with OpenSSL:",
+                                code = "openssl req -x509 -newkey rsa:4096 -nodes -out cert.pem -keyout key.pem -days 365\n# In deskpulse_server.py line 911, pass:\n# app.run(host='0.0.0.0', port=server_port, ssl_context=('cert.pem', 'key.pem'))",
+                                onCopy = {
+                                    copyToClipboard(
+                                        "openssl_cmd",
+                                        "openssl req -x509 -newkey rsa:4096 -nodes -out cert.pem -keyout key.pem -days 365"
+                                    )
+                                },
+                                isCopied = copiedItem == "openssl_cmd"
+                            )
+
+                            // Method 2: On-the-Fly pyOpenSSL
+                            CodeSnippetBox(
+                                title = "# Method 2: Ad-Hoc Testing via pyOpenSSL:",
+                                code = "pip install pyOpenSSL\n# In deskpulse_server.py: app.run(..., ssl_context='adhoc')",
+                                onCopy = { copyToClipboard("pyopenssl_cmd", "pip install pyOpenSSL") },
+                                isCopied = copiedItem == "pyopenssl_cmd"
+                            )
+
+                            // Method 3: Reverse Proxy
+                            Text(
+                                text = "• Method 3: Reverse Proxy (Caddy / Nginx): Run Caddy or Nginx in front of port 5000 with automatic TLS.\n• Android TLS Note: Android OS requires self-signed CA certificates to be installed under phone Settings > Security > Install from storage > CA Certificate.\n• Recommendation: For home LAN, Lazy Assistant's built-in AES-256-GCM E2EE mode is strongly recommended over HTTPS because it provides authenticated 256-bit encryption without requiring CA certificate installation or domain names!",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
                             )
                         }
                     }
@@ -689,6 +891,41 @@ fi
                                 isCopied = copiedItem == "py_run"
                             )
 
+                            CodeSnippetBox(
+                                title = "# Step 3: Run in Strict E2EE Mode (Blocks unencrypted access)",
+                                code = "python deskpulse_server.py --only-e2ee --key my_aes_passphrase\n# Or omit --key to enter passphrase interactively:\npython deskpulse_server.py --only-e2ee",
+                                onCopy = { copyToClipboard("py_run_e2ee", "python deskpulse_server.py --only-e2ee --key my_aes_passphrase") },
+                                isCopied = copiedItem == "py_run_e2ee"
+                            )
+
+                            // CLI Flags Reference Card
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PulseCardBgElevated)
+                                    .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Command-Line Arguments & Flags",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = PulseCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = "• --only-e2ee / --e2ee: Starts strictly in End-to-End Encrypted mode. Rejects all unencrypted traffic with HTTP 403.\n• -k, --key <KEY>: AES-256 secret key for E2EE (prompts hidden input if omitted with --only-e2ee).\n• -t, --token <TOKEN>: Authentication token for HMAC-SHA256 request signing.\n• -p, --port <PORT>: HTTP server port (default: 5000).\n• -a, --adapter <NAME/IP/INDEX>: Network adapter for UDP discovery beacon (bypasses prompt).",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            fontSize = 11.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    )
+                                }
+                            }
+
                             // Auto-discovery tip box
                             Box(
                                 modifier = Modifier
@@ -717,7 +954,7 @@ fi
                                             )
                                         )
                                         Text(
-                                            text = "• Adapter Choice: When started, the script displays available network adapters so you can choose which one to broadcast on (or defaults to all).\n• Auto-Stop: Broadcasting stops immediately once an app connects.\n• 3-Hour Restart: If no connection occurs for >3 hours, broadcasting automatically restarts so you can reconnect anytime.\n• 1-Tap Setup: In the app, tap 'Scan for Local PCs' in the profile dialog to configure IP, hostname, and OS instantly!",
+                                            text = "• Adapter Choice: When started, the script displays available network adapters so you can choose which one to broadcast on (or use -a / --adapter to set it automatically).\n• Auto-Stop: Broadcasting stops immediately once an app connects to save network resources.\n• 3-Hour Restart: If no connection occurs for >3 hours, broadcasting automatically restarts so you can reconnect anytime.\n• 1-Tap Setup: In the app, tap 'Scan for Local PCs' in the profile dialog to configure IP, hostname, and OS instantly!",
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = TextSecondaryDark,
                                                 fontSize = 11.sp,
@@ -770,6 +1007,104 @@ fi
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            GuideTab.TILES -> {
+                // Section: Quick Settings Tiles Card
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("qs_tiles_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder))
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(22.dp))
+                                }
+                                Column {
+                                    Text(
+                                        text = "Quick Settings Notification Tiles",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "One-tap control from Android notification shade",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Lazy Assistant integrates directly into Android's Quick Settings shade with 5 dedicated tiles. Control your PC instantly without unlocking or opening the app:",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SecurityTierRow(
+                                    badge = "SLEEP PC",
+                                    badgeColor = PulseAmber,
+                                    title = "1-Tap Sleep",
+                                    desc = "Puts your default PC to sleep immediately with a single tap from your notification shade."
+                                )
+                                SecurityTierRow(
+                                    badge = "MUTE PC",
+                                    badgeColor = PulseEmerald,
+                                    title = "1-Tap Audio Mute / Unmute",
+                                    desc = "Toggles PC master volume mute state and updates tile state dynamically."
+                                )
+                                SecurityTierRow(
+                                    badge = "HIBERNATE",
+                                    badgeColor = PulseCyan,
+                                    title = "1-Tap Hibernate",
+                                    desc = "Saves your session to disk and powers down your PC remotely."
+                                )
+                                SecurityTierRow(
+                                    badge = "LOCK PC",
+                                    badgeColor = Color(0xFFA855F7),
+                                    title = "1-Tap Lock PC",
+                                    desc = "Instantly locks the active desktop user session when stepping away."
+                                )
+                                SecurityTierRow(
+                                    badge = "SHUTDOWN",
+                                    badgeColor = PulseRose,
+                                    title = "1-Tap Shutdown",
+                                    desc = "Initiates a clean, safe system power down on your remote computer."
+                                )
+                            }
+
+                            GuideStepItem(
+                                number = "1",
+                                title = "Swipe Down Twice",
+                                description = "Swipe down from the top edge of your Android screen to open the full Quick Settings panel."
+                            )
+                            GuideStepItem(
+                                number = "2",
+                                title = "Tap the Pencil / Edit Icon",
+                                description = "Tap the edit icon to customize your available Quick Settings tiles."
+                            )
+                            GuideStepItem(
+                                number = "3",
+                                title = "Drag Lazy Assistant Tiles Up",
+                                description = "Scroll down to find 'Sleep PC', 'Mute PC', 'Hibernate PC', 'Lock PC', and 'Shutdown PC', then hold and drag them into your active tiles section."
+                            )
                         }
                     }
                 }
@@ -879,7 +1214,7 @@ fi
                             }
 
                             Text(
-                                text = "• Finding PC IP Address: Open Command Prompt / Terminal on PC and type 'ipconfig' (Windows) or 'ip a' (Linux). Note your IPv4 Address (e.g. 192.168.1.100).\n• Finding MAC Address: In 'ipconfig /all', check Physical Address (e.g. 00:1A:2B:3C:4D:5E). Enter this into your PC profile in DeskPulse.\n• BIOS / UEFI Setting: Enable 'Wake on Magic Packet' and 'PCIe Wake' in motherboard BIOS power management.",
+                                text = "• Finding PC IP Address: Open Command Prompt / Terminal on PC and type 'ipconfig' (Windows) or 'ip a' (Linux). Note your IPv4 Address (e.g. 192.168.1.100).\n• Finding MAC Address: In 'ipconfig /all', check Physical Address (e.g. 00:1A:2B:3C:4D:5E). Enter this into your PC profile in Lazy Assistant.\n• BIOS / UEFI Setting: Enable 'Wake on Magic Packet' and 'PCIe Wake' in motherboard BIOS power management.",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
                             )
                         }

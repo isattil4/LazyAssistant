@@ -259,6 +259,103 @@ fun ConnectionStatusCard(
                         Text("OPEN LAN", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
                     }
                 }
+
+                // OS Badge
+                if (profile != null) {
+                    val (osBg, osBorder, osText) = when (profile.osType) {
+                        OsType.WINDOWS -> Triple(PulseCyan.copy(alpha = 0.15f), PulseCyan.copy(alpha = 0.4f), PulseCyan)
+                        OsType.LINUX -> Triple(PulseAmber.copy(alpha = 0.15f), PulseAmber.copy(alpha = 0.4f), Color(0xFFFDE68A))
+                        OsType.MACOS -> Triple(Color(0xFFA855F7).copy(alpha = 0.18f), Color(0xFFA855F7).copy(alpha = 0.45f), Color(0xFFD8B4FE))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(osBg)
+                            .border(1.dp, osBorder, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = when (profile.osType) {
+                                OsType.WINDOWS -> "WINDOWS"
+                                OsType.LINUX -> "LINUX"
+                                OsType.MACOS -> "MACOS"
+                            },
+                            color = osText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Connection Mode Mismatch Warning Banner
+            if (state.modeMismatchWarning != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PulseRose.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mode_mismatch_warning_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Mode Mismatch Warning",
+                                tint = PulseRose,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "CONNECTION MODE MISMATCH",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PulseRose,
+                                    letterSpacing = 0.8.sp
+                                )
+                            )
+                        }
+                        Text(
+                            text = state.modeMismatchWarning,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextPrimaryDark,
+                                lineHeight = 17.sp
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            FilledTonalButton(
+                                onClick = onChangeTarget,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = PulseRose.copy(alpha = 0.25f),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("fix_mode_mismatch_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Edit PC Profile", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
 
             // Wake-on-LAN quick action banner if target PC is offline and WOL is enabled for this profile

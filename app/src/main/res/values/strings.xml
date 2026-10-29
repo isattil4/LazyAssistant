@@ -1,3 +1,8 @@
 <resources>
-    <string name="app_name">Lazy Assistant (Lazy Ass)</string>
+    <string name="app_name">Lazy Assistant</string>
+    <string name="tile_sleep_label">Sleep PC</string>
+    <string name="tile_mute_label">Mute PC</string>
+    <string name="tile_hibernate_label">Hibernate PC</string>
+    <string name="tile_lock_label">Lock PC</string>
+    <string name="tile_shutdown_label">Shutdown PC</string>
 </resources>

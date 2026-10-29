@@ -13,11 +13,42 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+data class CompanionStatusResult(
+    val isOnline: Boolean,
+    val latencyMs: Long? = null,
+    val hostname: String = "",
+    val os: String = "",
+    val isAuthenticated: Boolean = false,
+    val isE2eeEnabled: Boolean = false,
+    val isOnlyE2ee: Boolean = false,
+    val modeMismatchWarning: String? = null
+)
+
 class PcCompanionClient(
     private val client: OkHttpClient = NetworkClientProvider.sharedClient
 ) {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun extractErrorMessage(response: okhttp3.Response): String {
+        val rawBody = try { response.body?.string() } catch (_: Exception) { null }
+        if (!rawBody.isNullOrBlank()) {
+            try {
+                val json = JSONObject(rawBody)
+                val err = json.optString("error", "")
+                if (err.isNotBlank()) return err
+                val msg = json.optString("message", "")
+                if (msg.isNotBlank()) return msg
+            } catch (_: Exception) {
+                return rawBody.take(150)
+            }
+        }
+        return when (response.code) {
+            401 -> "Unauthorized: Server requires an authentication token"
+            403 -> "Forbidden: Server rejected request (mode mismatch or invalid key)"
+            else -> "HTTP ${response.code}"
+        }
+    }
 
     private fun buildBaseUrl(host: String, port: Int, useHttps: Boolean): String {
         val scheme = if (useHttps) "https" else "http"
@@ -47,6 +78,67 @@ class PcCompanionClient(
 
         if (isE2eeEnabled && encryptionKey.isNotBlank()) {
             builder.header("X-DeskPulse-Encrypted", "true")
+        }
+    }
+
+    suspend fun checkStatus(profile: PcProfile): CompanionStatusResult = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        val path = "/status"
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val reqBuilder = Request.Builder().url(url)
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "GET",
+            path = path,
+            bodyString = "",
+            authToken = profile.authToken,
+            isE2eeEnabled = false,
+            encryptionKey = ""
+        )
+
+        try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                val elapsed = System.currentTimeMillis() - start
+                if (!response.isSuccessful) {
+                    val errMsg = extractErrorMessage(response)
+                    return@withContext CompanionStatusResult(
+                        isOnline = false,
+                        latencyMs = null,
+                        modeMismatchWarning = errMsg
+                    )
+                }
+                val rawBody = response.body?.string() ?: ""
+                val json = try { JSONObject(rawBody) } catch (_: Exception) { JSONObject() }
+                val hostname = json.optString("hostname", "")
+                val os = json.optString("os", "")
+                val isAuth = json.optBoolean("authenticated", false)
+                val isE2ee = json.optBoolean("e2ee_enabled", false)
+                val onlyE2ee = json.optBoolean("only_e2ee", false)
+
+                // Proactively detect connection mode mismatches before user triggers actions
+                var mismatch: String? = null
+                val serverRequiresE2ee = isE2ee || onlyE2ee
+                if (serverRequiresE2ee && !profile.isE2eeEnabled) {
+                    mismatch = "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled. Commands will be rejected."
+                } else if (!serverRequiresE2ee && profile.isE2eeEnabled) {
+                    mismatch = "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled. Commands will be rejected."
+                } else if (isAuth && profile.authToken.isBlank()) {
+                    mismatch = "Server requires an Auth Token, but none is configured in your app profile."
+                }
+
+                CompanionStatusResult(
+                    isOnline = true,
+                    latencyMs = elapsed,
+                    hostname = hostname,
+                    os = os,
+                    isAuthenticated = isAuth,
+                    isE2eeEnabled = isE2ee,
+                    isOnlyE2ee = onlyE2ee,
+                    modeMismatchWarning = mismatch
+                )
+            }
+        } catch (_: Exception) {
+            CompanionStatusResult(isOnline = false, latencyMs = null)
         }
     }
 
@@ -111,7 +203,8 @@ class PcCompanionClient(
         try {
             client.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("HTTP ${response.code}"))
+                    val errMsg = extractErrorMessage(response)
+                    return@withContext Result.failure(Exception(errMsg))
                 }
                 val rawBody = response.body?.string() ?: return@withContext Result.failure(Exception("Empty body"))
                 val decryptedBody = if (isE2eeEnabled && encryptionKey.isNotBlank()) {
@@ -179,7 +272,8 @@ class PcCompanionClient(
                 if (response.isSuccessful) {
                     Result.success(clamped)
                 } else {
-                    Result.failure(Exception("Failed to set volume: HTTP ${response.code}"))
+                    val errMsg = extractErrorMessage(response)
+                    Result.failure(Exception(errMsg))
                 }
             }
         } catch (e: Exception) {
@@ -231,7 +325,8 @@ class PcCompanionClient(
                 if (response.isSuccessful) {
                     Result.success(mute)
                 } else {
-                    Result.failure(Exception("Failed to toggle mute: HTTP ${response.code}"))
+                    val errMsg = extractErrorMessage(response)
+                    Result.failure(Exception(errMsg))
                 }
             }
         } catch (e: Exception) {
@@ -249,6 +344,12 @@ class PcCompanionClient(
             encryptionKey = profile.encryptionKey,
             useHttps = profile.useHttps
         )
+
+    suspend fun toggleMute(profile: PcProfile): Result<Boolean> {
+        val currentAudio = getSystemAudio(profile).getOrNull()
+        val targetMute = !(currentAudio?.isMuted ?: false)
+        return toggleMute(profile, targetMute)
+    }
 
     suspend fun getDisplayBrightness(
         host: String,
@@ -274,7 +375,8 @@ class PcCompanionClient(
         try {
             client.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("HTTP ${response.code}"))
+                    val errMsg = extractErrorMessage(response)
+                    return@withContext Result.failure(Exception(errMsg))
                 }
                 val rawBody = response.body?.string() ?: return@withContext Result.failure(Exception("Empty body"))
                 val decryptedBody = if (isE2eeEnabled && encryptionKey.isNotBlank()) {
@@ -335,7 +437,8 @@ class PcCompanionClient(
                 if (response.isSuccessful) {
                     Result.success(clamped)
                 } else {
-                    Result.failure(Exception("Failed to set brightness: HTTP ${response.code}"))
+                    val errMsg = extractErrorMessage(response)
+                    Result.failure(Exception(errMsg))
                 }
             }
         } catch (e: Exception) {
@@ -406,7 +509,8 @@ class PcCompanionClient(
                     }
                     Result.success(msg)
                 } else {
-                    Result.failure(Exception("${action.title} failed: HTTP ${response.code}"))
+                    val errMsg = extractErrorMessage(response)
+                    Result.failure(Exception(errMsg))
                 }
             }
         } catch (e: Exception) {
@@ -461,7 +565,8 @@ class PcCompanionClient(
                 if (response.isSuccessful) {
                     Result.success("Scheduled shutdown cancelled")
                 } else {
-                    Result.failure(Exception("Failed to cancel shutdown"))
+                    val errMsg = extractErrorMessage(response)
+                    Result.failure(Exception(errMsg))
                 }
             }
         } catch (e: Exception) {
@@ -507,7 +612,8 @@ class PcCompanionClient(
                 if (response.isSuccessful) {
                     Result.success("Media: ${action.displayName}")
                 } else {
-                    Result.failure(Exception("HTTP ${response.code}: Failed to send media action"))
+                    val errMsg = extractErrorMessage(response)
+                    Result.failure(Exception(errMsg))
                 }
             }
         } catch (e: Exception) {

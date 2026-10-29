@@ -36,10 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -61,7 +64,7 @@ fun PowerConfirmationDialog(
 
     val (actionColor, actionIcon) = when (action) {
         PowerAction.SHUTDOWN -> Pair(PulseRose, Icons.Default.PowerSettingsNew)
-        PowerAction.HIBERNATE -> Pair(PulseAmber, Icons.Default.Bedtime)
+        PowerAction.HIBERNATE -> Pair(PulseAmber, ImageVector.vectorResource(R.drawable.ic_qs_hibernate))
         PowerAction.SLEEP -> Pair(Color(0xFF818CF8), Icons.Default.NightlightRound)
         PowerAction.RESTART -> Pair(PulseCyan, Icons.Default.RestartAlt)
         PowerAction.LOCK -> Pair(Color(0xFF94A3B8), Icons.Default.Lock)

@@ -1,5 +1,5 @@
 {
-  "name": "Lazy Assistant (Lazy Ass)",
+  "name": "Lazy Assistant",
   "description": "Remote PC power, audio, display brightness, and VLC media companion dashboard with security and custom controls.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

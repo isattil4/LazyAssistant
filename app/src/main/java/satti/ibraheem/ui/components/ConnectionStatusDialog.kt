@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -200,6 +201,38 @@ fun ConnectionStatusDialog(
                                 text = statusSubtitle as String,
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                             )
+                        }
+                    }
+                }
+
+                // Mode Mismatch Warning
+                if (state.modeMismatchWarning != null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("dialog_mode_mismatch_warning"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseRose.copy(alpha = 0.15f)),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.Warning, contentDescription = null, tint = PulseRose, modifier = Modifier.size(22.dp))
+                            Column {
+                                Text(
+                                    text = "SECURITY REJECTION / MODE MISMATCH",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = PulseRose,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                )
+                                Text(
+                                    text = state.modeMismatchWarning,
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextPrimaryDark)
+                                )
+                            }
                         }
                     }
                 }

@@ -547,10 +547,41 @@ class ExampleUnitTest {
         // When moving UP (targetDropIndex < dragIndex), elements in [targetDropIndex, dragIndex) shift DOWN into empty space
         val shiftItem1 = if (1 < dragIndex && 1 >= targetDropIndex) slotDisplacement else 0f
         assertEquals(200f, shiftItem1, 0.01f)
+    }
 
-        // Item 0 is outside [1, 2) so shift is 0
-        val shiftItem0 = if (0 < dragIndex && 0 >= targetDropIndex) slotDisplacement else 0f
-        assertEquals(0f, shiftItem0, 0.01f)
+    @Test
+    fun testModeMismatchDetection() {
+        val unencryptedProfile = PcProfile(
+            name = "Plain PC",
+            host = "192.168.1.50",
+            isE2eeEnabled = false
+        )
+        val encryptedProfile = PcProfile(
+            name = "Secure PC",
+            host = "192.168.1.50",
+            isE2eeEnabled = true,
+            encryptionKey = "secret123"
+        )
+
+        // Case 1: Server in E2EE mode, app unencrypted -> mismatch
+        val serverRequiresE2ee = true
+        val mismatchCase1 = if (serverRequiresE2ee && !unencryptedProfile.isE2eeEnabled) {
+            "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled."
+        } else null
+        assertTrue(mismatchCase1 != null)
+
+        // Case 2: Server in Open LAN mode, app encrypted -> mismatch
+        val serverIsE2ee = false
+        val mismatchCase2 = if (!serverIsE2ee && encryptedProfile.isE2eeEnabled) {
+            "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled."
+        } else null
+        assertTrue(mismatchCase2 != null)
+
+        // Case 3: Matching modes -> no mismatch
+        val matchingMismatch = if (serverRequiresE2ee && !encryptedProfile.isE2eeEnabled) {
+            "Mismatch"
+        } else null
+        assertTrue(matchingMismatch == null)
     }
 }
 

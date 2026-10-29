@@ -25,15 +25,21 @@ Run in Authenticated Mode:
     export DESKPULSE_AUTH_TOKEN="your_token"
     python3 deskpulse_server.py
 
-Run in End-to-End Encrypted Mode (AES-256-GCM):
-  Windows:
-    set DESKPULSE_AUTH_TOKEN=your_token
-    set DESKPULSE_ENCRYPTION_KEY=your_secret_key
-    python deskpulse_server.py
-  Linux/macOS:
-    export DESKPULSE_AUTH_TOKEN="your_token"
-    export DESKPULSE_ENCRYPTION_KEY="your_secret_key"
-    python3 deskpulse_server.py
+Run in Strict End-to-End Encrypted Mode (AES-256-GCM):
+  Method 1: Direct CLI flag (Easiest)
+    python deskpulse_server.py --only-e2ee --key your_secret_key
+    # or prompt for key securely without exposing it in terminal history:
+    python deskpulse_server.py --only-e2ee
+
+  Method 2: Environment Variable
+    Windows (CMD):
+      set DESKPULSE_ENCRYPTION_KEY=your_secret_key
+      python deskpulse_server.py
+    Windows (PowerShell):
+      $env:DESKPULSE_ENCRYPTION_KEY="your_secret_key"
+      python deskpulse_server.py
+    Linux/macOS:
+      DESKPULSE_ENCRYPTION_KEY="your_secret_key" python3 deskpulse_server.py
 """
 
 import os
@@ -50,15 +56,40 @@ import json
 import threading
 import re
 import ipaddress
+import argparse
+import getpass
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 OS_NAME = platform.system().lower()
 DISCOVERY_PORT = 5001
 
-# Security & Authentication Configuration (Read from environment variables)
-AUTH_TOKEN = os.environ.get("DESKPULSE_AUTH_TOKEN", "").strip()
-ENCRYPTION_KEY = os.environ.get("DESKPULSE_ENCRYPTION_KEY", "").strip()
+# Command-line Argument Parser
+parser = argparse.ArgumentParser(description="Lazy Assistant PC Companion Server")
+parser.add_argument("--key", "-k", default="", help="AES-256 secret key for End-to-End Encryption (E2EE)")
+parser.add_argument("--only-e2ee", "--e2ee", action="store_true", help="Start strictly in End-to-End Encrypted (E2EE) mode only")
+parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
+parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("DESKPULSE_PORT", 5000)), help="HTTP server port (default: 5000)")
+parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
+cli_args, _ = parser.parse_known_args()
+
+# Security & Authentication Configuration (Read from CLI args, env vars, or interactive input)
+AUTH_TOKEN = (cli_args.token or os.environ.get("DESKPULSE_AUTH_TOKEN", "")).strip()
+ENCRYPTION_KEY = (cli_args.key or os.environ.get("DESKPULSE_ENCRYPTION_KEY", "")).strip()
+STRICT_E2EE = cli_args.only_e2ee or os.environ.get("DESKPULSE_ONLY_E2EE", "").lower() in ("1", "true", "yes")
+
+# If strict E2EE mode was requested but key wasn't provided yet, prompt for it
+if STRICT_E2EE and not ENCRYPTION_KEY:
+    if sys.stdin and sys.stdin.isatty():
+        try:
+            ENCRYPTION_KEY = getpass.getpass("Enter AES-256 Secret Key for E2EE Mode: ").strip()
+        except Exception:
+            ENCRYPTION_KEY = ""
+    if not ENCRYPTION_KEY:
+        print("\n[Fatal Error] Server was ordered to start in ONLY E2EE mode, but no encryption key was provided.")
+        print("Usage: python deskpulse_server.py --only-e2ee --key <YOUR_SECRET_KEY>")
+        print("   or: export DESKPULSE_ENCRYPTION_KEY=\"YOUR_SECRET_KEY\" && python3 deskpulse_server.py")
+        sys.exit(1)
 
 # Initialize AES-256-GCM if cryptography is installed and key is set
 HAS_CRYPTO = False
@@ -71,9 +102,15 @@ if ENCRYPTION_KEY:
         HAS_CRYPTO = True
         print("[Security] E2EE AES-256-GCM cipher initialized.")
     except ImportError:
-        print("[Security Warning] 'cryptography' library not installed. Run: pip install cryptography")
+        print("\n[Fatal Security Error] 'cryptography' library not installed.")
+        print("End-to-End Encryption requires the 'cryptography' package.")
+        print("Please install it: pip install cryptography")
+        if STRICT_E2EE or ENCRYPTION_KEY:
+            sys.exit(1)
     except Exception as e:
         print(f"[Security Warning] Error initializing AES-256-GCM: {e}")
+        if STRICT_E2EE:
+            sys.exit(1)
 
 # Windows audio initialization (Pycaw)
 HAS_PYCAW = False
@@ -279,34 +316,41 @@ def authenticate_request():
         print(f"\n[Auto-Discovery] Connection established with client {request.remote_addr} ({request.method} {request.path}).")
         print("  -> Stopping UDP broadcast beacon (device is now connected).")
 
-    # 1. Enforce End-to-End Encryption (E2EE) if server is running in Encrypted Mode
-    # Exempt /status so clients can probe availability, auth status, and E2EE capability
-    if HAS_CRYPTO and ENCRYPTION_KEY and request.path != '/status':
-        is_enc_header = request.headers.get("X-DeskPulse-Encrypted") == "true"
-        if not is_enc_header:
-            return jsonify({
-                "error": "Forbidden: Server is running in End-to-End Encrypted (E2EE) mode. Unencrypted requests are rejected."
-            }), 403
+    # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches
+    is_client_encrypted = request.headers.get("X-DeskPulse-Encrypted") == "true"
 
-        # For requests that carry a payload, require valid encrypted JSON envelope
-        if request.method in ('POST', 'PUT', 'PATCH') or (request.content_length and request.content_length > 0):
-            raw_data = request.get_json(silent=True)
-            if raw_data is not None:
-                if not isinstance(raw_data, dict) or not raw_data.get('encrypted') or not raw_data.get('iv') or not raw_data.get('ciphertext'):
-                    return jsonify({
-                        "error": "Forbidden: Unencrypted payload received in E2EE mode. Expected encrypted JSON wrapper."
-                    }), 403
-                try:
-                    iv = base64.b64decode(raw_data['iv'])
-                    ciphertext = base64.b64decode(raw_data['ciphertext'])
-                    decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
-                    import json
-                    request._decrypted_payload = json.loads(decrypted_bytes.decode('utf-8'))
-                except Exception as e:
-                    print(f"[Security] E2EE Decryption failure in before_request: {e}")
-                    return jsonify({
-                        "error": "Forbidden: Decryption failed. Encryption key mismatch or corrupted payload."
-                    }), 403
+    if (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
+        if request.path != '/status':
+            if not is_client_encrypted:
+                return jsonify({
+                    "error": "Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode. Your app profile is sending unencrypted requests. Please enable E2EE in the PC profile."
+                }), 403
+
+            # For requests that carry a payload, require valid encrypted JSON envelope
+            if request.method in ('POST', 'PUT', 'PATCH') or (request.content_length and request.content_length > 0):
+                raw_data = request.get_json(silent=True)
+                if raw_data is not None:
+                    if not isinstance(raw_data, dict) or not raw_data.get('encrypted') or not raw_data.get('iv') or not raw_data.get('ciphertext'):
+                        return jsonify({
+                            "error": "Connection Mode Mismatch: Unencrypted payload received in E2EE mode. Expected encrypted JSON wrapper."
+                        }), 403
+                    try:
+                        iv = base64.b64decode(raw_data['iv'])
+                        ciphertext = base64.b64decode(raw_data['ciphertext'])
+                        decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
+                        import json
+                        request._decrypted_payload = json.loads(decrypted_bytes.decode('utf-8'))
+                    except Exception as e:
+                        print(f"[Security] E2EE Decryption failure in before_request: {e}")
+                        return jsonify({
+                            "error": "Forbidden: Decryption failed. Encryption key mismatch between Android app and PC server."
+                        }), 403
+    else:
+        # Server is in Open LAN (unencrypted) mode
+        if is_client_encrypted and request.path != '/status':
+            return jsonify({
+                "error": "Connection Mode Mismatch: App is sending encrypted requests, but the PC server is running in unencrypted (Open LAN) mode. Please disable E2EE in the PC profile or start the server in E2EE mode."
+            }), 403
 
     # 2. Enforce Auth Token and HMAC signature if configured
     if AUTH_TOKEN:
@@ -319,7 +363,9 @@ def authenticate_request():
             token = custom_token.strip()
 
         if token != AUTH_TOKEN:
-            return jsonify({"error": "Unauthorized: Invalid or missing DeskPulse Auth Token"}), 401
+            return jsonify({
+                "error": "Authentication Mismatch: PC server requires an Auth Token, but your app profile has an invalid or missing token."
+            }), 401
 
         sig = request.headers.get("X-DeskPulse-Signature", "")
         ts = request.headers.get("X-DeskPulse-Timestamp", "")
@@ -703,8 +749,8 @@ def select_network_adapter():
         print(f"  [{idx}] {ad['name']} -> IP: {ad['ip']} (Broadcast: {ad['broadcast']})")
     print("=" * 60)
 
-    # Check environment variable for headless/automated scripts
-    env_choice = os.environ.get("DESKPULSE_BROADCAST_ADAPTER", "").strip()
+    # Check CLI argument or environment variable for headless/automated scripts
+    env_choice = (cli_args.adapter or os.environ.get("DESKPULSE_BROADCAST_ADAPTER", "")).strip()
     if env_choice:
         if env_choice.isdigit():
             c = int(env_choice)
@@ -798,9 +844,10 @@ def start_discovery_beacon(adapter=None):
                 "app": "Lazy Assistant",
                 "hostname": platform.node(),
                 "os": OS_NAME,
-                "port": 5000,
+                "port": cli_args.port,
                 "authenticated": bool(AUTH_TOKEN),
                 "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
+                "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
                 "version": "1.0"
             }
             if adapter_ip:
@@ -839,11 +886,17 @@ def start_discovery_beacon(adapter=None):
 
 if __name__ == '__main__':
     selected_adapter = select_network_adapter()
+    server_port = cli_args.port
 
     print("=" * 60)
     print(" Lazy Assistant (Lazy Ass) Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
-    print(f" Security Mode: {'[TOKEN AUTHENTICATED]' if AUTH_TOKEN else '[NON-SECURE - Open LAN]'}")
+    if HAS_CRYPTO and ENCRYPTION_KEY:
+        print(" Security Mode: [STRICT E2EE ONLY - AES-256-GCM ENFORCED]")
+    elif AUTH_TOKEN:
+        print(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
+    else:
+        print(" Security Mode: [NON-SECURE - Open LAN]")
     print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
     print(f" Local Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
     print(f" Broadcast Policy: Stops when connected | Restarts after 3h idle")
@@ -851,8 +904,8 @@ if __name__ == '__main__':
         print(f" Selected Adapter: {selected_adapter['name']} ({selected_adapter['ip']}) -> {selected_adapter['broadcast']}")
     else:
         print(" Selected Adapter: All Network Interfaces (Global Broadcast)")
-    print(" Listening on http://0.0.0.0:5000")
+    print(f" Listening on http://0.0.0.0:{server_port}")
     print("=" * 60)
 
     start_discovery_beacon(selected_adapter)
-    app.run(host='0.0.0.0', port=5000)
+    app.run(host='0.0.0.0', port=server_port)

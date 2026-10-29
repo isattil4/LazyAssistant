@@ -30,6 +30,7 @@ data class DeskPulseUiState(
     val isCheckingConnection: Boolean = false,
     val lastCheckedTimestamp: Long? = null,
     val connectionError: String? = null,
+    val modeMismatchWarning: String? = null,
     val systemAudio: SystemAudioStatus = SystemAudioStatus(volume = 55, isMuted = false),
     val displayBrightness: Int = 80,
     val vlcStatus: VlcStatus = VlcStatus(),

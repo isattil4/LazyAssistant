@@ -10,7 +10,8 @@
 - **Wake-on-LAN (WoL)**: Magic Packet broadcast over UDP port 9 to remotely wake suspended or powered-down computers.
 - **System Audio & Display Controls**: Real-time master volume and mute controls, universal media playback controls (Play/Pause, Previous, Next, Stop), and hardware display brightness adjustments. Debounced slider controls prevent network flooding while maintaining 60/120fps UI fluidity.
 - **Full & Quick VLC Media Player Remote**: Real-time track metadata (title, artist, album, duration), track scrubbing, volume adjustments (including VLC volume boost up to 125%/200%), jump forwards/backwards by configurable second intervals, and full playlist navigation via VLC's HTTP API.
-- **End-to-End AES-256-CBC Security**: Optional symmetric encryption with PBKDF2 key derivation and random 16-byte initialization vectors (IVs). The companion server enforces encryption: in encrypted mode, unencrypted requests are rejected.
+- **End-to-End AES-256-GCM Security**: Symmetric AEAD encryption using SHA-256 derived keys and random 12-byte IVs.
+- **Connection Mode Mismatch & Rejection Notifications**: Proactive detection and real-time alert banners whenever the Android app's security mode (E2EE Encrypted, Token Authenticated, or Open LAN) differs from the host PC companion server's running mode. Unencrypted requests to an E2EE server or encrypted requests to an unencrypted server immediately trigger user notifications and in-app diagnostics.
 - **Modular Dashboard Customization**: Reorderable dashboard modules (drag-and-drop or dropdown menus) persisted locally in Room SQLite.
 
 ### System Architecture Topology
@@ -414,9 +415,14 @@ A standalone, cross-platform Python server running on the target desktop PC.
    - Broadcasts discovery beacons on port `5001`/`5353`.
    - **Auto-pause**: Automatically halts broadcasting once an active Android client establishes connection.
    - **Idle Watchdog**: Restarts discovery broadcast if no client requests are received for more than 3 hours.
-3. **Strict AES-256-CBC Decryption**:
-   - Uses PyCryptodome / cryptography or built-in HMAC fallbacks.
-   - Rejects unencrypted requests when operating in encrypted mode with an HTTP `403 Forbidden` response.
+3. **Strict AES-256-GCM AEAD Decryption & E2EE-Only Mode**:
+   - Uses `cryptography.hazmat.primitives.ciphers.aead.AESGCM` with a 256-bit SHA-256 derived key.
+   - Supports starting in **Strict E2EE-Only Mode**:
+     - CLI Flag: `python deskpulse_server.py --only-e2ee --key <YOUR_SECRET_KEY>`
+     - Interactive Prompt: `python deskpulse_server.py --only-e2ee`
+     - Environment Variable: `DESKPULSE_ENCRYPTION_KEY=<key> python3 deskpulse_server.py`
+   - In E2EE mode, all operational endpoints (`/power`, `/audio`, `/display`, `/media`) strictly require an encrypted payload envelope. Any unencrypted requests are rejected with an HTTP `403 Forbidden` response.
+   - Refuses to start insecurely if the required `cryptography` library is missing when E2EE mode is requested.
 4. **OS Power & Telemetry Drivers**:
    - **Windows**: `pycaw` / ctypes for volume, `screen_brightness_control` for display, `shutdown.exe` for power.
    - **Linux**: `pactl` / `amixer` for audio, `xrandr` / `/sys/class/backlight` for display, `systemctl` for power.
@@ -448,3 +454,222 @@ gradle :app:testDebugUnitTest
 2. Create the composable card under `satti.ibraheem.ui.components.dashboard`.
 3. Add the corresponding branch to the `when (element)` block in `DashboardScreen.kt`.
 4. Add any required endpoints to `PcCompanionClient.kt` and `DeskPulseViewModel.kt`.
+
+---
+
+## 4. Setup Guides & Operational Procedures
+
+### 4.1. PC Companion Server Setup
+
+#### Prerequisites
+Install required Python dependencies:
+```bash
+# Windows:
+pip install flask pycaw cryptography screen_brightness_control
+
+# Linux / macOS:
+pip3 install flask cryptography screen_brightness_control
+```
+
+#### Running the Server
+Choose your preferred security mode:
+
+1. **Non-Secure (Open LAN - Default)**:
+   ```bash
+   python deskpulse_server.py
+   ```
+2. **Token Authentication (HMAC-SHA256)**:
+   ```bash
+   python deskpulse_server.py --token your_secret_token
+   # Or via environment variable:
+   export DESKPULSE_AUTH_TOKEN="your_secret_token" && python3 deskpulse_server.py
+   ```
+3. **End-to-End Encryption (AES-256-GCM AEAD)**:
+   ```bash
+   python deskpulse_server.py --key your_aes_passphrase
+   ```
+4. **Strict E2EE-Only Mode (Blocks all unencrypted commands)**:
+   ```bash
+   python deskpulse_server.py --only-e2ee --key your_aes_passphrase
+   # Or run without exposing the key in shell history (prompts securely):
+   python deskpulse_server.py --only-e2ee
+   ```
+
+#### CLI Command-Line Arguments Reference
+| Argument | Short | Default | Description |
+|---|---|---|---|
+| `--only-e2ee` | `--e2ee` | `False` | Enforce Strict E2EE Mode only. Rejects unencrypted requests with HTTP 403. |
+| `--key <KEY>` | `-k` | `""` | AES-256 secret key. Prompts interactively if `--only-e2ee` is set without `--key`. |
+| `--token <TOKEN>` | `-t` | `""` | Auth token for HMAC-SHA256 request signing. |
+| `--port <PORT>` | `-p` | `5000` | HTTP server listening port. |
+| `--adapter <ADAPTER>` | `-a` | `""` | Network adapter name, IP, or index for UDP broadcast discovery. |
+
+---
+
+### 4.2. Local Network Auto-Discovery & Adapter Selection
+
+1. **Startup Network Adapter Prompt**:
+   - On launch, `deskpulse_server.py` enumerates all available physical and virtual network adapters with their IP addresses.
+   - Enter the number corresponding to your active local Wi-Fi or Ethernet adapter, or press Enter to broadcast across all interfaces.
+   - You can automate adapter selection by passing `--adapter <name or IP>`.
+2. **Smart Beacon Lifecycle**:
+   - The server broadcasts UDP discovery beacons on port `5001` once per second.
+   - **Auto-Stop**: When the Android app connects, the server automatically halts the UDP broadcast to preserve local network bandwidth.
+   - **Idle Watchdog**: If no requests are received for more than 3 hours, broadcasting automatically resumes so new or existing devices can reconnect without restarting the server.
+3. **1-Tap Setup in Android App**:
+   - In Lazy Assistant, navigate to **Target PCs** > tap **"Scan for Local PCs"**.
+   - Tap your detected PC from the list to automatically populate the IP address, host name, and OS.
+
+---
+
+### 4.3. Connection Mode Mismatch Detection & Notifications
+
+The app and companion server actively monitor security configuration alignment:
+
+- **Server Rejection Responses**:
+  - **E2EE Server Receiving Plain HTTP**: Returns HTTP 403 `Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode, but the Android app sent an unencrypted request.`
+  - **Open LAN Server Receiving Encrypted Payloads**: Returns HTTP 403 `Connection Mode Mismatch: App is sending encrypted requests, but the PC server is running in unencrypted (Open LAN) mode.`
+  - **Key Mismatch / Corrupt Tag**: Returns HTTP 403 `Forbidden: Decryption failed. Encryption key mismatch...`
+  - **Auth Token Missing**: Returns HTTP 401 `Authentication Mismatch: PC server requires an Auth Token...`
+- **In-App Proactive Detection**:
+  - The Android app queries `/status` (which reports `e2ee_enabled`, `only_e2ee`, and `authenticated`).
+  - If a mismatch is detected, a glowing warning card (`mode_mismatch_warning_banner`) appears on the Dashboard and in the Connection Diagnostic dialog with an **"Edit PC Profile"** button for 1-tap resolution.
+  - Action failures immediately trigger error snackbars with the exact server explanation.
+
+---
+
+### 4.4. Ready-to-Use Double-Click Starter Scripts
+
+#### Windows (`start_lazy_assistant.bat`)
+```batch
+@echo off
+title Lazy Assistant PC Companion
+echo ====================================================
+echo Select Lazy Assistant Security Mode:
+echo [1] Non-Secure (Open LAN - Quick Start)
+echo [2] Token Authenticated (HMAC-SHA256)
+echo [3] Full End-to-End Encrypted (AES-256-GCM)
+echo [4] Strict E2EE Only (Rejects all unencrypted traffic)
+echo ====================================================
+set /p mode="Enter choice (1-4): "
+
+if "%mode%"=="1" (
+    echo Starting in Non-Secure Mode...
+    python deskpulse_server.py
+)
+if "%mode%"=="2" (
+    set /p token="Enter Auth Token: "
+    python deskpulse_server.py --token %token%
+)
+if "%mode%"=="3" (
+    set /p key="Enter AES Encryption Key: "
+    python deskpulse_server.py --key %key%
+)
+if "%mode%"=="4" (
+    set /p key="Enter AES Encryption Key: "
+    python deskpulse_server.py --only-e2ee --key %key%
+)
+pause
+```
+
+#### Linux / macOS (`start_lazy_assistant.sh`)
+```bash
+#!/usr/bin/env bash
+echo "===================================================="
+echo "Select Lazy Assistant Security Mode:"
+echo "[1] Non-Secure (Open LAN - Quick Start)"
+echo "[2] Token Authenticated (HMAC-SHA256)"
+echo "[3] Full End-to-End Encrypted (AES-256-GCM)"
+echo "[4] Strict E2EE Only (Rejects all unencrypted traffic)"
+echo "===================================================="
+read -p "Enter choice (1-4): " mode
+
+if [ "$mode" = "1" ]; then
+    echo "Starting in Non-Secure Mode..."
+    python3 deskpulse_server.py
+elif [ "$mode" = "2" ]; then
+    read -p "Enter Auth Token: " token
+    python3 deskpulse_server.py --token "$token"
+elif [ "$mode" = "3" ]; then
+    read -p "Enter AES Encryption Key: " key
+    python3 deskpulse_server.py --key "$key"
+elif [ "$mode" = "4" ]; then
+    read -p "Enter AES Encryption Key: " key
+    python3 deskpulse_server.py --only-e2ee --key "$key"
+fi
+```
+
+---
+
+### 4.5. VLC Media Player Remote Setup
+
+1. Open VLC Media Player on PC and press `Ctrl+P` (Tools > Preferences).
+2. Under **Show settings** at the bottom-left, select **All**.
+3. In the left navigation, select **Interface** > **Main interfaces**, and check **Web**.
+4. Expand **Main interfaces** > select **Lua**. Under **Lua HTTP**, set a password (e.g. `admin`) and click **Save**.
+5. Restart VLC.
+6. In Lazy Assistant, ensure the VLC password in your PC profile matches your Lua HTTP password.
+
+---
+
+### 4.6. Wake-on-LAN (WoL) Setup
+
+1. **Motherboard BIOS/UEFI**: Enable "Wake on Magic Packet", "PCIe Power On", or "Wake on LAN" under Power Management / ACPI settings.
+2. **Network Card Driver**: In Windows Device Manager > Network Adapters > Properties > Power Management, check "Allow this device to wake the computer" and "Only allow a magic packet to wake the computer".
+3. **MAC Address**: Run `ipconfig /all` on Windows or `ip link` on Linux to find your network interface's Physical/MAC Address (e.g. `00:1A:2B:3C:4D:5E`).
+4. Enter this MAC address in your Lazy Assistant PC profile. Now you can wake the PC with 1 tap from sleep or shutdown!
+
+---
+
+### 4.7. Server-Side HTTPS (TLS/SSL) Setup
+
+#### Method 1: Generate Self-Signed Certificates & Run with OpenSSL
+1. Generate certificate and private key:
+   ```bash
+   openssl req -x509 -newkey rsa:4096 -nodes -out cert.pem -keyout key.pem -days 365
+   ```
+2. In `deskpulse_server.py`, pass `ssl_context`:
+   ```python
+   app.run(host='0.0.0.0', port=server_port, ssl_context=('cert.pem', 'key.pem'))
+   ```
+
+#### Method 2: Testing with pyOpenSSL (Ad-hoc)
+```bash
+pip install pyOpenSSL
+# In deskpulse_server.py:
+app.run(host='0.0.0.0', port=server_port, ssl_context='adhoc')
+```
+
+#### Method 3: Reverse Proxy (Caddy / Nginx)
+Run Caddy or Nginx in front of Flask with TLS termination:
+```caddy
+https://192.168.1.100:5443 {
+    tls internal
+    reverse_proxy localhost:5000
+}
+```
+
+*Note on Android Trust*: Android OS rejects self-signed certificates by default unless the CA is installed in *Settings > Security > More security settings > Install from storage > CA Certificate*. Lazy Assistant's built-in **AES-256-GCM E2EE mode** is strongly recommended for local networks as it provides authenticated 256-bit encryption without requiring root certificates or domain names.
+
+---
+
+### 4.8. Android Quick Settings Notification Shade Tiles
+
+Lazy Assistant provides 5 system `TileService` implementations for instant control without unlocking or opening the application:
+
+1. **Sleep PC (`DeskPulseTileService`)**: Sends immediate Sleep / Standby command to the default computer.
+2. **Mute PC (`DeskPulseMuteTileService`)**: Toggles master volume mute and unmute with real-time bidirectional state sync and visual indicator.
+3. **Hibernate PC (`DeskPulseHibernateTileService`)**: Sends immediate Hibernate command (custom ascending ZZZ icon).
+4. **Lock PC (`DeskPulseLockTileService`)**: Instantly locks the remote desktop workstation session.
+5. **Shutdown PC (`DeskPulseShutdownTileService`)**: Initiates a clean remote system power down.
+
+#### Long-Press Behavior
+Long-pressing any of the Quick Settings tiles launches the app directly into `MainActivity` via `android.service.quicksettings.action.QS_TILE_PREFERENCES` instead of opening the system App Info page.
+
+#### How to Add to Notification Shade
+1. Pull down the Android notification shade twice to open full Quick Settings.
+2. Tap the **Pencil / Edit** icon.
+3. Locate **Sleep PC**, **Mute PC**, **Hibernate PC**, **Lock PC**, or **Shutdown PC** under the Lazy Assistant section.
+4. Drag the tiles into your active tiles bar and tap back.
+
+

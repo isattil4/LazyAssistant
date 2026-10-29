@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.vectorResource
+import satti.ibraheem.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +58,7 @@ fun PowerControlGrid(
             PowerActionButton(
                 title = "Hibernate",
                 subtitle = "Save session to disk",
-                icon = Icons.Default.Bedtime,
+                icon = ImageVector.vectorResource(R.drawable.ic_qs_hibernate),
                 accentColor = PulseAmber,
                 modifier = Modifier
                     .weight(1f)

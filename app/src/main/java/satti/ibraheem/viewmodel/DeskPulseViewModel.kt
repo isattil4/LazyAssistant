@@ -396,7 +396,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             // Check Companion Server
-            val (online, latency) = pcClient.ping(profile)
+            val statusResult = pcClient.checkStatus(profile)
+            val online = statusResult.isOnline
+            val latency = statusResult.latencyMs
+            val modeMismatch = statusResult.modeMismatchWarning
             val vlcRes = vlcClient.getStatus(profile.host, profile.vlcPort, profile.vlcPassword)
 
             _uiState.update {
@@ -408,23 +411,36 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus,
                     isCheckingConnection = false,
                     lastCheckedTimestamp = System.currentTimeMillis(),
+                    modeMismatchWarning = modeMismatch,
                     connectionError = if (!online && !vlcRes.isConnected) {
-                        "Target ${profile.host} unreachable. Verify PC IP and server script."
-                    } else null
+                        modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
+                    } else modeMismatch
                 )
+            }
+
+            if (modeMismatch != null) {
+                triggerErrorHaptic()
+                showNotification("⚠️ Server Rejection: $modeMismatch", isError = true)
             }
 
             if (online) {
                 pcClient.getSystemAudio(profile).onSuccess { audio ->
                     _uiState.update { it.copy(systemAudio = audio) }
+                }.onFailure { err ->
+                    handleRejectionError(err.message)
                 }
                 pcClient.getDisplayBrightness(profile).onSuccess { brightness ->
                     _uiState.update { it.copy(displayBrightness = brightness) }
+                }.onFailure { err ->
+                    handleRejectionError(err.message)
                 }
             }
 
             if (isManual) {
-                if (online || vlcRes.isConnected) {
+                if (modeMismatch != null) {
+                    triggerErrorHaptic()
+                    showNotification("⚠️ Connection Mode Mismatch: $modeMismatch", isError = true)
+                } else if (online || vlcRes.isConnected) {
                     triggerSuccessHaptic()
                     showNotification("Connected to ${profile.name} (${latency ?: vlcRes.latencyMs ?: 0}ms)")
                 } else {
@@ -469,6 +485,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 showNotification(msg)
             }.onFailure { err ->
                 triggerErrorHaptic()
+                handleRejectionError(err.message)
                 showNotification("${action.title} failed: ${err.message ?: "Could not reach PC companion"}", isError = true)
             }
         }
@@ -493,6 +510,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 showNotification(msg)
             }.onFailure { err ->
                 triggerErrorHaptic()
+                handleRejectionError(err.message)
                 showNotification("Cancel failed: ${err.message}", isError = true)
             }
         }
@@ -535,6 +553,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             val result = pcClient.setSystemVolume(profile, clamped)
             result.onFailure { err ->
                 triggerErrorHaptic()
+                handleRejectionError(err.message)
                 showNotification("System volume error: ${err.message ?: "Could not reach PC"}", isError = true)
             }
         }
@@ -560,6 +579,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             val result = pcClient.toggleMute(profile, newMute)
             result.onFailure { err ->
                 triggerErrorHaptic()
+                handleRejectionError(err.message)
                 showNotification("Mute toggle error: ${err.message ?: "Could not reach PC"}", isError = true)
             }
         }
@@ -586,6 +606,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             val result = pcClient.setDisplayBrightness(profile, clamped)
             result.onFailure { err ->
                 triggerErrorHaptic()
+                handleRejectionError(err.message)
                 showNotification("Display brightness error: ${err.message ?: "Could not reach PC"}", isError = true)
             }
         }
@@ -925,6 +946,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 showNotification("Media: ${action.displayName}")
             }.onFailure { err ->
                 triggerErrorHaptic()
+                handleRejectionError(err.message)
                 showNotification("Media action failed: ${err.message}", isError = true)
             }
         }
@@ -975,6 +997,23 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             dao.setDefaultProfile(profile.id)
             showNotification("${profile.name} set as primary PC")
         }
+    }
+
+    private fun handleRejectionError(rawMessage: String?) {
+        val msg = rawMessage ?: return
+        if (msg.contains("Mismatch", ignoreCase = true) ||
+            msg.contains("Forbidden", ignoreCase = true) ||
+            msg.contains("Unauthorized", ignoreCase = true) ||
+            msg.contains("Decryption failed", ignoreCase = true) ||
+            msg.contains("E2EE", ignoreCase = true)) {
+            _uiState.update { it.copy(modeMismatchWarning = msg) }
+            triggerErrorHaptic()
+            showNotification("⚠️ Server Rejection: $msg", isError = true)
+        }
+    }
+
+    fun dismissModeMismatchWarning() {
+        _uiState.update { it.copy(modeMismatchWarning = null) }
     }
 
     fun clearNotification() {
