@@ -4,6 +4,7 @@ import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.SystemAudioStatus
+import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.util.HapticIntensity
 
@@ -34,6 +35,10 @@ data class DeskPulseUiState(
     val systemAudio: SystemAudioStatus = SystemAudioStatus(volume = 55, isMuted = false),
     val displayBrightness: Int = 80,
     val vlcStatus: VlcStatus = VlcStatus(),
+    val vlcPlaylist: List<VlcPlaylistItem> = emptyList(),
+    val isLoadingPlaylist: Boolean = false,
+    val selectedAudioTrackId: Int? = null,
+    val selectedSubtitleTrackId: Int? = null,
     val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled
     val demoModeUserExplicitlyEnabled: Boolean = false,
     val scheduledShutdownSecondsRemaining: Int? = null,
@@ -55,6 +60,10 @@ data class DeskPulseUiState(
     val isAmoledDark: Boolean = false,
     // Screen Orientation
     val isPortraitLocked: Boolean = false,
+    // Quick Settings Tiles Preferences
+    val quickTilesRequireUnlock: Boolean = false,
+    val quickTilesShutdownDelaySeconds: Int = 0,
+    val quickTilesRestartDelaySeconds: Int = 0,
     // Reorderable standard dashboard controls (Power Control is static and excluded)
     val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
 ) {

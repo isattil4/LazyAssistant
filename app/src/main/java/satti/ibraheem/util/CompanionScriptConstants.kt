@@ -1,26 +1,95 @@
 package satti.ibraheem.util
 
+import satti.ibraheem.model.PcProfile
+
 object CompanionScriptConstants {
-            const val PYTHON_COMPANION_SCRIPT = """# Lazy Assistant (Lazy Ass) Universal PC Companion Server
-# Works on Windows, macOS, and Linux
-# Requirements: pip install flask pycaw cryptography screen_brightness_control
-#
-# Quick Start:
-#   python deskpulse_server.py
-#
-# Run in Strict E2EE Mode (Rejects unencrypted commands):
-#   python deskpulse_server.py --only-e2ee --key your_aes_passphrase
-#   (or python deskpulse_server.py --only-e2ee for hidden password prompt)
-#
-# Run with Token Authentication:
-#   python deskpulse_server.py --token your_secret_token
-#
-# CLI Flags:
-#   --only-e2ee / --e2ee      Enforce End-to-End Encryption only
-#   --key, -k                 AES-256 secret key for E2EE
-#   --token, -t               Auth token for HMAC-SHA256
-#   --port, -p                HTTP server port (default: 5000)
-#   --adapter, -a             Network adapter for UDP discovery beacon
+
+    /**
+     * Generates a pre-configured companion server Python script tailored for a specific [PcProfile].
+     * The generated script comes pre-loaded with the chosen port, authentication token,
+     * encryption key, and enforcement mode, so the user can run `python lazy_assistant_server.py`
+     * without passing manual CLI arguments.
+     */
+    fun generateConfiguredScript(profile: PcProfile): String {
+        val escapedToken = profile.authToken.replace("\\", "\\\\").replace("\"", "\\\"")
+        val escapedKey = profile.encryptionKey.replace("\\", "\\\\").replace("\"", "\\\"")
+        val escapedVlcPassword = profile.vlcPassword.replace("\\", "\\\\").replace("\"", "\\\"")
+        val isStrictE2ee = profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()
+
+        val modeLabel = when {
+            isStrictE2ee -> "Strict End-to-End Encrypted (AES-256-GCM)"
+            profile.authToken.isNotBlank() -> "Token Authenticated (HMAC-SHA256)"
+            else -> "Non-Secure Connection (Open LAN)"
+        }
+
+        val protocolLabel = if (profile.useHttps) "HTTPS (TLS Self-Signed Certificate)" else "HTTP (Plain Unencrypted)"
+        val headerBanner = """
+# ==============================================================================
+# LAZY ASSISTANT PRE-CONFIGURED SERVER SCRIPT
+# Target Profile: ${profile.name} (${profile.host})
+# Configured Security Mode: $modeLabel
+# Configured Protocol: $protocolLabel
+# Configured Agent Port: ${profile.agentPort}
+# Configured VLC Port: ${profile.vlcPort}
+# Configured VLC Password: ${if (profile.vlcPassword.isNotBlank()) "Pre-Loaded" else "None (default)"}
+# Pre-loaded Credentials: ${if (isStrictE2ee) "AES-256 Key Pre-Loaded" else if (profile.authToken.isNotBlank()) "Auth Token Pre-Loaded" else "Open LAN (No auth needed)"}
+# ==============================================================================
+""".trimIndent()
+
+        // Replace default values in base script
+        var script = PYTHON_COMPANION_SCRIPT
+        script = script.replace("DEFAULT_PORT = 5000", "DEFAULT_PORT = ${profile.agentPort}")
+        script = script.replace("DEFAULT_TOKEN = \"\"", "DEFAULT_TOKEN = \"$escapedToken\"")
+        script = script.replace("DEFAULT_KEY = \"\"", "DEFAULT_KEY = \"$escapedKey\"")
+        script = script.replace("DEFAULT_STRICT_E2EE = False", "DEFAULT_STRICT_E2EE = ${if (isStrictE2ee) "True" else "False"}")
+        script = script.replace("DEFAULT_USE_HTTPS = True", "DEFAULT_USE_HTTPS = ${if (profile.useHttps) "True" else "False"}")
+        script = script.replace("DEFAULT_VLC_PORT = 8080", "DEFAULT_VLC_PORT = ${profile.vlcPort}")
+        script = script.replace("DEFAULT_VLC_PASSWORD = \"\"", "DEFAULT_VLC_PASSWORD = \"$escapedVlcPassword\"")
+
+        return "$headerBanner\n\n$script"
+    }
+
+    const val PYTHON_COMPANION_SCRIPT = """#!/usr/bin/env python3
+'''
+Lazy Assistant Universal PC Companion Server
+--------------------------------------------
+Lightweight cross-platform companion server for the Lazy Assistant Android App.
+Works on Windows, macOS, and Linux.
+
+Supported Features:
+- System Volume & Mute control (Pycaw on Windows, osascript on macOS, amixer on Linux)
+- Power Control: Shutdown, Hibernate, Sleep, Restart, Lock, and Cancel Scheduled Shutdown (with configurable countdown delays)
+- 3 Security Modes:
+  1. Non-Secure Connection (Open LAN): Standard plain HTTP, zero credentials needed.
+  2. Token Authentication: Bearer Token + HMAC-SHA256 timestamped request signing.
+  3. End-to-End Encryption: AES-256-GCM AEAD encryption with fresh 96-bit random IVs.
+
+Quick Start:
+  pip install flask pycaw cryptography screen_brightness_control
+  python lazy_assistant_server.py
+
+Run in Authenticated Mode:
+  Windows:
+    set LAZY_ASSISTANT_AUTH_TOKEN=your_token
+    python lazy_assistant_server.py
+  Linux/macOS:
+    export LAZY_ASSISTANT_AUTH_TOKEN="your_token"
+    python3 lazy_assistant_server.py
+
+Run in Strict End-to-End Encrypted Mode (AES-256-GCM):
+  Method 1: Direct CLI flag (Easiest)
+    python lazy_assistant_server.py --only-e2ee --key your_secret_key
+    # or prompt for key securely without exposing it in terminal history:
+    python lazy_assistant_server.py --only-e2ee
+
+  Method 2: Environment Variable
+    Windows (CMD):
+      set LAZY_ASSISTANT_ENCRYPTION_KEY=your_secret_key
+      python lazy_assistant_server.py
+    Linux/macOS:
+      export LAZY_ASSISTANT_ENCRYPTION_KEY="your_secret_key"
+      python3 lazy_assistant_server.py
+'''
 
 import os
 import sys
@@ -36,28 +105,293 @@ import json
 import threading
 import re
 import ipaddress
-from flask import Flask, request, jsonify
+import argparse
+import getpass
+import datetime
+import urllib.request
+import urllib.parse
+import ssl
+from flask import Flask, request, jsonify, Response, has_request_context, stream_with_context
+
+# Pre-configuration profile slots (injected when exported from Lazy Assistant app)
+DEFAULT_PORT = 5000
+DEFAULT_TOKEN = ""
+DEFAULT_KEY = ""
+DEFAULT_STRICT_E2EE = False
+DEFAULT_USE_HTTPS = True
+ACTIVE_USE_HTTPS = False
+DEFAULT_VLC_PORT = 8080
+DEFAULT_VLC_PASSWORD = ""
 
 app = Flask(__name__)
 OS_NAME = platform.system().lower()
 DISCOVERY_PORT = 5001
 
-import argparse
-import getpass
-
 # Command-line Argument Parser
-parser = argparse.ArgumentParser(description="Lazy Assistant PC Companion Server")
+parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
 parser.add_argument("--key", "-k", default="", help="AES-256 secret key for End-to-End Encryption (E2EE)")
 parser.add_argument("--only-e2ee", "--e2ee", action="store_true", help="Start strictly in End-to-End Encrypted (E2EE) mode only")
 parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
-parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("DESKPULSE_PORT", 5000)), help="HTTP server port (default: 5000)")
+parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("DESKPULSE_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
 parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
+parser.add_argument("--http", action="store_true", help="Disable HTTPS and run in plain unencrypted HTTP")
+parser.add_argument("--https", action="store_true", help="Enable HTTPS (TLS encrypted) with auto-generated self-signed certificate")
+parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem)")
+parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem)")
+parser.add_argument("--vlc-port", type=int, default=int(os.environ.get("VLC_PORT", DEFAULT_VLC_PORT)), help="VLC media player HTTP port to proxy (default: 8080 or pre-configured)")
+parser.add_argument("--vlc-password", "--vlc-pass", default=os.environ.get("VLC_PASSWORD", DEFAULT_VLC_PASSWORD), help="VLC media player HTTP web password (default: empty or pre-configured)")
 cli_args, _ = parser.parse_known_args()
 
-# Security & Authentication Configuration (Read from CLI args, env vars, or interactive input)
-AUTH_TOKEN = (cli_args.token or os.environ.get("DESKPULSE_AUTH_TOKEN", "")).strip()
-ENCRYPTION_KEY = (cli_args.key or os.environ.get("DESKPULSE_ENCRYPTION_KEY", "")).strip()
-STRICT_E2EE = cli_args.only_e2ee or os.environ.get("DESKPULSE_ONLY_E2EE", "").lower() in ("1", "true", "yes")
+def detect_adapters():
+    adapters = []
+    try:
+        import psutil
+        for iface_name, addrs in psutil.net_if_addrs().items():
+            for addr in addrs:
+                if addr.family == socket.AF_INET and addr.address != '127.0.0.1':
+                    bcast = addr.broadcast or '255.255.255.255'
+                    adapters.append({
+                        'name': iface_name,
+                        'ip': addr.address,
+                        'broadcast': bcast
+                    })
+        if adapters:
+            return adapters
+    except Exception:
+        pass
+
+    os_type = platform.system().lower()
+
+    if 'windows' in os_type:
+        try:
+            cmd = 'powershell -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -Property InterfaceAlias, IPAddress, PrefixLength | ConvertTo-Json"'
+            raw = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, text=True).strip()
+            if raw:
+                items = json.loads(raw)
+                if isinstance(items, dict):
+                    items = [items]
+                for item in items:
+                    ip = item.get('IPAddress')
+                    alias = item.get('InterfaceAlias', 'Adapter')
+                    prefix = item.get('PrefixLength', 24)
+                    if ip and ip != '127.0.0.1' and 'loopback' not in alias.lower():
+                        try:
+                            net = ipaddress.IPv4Network(f'{ip}/{prefix}', strict=False)
+                            bcast = str(net.broadcast_address)
+                        except Exception:
+                            bcast = '255.255.255.255'
+                        adapters.append({'name': alias, 'ip': ip, 'broadcast': bcast})
+        except Exception:
+            pass
+
+        if not adapters:
+            try:
+                out = subprocess.check_output('ipconfig /all', shell=True, text=True, stderr=subprocess.DEVNULL)
+                current_adapter = 'Ethernet/Wi-Fi'
+                current_ip = None
+                current_mask = '255.255.255.0'
+                for line in out.splitlines():
+                    line_s = line.strip()
+                    if line and not line.startswith(' ') and ':' in line:
+                        current_adapter = line.split(':')[0].strip()
+                        current_ip = None
+                    elif 'IPv4 Address' in line_s or 'IP Address' in line_s:
+                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
+                        if m:
+                            current_ip = m.group(1)
+                    elif 'Subnet Mask' in line_s:
+                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
+                        if m:
+                            current_mask = m.group(1)
+                    if current_ip and current_ip != '127.0.0.1':
+                        try:
+                            net = ipaddress.IPv4Network(f'{current_ip}/{current_mask}', strict=False)
+                            bcast = str(net.broadcast_address)
+                        except Exception:
+                            bcast = '255.255.255.255'
+                        adapters.append({'name': current_adapter, 'ip': current_ip, 'broadcast': bcast})
+                        current_ip = None
+            except Exception:
+                pass
+
+    elif 'darwin' in os_type:
+        try:
+            out = subprocess.check_output('ifconfig', shell=True, text=True, stderr=subprocess.DEVNULL)
+            current_iface = 'en0'
+            for line in out.splitlines():
+                if line and not line.startswith('\t') and not line.startswith(' '):
+                    current_iface = line.split(':')[0]
+                elif 'inet ' in line:
+                    parts = line.strip().split()
+                    ip = parts[1]
+                    bcast = '255.255.255.255'
+                    if 'broadcast' in parts:
+                        bcast = parts[parts.index('broadcast') + 1]
+                    if ip != '127.0.0.1':
+                        adapters.append({'name': current_iface, 'ip': ip, 'broadcast': bcast})
+        except Exception:
+            pass
+
+    else:
+        try:
+            out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show'], text=True, stderr=subprocess.DEVNULL)
+            for line in out.splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 4:
+                    iface = parts[1]
+                    ip = parts[3].split('/')[0]
+                    bcast = '255.255.255.255'
+                    if 'brd' in parts:
+                        bcast = parts[parts.index('brd') + 1]
+                    if iface != 'lo' and ip != '127.0.0.1':
+                        adapters.append({'name': iface, 'ip': ip, 'broadcast': bcast})
+        except Exception:
+            pass
+
+    if not adapters:
+        try:
+            host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
+            for i, ip in enumerate(host_ips):
+                if ip != '127.0.0.1':
+                    adapters.append({'name': f'Interface {i+1}', 'ip': ip, 'broadcast': '255.255.255.255'})
+        except Exception:
+            pass
+
+    seen_ips = set()
+    deduped = []
+    for ad in adapters:
+        if ad['ip'] not in seen_ips:
+            seen_ips.add(ad['ip'])
+            deduped.append(ad)
+    return deduped
+
+def ensure_self_signed_cert(cert_path="cert.pem", key_path="key.pem"):
+    '''Automatically generates a self-signed TLS/SSL certificate if one does not already exist.'''
+    if os.path.exists(cert_path) and os.path.exists(key_path):
+        return cert_path, key_path
+
+    print(f"[HTTPS] Automatically creating self-signed TLS certificate ({cert_path}, {key_path})...")
+
+    # Collect SANs: localhost, hostname, and all detected network adapter IPs
+    san_dns = ["localhost"]
+    try:
+        hname = socket.gethostname()
+        if hname and hname not in san_dns:
+            san_dns.append(hname)
+    except Exception:
+        pass
+
+    seen_ips = {"127.0.0.1"}
+    try:
+        for ad in detect_adapters():
+            a_ip = ad.get('ip')
+            if a_ip and a_ip not in seen_ips:
+                seen_ips.add(a_ip)
+    except Exception:
+        pass
+
+    try:
+        local_ip = socket.gethostbyname(socket.gethostname())
+        if local_ip and local_ip not in seen_ips:
+            seen_ips.add(local_ip)
+    except Exception:
+        pass
+
+    # Method 1: Use Python cryptography package
+    try:
+        from cryptography import x509
+        from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives import serialization
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = issuer = x509.Name([
+            x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Lazy Assistant"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "LazyAssistant"),
+        ])
+
+        san_list = []
+        for d in san_dns:
+            san_list.append(x509.DNSName(d))
+        for ip in seen_ips:
+            san_list.append(x509.IPAddress(ipaddress.IPv4Address(ip)))
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=365))
+            .add_extension(
+                x509.BasicConstraints(ca=True, path_length=None),
+                critical=True
+            )
+            .add_extension(
+                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                critical=False
+            )
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    key_encipherment=True,
+                    key_cert_sign=True,
+                    content_commitment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    crl_sign=False,
+                    encipher_only=False,
+                    decipher_only=False
+                ),
+                critical=True
+            )
+            .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
+            .sign(key, hashes.SHA256())
+        )
+
+        key_bytes = key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.TraditionalOpenSSL,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        fd = os.open(key_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with open(fd, "wb") as f:
+            f.write(key_bytes)
+        with open(cert_path, "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.PEM))
+        print(f"[HTTPS] Self-signed certificate created successfully: {cert_path}")
+        return cert_path, key_path
+    except Exception as e:
+        # Method 2: Fall back to openssl command line if available
+        try:
+            san_entries = [f"DNS:{d}" for d in san_dns] + [f"IP:{ip}" for ip in seen_ips]
+            san_ext_str = f"subjectAltName={','.join(san_entries)}"
+
+            cmd = [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-out", cert_path, "-keyout", key_path, "-days", "365",
+                "-subj", "/CN=LazyAssistant",
+                "-addext", san_ext_str
+            ]
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                os.chmod(key_path, 0o600)
+            except Exception:
+                pass
+            print(f"[HTTPS] OpenSSL CLI generated certificate successfully: {cert_path}")
+            return cert_path, key_path
+        except Exception as sub_err:
+            print(f"[HTTPS Warning] Could not auto-generate certificate ({e} / {sub_err}).")
+            return None, None
+
+# Security & Authentication Configuration (Read from CLI args, env vars, or defaults)
+AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("DESKPULSE_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
+ENCRYPTION_KEY = (cli_args.key or os.environ.get("LAZY_ASSISTANT_ENCRYPTION_KEY", "") or os.environ.get("DESKPULSE_ENCRYPTION_KEY", "") or DEFAULT_KEY).strip()
+STRICT_E2EE = cli_args.only_e2ee or (os.environ.get("LAZY_ASSISTANT_ONLY_E2EE", os.environ.get("DESKPULSE_ONLY_E2EE", "")).lower() in ("1", "true", "yes")) or DEFAULT_STRICT_E2EE
 
 # If strict E2EE mode was requested but key wasn't provided yet, prompt for it
 if STRICT_E2EE and not ENCRYPTION_KEY:
@@ -68,8 +402,8 @@ if STRICT_E2EE and not ENCRYPTION_KEY:
             ENCRYPTION_KEY = ""
     if not ENCRYPTION_KEY:
         print("\n[Fatal Error] Server was ordered to start in ONLY E2EE mode, but no encryption key was provided.")
-        print("Usage: python deskpulse_server.py --only-e2ee --key <YOUR_SECRET_KEY>")
-        print("   or: export DESKPULSE_ENCRYPTION_KEY=\"YOUR_SECRET_KEY\" && python3 deskpulse_server.py")
+        print("Usage: python lazy_assistant_server.py --only-e2ee --key <YOUR_SECRET_KEY>")
+        print("   or: export LAZY_ASSISTANT_ENCRYPTION_KEY=\"YOUR_SECRET_KEY\" && python3 lazy_assistant_server.py")
         sys.exit(1)
 
 # Initialize AES-256-GCM if cryptography is installed and key is set
@@ -81,7 +415,7 @@ if ENCRYPTION_KEY:
         derived_key = hashlib.sha256(ENCRYPTION_KEY.encode('utf-8')).digest()
         aes_gcm_cipher = AESGCM(derived_key)
         HAS_CRYPTO = True
-        print("[Security] E2EE AES-256-GCM initialized successfully.")
+        print("[Security] E2EE AES-256-GCM cipher initialized.")
     except ImportError:
         print("\n[Fatal Security Error] 'cryptography' library not installed.")
         print("End-to-End Encryption requires the 'cryptography' package.")
@@ -93,6 +427,7 @@ if ENCRYPTION_KEY:
         if STRICT_E2EE:
             sys.exit(1)
 
+# Windows audio initialization (Pycaw)
 HAS_PYCAW = False
 if 'windows' in OS_NAME:
     try:
@@ -100,9 +435,9 @@ if 'windows' in OS_NAME:
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
         from ctypes import cast, POINTER
         HAS_PYCAW = True
-        print("[Audio] Pycaw loaded: Windows Core Audio enabled.")
+        print("[Audio] Windows Core Audio (Pycaw) loaded.")
     except Exception:
-        print("[Audio] Pycaw not found. For instant Windows volume control: pip install pycaw")
+        print("[Audio Notice] Pycaw not detected. For native Windows volume control: pip install pycaw")
 
 def _get_pycaw_volume():
     if not HAS_PYCAW:
@@ -118,20 +453,19 @@ def _get_pycaw_volume():
             interface = devices._dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
             return cast(interface, POINTER(IAudioEndpointVolume))
     except Exception as e:
-        print(f"[Error] pycaw get endpoint failed: {e}")
+        print(f"[Audio Error] Pycaw get endpoint failed: {e}")
     return None
 
 def set_windows_volume(vol_percent):
     clamped = max(0, min(100, int(vol_percent)))
     if HAS_PYCAW:
         try:
-            volume = _get_pycaw_volume()
-            if volume:
-                volume.SetMasterVolumeLevelScalar(clamped / 100.0, None)
+            vol = _get_pycaw_volume()
+            if vol:
+                vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
                 return True
         except Exception as e:
-            print(f"[Error] pycaw set volume failed: {e}")
-
+            print(f"[Audio Error] Pycaw set volume failed: {e}")
     if shutil.which("nircmd"):
         try:
             raw_vol = int((clamped / 100.0) * 65535)
@@ -139,38 +473,35 @@ def set_windows_volume(vol_percent):
             return True
         except Exception:
             pass
-
     return False
 
 def set_windows_mute(mute_bool):
     if HAS_PYCAW:
         try:
-            volume = _get_pycaw_volume()
-            if volume:
-                volume.SetMute(1 if mute_bool else 0, None)
+            vol = _get_pycaw_volume()
+            if vol:
+                vol.SetMute(1 if mute_bool else 0, None)
                 return True
         except Exception as e:
-            print(f"[Error] pycaw mute failed: {e}")
-
+            print(f"[Audio Error] Pycaw mute failed: {e}")
     if shutil.which("nircmd"):
         try:
             subprocess.run(f"nircmd mutesysvolume {1 if mute_bool else 0}", shell=True)
             return True
         except Exception:
             pass
-
     return False
 
 def get_windows_audio():
     if HAS_PYCAW:
         try:
-            volume = _get_pycaw_volume()
-            if volume:
-                vol = int(round(volume.GetMasterVolumeLevelScalar() * 100))
-                muted = bool(volume.GetMute())
-                return vol, muted
+            vol = _get_pycaw_volume()
+            if vol:
+                v = int(round(vol.GetMasterVolumeLevelScalar() * 100))
+                m = bool(vol.GetMute())
+                return v, m
         except Exception as e:
-            print(f"[Error] pycaw get audio failed: {e}")
+            print(f"[Audio Error] Pycaw get audio failed: {e}")
     return 50, False
 
 CURRENT_BRIGHTNESS = 80
@@ -194,6 +525,25 @@ def get_system_brightness():
             out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL).decode().strip()
             if out.isdigit():
                 CURRENT_BRIGHTNESS = int(out)
+                return CURRENT_BRIGHTNESS
+        except Exception:
+            pass
+    elif 'darwin' in OS_NAME:
+        try:
+            out = subprocess.check_output("brightness -l", shell=True, stderr=subprocess.DEVNULL).decode()
+            for line in out.splitlines():
+                if "brightness" in line:
+                    val = float(line.split()[-1])
+                    CURRENT_BRIGHTNESS = int(val * 100)
+                    return CURRENT_BRIGHTNESS
+        except Exception:
+            pass
+    elif 'linux' in OS_NAME:
+        try:
+            out = subprocess.check_output("brightnessctl g", shell=True, stderr=subprocess.DEVNULL).decode().strip()
+            max_b = subprocess.check_output("brightnessctl m", shell=True, stderr=subprocess.DEVNULL).decode().strip()
+            if out.isdigit() and max_b.isdigit() and int(max_b) > 0:
+                CURRENT_BRIGHTNESS = int((int(out) / int(max_b)) * 100)
                 return CURRENT_BRIGHTNESS
         except Exception:
             pass
@@ -243,16 +593,29 @@ def decrypt_payload_if_needed(raw_data):
         iv = base64.b64decode(raw_data['iv'])
         ciphertext = base64.b64decode(raw_data['ciphertext'])
         decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
-        import json
         return json.loads(decrypted_bytes.decode('utf-8'))
     except Exception as e:
         print(f"[Security] E2EE Decryption error: {e}")
         raise ValueError(f"Decryption failed: {e}")
 
+def format_payload_str(data_dict, request_was_encrypted=False):
+    if request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
+        try:
+            plain_bytes = json.dumps(data_dict).encode('utf-8')
+            iv = os.urandom(12)
+            ciphertext = aes_gcm_cipher.encrypt(iv, plain_bytes, None)
+            return json.dumps({
+                "encrypted": True,
+                "iv": base64.b64encode(iv).decode('utf-8'),
+                "ciphertext": base64.b64encode(ciphertext).decode('utf-8')
+            })
+        except Exception as e:
+            print(f"[Security] Payload encryption error: {e}")
+    return json.dumps(data_dict)
+
 def format_response(data_dict, request_was_encrypted=False):
     if request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
         try:
-            import json
             plain_bytes = json.dumps(data_dict).encode('utf-8')
             iv = os.urandom(12)
             ciphertext = aes_gcm_cipher.encrypt(iv, plain_bytes, None)
@@ -269,7 +632,7 @@ def format_response(data_dict, request_was_encrypted=False):
 # Stops broadcasting when connected, restarts if idle > 3 hours
 LAST_CONNECTION_TIME = 0.0
 IS_CONNECTED = False
-IDLE_RESTART_THRESHOLD = int(os.environ.get("DESKPULSE_IDLE_RESTART_SEC", 3 * 3600))  # 3 hours (10,800s)
+IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("DESKPULSE_IDLE_RESTART_SEC", 3 * 3600)))
 
 @app.before_request
 def authenticate_request():
@@ -282,37 +645,38 @@ def authenticate_request():
         print("  -> Stopping UDP broadcast beacon (device is now connected).")
 
     # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches
-    is_client_encrypted = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_client_encrypted = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
 
     if (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
-        if request.path != '/status':
-            if not is_client_encrypted:
-                return jsonify({
-                    "error": "Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode. Your app profile is sending unencrypted requests. Please enable E2EE in the PC profile."
-                }), 403
+        if not is_client_encrypted:
+            return jsonify({
+                "error": "Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode. Your app profile is sending unencrypted requests. Please enable E2EE in the PC profile."
+            }), 403
 
-            # For requests that carry a payload, require valid encrypted JSON envelope
-            if request.method in ('POST', 'PUT', 'PATCH') or (request.content_length and request.content_length > 0):
-                raw_data = request.get_json(silent=True)
-                if raw_data is not None:
-                    if not isinstance(raw_data, dict) or not raw_data.get('encrypted') or not raw_data.get('iv') or not raw_data.get('ciphertext'):
-                        return jsonify({
-                            "error": "Connection Mode Mismatch: Unencrypted payload received in E2EE mode. Expected encrypted JSON wrapper."
-                        }), 403
-                    try:
-                        iv = base64.b64decode(raw_data['iv'])
-                        ciphertext = base64.b64decode(raw_data['ciphertext'])
-                        decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
-                        import json
-                        request._decrypted_payload = json.loads(decrypted_bytes.decode('utf-8'))
-                    except Exception as e:
-                        print(f"[Security] E2EE Decryption failure in before_request: {e}")
-                        return jsonify({
-                            "error": "Forbidden: Decryption failed. Encryption key mismatch between Android app and PC server."
-                        }), 403
+        # For requests that carry a payload, require valid encrypted JSON envelope
+        if request.method in ('POST', 'PUT', 'PATCH') or (request.content_length and request.content_length > 0):
+            raw_data = request.get_json(silent=True)
+            if raw_data is not None:
+                if not isinstance(raw_data, dict) or not raw_data.get('encrypted') or not raw_data.get('iv') or not raw_data.get('ciphertext'):
+                    return jsonify({
+                        "error": "Connection Mode Mismatch: Unencrypted payload received in E2EE mode. Expected encrypted JSON wrapper."
+                    }), 403
+                try:
+                    iv = base64.b64decode(raw_data['iv'])
+                    ciphertext = base64.b64decode(raw_data['ciphertext'])
+                    decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
+                    request._decrypted_payload = json.loads(decrypted_bytes.decode('utf-8'))
+                except Exception as e:
+                    print(f"[Security] E2EE Decryption failure in before_request: {e}")
+                    return jsonify({
+                        "error": "Forbidden: Decryption failed. Encryption key mismatch between Android app and PC server."
+                    }), 403
     else:
         # Server is in Open LAN (unencrypted) mode
-        if is_client_encrypted and request.path != '/status':
+        if is_client_encrypted:
             return jsonify({
                 "error": "Connection Mode Mismatch: App is sending encrypted requests, but the PC server is running in unencrypted (Open LAN) mode. Please disable E2EE in the PC profile or start the server in E2EE mode."
             }), 403
@@ -320,7 +684,10 @@ def authenticate_request():
     # 2. Enforce Auth Token and HMAC signature if configured
     if AUTH_TOKEN:
         auth_header = request.headers.get("Authorization", "")
-        custom_token = request.headers.get("X-DeskPulse-Token", "")
+        custom_token = (
+            request.headers.get("X-LazyAssistant-Token") or
+            request.headers.get("X-DeskPulse-Token", "")
+        )
         token = ""
         if auth_header.startswith("Bearer "):
             token = auth_header[7:].strip()
@@ -332,9 +699,15 @@ def authenticate_request():
                 "error": "Authentication Mismatch: PC server requires an Auth Token, but your app profile has an invalid or missing token."
             }), 401
 
-        # Check HMAC-SHA256 signature if present (prevents replay/tampering)
-        sig = request.headers.get("X-DeskPulse-Signature", "")
-        ts = request.headers.get("X-DeskPulse-Timestamp", "")
+        # Check HMAC-SHA256 signature if present
+        sig = (
+            request.headers.get("X-LazyAssistant-Signature") or
+            request.headers.get("X-DeskPulse-Signature", "")
+        )
+        ts = (
+            request.headers.get("X-LazyAssistant-Timestamp") or
+            request.headers.get("X-DeskPulse-Timestamp", "")
+        )
         if sig and ts:
             body_str = request.get_data(as_text=True)
             payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
@@ -344,15 +717,22 @@ def authenticate_request():
 
 @app.route('/status', methods=['GET'])
 def status():
-    return jsonify({
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
+    data = {
         "status": "online",
+        "app": "Lazy Assistant",
         "hostname": platform.node(),
         "os": OS_NAME,
         "platform": platform.platform(),
         "authenticated": bool(AUTH_TOKEN),
         "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
-        "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY))
-    })
+        "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
+        "use_https": bool(ACTIVE_USE_HTTPS)
+    }
+    return format_response(data, is_enc)
 
 @app.route('/audio/status', methods=['GET'])
 def audio_status():
@@ -369,13 +749,19 @@ def audio_status():
     else:
         result = {"volume": 50, "muted": False}
 
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     return format_response(result, is_enc)
 
 @app.route('/audio/volume', methods=['POST'])
 def set_volume():
     raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     data = decrypt_payload_if_needed(raw_data)
     vol = int(data.get('volume', 50))
 
@@ -390,7 +776,10 @@ def set_volume():
 @app.route('/audio/mute', methods=['POST'])
 def set_mute():
     raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     data = decrypt_payload_if_needed(raw_data)
     muted = bool(data.get('muted', False))
 
@@ -406,13 +795,19 @@ def set_mute():
 @app.route('/display/brightness', methods=['GET'])
 def get_brightness_route():
     b = get_system_brightness()
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     return format_response({"brightness": b}, is_enc)
 
 @app.route('/display/brightness', methods=['POST'])
 def set_brightness_route():
     raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     data = decrypt_payload_if_needed(raw_data)
     b = int(data.get('brightness', 80))
     set_system_brightness(b)
@@ -448,9 +843,12 @@ def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
 
 @app.route('/media/play_pause', methods=['POST'])
 def media_play_pause():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     send_system_media_key(
-        0xB3, # VK_MEDIA_PLAY_PAUSE
+        0xB3,
         "osascript -e 'tell application \"System Events\" to key code 16'",
         "playerctl play-pause || xdotool key XF86AudioPlay"
     )
@@ -458,9 +856,12 @@ def media_play_pause():
 
 @app.route('/media/next', methods=['POST'])
 def media_next():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     send_system_media_key(
-        0xB0, # VK_MEDIA_NEXT_TRACK
+        0xB0,
         "osascript -e 'tell application \"Spotify\" to next track' 2>/dev/null || osascript -e 'tell application \"Music\" to next track'",
         "playerctl next || xdotool key XF86AudioNext"
     )
@@ -468,9 +869,12 @@ def media_next():
 
 @app.route('/media/previous', methods=['POST'])
 def media_previous():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     send_system_media_key(
-        0xB1, # VK_MEDIA_PREV_TRACK
+        0xB1,
         "osascript -e 'tell application \"Spotify\" to previous track' 2>/dev/null || osascript -e 'tell application \"Music\" to previous track'",
         "playerctl previous || xdotool key XF86AudioPrev"
     )
@@ -478,16 +882,201 @@ def media_previous():
 
 @app.route('/media/stop', methods=['POST'])
 def media_stop():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     send_system_media_key(
-        0xB2, # VK_MEDIA_STOP
+        0xB2,
         "osascript -e 'tell application \"Spotify\" to pause' 2>/dev/null",
         "playerctl stop || xdotool key XF86AudioStop"
     )
     return format_response({"action": "stop", "status": "ok"}, is_enc)
 
+# ==============================================================================
+# VLC MEDIA PLAYER PROXY ENDPOINTS (All VLC traffic routed through Python server)
+# ==============================================================================
+def _proxy_to_vlc(subpath, params=None, port=None, password=None):
+    req_headers = request.headers if has_request_context() else {}
+    vlc_port = (
+        port or
+        req_headers.get("X-VLC-Port") or
+        (params.get("vlc_port") if params else None) or
+        (str(cli_args.vlc_port) if cli_args.vlc_port else None) or
+        os.environ.get("VLC_PORT") or
+        str(DEFAULT_VLC_PORT)
+    )
+    try:
+        vlc_port = int(vlc_port)
+    except Exception:
+        vlc_port = DEFAULT_VLC_PORT if DEFAULT_VLC_PORT else 8080
+
+    vlc_pass = (
+        password if password is not None else (
+            req_headers.get("X-VLC-Password") or
+            (params.get("vlc_password") if params else None) or
+            cli_args.vlc_password or
+            DEFAULT_VLC_PASSWORD or
+            os.environ.get("VLC_PASSWORD", "")
+        )
+    )
+
+    query = ""
+    if params:
+        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
+        if filtered:
+            query = "?" + urllib.parse.urlencode(filtered)
+
+    url = f"http://127.0.0.1:{vlc_port}/requests/{subpath}{query}"
+    req = urllib.request.Request(url)
+    if vlc_pass:
+        auth_bytes = f":{vlc_pass}".encode('utf-8')
+        req.add_header("Authorization", f"Basic {base64.b64encode(auth_bytes).decode('ascii')}")
+
+    try:
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            content = resp.read().decode('utf-8')
+            try:
+                return json.loads(content), resp.status
+            except Exception:
+                return {"raw": content}, resp.status
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode('utf-8')
+        return {"error": f"VLC HTTP {e.code}: Check VLC web password in settings", "details": err_body}, e.code
+    except Exception as e:
+        return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({str(e)})"}, 502
+
+@app.route('/vlc/status', methods=['GET'])
+def vlc_proxy_status():
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
+    data, code = _proxy_to_vlc("status.json", params=dict(request.args))
+    if code != 200:
+        return jsonify(data), code
+    return format_response(data, is_enc)
+
+@app.route('/vlc/command', methods=['GET', 'POST'])
+def vlc_proxy_command():
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
+    req_params = dict(request.args)
+    if request.is_json:
+        body = decrypt_payload_if_needed(request.get_json(silent=True) or {})
+        if isinstance(body, dict):
+            req_params.update(body)
+
+    data, code = _proxy_to_vlc("status.json", params=req_params)
+    if code != 200:
+        return jsonify(data), code
+    return format_response(data, is_enc)
+
+@app.route('/vlc/playlist', methods=['GET'])
+def vlc_proxy_playlist():
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
+    data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
+    if code != 200:
+        return jsonify(data), code
+    return format_response(data, is_enc)
+
+@app.route('/vlc/events', methods=['GET'])
+def vlc_proxy_events():
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
+    vlc_port = (
+        request.headers.get("X-VLC-Port") or
+        request.args.get("vlc_port") or
+        (str(cli_args.vlc_port) if cli_args.vlc_port else None) or
+        os.environ.get("VLC_PORT") or
+        str(DEFAULT_VLC_PORT)
+    )
+    try:
+        vlc_port = int(vlc_port)
+    except Exception:
+        vlc_port = DEFAULT_VLC_PORT if DEFAULT_VLC_PORT else 8080
+
+    vlc_pass = (
+        request.headers.get("X-VLC-Password") or
+        request.args.get("vlc_password") or
+        cli_args.vlc_password or
+        DEFAULT_VLC_PASSWORD or
+        os.environ.get("VLC_PASSWORD", "")
+    )
+
+    def event_stream():
+        last_state = None
+        last_title = None
+        last_length = None
+        last_time = -1
+        last_volume = -1
+        last_push_time = 0.0
+
+        while True:
+            now = time.time()
+            data, code = _proxy_to_vlc("status.json", port=vlc_port, password=vlc_pass)
+
+            if code == 200 and isinstance(data, dict):
+                curr_state = data.get("state")
+                curr_title = data.get("information", {}).get("category", {}).get("meta", {}).get("title") or data.get("title")
+                curr_length = data.get("length", 0)
+                curr_time = data.get("time", 0)
+                curr_vol = data.get("volume", 0)
+
+                elapsed = now - last_push_time if last_push_time > 0 else 0
+                expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
+                time_jump = abs(curr_time - expected_time) >= 3 if last_time >= 0 else True
+
+                state_changed = (curr_state != last_state)
+                track_changed = (curr_title != last_title or curr_length != last_length)
+                vol_changed = (curr_vol != last_volume)
+                first_push = (last_push_time == 0.0)
+
+                if first_push or state_changed or track_changed or vol_changed or time_jump:
+                    last_state = curr_state
+                    last_title = curr_title
+                    last_length = curr_length
+                    last_time = curr_time
+                    last_volume = curr_vol
+                    last_push_time = now
+
+                    payload_str = format_payload_str(data, is_enc)
+                    yield f"data: {payload_str}\n\n"
+                elif now - last_push_time >= 15.0:
+                    last_push_time = now
+                    yield ": keep-alive\n\n"
+            else:
+                if last_state != "offline":
+                    last_state = "offline"
+                    last_time = -1
+                    last_push_time = now
+                    err_dict = {"state": "stopped", "time": 0, "length": 0, "volume": 0, "error": data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"}
+                    payload_str = format_payload_str(err_dict, is_enc)
+                    yield f"data: {payload_str}\n\n"
+                elif now - last_push_time >= 15.0:
+                    last_push_time = now
+                    yield ": keep-alive\n\n"
+
+            time.sleep(0.5)
+
+    return Response(
+        stream_with_context(event_stream()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
 def _delayed_exec(cmd, delay_sec=1.5):
-    import threading
     def worker():
         try:
             time.sleep(delay_sec)
@@ -500,7 +1089,10 @@ def _delayed_exec(cmd, delay_sec=1.5):
 @app.route('/power/shutdown', methods=['POST'])
 def shutdown():
     raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
 
@@ -515,9 +1107,33 @@ def shutdown():
         _delayed_exec("systemctl poweroff", 1.5 if delay == 0 else delay)
     return format_response({"result": "shutdown initiated", "delay": delay, "status": "scheduled"}, is_enc)
 
+@app.route('/power/restart', methods=['POST'])
+def restart():
+    raw_data = request.get_json(silent=True) or {}
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
+    data = decrypt_payload_if_needed(raw_data)
+    delay = int(data.get('delay', 0))
+
+    if 'windows' in OS_NAME:
+        if delay > 0:
+            subprocess.run(f"shutdown /r /t {delay}", shell=True)
+        else:
+            _delayed_exec("shutdown /r /t 0", 1.5)
+    elif 'darwin' in OS_NAME:
+        _delayed_exec("sudo shutdown -r now", 1.5 if delay == 0 else delay)
+    else:
+        _delayed_exec("systemctl reboot", 1.5 if delay == 0 else delay)
+    return format_response({"result": "restart initiated", "delay": delay, "status": "scheduled"}, is_enc)
+
 @app.route('/power/hibernate', methods=['POST'])
 def hibernate():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     if 'windows' in OS_NAME:
         _delayed_exec("shutdown /h", 1.5)
     elif 'darwin' in OS_NAME:
@@ -528,7 +1144,10 @@ def hibernate():
 
 @app.route('/power/sleep', methods=['POST'])
 def sleep():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     if 'windows' in OS_NAME:
         _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
     elif 'darwin' in OS_NAME:
@@ -537,20 +1156,12 @@ def sleep():
         _delayed_exec("systemctl suspend", 1.5)
     return format_response({"result": "sleep initiated", "status": "scheduled"}, is_enc)
 
-@app.route('/power/restart', methods=['POST'])
-def restart():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
-    if 'windows' in OS_NAME:
-        _delayed_exec("shutdown /r /t 0", 1.5)
-    elif 'darwin' in OS_NAME:
-        _delayed_exec("sudo shutdown -r now", 1.5)
-    else:
-        _delayed_exec("systemctl reboot", 1.5)
-    return format_response({"result": "restart initiated", "status": "scheduled"}, is_enc)
-
 @app.route('/power/lock', methods=['POST'])
 def lock():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     if 'windows' in OS_NAME:
         subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
     elif 'darwin' in OS_NAME:
@@ -561,130 +1172,17 @@ def lock():
 
 @app.route('/power/cancel', methods=['POST'])
 def cancel_shutdown():
-    is_enc = request.headers.get("X-DeskPulse-Encrypted") == "true"
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-DeskPulse-Encrypted") == "true"
+    )
     if 'windows' in OS_NAME:
         subprocess.run("shutdown /a", shell=True)
     return format_response({"result": "cancelled"}, is_enc)
 
-def detect_adapters():
-    adapters = []
-    try:
-        import psutil
-        for iface_name, addrs in psutil.net_if_addrs().items():
-            for addr in addrs:
-                if addr.family == socket.AF_INET and addr.address != '127.0.0.1':
-                    bcast = addr.broadcast or '255.255.255.255'
-                    adapters.append({'name': iface_name, 'ip': addr.address, 'broadcast': bcast})
-        if adapters:
-            return adapters
-    except Exception:
-        pass
-
-    os_type = platform.system().lower()
-    if 'windows' in os_type:
-        try:
-            cmd = 'powershell -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -Property InterfaceAlias, IPAddress, PrefixLength | ConvertTo-Json"'
-            raw = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, text=True).strip()
-            if raw:
-                import json
-                items = json.loads(raw)
-                if isinstance(items, dict):
-                    items = [items]
-                for item in items:
-                    ip = item.get('IPAddress')
-                    alias = item.get('InterfaceAlias', 'Adapter')
-                    prefix = item.get('PrefixLength', 24)
-                    if ip and ip != '127.0.0.1' and 'loopback' not in alias.lower():
-                        try:
-                            net = ipaddress.IPv4Network(f'{ip}/{prefix}', strict=False)
-                            bcast = str(net.broadcast_address)
-                        except Exception:
-                            bcast = '255.255.255.255'
-                        adapters.append({'name': alias, 'ip': ip, 'broadcast': bcast})
-        except Exception:
-            pass
-
-        if not adapters:
-            try:
-                out = subprocess.check_output('ipconfig /all', shell=True, text=True, stderr=subprocess.DEVNULL)
-                current_adapter = 'Ethernet/Wi-Fi'
-                current_ip = None
-                current_mask = '255.255.255.0'
-                for line in out.splitlines():
-                    line_s = line.strip()
-                    if line and not line.startswith(' ') and ':' in line:
-                        current_adapter = line.split(':')[0].strip()
-                        current_ip = None
-                    elif 'IPv4 Address' in line_s or 'IP Address' in line_s:
-                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
-                        if m:
-                            current_ip = m.group(1)
-                    elif 'Subnet Mask' in line_s:
-                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
-                        if m:
-                            current_mask = m.group(1)
-                    if current_ip and current_ip != '127.0.0.1':
-                        try:
-                            net = ipaddress.IPv4Network(f'{current_ip}/{current_mask}', strict=False)
-                            bcast = str(net.broadcast_address)
-                        except Exception:
-                            bcast = '255.255.255.255'
-                        adapters.append({'name': current_adapter, 'ip': current_ip, 'broadcast': bcast})
-                        current_ip = None
-            except Exception:
-                pass
-    elif 'darwin' in os_type:
-        try:
-            out = subprocess.check_output('ifconfig', shell=True, text=True, stderr=subprocess.DEVNULL)
-            current_iface = 'en0'
-            for line in out.splitlines():
-                if line and not line.startswith('\t') and not line.startswith(' '):
-                    current_iface = line.split(':')[0]
-                elif 'inet ' in line:
-                    parts = line.strip().split()
-                    ip = parts[1]
-                    bcast = '255.255.255.255'
-                    if 'broadcast' in parts:
-                        bcast = parts[parts.index('broadcast') + 1]
-                    if ip != '127.0.0.1':
-                        adapters.append({'name': current_iface, 'ip': ip, 'broadcast': bcast})
-        except Exception:
-            pass
-    else:
-        try:
-            out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show'], text=True, stderr=subprocess.DEVNULL)
-            for line in out.splitlines():
-                parts = line.strip().split()
-                if len(parts) >= 4:
-                    iface = parts[1]
-                    ip = parts[3].split('/')[0]
-                    bcast = '255.255.255.255'
-                    if 'brd' in parts:
-                        bcast = parts[parts.index('brd') + 1]
-                    if iface != 'lo' and ip != '127.0.0.1':
-                        adapters.append({'name': iface, 'ip': ip, 'broadcast': bcast})
-        except Exception:
-            pass
-
-    if not adapters:
-        try:
-            host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
-            for i, ip in enumerate(host_ips):
-                if ip != '127.0.0.1':
-                    adapters.append({'name': f'Interface {i+1}', 'ip': ip, 'broadcast': '255.255.255.255'})
-        except Exception:
-            pass
-
-    seen_ips = set()
-    deduped = []
-    for ad in adapters:
-        if ad['ip'] not in seen_ips:
-            seen_ips.add(ad['ip'])
-            deduped.append(ad)
-    return deduped
-
 def select_network_adapter():
     adapters = detect_adapters()
+
     print("\n" + "=" * 60)
     print(" Network Adapter Selection for UDP Auto-Discovery Beacon")
     print("=" * 60)
@@ -693,20 +1191,20 @@ def select_network_adapter():
         print(f"  [{idx}] {ad['name']} -> IP: {ad['ip']} (Broadcast: {ad['broadcast']})")
     print("=" * 60)
 
-    env_choice = (cli_args.adapter or os.environ.get("DESKPULSE_BROADCAST_ADAPTER", "")).strip()
+    env_choice = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("DESKPULSE_BROADCAST_ADAPTER", ""))).strip()
     if env_choice:
         if env_choice.isdigit():
             c = int(env_choice)
             if 1 <= c <= len(adapters):
                 chosen = adapters[c - 1]
-                print(f"[Selection] Selected via DESKPULSE_BROADCAST_ADAPTER: [{c}] {chosen['name']} ({chosen['ip']})\n")
+                print(f"[Selection] Selected via adapter setting: [{c}] {chosen['name']} ({chosen['ip']})\n")
                 return chosen
         elif env_choice.lower() in ("0", "all"):
-            print("[Selection] Selected All Interfaces via DESKPULSE_BROADCAST_ADAPTER\n")
+            print("[Selection] Selected All Interfaces\n")
             return None
         for ad in adapters:
             if env_choice.lower() in ad['name'].lower() or env_choice == ad['ip']:
-                print(f"[Selection] Selected via DESKPULSE_BROADCAST_ADAPTER: {ad['name']} ({ad['ip']})\n")
+                print(f"[Selection] Selected adapter: {ad['name']} ({ad['ip']})\n")
                 return ad
 
     if not sys.stdin or not sys.stdin.isatty():
@@ -741,12 +1239,14 @@ def start_discovery_beacon(adapter=None):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         except Exception:
             pass
+
         bound = False
         try:
             sock.bind(('', DISCOVERY_PORT))
             bound = True
         except Exception as e:
-            print(f"[Discovery Warning] Could not bind UDP socket: {e}")
+            print(f"[Discovery Warning] Could not bind UDP socket to port {DISCOVERY_PORT}: {e}")
+
         sock.settimeout(1.0)
         last_broadcast_time = 0
 
@@ -761,6 +1261,7 @@ def start_discovery_beacon(adapter=None):
 
         while True:
             now = time.time()
+
             if IS_CONNECTED and LAST_CONNECTION_TIME > 0:
                 idle_duration = now - LAST_CONNECTION_TIME
                 if idle_duration >= IDLE_RESTART_THRESHOLD:
@@ -769,18 +1270,23 @@ def start_discovery_beacon(adapter=None):
                     print(f"\n[Auto-Discovery] No connection activity for {hours_idle:.1f} hours (> 3h threshold).")
                     print("  -> Restarting UDP auto-discovery beacon.")
 
+            use_https = bool(ACTIVE_USE_HTTPS)
             payload_dict = {
                 "service": "lazyass",
+                "app": "Lazy Assistant",
                 "hostname": platform.node(),
                 "os": OS_NAME,
                 "port": cli_args.port,
+                "use_https": use_https,
+                "protocol": "https" if use_https else "http",
                 "authenticated": bool(AUTH_TOKEN),
                 "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
                 "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
-                "version": "1.0"
+                "version": "1.1"
             }
             if adapter_ip:
                 payload_dict["ip"] = adapter_ip
+
             payload_bytes = json.dumps(payload_dict).encode('utf-8')
 
             if not IS_CONNECTED:
@@ -812,9 +1318,40 @@ def start_discovery_beacon(adapter=None):
 if __name__ == '__main__':
     selected_adapter = select_network_adapter()
     server_port = cli_args.port
-    print("======================================================")
-    print(" Lazy Assistant (Lazy Ass) Universal PC Companion Server")
+
+    ssl_context = None
+    if cli_args.http:
+        use_https = False
+    elif cli_args.https:
+        use_https = True
+    else:
+        use_https = DEFAULT_USE_HTTPS
+
+    if use_https:
+        cert_file, key_file = ensure_self_signed_cert(cli_args.cert, cli_args.keyfile)
+        if cert_file and key_file:
+            try:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
+                ssl_context = ctx
+                ACTIVE_USE_HTTPS = True
+            except Exception as ssl_err:
+                print(f"[HTTPS Warning] Could not initialize TLS 1.2+ context ({ssl_err}), falling back to HTTP.")
+                ssl_context = None
+                ACTIVE_USE_HTTPS = False
+        else:
+            print("[HTTPS Warning] Certificate not available, falling back to HTTP.")
+            ACTIVE_USE_HTTPS = False
+    else:
+        ACTIVE_USE_HTTPS = False
+
+    protocol_str = "https" if ACTIVE_USE_HTTPS else "http"
+
+    print("=" * 60)
+    print(" Lazy Assistant Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
+    print(f" Transport Protocol: [{protocol_str.upper()} {'(Self-Signed TLS Enabled)' if use_https else '(Plain Unencrypted HTTP)'}]")
     if HAS_CRYPTO and ENCRYPTION_KEY:
         print(" Security Mode: [STRICT E2EE ONLY - AES-256-GCM ENFORCED]")
     elif AUTH_TOKEN:
@@ -822,16 +1359,21 @@ if __name__ == '__main__':
     else:
         print(" Security Mode: [NON-SECURE - Open LAN]")
     print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
-    print(f" Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
+    vlc_auth_str = "password configured" if (cli_args.vlc_password or DEFAULT_VLC_PASSWORD) else "no password"
+    print(f" VLC Proxying: Active on {protocol_str}://0.0.0.0:{server_port}/vlc/ (proxies local VLC port {cli_args.vlc_port}, {vlc_auth_str})")
+    print(f" Local Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
     print(f" Broadcast Policy: Stops when connected | Restarts after 3h idle")
     if selected_adapter:
         print(f" Selected Adapter: {selected_adapter['name']} ({selected_adapter['ip']}) -> {selected_adapter['broadcast']}")
     else:
         print(" Selected Adapter: All Network Interfaces (Global Broadcast)")
-    print(f" Listening on http://0.0.0.0:{server_port}")
-    print("======================================================")
-    start_discovery_beacon(selected_adapter)
-    app.run(host='0.0.0.0', port=server_port)
-"""
+    print(f" Listening on {protocol_str}://0.0.0.0:{server_port}")
+    print("=" * 60)
 
+    start_discovery_beacon(selected_adapter)
+    if ssl_context:
+        app.run(host='0.0.0.0', port=server_port, ssl_context=ssl_context)
+    else:
+        app.run(host='0.0.0.0', port=server_port)
+"""
 }

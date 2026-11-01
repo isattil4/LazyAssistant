@@ -108,11 +108,24 @@ enum class DeskPulseNavTab(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: DeskPulseViewModel by viewModels()
+    private val pendingNavigateToVlc = mutableStateOf(false)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("navigate_to_vlc", false)) {
+            pendingNavigateToVlc.value = true
+        }
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (intent?.getBooleanExtra("navigate_to_vlc", false) == true) {
+            pendingNavigateToVlc.value = true
+        }
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -129,6 +142,32 @@ class MainActivity : ComponentActivity() {
 
                 var showConnectionDialog by remember { mutableStateOf(false) }
                 var showSettingsDialog by remember { mutableStateOf(false) }
+
+                // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                ) { /* Result handled */ }
+
+                LaunchedEffect(Unit) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                                context,
+                                android.Manifest.permission.POST_NOTIFICATIONS
+                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+
+                // Automatically switch to VLC tab when opened via VLC media notification
+                LaunchedEffect(pendingNavigateToVlc.value) {
+                    if (pendingNavigateToVlc.value) {
+                        currentTab = DeskPulseNavTab.VLC
+                        pendingNavigateToVlc.value = false
+                    }
+                }
 
                 // Handle back press if user is on sub-screens
                 BackHandler(enabled = currentTab != DeskPulseNavTab.DASHBOARD) {
@@ -229,7 +268,13 @@ class MainActivity : ComponentActivity() {
                                 onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
                                 onSetPlaybackRate = { viewModel.vlcSetPlaybackRate(it) },
                                 onOpenConnectionDetails = { showConnectionDialog = true },
-                                onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) }
+                                onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
+                                onFetchPlaylist = { viewModel.fetchVlcPlaylist() },
+                                onPlayPlaylistItem = { viewModel.playVlcPlaylistItem(it) },
+                                onSetAudioTrack = { viewModel.setVlcAudioTrack(it) },
+                                onSetSubtitleTrack = { viewModel.setVlcSubtitleTrack(it) },
+                                onVlcScreenActive = { viewModel.setVlcScreenActive(it) },
+                                onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) }
                             )
 
                             DeskPulseNavTab.PROFILES -> ProfilesScreen(
@@ -276,6 +321,9 @@ class MainActivity : ComponentActivity() {
                         onSetAutoHeartbeat = { viewModel.setAutoHeartbeatEnabled(it) },
                         onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
                         onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
+                        onSetQuickTilesRequireUnlock = { viewModel.setQuickTilesRequireUnlock(it) },
+                        onSetQuickTilesShutdownDelay = { viewModel.setQuickTilesShutdownDelaySeconds(it) },
+                        onSetQuickTilesRestartDelay = { viewModel.setQuickTilesRestartDelaySeconds(it) },
                         onToggleSimulator = { viewModel.toggleSimulatedMode() },
                         onDismiss = { showSettingsDialog = false }
                     )

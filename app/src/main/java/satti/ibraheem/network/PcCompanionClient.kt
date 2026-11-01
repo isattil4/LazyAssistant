@@ -65,18 +65,22 @@ class PcCompanionClient(
         encryptionKey: String
     ) {
         val timestamp = System.currentTimeMillis()
+        builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
         builder.header("X-DeskPulse-Timestamp", timestamp.toString())
 
         if (authToken.isNotBlank()) {
             builder.header("Authorization", "Bearer $authToken")
+            builder.header("X-LazyAssistant-Token", authToken)
             builder.header("X-DeskPulse-Token", authToken)
             // Compute HMAC-SHA256 signature for complete request authentication and integrity
             val signaturePayload = CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
             val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
+            builder.header("X-LazyAssistant-Signature", signature)
             builder.header("X-DeskPulse-Signature", signature)
         }
 
         if (isE2eeEnabled && encryptionKey.isNotBlank()) {
+            builder.header("X-LazyAssistant-Encrypted", "true")
             builder.header("X-DeskPulse-Encrypted", "true")
         }
     }
@@ -92,8 +96,8 @@ class PcCompanionClient(
             path = path,
             bodyString = "",
             authToken = profile.authToken,
-            isE2eeEnabled = false,
-            encryptionKey = ""
+            isE2eeEnabled = profile.isE2eeEnabled,
+            encryptionKey = profile.encryptionKey
         )
 
         try {
@@ -108,7 +112,12 @@ class PcCompanionClient(
                     )
                 }
                 val rawBody = response.body?.string() ?: ""
-                val json = try { JSONObject(rawBody) } catch (_: Exception) { JSONObject() }
+                val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                } else {
+                    rawBody
+                }
+                val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
                 val hostname = json.optString("hostname", "")
                 val os = json.optString("os", "")
                 val isAuth = json.optBoolean("authenticated", false)
@@ -146,6 +155,8 @@ class PcCompanionClient(
         host: String,
         port: Int,
         authToken: String = "",
+        isE2eeEnabled: Boolean = false,
+        encryptionKey: String = "",
         useHttps: Boolean = false
     ): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
@@ -158,8 +169,8 @@ class PcCompanionClient(
             path = path,
             bodyString = "",
             authToken = authToken,
-            isE2eeEnabled = false,
-            encryptionKey = ""
+            isE2eeEnabled = isE2eeEnabled,
+            encryptionKey = encryptionKey
         )
 
         try {
@@ -177,7 +188,14 @@ class PcCompanionClient(
     }
 
     suspend fun ping(profile: PcProfile): Pair<Boolean, Long?> =
-        ping(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
+        ping(
+            host = profile.host,
+            port = profile.agentPort,
+            authToken = profile.authToken,
+            isE2eeEnabled = profile.isE2eeEnabled,
+            encryptionKey = profile.encryptionKey,
+            useHttps = profile.useHttps
+        )
 
     suspend fun getSystemAudio(
         host: String,

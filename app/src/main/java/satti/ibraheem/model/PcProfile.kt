@@ -22,5 +22,5 @@ data class PcProfile(
     val authToken: String = "",
     val isE2eeEnabled: Boolean = false,
     val encryptionKey: String = "",
-    val useHttps: Boolean = false
+    val useHttps: Boolean = true
 )

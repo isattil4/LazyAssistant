@@ -7,6 +7,25 @@ enum class PlaybackState {
     UNKNOWN
 }
 
+data class VlcTrackInfo(
+    val id: Int,
+    val name: String,
+    val isSelected: Boolean = false,
+    val language: String = "",
+    val codec: String = ""
+)
+
+data class VlcPlaylistItem(
+    val id: String,
+    val name: String,
+    val durationSeconds: Long = 0,
+    val isCurrent: Boolean = false,
+    val uri: String = ""
+) {
+    val formattedDuration: String
+        get() = if (durationSeconds > 0) VlcStatus.formatDuration(durationSeconds) else ""
+}
+
 data class VlcStatus(
     val isConnected: Boolean = false,
     val latencyMs: Long? = null,
@@ -22,6 +41,10 @@ data class VlcStatus(
     val volumePercent: Int = 100,
     val isFullscreen: Boolean = false,
     val playbackRate: Float = 1.0f,
+    val audioTracks: List<VlcTrackInfo> = emptyList(),
+    val subtitleTracks: List<VlcTrackInfo> = emptyList(),
+    val currentAudioTrackId: Int = -1,
+    val currentSubtitleTrackId: Int = -1,
     val errorMessage: String? = null
 ) {
     val formattedTime: String

@@ -344,8 +344,8 @@ fun GuideScreen() {
                             // Command Snippet Box
                             CodeSnippetBox(
                                 title = "# Run on PC in Non-Secure Mode:",
-                                code = "python deskpulse_server.py",
-                                onCopy = { copyToClipboard("non_secure_cmd", "python deskpulse_server.py") },
+                                code = "python lazy_assistant_server.py",
+                                onCopy = { copyToClipboard("non_secure_cmd", "python lazy_assistant_server.py") },
                                 isCopied = copiedItem == "non_secure_cmd"
                             )
 
@@ -399,39 +399,39 @@ fun GuideScreen() {
                             }
 
                             Text(
-                                text = "• Header Authentication: Lazy Assistant attaches 'Authorization: Bearer <token>' and 'X-DeskPulse-Token' with each request.\n• HMAC-SHA256 Request Signing: The app cryptographically signs every request timestamp and body. If any packet is tampered with or delayed, the PC companion instantly rejects it.\n• Zero Dependencies: Uses standard Python library (hmac, hashlib).",
+                                text = "• Header Authentication: Lazy Assistant attaches 'Authorization: Bearer <token>' and 'X-LazyAssistant-Token' with each request.\n• HMAC-SHA256 Request Signing: The app cryptographically signs every request timestamp and body. If any packet is tampered with or delayed, the PC companion instantly rejects it.\n• Zero Dependencies: Uses standard Python library (hmac, hashlib).",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
                             )
 
                             // CLI Flag (One-Liner - Easiest)
                             CodeSnippetBox(
                                 title = "# Step 1: One-Liner CLI Flag (Windows / Linux / macOS):",
-                                code = "python deskpulse_server.py --token my_secret_token",
-                                onCopy = { copyToClipboard("cli_token", "python deskpulse_server.py --token my_secret_token") },
+                                code = "python lazy_assistant_server.py --token my_secret_token",
+                                onCopy = { copyToClipboard("cli_token", "python lazy_assistant_server.py --token my_secret_token") },
                                 isCopied = copiedItem == "cli_token"
                             )
 
                             // Windows CMD
                             CodeSnippetBox(
                                 title = "# Alternative: Windows Command Prompt (CMD):",
-                                code = "set DESKPULSE_AUTH_TOKEN=my_secret_token\npython deskpulse_server.py",
-                                onCopy = { copyToClipboard("win_cmd_token", "set DESKPULSE_AUTH_TOKEN=my_secret_token && python deskpulse_server.py") },
+                                code = "set LAZY_ASSISTANT_AUTH_TOKEN=my_secret_token\npython lazy_assistant_server.py",
+                                onCopy = { copyToClipboard("win_cmd_token", "set LAZY_ASSISTANT_AUTH_TOKEN=my_secret_token && python lazy_assistant_server.py") },
                                 isCopied = copiedItem == "win_cmd_token"
                             )
 
                             // Windows PowerShell
                             CodeSnippetBox(
                                 title = "# Alternative: Windows PowerShell:",
-                                code = "\$env:DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\npython deskpulse_server.py",
-                                onCopy = { copyToClipboard("win_ps_token", "\$env:DESKPULSE_AUTH_TOKEN=\"my_secret_token\"; python deskpulse_server.py") },
+                                code = "\$env:LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"\npython lazy_assistant_server.py",
+                                onCopy = { copyToClipboard("win_ps_token", "\$env:LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"; python lazy_assistant_server.py") },
                                 isCopied = copiedItem == "win_ps_token"
                             )
 
                             // Linux / macOS
                             CodeSnippetBox(
                                 title = "# Alternative: Linux / macOS (Bash / Zsh):",
-                                code = "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\"\npython3 deskpulse_server.py",
-                                onCopy = { copyToClipboard("linux_bash_token", "export DESKPULSE_AUTH_TOKEN=\"my_secret_token\" && python3 deskpulse_server.py") },
+                                code = "export LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"\npython3 lazy_assistant_server.py",
+                                onCopy = { copyToClipboard("linux_bash_token", "export LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\" && python3 lazy_assistant_server.py") },
                                 isCopied = copiedItem == "linux_bash_token"
                             )
                         }
@@ -493,11 +493,11 @@ fun GuideScreen() {
                             // Step 2: Strict E2EE CLI Flag (Cross-Platform - Easiest & Safest)
                             CodeSnippetBox(
                                 title = "# Step 2: Run in Strict E2EE Mode (Rejects unencrypted commands):",
-                                code = "python deskpulse_server.py --only-e2ee --key my_aes_passphrase\n# Or run without exposing key in terminal history (prompts interactively):\npython deskpulse_server.py --only-e2ee",
+                                code = "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase\n# Or run without exposing key in terminal history (prompts interactively):\npython lazy_assistant_server.py --only-e2ee",
                                 onCopy = {
                                     copyToClipboard(
                                         "cli_e2ee",
-                                        "python deskpulse_server.py --only-e2ee --key my_aes_passphrase"
+                                        "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase"
                                     )
                                 },
                                 isCopied = copiedItem == "cli_e2ee"
@@ -506,11 +506,11 @@ fun GuideScreen() {
                             // Step 3: Standard E2EE via CLI
                             CodeSnippetBox(
                                 title = "# Standard E2EE via CLI flag:",
-                                code = "python deskpulse_server.py --key my_aes_passphrase",
+                                code = "python lazy_assistant_server.py --key my_aes_passphrase",
                                 onCopy = {
                                     copyToClipboard(
                                         "cli_std_e2ee",
-                                        "python deskpulse_server.py --key my_aes_passphrase"
+                                        "python lazy_assistant_server.py --key my_aes_passphrase"
                                     )
                                 },
                                 isCopied = copiedItem == "cli_std_e2ee"
@@ -519,11 +519,11 @@ fun GuideScreen() {
                             // Step 4: Or via Environment Variables (Windows CMD)
                             CodeSnippetBox(
                                 title = "# Alternative: Windows CMD via Environment Variables:",
-                                code = "set DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase\nset DESKPULSE_ONLY_E2EE=true\npython deskpulse_server.py",
+                                code = "set LAZY_ASSISTANT_ENCRYPTION_KEY=my_aes_passphrase\nset LAZY_ASSISTANT_ONLY_E2EE=true\npython lazy_assistant_server.py",
                                 onCopy = {
                                     copyToClipboard(
                                         "win_cmd_e2ee",
-                                        "set DESKPULSE_ENCRYPTION_KEY=my_aes_passphrase && set DESKPULSE_ONLY_E2EE=true && python deskpulse_server.py"
+                                        "set LAZY_ASSISTANT_ENCRYPTION_KEY=my_aes_passphrase && set LAZY_ASSISTANT_ONLY_E2EE=true && python lazy_assistant_server.py"
                                     )
                                 },
                                 isCopied = copiedItem == "win_cmd_e2ee"
@@ -532,11 +532,11 @@ fun GuideScreen() {
                             // Alternative: Linux / macOS
                             CodeSnippetBox(
                                 title = "# Alternative: Linux / macOS Bash via Environment Variables:",
-                                code = "export DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\"\nexport DESKPULSE_ONLY_E2EE=\"true\"\npython3 deskpulse_server.py",
+                                code = "export LAZY_ASSISTANT_ENCRYPTION_KEY=\"my_aes_passphrase\"\nexport LAZY_ASSISTANT_ONLY_E2EE=\"true\"\npython3 lazy_assistant_server.py",
                                 onCopy = {
                                     copyToClipboard(
                                         "linux_bash_e2ee",
-                                        "export DESKPULSE_ENCRYPTION_KEY=\"my_aes_passphrase\" && export DESKPULSE_ONLY_E2EE=\"true\" && python3 deskpulse_server.py"
+                                        "export LAZY_ASSISTANT_ENCRYPTION_KEY=\"my_aes_passphrase\" && export LAZY_ASSISTANT_ONLY_E2EE=\"true\" && python3 lazy_assistant_server.py"
                                     )
                                 },
                                 isCopied = copiedItem == "linux_bash_e2ee"
@@ -625,7 +625,7 @@ fun GuideScreen() {
                                 )
                             )
                             Text(
-                                text = "Save these script files in the same folder as deskpulse_server.py on your PC for double-click launching with interactive mode selection:",
+                                text = "Save these script files in the same folder as lazy_assistant_server.py on your PC for double-click launching with interactive mode selection:",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                             )
 
@@ -643,19 +643,19 @@ set /p mode="Enter choice (1-4): "
 
 if "%mode%"=="1" (
     echo Starting in Non-Secure Mode...
-    python deskpulse_server.py
+    python lazy_assistant_server.py
 )
 if "%mode%"=="2" (
     set /p token="Enter Auth Token: "
-    python deskpulse_server.py --token %token%
+    python lazy_assistant_server.py --token %token%
 )
 if "%mode%"=="3" (
     set /p key="Enter AES Encryption Key: "
-    python deskpulse_server.py --key %key%
+    python lazy_assistant_server.py --key %key%
 )
 if "%mode%"=="4" (
     set /p key="Enter AES Encryption Key: "
-    python deskpulse_server.py --only-e2ee --key %key%
+    python lazy_assistant_server.py --only-e2ee --key %key%
 )
 pause
 """
@@ -670,7 +670,7 @@ pause
                             ) {
                                 Icon(if (copiedItem == "win_bat_script") Icons.Default.Done else Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (copiedItem == "win_bat_script") "Windows start_deskpulse.bat Copied!" else "Copy Windows Starter Script (start_deskpulse.bat)", fontWeight = FontWeight.Bold)
+                                Text(if (copiedItem == "win_bat_script") "Windows start_lazy_assistant.bat Copied!" else "Copy Windows Starter Script (start_lazy_assistant.bat)", fontWeight = FontWeight.Bold)
                             }
 
                             // Linux .sh generator
@@ -686,16 +686,16 @@ read -p "Enter choice (1-4): " mode
 
 if [ "${'$'}mode" = "1" ]; then
     echo "Starting in Non-Secure Mode..."
-    python3 deskpulse_server.py
+    python3 lazy_assistant_server.py
 elif [ "${'$'}mode" = "2" ]; then
     read -p "Enter Auth Token: " token
-    python3 deskpulse_server.py --token "${'$'}token"
+    python3 lazy_assistant_server.py --token "${'$'}token"
 elif [ "${'$'}mode" = "3" ]; then
     read -p "Enter AES Encryption Key: " key
-    python3 deskpulse_server.py --key "${'$'}key"
+    python3 lazy_assistant_server.py --key "${'$'}key"
 elif [ "${'$'}mode" = "4" ]; then
     read -p "Enter AES Encryption Key: " key
-    python3 deskpulse_server.py --only-e2ee --key "${'$'}key"
+    python3 lazy_assistant_server.py --only-e2ee --key "${'$'}key"
 fi
 """
                             OutlinedButton(
@@ -792,7 +792,7 @@ fi
                                         )
                                     )
                                     Text(
-                                        text = "TLS/SSL configuration options for deskpulse_server.py",
+                                        text = "TLS/SSL configuration options for lazy_assistant_server.py",
                                         style = MaterialTheme.typography.labelSmall.copy(color = PulseCyan)
                                     )
                                 }
@@ -806,7 +806,7 @@ fi
                             // Method 1: Self-Signed OpenSSL Cert
                             CodeSnippetBox(
                                 title = "# Method 1: Generate Self-Signed Cert with OpenSSL:",
-                                code = "openssl req -x509 -newkey rsa:4096 -nodes -out cert.pem -keyout key.pem -days 365\n# In deskpulse_server.py line 911, pass:\n# app.run(host='0.0.0.0', port=server_port, ssl_context=('cert.pem', 'key.pem'))",
+                                code = "openssl req -x509 -newkey rsa:4096 -nodes -out cert.pem -keyout key.pem -days 365\n# In lazy_assistant_server.py line 911, pass:\n# app.run(host='0.0.0.0', port=server_port, ssl_context=('cert.pem', 'key.pem'))",
                                 onCopy = {
                                     copyToClipboard(
                                         "openssl_cmd",
@@ -819,7 +819,7 @@ fi
                             // Method 2: On-the-Fly pyOpenSSL
                             CodeSnippetBox(
                                 title = "# Method 2: Ad-Hoc Testing via pyOpenSSL:",
-                                code = "pip install pyOpenSSL\n# In deskpulse_server.py: app.run(..., ssl_context='adhoc')",
+                                code = "pip install pyOpenSSL\n# In lazy_assistant_server.py: app.run(..., ssl_context='adhoc')",
                                 onCopy = { copyToClipboard("pyopenssl_cmd", "pip install pyOpenSSL") },
                                 isCopied = copiedItem == "pyopenssl_cmd"
                             )
@@ -877,6 +877,64 @@ fi
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
                             )
 
+                            // Notice: Pre-configured export available from PC Configurations
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(PulseCyan.copy(alpha = 0.12f))
+                                    .border(1.dp, PulseCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .padding(14.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(PulseCyan)
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = "PRE-CONFIGURED SCRIPT EXPORT",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = Color.Black,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                )
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(PulseEmerald.copy(alpha = 0.2f))
+                                                .border(0.8.dp, PulseEmerald, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "RECOMMENDED",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = PulseEmerald,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 9.sp
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "Did you know? You can configure and export this script directly from the Target PCs screen! Go to Target PCs > Tap the terminal icon on your PC card (or inside Edit PC Profile) to export a companion script already loaded with your AES encryption key, HMAC auth token, port, and chosen security mode.",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextPrimaryDark,
+                                            lineHeight = 18.sp,
+                                            fontSize = 12.sp
+                                        )
+                                    )
+                                }
+                            }
+
                             CodeSnippetBox(
                                 title = "# Step 1: Install requirements (terminal / cmd)",
                                 code = "pip install flask pycaw cryptography screen_brightness_control",
@@ -886,15 +944,15 @@ fi
 
                             CodeSnippetBox(
                                 title = "# Step 2: Run server (open LAN mode)",
-                                code = "python deskpulse_server.py",
-                                onCopy = { copyToClipboard("py_run", "python deskpulse_server.py") },
+                                code = "python lazy_assistant_server.py",
+                                onCopy = { copyToClipboard("py_run", "python lazy_assistant_server.py") },
                                 isCopied = copiedItem == "py_run"
                             )
 
                             CodeSnippetBox(
                                 title = "# Step 3: Run in Strict E2EE Mode (Blocks unencrypted access)",
-                                code = "python deskpulse_server.py --only-e2ee --key my_aes_passphrase\n# Or omit --key to enter passphrase interactively:\npython deskpulse_server.py --only-e2ee",
-                                onCopy = { copyToClipboard("py_run_e2ee", "python deskpulse_server.py --only-e2ee --key my_aes_passphrase") },
+                                code = "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase\n# Or omit --key to enter passphrase interactively:\npython lazy_assistant_server.py --only-e2ee",
+                                onCopy = { copyToClipboard("py_run_e2ee", "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase") },
                                 isCopied = copiedItem == "py_run_e2ee"
                             )
 
@@ -916,7 +974,7 @@ fi
                                         )
                                     )
                                     Text(
-                                        text = "• --only-e2ee / --e2ee: Starts strictly in End-to-End Encrypted mode. Rejects all unencrypted traffic with HTTP 403.\n• -k, --key <KEY>: AES-256 secret key for E2EE (prompts hidden input if omitted with --only-e2ee).\n• -t, --token <TOKEN>: Authentication token for HMAC-SHA256 request signing.\n• -p, --port <PORT>: HTTP server port (default: 5000).\n• -a, --adapter <NAME/IP/INDEX>: Network adapter for UDP discovery beacon (bypasses prompt).",
+                                        text = "• --only-e2ee / --e2ee: Starts strictly in End-to-End Encrypted mode. Rejects all unencrypted traffic with HTTP 403.\n• -k, --key <KEY>: AES-256 secret key for E2EE (prompts hidden input if omitted with --only-e2ee).\n• -t, --token <TOKEN>: Authentication token for HMAC-SHA256 request signing.\n• -p, --port <PORT>: HTTP server port (default: 5000).\n• -a, --adapter <NAME/IP/INDEX>: Network adapter for UDP discovery beacon (bypasses prompt).\n• --vlc-port <PORT>: VLC media player HTTP port to proxy (default: 8080).\n• --vlc-password, --vlc-pass <PASSWORD>: VLC media player Lua HTTP web password (pre-configured when exported from Computers screen).",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = TextSecondaryDark,
                                             fontSize = 11.sp,
@@ -1053,7 +1111,7 @@ fi
                             }
 
                             Text(
-                                text = "Lazy Assistant integrates directly into Android's Quick Settings shade with 5 dedicated tiles. Control your PC instantly without unlocking or opening the app:",
+                                text = "Lazy Assistant integrates directly into Android's Quick Settings shade with 6 dedicated tiles. Control your PC instantly with configurable countdown delays and device lock security:",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
                             )
 
@@ -1083,11 +1141,65 @@ fi
                                     desc = "Instantly locks the active desktop user session when stepping away."
                                 )
                                 SecurityTierRow(
+                                    badge = "RESTART PC",
+                                    badgeColor = Color(0xFF3B82F6),
+                                    title = "1-Tap Restart",
+                                    desc = "Reboots your PC safely with configurable countdown delay from app Settings."
+                                )
+                                SecurityTierRow(
                                     badge = "SHUTDOWN",
                                     badgeColor = PulseRose,
                                     title = "1-Tap Shutdown",
-                                    desc = "Initiates a clean, safe system power down on your remote computer."
+                                    desc = "Initiates a clean, safe system power down on your remote computer with configurable delay."
                                 )
+                            }
+
+                            // Quick Tile Settings & Security Card
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PulseCardBgElevated)
+                                    .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(PulseCyan)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "CONFIGURABLE",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = Color.Black,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 9.sp
+                                                )
+                                            )
+                                        }
+                                        Text(
+                                            text = "Tile Delays & Lock Screen Protection",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                color = PulseCyan,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    }
+                                    Text(
+                                        text = "• Configurable Delays: In app Settings, you can customize safety countdown delays (0s, 5s, 10s, 30s, 60s) for Shutdown and Restart tiles to prevent abrupt interruptions.\n• Device Lock Protection: Enable 'Require Device Unlock' in Settings to prevent quick tiles from triggering when the phone screen is locked.",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            fontSize = 11.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    )
+                                }
                             }
 
                             GuideStepItem(
@@ -1103,7 +1215,7 @@ fi
                             GuideStepItem(
                                 number = "3",
                                 title = "Drag Lazy Assistant Tiles Up",
-                                description = "Scroll down to find 'Sleep PC', 'Mute PC', 'Hibernate PC', 'Lock PC', and 'Shutdown PC', then hold and drag them into your active tiles section."
+                                description = "Scroll down to find 'Sleep PC', 'Mute PC', 'Hibernate PC', 'Lock PC', 'Restart PC', and 'Shutdown PC', then hold and drag them into your active tiles section."
                             )
                         }
                     }
@@ -1169,6 +1281,11 @@ fi
                                 number = "4",
                                 title = "Set Lua HTTP Password",
                                 description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password (e.g. 'admin') and click Save. Restart VLC!"
+                            )
+                            GuideStepItem(
+                                number = "5",
+                                title = "Server Credentials (CLI vs Pre-Configured)",
+                                description = "If running the standalone script from this guide, pass your VLC credentials via CLI arguments: 'python lazy_assistant_server.py --vlc-password <password>' (and '--vlc-port <port>' if customized). Alternatively, configure your computer in the Computers screen and export the tailored script where VLC port and password are pre-loaded automatically!"
                             )
                         }
                     }

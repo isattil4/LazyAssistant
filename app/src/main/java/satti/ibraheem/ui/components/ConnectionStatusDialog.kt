@@ -396,7 +396,7 @@ fun ConnectionStatusDialog(
                             Column {
                                 Text("Connection Checklist:", color = PulseAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 Text("1. Make sure PC and phone are on the same Wi-Fi.", color = TextSecondaryDark, fontSize = 11.sp)
-                                Text("2. Start 'python deskpulse_server.py' on PC.", color = TextSecondaryDark, fontSize = 11.sp)
+                                Text("2. Start 'python lazy_assistant_server.py' on PC.", color = TextSecondaryDark, fontSize = 11.sp)
                                 Text("3. Allow Python through Windows Firewall if prompted.", color = TextSecondaryDark, fontSize = 11.sp)
                             }
                         }

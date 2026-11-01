@@ -18,10 +18,14 @@ import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.VlcClient
 import satti.ibraheem.network.WakeOnLanUtil
+import satti.ibraheem.service.VlcMediaNotificationManager
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import satti.ibraheem.model.VlcPlaylistItem
+import satti.ibraheem.model.VlcTrackInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +46,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(DeskPulseUiState())
     val uiState: StateFlow<DeskPulseUiState> = _uiState.asStateFlow()
 
+    private val _isVlcScreenActive = MutableStateFlow(false)
+
     private var vlcPollingJob: Job? = null
+    private var vlcStreamJob: Job? = null
     private var pingJob: Job? = null
     private var timerJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -50,6 +57,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     private var brightnessJob: Job? = null
 
     init {
+        activeInstance = this
         loadSettings()
         observeProfiles()
         startVlcPolling()
@@ -71,6 +79,9 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         val themeMode = try { AppThemeMode.valueOf(themeModeStr) } catch (_: Exception) { AppThemeMode.SYSTEM }
         val amoledDark = prefs.getBoolean("amoled_dark", false)
         val portraitLocked = prefs.getBoolean("portrait_locked", false)
+        val quickTilesRequireUnlock = prefs.getBoolean("quick_tiles_require_unlock", false)
+        val quickTilesShutdownDelay = prefs.getInt("quick_tiles_shutdown_delay", 0)
+        val quickTilesRestartDelay = prefs.getInt("quick_tiles_restart_delay", 0)
         val savedControlOrder = loadControlOrder()
 
         _uiState.update {
@@ -88,6 +99,9 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 themeMode = themeMode,
                 isAmoledDark = amoledDark,
                 isPortraitLocked = portraitLocked,
+                quickTilesRequireUnlock = quickTilesRequireUnlock,
+                quickTilesShutdownDelaySeconds = quickTilesShutdownDelay,
+                quickTilesRestartDelaySeconds = quickTilesRestartDelay,
                 controlOrder = savedControlOrder
             )
         }
@@ -194,6 +208,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(vlcSeekSeconds = clamped) }
         triggerClickHaptic()
         showNotification("VLC skip step: ${clamped}s")
+        syncVlcNotification()
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
@@ -239,6 +254,31 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(isPortraitLocked = locked) }
         triggerClickHaptic()
         showNotification(if (locked) "App locked to Portrait mode" else "Auto-rotation enabled")
+    }
+
+    // --- QUICK SETTINGS TILES PREFERENCES ---
+
+    fun setQuickTilesRequireUnlock(require: Boolean) {
+        prefs.edit().putBoolean("quick_tiles_require_unlock", require).apply()
+        _uiState.update { it.copy(quickTilesRequireUnlock = require) }
+        triggerClickHaptic()
+        showNotification(if (require) "Quick Tiles require unlocked device" else "Quick Tiles usable on lock screen")
+    }
+
+    fun setQuickTilesShutdownDelaySeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 300)
+        prefs.edit().putInt("quick_tiles_shutdown_delay", clamped).apply()
+        _uiState.update { it.copy(quickTilesShutdownDelaySeconds = clamped) }
+        triggerClickHaptic()
+        showNotification(if (clamped > 0) "Quick Shutdown delay: ${clamped}s" else "Quick Shutdown: Immediate (0s)")
+    }
+
+    fun setQuickTilesRestartDelaySeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 300)
+        prefs.edit().putInt("quick_tiles_restart_delay", clamped).apply()
+        _uiState.update { it.copy(quickTilesRestartDelaySeconds = clamped) }
+        triggerClickHaptic()
+        showNotification(if (clamped > 0) "Quick Restart delay: ${clamped}s" else "Quick Restart: Immediate (0s)")
     }
 
     // --- DASHBOARD REORDERABLE CONTROLS ---
@@ -340,6 +380,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
                     // Check live connectivity
                     refreshConnectionStatus(isManual = false)
+                    startVlcEventStream(selected)
                 }
             }
         }
@@ -349,6 +390,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         triggerClickHaptic()
         _uiState.update { it.copy(selectedProfile = profile) }
         refreshConnectionStatus(isManual = true)
+        startVlcEventStream(profile)
     }
 
     fun toggleSimulatedMode() {
@@ -400,7 +442,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             val online = statusResult.isOnline
             val latency = statusResult.latencyMs
             val modeMismatch = statusResult.modeMismatchWarning
-            val vlcRes = vlcClient.getStatus(profile.host, profile.vlcPort, profile.vlcPassword)
+            val vlcRes = vlcClient.getStatus(profile)
 
             _uiState.update {
                 it.copy(
@@ -434,6 +476,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 }.onFailure { err ->
                     handleRejectionError(err.message)
                 }
+            }
+
+            if (online || vlcRes.isConnected) {
+                startVlcEventStream(profile)
             }
 
             if (isManual) {
@@ -620,56 +666,119 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- VLC CONTROLS ---
 
-    private fun startVlcPolling() {
-        vlcPollingJob?.cancel()
-        vlcPollingJob = viewModelScope.launch {
-            // Seed sample media in simulated mode
-            _uiState.update {
-                it.copy(
-                    vlcStatus = VlcStatus(
-                        isConnected = true,
-                        latencyMs = 10L,
-                        state = PlaybackState.PLAYING,
-                        title = "Interstellar - Stay (Hans Zimmer)",
-                        artist = "Hans Zimmer",
-                        album = "Interstellar Soundtrack",
-                        timeSeconds = 142,
-                        lengthSeconds = 412,
-                        positionPercent = 142f / 412f,
-                        volumePercent = 90,
-                        playbackRate = 1.0f
-                    )
+    fun setVlcScreenActive(active: Boolean) {
+        _isVlcScreenActive.value = active
+    }
+
+    fun syncVlcNotification() {
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.Main) {
+            try {
+                VlcMediaNotificationManager.updateNotification(
+                    getApplication(),
+                    state.vlcStatus,
+                    state.selectedProfile,
+                    state.vlcSeekSeconds
                 )
-            }
+            } catch (_: Exception) {}
+        }
+    }
 
-            while (isActive) {
-                delay(1500)
-                val state = _uiState.value
-                val profile = state.selectedProfile
+    private fun startVlcEventStream(profile: PcProfile?) {
+        vlcStreamJob?.cancel()
+        if (profile == null) return
 
-                if (state.isSimulatedMode) {
-                    // Simulate playback time progression
-                    if (state.vlcStatus.state == PlaybackState.PLAYING && state.vlcStatus.lengthSeconds > 0) {
-                        val newTime = (state.vlcStatus.timeSeconds + 1).coerceAtMost(state.vlcStatus.lengthSeconds)
-                        _uiState.update {
-                            it.copy(
-                                vlcStatus = it.vlcStatus.copy(
-                                    timeSeconds = newTime,
-                                    positionPercent = newTime.toFloat() / it.vlcStatus.lengthSeconds
-                                )
+        vlcStreamJob = viewModelScope.launch(Dispatchers.IO) {
+            if (_uiState.value.isSimulatedMode) return@launch
+
+            try {
+                vlcClient.streamVlcEvents(profile).collect { newStatus ->
+                    if (!newStatus.isConnected && !newStatus.errorMessage.isNullOrBlank()) {
+                        // Call once: if failed, update state, notify user on app side, and do not retry
+                        _uiState.update { current -> current.copy(isVlcOnline = false) }
+                        showNotification("VLC Events: ${newStatus.errorMessage}. Tap refresh to reconnect.", isError = true)
+                    } else {
+                        _uiState.update { current ->
+                            current.copy(
+                                isVlcOnline = newStatus.isConnected,
+                                vlcLatencyMs = newStatus.latencyMs ?: current.vlcLatencyMs,
+                                vlcStatus = if (newStatus.isConnected) newStatus else current.vlcStatus
                             )
                         }
-                    }
-                } else if (profile != null) {
-                    val status = vlcClient.getStatus(profile.host, profile.vlcPort, profile.vlcPassword)
-                    _uiState.update {
-                        it.copy(
-                            isVlcOnline = status.isConnected,
-                            vlcLatencyMs = status.latencyMs,
-                            vlcStatus = status
-                        )
+                        syncVlcNotification()
                     }
                 }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _uiState.update { current -> current.copy(isVlcOnline = false) }
+                showNotification("VLC Events: ${e.localizedMessage ?: "Connection error"}. Tap refresh to reconnect.", isError = true)
+            }
+        }
+    }
+
+    private fun startVlcPolling() {
+        vlcPollingJob?.cancel()
+        vlcPollingJob = viewModelScope.launch(Dispatchers.IO) {
+            // Seed sample media in simulated mode
+            if (_uiState.value.isSimulatedMode) {
+                _uiState.update {
+                    it.copy(
+                        vlcStatus = VlcStatus(
+                            isConnected = true,
+                            latencyMs = 10L,
+                            state = PlaybackState.PLAYING,
+                            title = "Interstellar - Stay (Hans Zimmer)",
+                            artist = "Hans Zimmer",
+                            album = "Interstellar Soundtrack",
+                            timeSeconds = 142,
+                            lengthSeconds = 412,
+                            positionPercent = 142f / 412f,
+                            volumePercent = 90,
+                            playbackRate = 1.0f
+                        )
+                    )
+                }
+            }
+
+            var lastFallbackPollTime = 0L
+
+            while (isActive) {
+                val state = _uiState.value
+                val profile = state.selectedProfile
+                val isPlaying = state.vlcStatus.state == PlaybackState.PLAYING
+
+                // 1. Client-Side Progress Interpolation (advances smoothly every second while playing)
+                if (isPlaying && state.vlcStatus.lengthSeconds > 0) {
+                    val newTime = (state.vlcStatus.timeSeconds + 1).coerceAtMost(state.vlcStatus.lengthSeconds)
+                    _uiState.update {
+                        it.copy(
+                            vlcStatus = it.vlcStatus.copy(
+                                timeSeconds = newTime,
+                                positionPercent = newTime.toFloat() / it.vlcStatus.lengthSeconds
+                            )
+                        )
+                    }
+                    syncVlcNotification()
+                }
+
+                // 2. Slow fallback heartbeat poll only when VLC is offline or event stream disconnected
+                val now = System.currentTimeMillis()
+                if (!state.isSimulatedMode && profile != null && !state.isVlcOnline && (now - lastFallbackPollTime >= 10000L)) {
+                    lastFallbackPollTime = now
+                    val status = vlcClient.getStatus(profile)
+                    if (status.isConnected) {
+                        _uiState.update {
+                            it.copy(
+                                isVlcOnline = true,
+                                vlcLatencyMs = status.latencyMs,
+                                vlcStatus = status
+                            )
+                        }
+                        syncVlcNotification()
+                    }
+                }
+
+                delay(1000L) // 1-second base ticker for smooth client-side interpolation
             }
         }
     }
@@ -682,6 +791,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(vlcStatus = it.vlcStatus.copy(state = nextState))
         }
+        syncVlcNotification()
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) {
@@ -690,7 +800,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         viewModelScope.launch {
-            vlcClient.sendCommand(profile.host, profile.vlcPort, profile.vlcPassword, "pl_pause")
+            vlcClient.sendCommand(profile, "pl_pause")
         }
     }
 
@@ -699,6 +809,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(vlcStatus = it.vlcStatus.copy(state = PlaybackState.STOPPED, timeSeconds = 0, positionPercent = 0f))
         }
+        syncVlcNotification()
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) {
@@ -707,7 +818,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         viewModelScope.launch {
-            vlcClient.sendCommand(profile.host, profile.vlcPort, profile.vlcPassword, "pl_stop")
+            vlcClient.sendCommand(profile, "pl_stop")
         }
     }
 
@@ -727,12 +838,13 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 )
             }
+            syncVlcNotification()
             showNotification("VLC: Next Track")
             return
         }
 
         viewModelScope.launch {
-            vlcClient.sendCommand(profile.host, profile.vlcPort, profile.vlcPassword, "pl_next")
+            vlcClient.sendCommand(profile, "pl_next")
         }
     }
 
@@ -752,12 +864,13 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 )
             }
+            syncVlcNotification()
             showNotification("VLC: Previous Track")
             return
         }
 
         viewModelScope.launch {
-            vlcClient.sendCommand(profile.host, profile.vlcPort, profile.vlcPassword, "pl_previous")
+            vlcClient.sendCommand(profile, "pl_previous")
         }
     }
 
@@ -775,6 +888,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncVlcNotification()
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) return
@@ -782,9 +896,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val param = if (deltaSeconds >= 0) "+${deltaSeconds}s" else "${deltaSeconds}s"
             vlcClient.sendCommand(
-                profile.host,
-                profile.vlcPort,
-                profile.vlcPassword,
+                profile,
                 "seek",
                 mapOf("val" to param)
             )
@@ -804,15 +916,14 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncVlcNotification()
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) return
 
         viewModelScope.launch {
             vlcClient.sendCommand(
-                profile.host,
-                profile.vlcPort,
-                profile.vlcPassword,
+                profile,
                 "seek",
                 mapOf("val" to target.toString())
             )
@@ -832,15 +943,14 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncVlcNotification()
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) return
 
         viewModelScope.launch {
             vlcClient.sendCommand(
-                profile.host,
-                profile.vlcPort,
-                profile.vlcPassword,
+                profile,
                 "volume",
                 mapOf("val" to rawVlcVolume.toString())
             )
@@ -861,7 +971,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         viewModelScope.launch {
-            vlcClient.sendCommand(profile.host, profile.vlcPort, profile.vlcPassword, "fullscreen")
+            vlcClient.sendCommand(profile, "fullscreen")
         }
     }
 
@@ -879,12 +989,80 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             vlcClient.sendCommand(
-                profile.host,
-                profile.vlcPort,
-                profile.vlcPassword,
+                profile,
                 "rate",
                 mapOf("val" to rate.toString())
             )
+        }
+    }
+
+    fun fetchVlcPlaylist() {
+        val profile = _uiState.value.selectedProfile ?: return
+        if (_uiState.value.isSimulatedMode) {
+            _uiState.update {
+                it.copy(
+                    vlcPlaylist = listOf(
+                        VlcPlaylistItem("1", "Hans Zimmer - Stay (Interstellar)", 412, isCurrent = true),
+                        VlcPlaylistItem("2", "Blade Runner 2049 - Tears in the Rain", 320, isCurrent = false),
+                        VlcPlaylistItem("3", "Inception - Time", 275, isCurrent = false)
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPlaylist = true) }
+            val result = vlcClient.getPlaylist(profile)
+            result.onSuccess { playlist ->
+                _uiState.update { it.copy(vlcPlaylist = playlist, isLoadingPlaylist = false) }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingPlaylist = false) }
+            }
+        }
+    }
+
+    fun playVlcPlaylistItem(itemId: String) {
+        triggerClickHaptic()
+        val profile = _uiState.value.selectedProfile ?: return
+        if (_uiState.value.isSimulatedMode) {
+            _uiState.update { state ->
+                state.copy(
+                    vlcPlaylist = state.vlcPlaylist.map { it.copy(isCurrent = it.id == itemId) },
+                    vlcStatus = state.vlcStatus.copy(
+                        title = state.vlcPlaylist.find { it.id == itemId }?.name ?: state.vlcStatus.title,
+                        state = PlaybackState.PLAYING,
+                        timeSeconds = 0
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            vlcClient.sendCommand(profile, "pl_play", mapOf("id" to itemId))
+            delay(400)
+            val status = vlcClient.getStatus(profile)
+            _uiState.update { it.copy(vlcStatus = status) }
+            fetchVlcPlaylist()
+        }
+    }
+
+    fun setVlcAudioTrack(trackId: Int) {
+        triggerClickHaptic()
+        _uiState.update { it.copy(selectedAudioTrackId = trackId) }
+        val profile = _uiState.value.selectedProfile ?: return
+        viewModelScope.launch {
+            vlcClient.sendCommand(profile, "audio_track", mapOf("val" to trackId.toString()))
+            showNotification("Audio track changed")
+        }
+    }
+
+    fun setVlcSubtitleTrack(trackId: Int) {
+        triggerClickHaptic()
+        _uiState.update { it.copy(selectedSubtitleTrackId = trackId) }
+        val profile = _uiState.value.selectedProfile ?: return
+        viewModelScope.launch {
+            vlcClient.sendCommand(profile, "subtitle_track", mapOf("val" to trackId.toString()))
+            showNotification(if (trackId < 0) "Subtitles disabled" else "Subtitle track changed")
         }
     }
 
@@ -1026,7 +1204,24 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        VlcMediaNotificationManager.cancelNotification(getApplication())
+        vlcStreamJob?.cancel()
+        vlcPollingJob?.cancel()
+        pingJob?.cancel()
+        timerJob?.cancel()
+        heartbeatJob?.cancel()
+        volumeJob?.cancel()
+        brightnessJob?.cancel()
+        if (activeInstance == this) {
+            activeInstance = null
+        }
+    }
+
     companion object {
         const val PYTHON_COMPANION_SCRIPT = satti.ibraheem.util.CompanionScriptConstants.PYTHON_COMPANION_SCRIPT
+        var activeInstance: DeskPulseViewModel? = null
+            private set
     }
 }

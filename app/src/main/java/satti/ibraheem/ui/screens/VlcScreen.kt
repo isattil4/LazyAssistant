@@ -22,9 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Fullscreen
@@ -33,10 +36,13 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
@@ -44,14 +50,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +96,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VlcScreen(
     state: DeskPulseUiState,
@@ -96,10 +110,24 @@ fun VlcScreen(
     onToggleFullscreen: () -> Unit,
     onSetPlaybackRate: (Float) -> Unit,
     onOpenConnectionDetails: () -> Unit,
-    onSetSeekSeconds: ((Int) -> Unit)? = null
+    onSetSeekSeconds: ((Int) -> Unit)? = null,
+    onFetchPlaylist: () -> Unit = {},
+    onPlayPlaylistItem: (String) -> Unit = {},
+    onSetAudioTrack: (Int) -> Unit = {},
+    onSetSubtitleTrack: (Int) -> Unit = {},
+    onVlcScreenActive: (Boolean) -> Unit = {},
+    onRefreshConnection: () -> Unit = {}
 ) {
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
+
+    // Signal active screen viewing for adaptive polling
+    DisposableEffect(Unit) {
+        onVlcScreenActive(true)
+        onDispose {
+            onVlcScreenActive(false)
+        }
+    }
 
     // Infinite rotation for vinyl disc when playing
     val infiniteTransition = rememberInfiniteTransition(label = "disc_spin")
@@ -113,8 +141,22 @@ fun VlcScreen(
         label = "rotation"
     )
 
+    // Scrubber local state
     var isUserScrubbing by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableFloatStateOf(0f) }
+
+    // Volume slider debouncing/throttling state
+    var isUserDraggingVolume by remember { mutableStateOf(false) }
+    var localVolume by remember { mutableFloatStateOf(vlc.volumePercent.toFloat()) }
+    LaunchedEffect(vlc.volumePercent) {
+        if (!isUserDraggingVolume) {
+            localVolume = vlc.volumePercent.toFloat()
+        }
+    }
+
+    // Sheets
+    var showPlaylistSheet by remember { mutableStateOf(false) }
+    var showTracksSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -128,8 +170,68 @@ fun VlcScreen(
         item {
             VlcTargetHeader(
                 state = state,
-                onOpenDetails = onOpenConnectionDetails
+                onOpenDetails = onOpenConnectionDetails,
+                onRefresh = onRefreshConnection
             )
+        }
+
+        // Quick Navigation Buttons: Playlist & Tracks / Subtitles
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onFetchPlaylist()
+                        showPlaylistSheet = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vlc_open_playlist_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseCardBgElevated,
+                        contentColor = TextPrimaryDark
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.QueueMusic,
+                        contentDescription = null,
+                        tint = PulseAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (state.vlcPlaylist.isNotEmpty()) "Playlist (${state.vlcPlaylist.size})" else "Playlist",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = { showTracksSheet = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vlc_open_tracks_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseCardBgElevated,
+                        contentColor = TextPrimaryDark
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Subtitles,
+                        contentDescription = null,
+                        tint = PulseCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Tracks & Subs",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
         }
 
         // Media Vinyl Art / Disc Visualization
@@ -399,8 +501,10 @@ fun VlcScreen(
             }
         }
 
-        // VLC Dedicated Volume Card
+        // VLC Dedicated Volume Card (Throttled & Debounced)
         item {
+            val displayVolume = if (isUserDraggingVolume) localVolume.toInt() else vlc.volumePercent
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -420,9 +524,9 @@ fun VlcScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = if (vlc.volumePercent == 0) Icons.Default.VolumeMute else Icons.Default.VolumeUp,
+                                imageVector = if (displayVolume == 0) Icons.Default.VolumeMute else Icons.Default.VolumeUp,
                                 contentDescription = null,
-                                tint = if (vlc.volumePercent > 100) PulseRose else PulseAmber,
+                                tint = if (displayVolume > 100) PulseRose else PulseAmber,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column {
@@ -434,9 +538,9 @@ fun VlcScreen(
                                     )
                                 )
                                 Text(
-                                    text = if (vlc.volumePercent > 100) "Audio Boost Active (up to 200%)" else "Standard Volume (0-100%)",
+                                    text = if (displayVolume > 100) "Audio Boost Active (up to 200%)" else "Standard Volume (0-100%)",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (vlc.volumePercent > 100) PulseRose else TextMutedDark,
+                                        color = if (displayVolume > 100) PulseRose else TextMutedDark,
                                         fontSize = 10.sp
                                     )
                                 )
@@ -444,10 +548,10 @@ fun VlcScreen(
                         }
 
                         Text(
-                            text = if (vlc.volumePercent > 100) "${vlc.volumePercent}% BOOST" else "${vlc.volumePercent}%",
+                            text = if (displayVolume > 100) "$displayVolume% BOOST" else "$displayVolume%",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = if (vlc.volumePercent > 100) PulseRose else PulseAmber
+                                color = if (displayVolume > 100) PulseRose else PulseAmber
                             ),
                             maxLines = 1,
                             softWrap = false
@@ -457,13 +561,20 @@ fun VlcScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Slider(
-                        value = vlc.volumePercent.toFloat(),
-                        onValueChange = { onSetVlcVolume(it.toInt()) },
+                        value = localVolume,
+                        onValueChange = {
+                            isUserDraggingVolume = true
+                            localVolume = it
+                        },
+                        onValueChangeFinished = {
+                            isUserDraggingVolume = false
+                            onSetVlcVolume(localVolume.toInt())
+                        },
                         valueRange = 0f..200f,
                         modifier = Modifier.fillMaxWidth().testTag("vlc_volume_slider"),
                         colors = SliderDefaults.colors(
-                            thumbColor = if (vlc.volumePercent > 100) PulseRose else PulseAmber,
-                            activeTrackColor = if (vlc.volumePercent > 100) PulseRose else PulseAmber,
+                            thumbColor = if (displayVolume > 100) PulseRose else PulseAmber,
+                            activeTrackColor = if (displayVolume > 100) PulseRose else PulseAmber,
                             inactiveTrackColor = PulseCardBgElevated
                         )
                     )
@@ -481,7 +592,11 @@ fun VlcScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(PulseCardBgElevated)
-                                    .clickable { onSetVlcVolume((vlc.volumePercent + delta).coerceIn(0, 200)) }
+                                    .clickable {
+                                        val newVol = (vlc.volumePercent + delta).coerceIn(0, 200)
+                                        localVolume = newVol.toFloat()
+                                        onSetVlcVolume(newVol)
+                                    }
                                     .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -504,7 +619,7 @@ fun VlcScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(0 to "Mute", 50 to "50%", 100 to "100%", 150 to "150%", 200 to "200% Max").forEach { (vol, label) ->
-                            val isSelected = vlc.volumePercent == vol
+                            val isSelected = displayVolume == vol
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -514,7 +629,10 @@ fun VlcScreen(
                                             if (vol > 100) PulseRose.copy(alpha = 0.25f) else PulseAmber.copy(alpha = 0.25f)
                                         } else PulseCardBgElevated
                                     )
-                                    .clickable { onSetVlcVolume(vol) }
+                                    .clickable {
+                                        localVolume = vol.toFloat()
+                                        onSetVlcVolume(vol)
+                                    }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -589,12 +707,336 @@ fun VlcScreen(
             }
         }
     }
+
+    // Playlist Bottom Sheet
+    if (showPlaylistSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPlaylistSheet = false },
+            containerColor = PulseCardBg,
+            contentColor = TextPrimaryDark,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "VLC Playlist",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimaryDark
+                            )
+                        )
+                        Text(
+                            text = "${state.vlcPlaylist.size} items queued",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onFetchPlaylist,
+                        modifier = Modifier.testTag("vlc_refresh_playlist_button")
+                    ) {
+                        if (state.isLoadingPlaylist) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = PulseAmber,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh Playlist",
+                                tint = PulseAmber
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (state.vlcPlaylist.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (state.isLoadingPlaylist) "Loading playlist..." else "No items found in VLC playlist",
+                            style = MaterialTheme.typography.bodyMedium.copy(color = TextMutedDark)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(state.vlcPlaylist, key = { it.id }) { item ->
+                            val isCurrent = item.isCurrent
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isCurrent) PulseAmber.copy(alpha = 0.15f) else PulseCardBgElevated)
+                                    .border(
+                                        1.dp,
+                                        if (isCurrent) PulseAmber else Color.Transparent,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        onPlayPlaylistItem(item.id)
+                                        showPlaylistSheet = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCurrent) Icons.Default.PlayArrow else Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = if (isCurrent) PulseAmber else TextMutedDark,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isCurrent) PulseAmber else TextPrimaryDark
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (item.formattedDuration.isNotBlank()) {
+                                            Text(
+                                                text = item.formattedDuration,
+                                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (isCurrent) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(PulseAmber)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "PLAYING",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = Color.Black,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.sp
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Tracks & Subtitles Bottom Sheet
+    if (showTracksSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showTracksSheet = false },
+            containerColor = PulseCardBg,
+            contentColor = TextPrimaryDark,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp)
+            ) {
+                Text(
+                    text = "Audio & Subtitle Streams",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    )
+                )
+                Text(
+                    text = "Switch active audio stream or subtitle track in VLC",
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Audio Tracks Section
+                Text(
+                    text = "AUDIO TRACKS",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = PulseAmber,
+                        letterSpacing = 1.sp
+                    )
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (vlc.audioTracks.isEmpty()) {
+                    Text(
+                        text = "No audio streams detected for current media",
+                        style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        vlc.audioTracks.forEach { track ->
+                            val isSelected = track.id == vlc.currentAudioTrackId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) PulseAmber.copy(alpha = 0.15f) else PulseCardBgElevated)
+                                    .border(1.dp, if (isSelected) PulseAmber else Color.Transparent, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onSetAudioTrack(track.id)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = track.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = if (isSelected) PulseAmber else TextPrimaryDark,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = PulseAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+                HorizontalDivider(color = PulseBorder)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Subtitle Tracks Section
+                Text(
+                    text = "SUBTITLE TRACKS",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = PulseCyan,
+                        letterSpacing = 1.sp
+                    )
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (vlc.subtitleTracks.isEmpty()) {
+                    Text(
+                        text = "No subtitle streams detected (or disabled)",
+                        style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val isNoneSelected = vlc.currentSubtitleTrackId == -1
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isNoneSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated)
+                                .border(1.dp, if (isNoneSelected) PulseCyan else Color.Transparent, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onSetSubtitleTrack(-1)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Disable Subtitles",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = if (isNoneSelected) PulseCyan else TextSecondaryDark,
+                                    fontWeight = if (isNoneSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            )
+                            if (isNoneSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = PulseCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        vlc.subtitleTracks.forEach { track ->
+                            val isSelected = track.id == vlc.currentSubtitleTrackId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated)
+                                    .border(1.dp, if (isSelected) PulseCyan else Color.Transparent, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onSetSubtitleTrack(track.id)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = track.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = if (isSelected) PulseCyan else TextPrimaryDark,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun VlcTargetHeader(
     state: DeskPulseUiState,
-    onOpenDetails: () -> Unit
+    onOpenDetails: () -> Unit,
+    onRefresh: () -> Unit
 ) {
     val profile = state.selectedProfile
     val isOnline = state.isVlcOnline || state.isSimulatedMode
@@ -604,12 +1046,15 @@ private fun VlcTargetHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(PulseCardBgElevated)
-            .clickable(onClick = onOpenDetails)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onOpenDetails)
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -638,16 +1083,40 @@ private fun VlcTargetHeader(
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = PulseAmber,
                         fontWeight = FontWeight.SemiBold
-                    )
+                    ),
+                    modifier = Modifier.clickable(onClick = onOpenDetails)
                 )
             }
             Text(
-                text = if (isOnline) "Ready" else "Tap for status",
+                text = if (isOnline) "Ready" else "Offline",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     color = if (isOnline) PulseAmber else PulseRose
-                )
+                ),
+                modifier = Modifier.clickable(onClick = onOpenDetails)
             )
+
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("vlc_refresh_button")
+            ) {
+                if (state.isCheckingConnection) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = PulseAmber,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh VLC Connection",
+                        tint = PulseAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 }

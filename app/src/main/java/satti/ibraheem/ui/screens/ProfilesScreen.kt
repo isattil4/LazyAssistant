@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.ui.components.ExportConfiguredScriptDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -81,6 +83,7 @@ fun ProfilesScreen(
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
+    var exportingProfile by remember { mutableStateOf<PcProfile?>(null) }
 
     Column(
         modifier = Modifier
@@ -162,6 +165,9 @@ fun ProfilesScreen(
                         editingProfile = profile
                         showEditDialog = true
                     },
+                    onExport = {
+                        exportingProfile = profile
+                    },
                     onDelete = { onDeleteProfile(profile) },
                     onSetDefault = { onSetDefaultProfile(profile) }
                 )
@@ -179,6 +185,13 @@ fun ProfilesScreen(
             onDismiss = { showEditDialog = false }
         )
     }
+
+    if (exportingProfile != null) {
+        ExportConfiguredScriptDialog(
+            profile = exportingProfile!!,
+            onDismiss = { exportingProfile = null }
+        )
+    }
 }
 
 @Composable
@@ -187,6 +200,7 @@ private fun PcProfileItemCard(
     isSelected: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit,
     onSetDefault: () -> Unit
 ) {
@@ -275,7 +289,7 @@ private fun PcProfileItemCard(
                     }
                 }
 
-                // Selected Checkmark Pill (Prevent wrapping into Activ\ne)
+                // Selected Checkmark Pill
                 if (isSelected) {
                     Box(
                         modifier = Modifier
@@ -309,7 +323,7 @@ private fun PcProfileItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // OS, MAC, and Security Info
+                // OS, MAC, and Security Info with persistent badges
                 Row(
                     modifier = Modifier.weight(1f).padding(end = 8.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -420,8 +434,15 @@ private fun PcProfileItemCard(
                     }
                 }
 
-                // Buttons
+                // Action Buttons: Export Script, Default, Edit, Delete
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = onExport,
+                        modifier = Modifier.size(36.dp).testTag("export_script_button_${profile.id}")
+                    ) {
+                        Icon(Icons.Default.Terminal, contentDescription = "Export Server Script", tint = PulseEmerald, modifier = Modifier.size(18.dp))
+                    }
+
                     if (!profile.isDefault) {
                         IconButton(
                             onClick = onSetDefault,

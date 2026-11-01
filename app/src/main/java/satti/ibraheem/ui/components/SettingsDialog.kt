@@ -18,15 +18,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Power
-import androidx.compose.material.icons.filled.ScreenLockPortrait
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.ScreenLockPortrait
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -63,6 +64,7 @@ import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -86,6 +88,9 @@ fun SettingsDialog(
     onSetAutoHeartbeat: (Boolean) -> Unit,
     onSetHeartbeatInterval: (Int) -> Unit,
     onSetVlcSeekSeconds: (Int) -> Unit,
+    onSetQuickTilesRequireUnlock: (Boolean) -> Unit = {},
+    onSetQuickTilesShutdownDelay: (Int) -> Unit = {},
+    onSetQuickTilesRestartDelay: (Int) -> Unit = {},
     onToggleSimulator: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -122,7 +127,7 @@ fun SettingsDialog(
                         )
                     )
                     Text(
-                        text = "Theme, haptics & network preferences",
+                        text = "Theme, quick tiles, haptics & network",
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -298,7 +303,269 @@ fun SettingsDialog(
                     }
                 }
 
-                // Section 1: Haptic Feedback
+                // Section 1: Quick Settings Tiles
+                SectionHeaderLabel(title = "QUICK SETTINGS TILES", icon = Icons.Default.Tune)
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_settings_tiles_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Gate tiles behind device unlock
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = if (state.quickTilesRequireUnlock) PulseCyan else TextSecondaryDark,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Require Device Unlock",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                }
+                                Text(
+                                    text = if (state.quickTilesRequireUnlock) {
+                                        "Quick tiles will prompt to unlock phone before sending commands to PC"
+                                    } else {
+                                        "Quick tiles can be activated directly from phone lockscreen without unlocking"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+                            Switch(
+                                checked = state.quickTilesRequireUnlock,
+                                onCheckedChange = { onSetQuickTilesRequireUnlock(it) },
+                                colors = switchColors(),
+                                modifier = Modifier.testTag("qs_require_unlock_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // Quick Shutdown Delay
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Quick Shutdown Delay",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                )
+                                Text(
+                                    text = "Delay countdown before PC powers off from notification shade tile",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+                            Text(
+                                text = if (state.quickTilesShutdownDelaySeconds > 0) "${state.quickTilesShutdownDelaySeconds}s" else "Immediate (0s)",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseRose,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+
+                        // Presets
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0 to "0s", 5 to "5s", 10 to "10s", 30 to "30s", 60 to "60s").forEach { (seconds, label) ->
+                                val isSelected = state.quickTilesShutdownDelaySeconds == seconds
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) PulseRose.copy(alpha = 0.25f) else PulseCardBg)
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) PulseRose else PulseBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { onSetQuickTilesShutdownDelay(seconds) }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (isSelected) PulseRose else TextMutedDark,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        // Stepper for custom seconds
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fine Tune Shutdown Delay",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onSetQuickTilesShutdownDelay((state.quickTilesShutdownDelaySeconds - 5).coerceAtLeast(0)) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = "Decrease shutdown delay", modifier = Modifier.size(12.dp))
+                                }
+                                Text(
+                                    text = "${state.quickTilesShutdownDelaySeconds}s",
+                                    style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                OutlinedButton(
+                                    onClick = { onSetQuickTilesShutdownDelay((state.quickTilesShutdownDelaySeconds + 5).coerceAtMost(300)) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Increase shutdown delay", modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // Quick Restart Delay
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Quick Restart Delay",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                )
+                                Text(
+                                    text = "Delay countdown before PC restarts when triggered from Quick Settings tile",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+                            Text(
+                                text = if (state.quickTilesRestartDelaySeconds > 0) "${state.quickTilesRestartDelaySeconds}s" else "Immediate (0s)",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+
+                        // Presets
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0 to "0s", 5 to "5s", 10 to "10s", 30 to "30s", 60 to "60s").forEach { (seconds, label) ->
+                                val isSelected = state.quickTilesRestartDelaySeconds == seconds
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBg)
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) PulseAmber else PulseBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { onSetQuickTilesRestartDelay(seconds) }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (isSelected) PulseAmber else TextMutedDark,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        // Stepper for custom restart seconds
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fine Tune Restart Delay",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onSetQuickTilesRestartDelay((state.quickTilesRestartDelaySeconds - 5).coerceAtLeast(0)) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = "Decrease restart delay", modifier = Modifier.size(12.dp))
+                                }
+                                Text(
+                                    text = "${state.quickTilesRestartDelaySeconds}s",
+                                    style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                OutlinedButton(
+                                    onClick = { onSetQuickTilesRestartDelay((state.quickTilesRestartDelaySeconds + 5).coerceAtMost(300)) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.size(height = 28.dp, width = 36.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Increase restart delay", modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 2: Haptic Feedback
                 SectionHeaderLabel(title = "HAPTIC FEEDBACK", icon = Icons.Default.Vibration)
 
                 Card(
@@ -407,7 +674,7 @@ fun SettingsDialog(
                     }
                 }
 
-                // Section 2: Connection & Heartbeat Monitoring
+                // Section 3: Connection & Heartbeat Monitoring
                 SectionHeaderLabel(title = "CONNECTION MONITORING", icon = Icons.Default.Sensors)
 
                 Card(
@@ -572,7 +839,7 @@ fun SettingsDialog(
                     }
                 }
 
-                // Section 3: VLC Media Remote Controls & Seek Time Customization
+                // Section 4: VLC Media Remote Controls & Seek Time Customization
                 SectionHeaderLabel(title = "VLC PLAYBACK CONTROLS", icon = Icons.Default.OndemandVideo)
 
                 Card(

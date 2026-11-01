@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -127,6 +128,7 @@ fun ProfileEditDialog(
     var useHttps by remember { mutableStateOf(initialProfile?.useHttps ?: false) }
     var showAuthToken by remember { mutableStateOf(false) }
     var showEncryptionKey by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
 
     var hostError by remember { mutableStateOf(false) }
 
@@ -591,7 +593,7 @@ fun ProfileEditDialog(
                                     .padding(8.dp)
                             ) {
                                 Text(
-                                    text = "No companions detected. Ensure 'python deskpulse_server.py' is running on your PC and both devices are connected to the same Wi-Fi network.",
+                                    text = "No companions detected. Ensure 'python lazy_assistant_server.py' is running on your PC and both devices are connected to the same Wi-Fi network.",
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         color = TextSecondaryDark,
                                         fontSize = 11.sp,
@@ -976,7 +978,7 @@ fun ProfileEditDialog(
                                         )
                                     }
                                     Text(
-                                        text = "• Zero authentication tokens or encryption headers are sent over the wire.\n• Ideal for trusted private home Wi-Fi networks.\n• Works out-of-the-box with standard 'python deskpulse_server.py'.\n• Lowest latency and fastest execution.",
+                                        text = "• Zero authentication tokens or encryption headers are sent over the wire.\n• Ideal for trusted private home Wi-Fi networks.\n• Works out-of-the-box with standard 'python lazy_assistant_server.py'.\n• Lowest latency and fastest execution.",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             color = TextSecondaryDark,
                                             fontSize = 11.sp,
@@ -1115,6 +1117,117 @@ fun ProfileEditDialog(
                     }
                 }
 
+                // Export Configured Server Script Card
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("export_configured_script_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseEmerald.copy(alpha = 0.5f), PulseBorder)))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(PulseEmerald.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Terminal,
+                                        contentDescription = null,
+                                        tint = PulseEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "COMPANION SCRIPT EXPORT",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = PulseEmerald,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp
+                                        )
+                                    )
+                                    Text(
+                                        text = "Pre-loaded with this PC's configuration",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = TextMutedDark,
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
+
+                            // Persistent mode badge
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        when (securityMode) {
+                                            SecurityConnectionMode.E2EE -> PulseEmerald.copy(alpha = 0.2f)
+                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(alpha = 0.2f)
+                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(alpha = 0.12f)
+                                        }
+                                    )
+                                    .border(
+                                        0.8.dp,
+                                        when (securityMode) {
+                                            SecurityConnectionMode.E2EE -> PulseEmerald.copy(alpha = 0.5f)
+                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(alpha = 0.5f)
+                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(alpha = 0.3f)
+                                        },
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = when (securityMode) {
+                                        SecurityConnectionMode.E2EE -> "E2EE PRE-CONFIGURED"
+                                        SecurityConnectionMode.TOKEN_AUTH -> "TOKEN PRE-CONFIGURED"
+                                        SecurityConnectionMode.NON_SECURE -> "OPEN LAN"
+                                    },
+                                    fontSize = 9.sp,
+                                    color = when (securityMode) {
+                                        SecurityConnectionMode.E2EE -> PulseEmerald
+                                        SecurityConnectionMode.TOKEN_AUTH -> PulseCyan
+                                        SecurityConnectionMode.NON_SECURE -> PulseEmerald
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Export or copy lazy_assistant_server.py pre-loaded with agent port $agentPort${if (securityMode == SecurityConnectionMode.E2EE) ", your AES-256 key" else if (securityMode == SecurityConnectionMode.TOKEN_AUTH) ", your Auth Token" else ""} to run directly on your PC without command line flags.",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, fontSize = 11.sp, lineHeight = 15.sp)
+                        )
+
+                        Button(
+                            onClick = { showExportDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = Color.Black),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("export_configured_script_from_dialog_button")
+                        ) {
+                            Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Export Configured Server Script (.py)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+
                 // Default Checkbox
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1188,6 +1301,36 @@ fun ProfileEditDialog(
             }
         }
     )
+
+    if (showExportDialog) {
+        val validAgentPort = agentPort.toIntOrNull() ?: 5000
+        val validVlcPort = vlcPort.toIntOrNull() ?: 8080
+        val finalAuthToken = if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
+        val finalIsE2ee = securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank()
+        val finalEncryptionKey = if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
+        val finalHttps = if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
+
+        val previewProfile = PcProfile(
+            id = initialProfile?.id ?: 0L,
+            name = name.ifBlank { "My PC" },
+            host = host.ifBlank { "127.0.0.1" },
+            agentPort = validAgentPort,
+            vlcPort = validVlcPort,
+            vlcPassword = vlcPassword,
+            macAddress = macAddress,
+            isWolEnabled = isWolEnabled,
+            osType = osType,
+            isDefault = isDefault,
+            authToken = finalAuthToken,
+            isE2eeEnabled = finalIsE2ee,
+            encryptionKey = finalEncryptionKey,
+            useHttps = finalHttps
+        )
+        ExportConfiguredScriptDialog(
+            profile = previewProfile,
+            onDismiss = { showExportDialog = false }
+        )
+    }
 }
 
 @Composable
