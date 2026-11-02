@@ -129,9 +129,14 @@ object VlcMediaNotificationManager {
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return@Runnable
 
-                // Only show notification when media is actively playing or paused
+                // Stop and cancel notification when media playback is finished or connection is lost
+                val isPlaybackFinished = vlcStatus.state == PlaybackState.STOPPED ||
+                        (vlcStatus.lengthSeconds > 0 && vlcStatus.timeSeconds >= vlcStatus.lengthSeconds && vlcStatus.state != PlaybackState.PLAYING) ||
+                        (vlcStatus.title.isBlank() && vlcStatus.filename.isBlank())
+
                 val isMediaActive = vlcStatus.isConnected &&
-                        (vlcStatus.state == PlaybackState.PLAYING || vlcStatus.state == PlaybackState.PAUSED)
+                        (vlcStatus.state == PlaybackState.PLAYING || vlcStatus.state == PlaybackState.PAUSED) &&
+                        !isPlaybackFinished
 
                 if (!isMediaActive) {
                     cancelNotification(context)
@@ -205,13 +210,13 @@ object VlcMediaNotificationManager {
                 }
 
                 val actionRewind = Notification.Action.Builder(
-                    R.drawable.ic_notif_rewind,
+                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_rewind),
                     "-${seekSeconds}s",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_SEEK_BACK, 201)
                 ).build()
 
                 val actionPrev = Notification.Action.Builder(
-                    R.drawable.ic_notif_prev,
+                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_prev),
                     "Previous",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_PREV, 202)
                 ).build()
@@ -219,19 +224,19 @@ object VlcMediaNotificationManager {
                 val playPauseIcon = if (isPlaying) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
                 val playPauseText = if (isPlaying) "Pause" else "Play"
                 val actionPlayPause = Notification.Action.Builder(
-                    playPauseIcon,
+                    android.graphics.drawable.Icon.createWithResource(context, playPauseIcon),
                     playPauseText,
                     createActionPendingIntent(VlcMediaReceiver.ACTION_PLAY_PAUSE, 203)
                 ).build()
 
                 val actionNext = Notification.Action.Builder(
-                    R.drawable.ic_notif_next,
+                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_next),
                     "Next",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_NEXT, 204)
                 ).build()
 
                 val actionForward = Notification.Action.Builder(
-                    R.drawable.ic_notif_forward,
+                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_forward),
                     "+${seekSeconds}s",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_SEEK_FWD, 205)
                 ).build()

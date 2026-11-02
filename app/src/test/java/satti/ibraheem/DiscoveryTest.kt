@@ -166,4 +166,37 @@ class DiscoveryTest {
         assertEquals("10.0.0.45", discovered.ip)
         assertEquals("Office-PC", discovered.hostname)
     }
+
+    @Test
+    fun testParseMinimalIpAndPortBeaconPayload() {
+        val payload = """
+            {
+                "service": "lazyass",
+                "ip": "192.168.1.100",
+                "port": 5000
+            }
+        """.trimIndent()
+
+        val json = JSONObject(payload)
+        val senderSocketIp = "192.168.1.255"
+        val explicitIp = json.optString("ip", "").trim()
+        val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderSocketIp
+        val rawHostname = json.optString("hostname", json.optString("name", "")).trim()
+        val hostname = if (rawHostname.isNotBlank()) rawHostname else "PC ($targetIp)"
+
+        val discovered = DiscoveredPc(
+            ip = targetIp,
+            hostname = hostname,
+            osType = OsType.WINDOWS,
+            port = json.getInt("port"),
+            isAuthenticated = json.optBoolean("authenticated", false),
+            isE2eeEnabled = json.optBoolean("e2ee_enabled", false)
+        )
+
+        assertEquals("192.168.1.100", discovered.ip)
+        assertEquals("PC (192.168.1.100)", discovered.hostname)
+        assertEquals(5000, discovered.port)
+        assertFalse(discovered.isAuthenticated)
+        assertFalse(discovered.isE2eeEnabled)
+    }
 }

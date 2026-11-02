@@ -450,7 +450,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     companionLatencyMs = latency,
                     isVlcOnline = vlcRes.isConnected,
                     vlcLatencyMs = vlcRes.latencyMs,
-                    vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus,
+                    vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(isConnected = false),
                     isCheckingConnection = false,
                     lastCheckedTimestamp = System.currentTimeMillis(),
                     modeMismatchWarning = modeMismatch,
@@ -458,6 +458,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                         modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
                     } else modeMismatch
                 )
+            }
+
+            if (!vlcRes.isConnected) {
+                VlcMediaNotificationManager.cancelNotification(getApplication())
             }
 
             if (modeMismatch != null) {
@@ -695,22 +699,38 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 vlcClient.streamVlcEvents(profile).collect { newStatus ->
                     if (!newStatus.isConnected && !newStatus.errorMessage.isNullOrBlank()) {
                         // Call once: if failed, update state, notify user on app side, and do not retry
-                        _uiState.update { current -> current.copy(isVlcOnline = false) }
+                        _uiState.update { current ->
+                            current.copy(
+                                isVlcOnline = false,
+                                vlcStatus = current.vlcStatus.copy(isConnected = false)
+                            )
+                        }
+                        VlcMediaNotificationManager.cancelNotification(getApplication())
                         showNotification("VLC Events: ${newStatus.errorMessage}. Tap refresh to reconnect.", isError = true)
                     } else {
                         _uiState.update { current ->
                             current.copy(
                                 isVlcOnline = newStatus.isConnected,
                                 vlcLatencyMs = newStatus.latencyMs ?: current.vlcLatencyMs,
-                                vlcStatus = if (newStatus.isConnected) newStatus else current.vlcStatus
+                                vlcStatus = if (newStatus.isConnected) newStatus else current.vlcStatus.copy(isConnected = false)
                             )
                         }
-                        syncVlcNotification()
+                        if (newStatus.isConnected) {
+                            syncVlcNotification()
+                        } else {
+                            VlcMediaNotificationManager.cancelNotification(getApplication())
+                        }
                     }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _uiState.update { current -> current.copy(isVlcOnline = false) }
+                _uiState.update { current ->
+                    current.copy(
+                        isVlcOnline = false,
+                        vlcStatus = current.vlcStatus.copy(isConnected = false)
+                    )
+                }
+                VlcMediaNotificationManager.cancelNotification(getApplication())
                 showNotification("VLC Events: ${e.localizedMessage ?: "Connection error"}. Tap refresh to reconnect.", isError = true)
             }
         }
@@ -750,15 +770,21 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 // 1. Client-Side Progress Interpolation (advances smoothly every second while playing)
                 if (isPlaying && state.vlcStatus.lengthSeconds > 0) {
                     val newTime = (state.vlcStatus.timeSeconds + 1).coerceAtMost(state.vlcStatus.lengthSeconds)
+                    val isPlaybackFinished = newTime >= state.vlcStatus.lengthSeconds
                     _uiState.update {
                         it.copy(
                             vlcStatus = it.vlcStatus.copy(
                                 timeSeconds = newTime,
-                                positionPercent = newTime.toFloat() / it.vlcStatus.lengthSeconds
+                                positionPercent = newTime.toFloat() / it.vlcStatus.lengthSeconds,
+                                state = if (isPlaybackFinished) PlaybackState.STOPPED else it.vlcStatus.state
                             )
                         )
                     }
-                    syncVlcNotification()
+                    if (isPlaybackFinished) {
+                        VlcMediaNotificationManager.cancelNotification(getApplication())
+                    } else {
+                        syncVlcNotification()
+                    }
                 }
 
                 // 2. Slow fallback heartbeat poll only when VLC is offline or event stream disconnected
@@ -809,7 +835,7 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(vlcStatus = it.vlcStatus.copy(state = PlaybackState.STOPPED, timeSeconds = 0, positionPercent = 0f))
         }
-        syncVlcNotification()
+        VlcMediaNotificationManager.cancelNotification(getApplication())
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) {

@@ -1257,7 +1257,8 @@ def start_discovery_beacon(adapter=None):
             adapter_ip = adapter.get('ip', '')
         else:
             broadcast_targets = ['255.255.255.255', '<broadcast>']
-            adapter_ip = ''
+            all_ad = detect_adapters()
+            adapter_ip = all_ad[0]['ip'] if all_ad else ''
 
         while True:
             now = time.time()
@@ -1270,19 +1271,10 @@ def start_discovery_beacon(adapter=None):
                     print(f"\n[Auto-Discovery] No connection activity for {hours_idle:.1f} hours (> 3h threshold).")
                     print("  -> Restarting UDP auto-discovery beacon.")
 
-            use_https = bool(ACTIVE_USE_HTTPS)
+            # UDP broadcast packet only broadcasts IP and port for privacy and security (no sensitive info)
             payload_dict = {
                 "service": "lazyass",
-                "app": "Lazy Assistant",
-                "hostname": platform.node(),
-                "os": OS_NAME,
-                "port": cli_args.port,
-                "use_https": use_https,
-                "protocol": "https" if use_https else "http",
-                "authenticated": bool(AUTH_TOKEN),
-                "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
-                "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
-                "version": "1.1"
+                "port": cli_args.port
             }
             if adapter_ip:
                 payload_dict["ip"] = adapter_ip

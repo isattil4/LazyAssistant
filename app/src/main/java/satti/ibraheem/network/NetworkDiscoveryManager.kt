@@ -124,8 +124,11 @@ class NetworkDiscoveryManager(private val context: Context) {
             val json = JSONObject(payload)
             val service = json.optString("service", "")
             val app = json.optString("app", "")
-            if (service == "lazyass" || service == "deskpulse" || app.contains("Lazy") || json.has("os")) {
-                val hostname = json.optString("hostname", json.optString("name", "Local PC"))
+            if (service == "lazyass" || service == "deskpulse" || app.contains("Lazy") || json.has("os") || json.has("port")) {
+                val explicitIp = json.optString("ip", "").trim()
+                val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp
+                val rawHostname = json.optString("hostname", json.optString("name", "")).trim()
+                val hostname = if (rawHostname.isNotBlank()) rawHostname else "PC ($targetIp)"
                 val osRaw = json.optString("os", "windows").lowercase()
                 val osType = when {
                     osRaw.contains("mac") || osRaw.contains("darwin") -> OsType.MACOS
@@ -135,9 +138,6 @@ class NetworkDiscoveryManager(private val context: Context) {
                 val port = json.optInt("port", 5000)
                 val authenticated = json.optBoolean("authenticated", false)
                 val e2ee = json.optBoolean("e2ee_enabled", false)
-
-                val explicitIp = json.optString("ip", "").trim()
-                val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp
 
                 return DiscoveredPc(
                     ip = targetIp,

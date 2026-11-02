@@ -33,7 +33,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Settings
@@ -41,7 +41,7 @@ import androidx.compose.material.icons.filled.Tune
 import satti.ibraheem.model.AppThemeMode
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.OndemandVideo
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -102,7 +102,7 @@ enum class DeskPulseNavTab(
     DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     VLC("VLC Media", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
     PROFILES("Computers", Icons.Filled.Devices, Icons.Outlined.Devices),
-    GUIDE("Setup Guide", Icons.Filled.HelpOutline, Icons.Outlined.HelpOutline)
+    GUIDE("Setup Guide", Icons.AutoMirrored.Filled.HelpOutline, Icons.AutoMirrored.Outlined.HelpOutline)
 }
 
 class MainActivity : ComponentActivity() {

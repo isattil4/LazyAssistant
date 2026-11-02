@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeMute
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -67,10 +71,10 @@ fun SystemVolumeCard(
                     ) {
                         Icon(
                             imageVector = when {
-                                isMuted -> Icons.Default.VolumeOff
-                                volume == 0 -> Icons.Default.VolumeMute
-                                volume < 40 -> Icons.Default.VolumeDown
-                                else -> Icons.Default.VolumeUp
+                                isMuted -> Icons.AutoMirrored.Filled.VolumeOff
+                                volume == 0 -> Icons.AutoMirrored.Filled.VolumeMute
+                                volume < 40 -> Icons.AutoMirrored.Filled.VolumeDown
+                                else -> Icons.AutoMirrored.Filled.VolumeUp
                             },
                             contentDescription = "System Volume Icon",
                             tint = if (isMuted) PulseRose else PulseCyan,
@@ -105,7 +109,7 @@ fun SystemVolumeCard(
                     modifier = Modifier.testTag("mute_toggle_button")
                 ) {
                     Icon(
-                        imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
