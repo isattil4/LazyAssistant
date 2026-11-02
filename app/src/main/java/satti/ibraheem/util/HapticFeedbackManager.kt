@@ -22,7 +22,8 @@ enum class HapticIntensity {
 class HapticFeedbackManager(context: Context) {
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        val vibratorManager =
+            context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         vibratorManager?.defaultVibrator
     } else {
         @Suppress("DEPRECATION")
@@ -119,7 +120,12 @@ class HapticFeedbackManager(context: Context) {
     private fun vibrate(durationMs: Long, amplitude: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                vibrator?.vibrate(VibrationEffect.createOneShot(durationMs, amplitude.coerceIn(1, 255)))
+                vibrator?.vibrate(
+                    VibrationEffect.createOneShot(
+                        durationMs,
+                        amplitude.coerceIn(1, 255)
+                    )
+                )
             } catch (_: Exception) {
                 @Suppress("DEPRECATION")
                 vibrator?.vibrate(durationMs)

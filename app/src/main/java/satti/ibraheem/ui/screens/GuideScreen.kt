@@ -4,15 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
-import java.io.File
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Info
@@ -47,8 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -70,6 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -81,6 +72,7 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseViewModel
+import java.io.File
 
 enum class GuideTab(val title: String, val icon: ImageVector) {
     SECURITY("Security", Icons.Default.Security),
@@ -115,7 +107,10 @@ fun GuideScreen() {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/x-python"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Lazy Assistant PC Companion Server (lazy_assistant_server.py)")
+                putExtra(
+                    Intent.EXTRA_SUBJECT,
+                    "Lazy Assistant PC Companion Server (lazy_assistant_server.py)"
+                )
                 putExtra(
                     Intent.EXTRA_TEXT,
                     "Here is the PC companion server script for Lazy Assistant. Run it on your PC with:\npython lazy_assistant_server.py"
@@ -210,14 +205,24 @@ fun GuideScreen() {
                 // Section: Connection Security Overview
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("security_overview_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("security_overview_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseCyan.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -229,7 +234,12 @@ fun GuideScreen() {
                                         .background(PulseCyan.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Security, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.Security,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -248,7 +258,10 @@ fun GuideScreen() {
 
                             Text(
                                 text = "Lazy Assistant supports 3 distinct connection security tiers. You can switch between them at any time per PC in Profile Settings:",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
 
                             // 3-Tiers Comparison Box
@@ -279,17 +292,30 @@ fun GuideScreen() {
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(PulseAmber.copy(alpha = 0.12f))
-                                    .border(1.dp, PulseAmber.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .border(
+                                        1.dp,
+                                        PulseAmber.copy(alpha = 0.35f),
+                                        RoundedCornerShape(8.dp)
+                                    )
                                     .padding(10.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = PulseAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                     Text(
                                         text = "Automatic Mismatch Detection: If the app and PC use different modes (e.g. PC in E2EE mode, app in Open LAN), the server immediately rejects requests and Lazy Assistant shows an alert banner with a 1-tap 'Edit PC Profile' button.",
-                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, fontSize = 11.sp, lineHeight = 16.sp)
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            fontSize = 11.sp,
+                                            lineHeight = 16.sp
+                                        )
                                     )
                                 }
                             }
@@ -300,14 +326,24 @@ fun GuideScreen() {
                 // MODE 1: Non-Secure Connection (Detailed Guide)
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("non_secure_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("non_secure_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseEmerald.copy(alpha = 0.4f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseEmerald.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -319,7 +355,12 @@ fun GuideScreen() {
                                         .background(PulseEmerald.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.LockOpen, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.LockOpen,
+                                        contentDescription = null,
+                                        tint = PulseEmerald,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -338,14 +379,22 @@ fun GuideScreen() {
 
                             Text(
                                 text = "• How it works: Commands are sent as plain JSON over local HTTP. No authentication tokens, HMAC signatures, or encryption keys are required.\n• When to use: When your phone and PC are connected to your private, password-protected home Wi-Fi.\n• Android Cleartext Traffic: Already enabled in Lazy Assistant's manifest, so unencrypted local connections (e.g. http://192.168.1.xxx:5000) will never be blocked by Android OS.",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
 
                             // Command Snippet Box
                             CodeSnippetBox(
                                 title = "# Run on PC in Non-Secure Mode:",
                                 code = "python lazy_assistant_server.py",
-                                onCopy = { copyToClipboard("non_secure_cmd", "python lazy_assistant_server.py") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "non_secure_cmd",
+                                        "python lazy_assistant_server.py"
+                                    )
+                                },
                                 isCopied = copiedItem == "non_secure_cmd"
                             )
 
@@ -362,14 +411,24 @@ fun GuideScreen() {
                 // MODE 2: Token Authentication Guide
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("token_auth_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("token_auth_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseCyan.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -381,7 +440,12 @@ fun GuideScreen() {
                                         .background(PulseCyan.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Key, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.Key,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -400,14 +464,22 @@ fun GuideScreen() {
 
                             Text(
                                 text = "• Header Authentication: Lazy Assistant attaches 'Authorization: Bearer <token>' and 'X-LazyAssistant-Token' with each request.\n• HMAC-SHA256 Request Signing: The app cryptographically signs every request timestamp and body. If any packet is tampered with or delayed, the PC companion instantly rejects it.\n• Zero Dependencies: Uses standard Python library (hmac, hashlib).",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
 
                             // CLI Flag (One-Liner - Easiest)
                             CodeSnippetBox(
                                 title = "# Step 1: One-Liner CLI Flag (Windows / Linux / macOS):",
                                 code = "python lazy_assistant_server.py --token my_secret_token",
-                                onCopy = { copyToClipboard("cli_token", "python lazy_assistant_server.py --token my_secret_token") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "cli_token",
+                                        "python lazy_assistant_server.py --token my_secret_token"
+                                    )
+                                },
                                 isCopied = copiedItem == "cli_token"
                             )
 
@@ -415,7 +487,12 @@ fun GuideScreen() {
                             CodeSnippetBox(
                                 title = "# Alternative: Windows Command Prompt (CMD):",
                                 code = "set LAZY_ASSISTANT_AUTH_TOKEN=my_secret_token\npython lazy_assistant_server.py",
-                                onCopy = { copyToClipboard("win_cmd_token", "set LAZY_ASSISTANT_AUTH_TOKEN=my_secret_token && python lazy_assistant_server.py") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "win_cmd_token",
+                                        "set LAZY_ASSISTANT_AUTH_TOKEN=my_secret_token && python lazy_assistant_server.py"
+                                    )
+                                },
                                 isCopied = copiedItem == "win_cmd_token"
                             )
 
@@ -423,7 +500,12 @@ fun GuideScreen() {
                             CodeSnippetBox(
                                 title = "# Alternative: Windows PowerShell:",
                                 code = "\$env:LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"\npython lazy_assistant_server.py",
-                                onCopy = { copyToClipboard("win_ps_token", "\$env:LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"; python lazy_assistant_server.py") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "win_ps_token",
+                                        "\$env:LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"; python lazy_assistant_server.py"
+                                    )
+                                },
                                 isCopied = copiedItem == "win_ps_token"
                             )
 
@@ -431,7 +513,12 @@ fun GuideScreen() {
                             CodeSnippetBox(
                                 title = "# Alternative: Linux / macOS (Bash / Zsh):",
                                 code = "export LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\"\npython3 lazy_assistant_server.py",
-                                onCopy = { copyToClipboard("linux_bash_token", "export LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\" && python3 lazy_assistant_server.py") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "linux_bash_token",
+                                        "export LAZY_ASSISTANT_AUTH_TOKEN=\"my_secret_token\" && python3 lazy_assistant_server.py"
+                                    )
+                                },
                                 isCopied = copiedItem == "linux_bash_token"
                             )
                         }
@@ -441,14 +528,24 @@ fun GuideScreen() {
                 // MODE 3: End-to-End Encryption (AES-256-GCM AEAD)
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("e2ee_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("e2ee_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseAmber.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -460,7 +557,12 @@ fun GuideScreen() {
                                         .background(PulseAmber.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Lock, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = PulseAmber,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -479,14 +581,22 @@ fun GuideScreen() {
 
                             Text(
                                 text = "• Full Payload Confidentiality: JSON command bodies and PC status responses are encrypted. Packet sniffers on Wi-Fi only see encrypted ciphertext.\n• Fresh 96-Bit Random IV: Every single request generates a cryptographically secure 12-byte initialization vector to prevent pattern analysis.\n• AEAD Integrity Verification: Tampering with any byte causes decryption to fail before command execution.",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
 
                             // Step 1: Install cryptography
                             CodeSnippetBox(
                                 title = "# Step 1: Install cryptography dependency on PC:",
                                 code = "pip install cryptography",
-                                onCopy = { copyToClipboard("pip_crypto", "pip install cryptography") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "pip_crypto",
+                                        "pip install cryptography"
+                                    )
+                                },
                                 isCopied = copiedItem == "pip_crypto"
                             )
 
@@ -548,14 +658,24 @@ fun GuideScreen() {
                 // NEW CARD: Connection Mode Mismatch & Rejection Notifications Guide
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("mismatch_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mismatch_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseRose.copy(alpha = 0.5f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseRose.copy(alpha = 0.5f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -567,7 +687,12 @@ fun GuideScreen() {
                                         .background(PulseRose.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = PulseRose, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = PulseRose,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -586,7 +711,10 @@ fun GuideScreen() {
 
                             Text(
                                 text = "Lazy Assistant enforces strict security boundary protection between the Android app and PC server. When modes do not match, the server protects your PC by rejecting mismatched traffic:",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
 
                             // Explanatory breakdown items
@@ -611,12 +739,24 @@ fun GuideScreen() {
                 // Ready-to-Use 1-Click Starter Scripts
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("starter_scripts_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("starter_scripts_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    PulseBorder,
+                                    PulseBorder
+                                )
+                            )
+                        )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Text(
                                 text = "One-Click Starter Scripts (.bat / .sh)",
                                 style = MaterialTheme.typography.titleMedium.copy(
@@ -666,11 +806,20 @@ pause
                                     contentColor = Color.Black
                                 ),
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("copy_windows_bat_button")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("copy_windows_bat_button")
                             ) {
-                                Icon(if (copiedItem == "win_bat_script") Icons.Default.Done else Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    if (copiedItem == "win_bat_script") Icons.Default.Done else Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (copiedItem == "win_bat_script") "Windows start_lazy_assistant.bat Copied!" else "Copy Windows Starter Script (start_lazy_assistant.bat)", fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (copiedItem == "win_bat_script") "Windows start_lazy_assistant.bat Copied!" else "Copy Windows Starter Script (start_lazy_assistant.bat)",
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
 
                             // Linux .sh generator
@@ -702,9 +851,15 @@ fi
                                 onClick = { copyToClipboard("linux_sh_script", linuxShScript) },
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
-                                modifier = Modifier.fillMaxWidth().testTag("copy_linux_sh_button")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("copy_linux_sh_button")
                             ) {
-                                Icon(if (copiedItem == "linux_sh_script") Icons.Default.Done else Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    if (copiedItem == "linux_sh_script") Icons.Default.Done else Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (copiedItem == "linux_sh_script") "Linux start_lazy_assistant.sh Copied!" else "Copy Linux / macOS Starter Script (start_lazy_assistant.sh)")
                             }
@@ -715,14 +870,34 @@ fi
                 // Security Troubleshooting Card
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("troubleshooting_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("troubleshooting_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    PulseBorder,
+                                    PulseBorder
+                                )
+                            )
+                        )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.Info, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(18.dp))
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = PulseAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
                                     text = "Security Troubleshooting & FAQs",
                                     style = MaterialTheme.typography.titleMedium.copy(
@@ -762,14 +937,24 @@ fi
                 // HTTPS Server Setup Card
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("https_setup_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("https_setup_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseCyan.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -781,7 +966,12 @@ fi
                                         .background(PulseCyan.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Lock, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -800,7 +990,10 @@ fi
 
                             Text(
                                 text = "To enable HTTPS on your Python companion server, you have 3 options:",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
 
                             // Method 1: Self-Signed OpenSSL Cert
@@ -820,14 +1013,22 @@ fi
                             CodeSnippetBox(
                                 title = "# Method 2: Ad-Hoc Testing via pyOpenSSL:",
                                 code = "pip install pyOpenSSL\n# In lazy_assistant_server.py: app.run(..., ssl_context='adhoc')",
-                                onCopy = { copyToClipboard("pyopenssl_cmd", "pip install pyOpenSSL") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "pyopenssl_cmd",
+                                        "pip install pyOpenSSL"
+                                    )
+                                },
                                 isCopied = copiedItem == "pyopenssl_cmd"
                             )
 
                             // Method 3: Reverse Proxy
                             Text(
                                 text = "• Method 3: Reverse Proxy (Caddy / Nginx): Run Caddy or Nginx in front of port 5000 with automatic TLS.\n• Android TLS Note: Android OS requires self-signed CA certificates to be installed under phone Settings > Security > Install from storage > CA Certificate.\n• Recommendation: For home LAN, Lazy Assistant's built-in AES-256-GCM E2EE mode is strongly recommended over HTTPS because it provides authenticated 256-bit encryption without requiring CA certificate installation or domain names!",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 19.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
                             )
                         }
                     }
@@ -837,12 +1038,24 @@ fi
             GuideTab.COMPANION -> {
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("companion_server_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("companion_server_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder)))
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseCyan.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
+                        )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -854,7 +1067,12 @@ fi
                                         .background(PulseCyan.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Terminal, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(22.dp))
+                                    Icon(
+                                        Icons.Default.Terminal,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
 
                                 Column {
@@ -874,7 +1092,10 @@ fi
 
                             Text(
                                 text = "Lazy Assistant communicates with a tiny 1-file Python script on your PC. It controls PC power, master volume, and display brightness on Windows, macOS, and Linux without bloat.",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 20.sp
+                                )
                             )
 
                             // Notice: Pre-configured export available from PC Configurations
@@ -883,7 +1104,11 @@ fi
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(PulseCyan.copy(alpha = 0.12f))
-                                    .border(1.dp, PulseCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .border(
+                                        1.dp,
+                                        PulseCyan.copy(alpha = 0.4f),
+                                        RoundedCornerShape(12.dp)
+                                    )
                                     .padding(14.dp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -910,7 +1135,11 @@ fi
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(PulseEmerald.copy(alpha = 0.2f))
-                                                .border(0.8.dp, PulseEmerald, RoundedCornerShape(6.dp))
+                                                .border(
+                                                    0.8.dp,
+                                                    PulseEmerald,
+                                                    RoundedCornerShape(6.dp)
+                                                )
                                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                                         ) {
                                             Text(
@@ -938,21 +1167,36 @@ fi
                             CodeSnippetBox(
                                 title = "# Step 1: Install requirements (terminal / cmd)",
                                 code = "pip install flask pycaw cryptography screen_brightness_control",
-                                onCopy = { copyToClipboard("pip_req", "pip install flask pycaw cryptography screen_brightness_control") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "pip_req",
+                                        "pip install flask pycaw cryptography screen_brightness_control"
+                                    )
+                                },
                                 isCopied = copiedItem == "pip_req"
                             )
 
                             CodeSnippetBox(
                                 title = "# Step 2: Run server (open LAN mode)",
                                 code = "python lazy_assistant_server.py",
-                                onCopy = { copyToClipboard("py_run", "python lazy_assistant_server.py") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "py_run",
+                                        "python lazy_assistant_server.py"
+                                    )
+                                },
                                 isCopied = copiedItem == "py_run"
                             )
 
                             CodeSnippetBox(
                                 title = "# Step 3: Run in Strict E2EE Mode (Blocks unencrypted access)",
                                 code = "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase\n# Or omit --key to enter passphrase interactively:\npython lazy_assistant_server.py --only-e2ee",
-                                onCopy = { copyToClipboard("py_run_e2ee", "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase") },
+                                onCopy = {
+                                    copyToClipboard(
+                                        "py_run_e2ee",
+                                        "python lazy_assistant_server.py --only-e2ee --key my_aes_passphrase"
+                                    )
+                                },
                                 isCopied = copiedItem == "py_run_e2ee"
                             )
 
@@ -990,7 +1234,11 @@ fi
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(PulseCyan.copy(alpha = 0.12f))
-                                    .border(1.dp, PulseCyan.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                    .border(
+                                        1.dp,
+                                        PulseCyan.copy(alpha = 0.3f),
+                                        RoundedCornerShape(10.dp)
+                                    )
                                     .padding(12.dp)
                             ) {
                                 Row(
@@ -1031,7 +1279,9 @@ fi
                                     contentColor = Color.Black
                                 ),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("share_server_script_button")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("share_server_script_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Share,
@@ -1047,12 +1297,19 @@ fi
 
                             // Action 2: Copy code to clipboard (Preserved as requested)
                             OutlinedButton(
-                                onClick = { copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT) },
+                                onClick = {
+                                    copyToClipboard(
+                                        "server_py",
+                                        DeskPulseViewModel.PYTHON_COMPANION_SCRIPT
+                                    )
+                                },
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = if (copiedItem == "server_py") PulseEmerald else PulseCyan
                                 ),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("copy_server_script_button")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("copy_server_script_button")
                             ) {
                                 Icon(
                                     imageVector = if (copiedItem == "server_py") Icons.Default.Done else Icons.Default.ContentCopy,
@@ -1074,14 +1331,24 @@ fi
                 // Section: Quick Settings Tiles Card
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("qs_tiles_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("qs_tiles_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
                         border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder))
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseCyan.copy(alpha = 0.5f),
+                                    PulseBorder
+                                )
+                            )
                         )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1093,7 +1360,12 @@ fi
                                         .background(PulseCyan.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(22.dp))
+                                    Icon(
+                                        Icons.Default.Bolt,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                                 Column {
                                     Text(
@@ -1112,7 +1384,10 @@ fi
 
                             Text(
                                 text = "Lazy Assistant integrates directly into Android's Quick Settings shade with 6 dedicated tiles. Control your PC instantly with configurable countdown delays and device lock security:",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 20.sp
+                                )
                             )
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1225,12 +1500,24 @@ fi
             GuideTab.VLC -> {
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("vlc_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vlc_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder)))
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseAmber.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
+                        )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1242,7 +1529,12 @@ fi
                                         .background(PulseAmber.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.OndemandVideo, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(22.dp))
+                                    Icon(
+                                        Icons.Default.OndemandVideo,
+                                        contentDescription = null,
+                                        tint = PulseAmber,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
 
                                 Column {
@@ -1295,12 +1587,24 @@ fi
             GuideTab.WOL -> {
                 item {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("wol_guide_card"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wol_guide_card"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseEmerald.copy(alpha = 0.4f), PulseBorder)))
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseEmerald.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
+                        )
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1312,7 +1616,12 @@ fi
                                         .background(PulseEmerald.copy(alpha = 0.2f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(22.dp))
+                                    Icon(
+                                        Icons.Default.Bolt,
+                                        contentDescription = null,
+                                        tint = PulseEmerald,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
 
                                 Column {
@@ -1332,7 +1641,10 @@ fi
 
                             Text(
                                 text = "• Finding PC IP Address: Open Command Prompt / Terminal on PC and type 'ipconfig' (Windows) or 'ip a' (Linux). Note your IPv4 Address (e.g. 192.168.1.100).\n• Finding MAC Address: In 'ipconfig /all', check Physical Address (e.g. 00:1A:2B:3C:4D:5E). Enter this into your PC profile in Lazy Assistant.\n• BIOS / UEFI Setting: Enable 'Wake on Magic Packet' and 'PCIe Wake' in motherboard BIOS power management.",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 20.sp
+                                )
                             )
                         }
                     }
@@ -1373,8 +1685,20 @@ private fun SecurityTierRow(badge: String, badgeColor: Color, title: String, des
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, color = TextPrimaryDark))
-            Text(desc, style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, fontSize = 11.sp))
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimaryDark
+                )
+            )
+            Text(
+                desc,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                )
+            )
         }
     }
 }
@@ -1402,16 +1726,27 @@ private fun CodeSnippetBox(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = TextMutedDark,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
                 )
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (isCopied) PulseEmerald.copy(alpha = 0.2f) else PulseCyan.copy(alpha = 0.15f))
+                        .background(
+                            if (isCopied) PulseEmerald.copy(alpha = 0.2f) else PulseCyan.copy(
+                                alpha = 0.15f
+                            )
+                        )
                         .clickable(onClick = onCopy)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Icon(
                             imageVector = if (isCopied) Icons.Default.Done else Icons.Default.ContentCopy,
                             contentDescription = null,

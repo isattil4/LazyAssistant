@@ -1,9 +1,5 @@
 package satti.ibraheem.network
 
-import satti.ibraheem.model.PcProfile
-import satti.ibraheem.model.PowerAction
-import satti.ibraheem.model.SystemAudioStatus
-import satti.ibraheem.util.CryptoUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,7 +7,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.SystemAudioStatus
+import satti.ibraheem.util.CryptoUtil
 
 data class CompanionStatusResult(
     val isOnline: Boolean,
@@ -31,7 +30,11 @@ class PcCompanionClient(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private fun extractErrorMessage(response: okhttp3.Response): String {
-        val rawBody = try { response.body?.string() } catch (_: Exception) { null }
+        val rawBody = try {
+            response.body?.string()
+        } catch (_: Exception) {
+            null
+        }
         if (!rawBody.isNullOrBlank()) {
             try {
                 val json = JSONObject(rawBody)
@@ -73,7 +76,8 @@ class PcCompanionClient(
             builder.header("X-LazyAssistant-Token", authToken)
             builder.header("X-DeskPulse-Token", authToken)
             // Compute HMAC-SHA256 signature for complete request authentication and integrity
-            val signaturePayload = CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
+            val signaturePayload =
+                CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
             val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
             builder.header("X-LazyAssistant-Signature", signature)
             builder.header("X-DeskPulse-Signature", signature)
@@ -85,71 +89,79 @@ class PcCompanionClient(
         }
     }
 
-    suspend fun checkStatus(profile: PcProfile): CompanionStatusResult = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        val path = "/status"
-        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
-        val reqBuilder = Request.Builder().url(url)
-        applySecurityHeaders(
-            builder = reqBuilder,
-            method = "GET",
-            path = path,
-            bodyString = "",
-            authToken = profile.authToken,
-            isE2eeEnabled = profile.isE2eeEnabled,
-            encryptionKey = profile.encryptionKey
-        )
+    suspend fun checkStatus(profile: PcProfile): CompanionStatusResult =
+        withContext(Dispatchers.IO) {
+            val start = System.currentTimeMillis()
+            val path = "/status"
+            val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+            val reqBuilder = Request.Builder().url(url)
+            applySecurityHeaders(
+                builder = reqBuilder,
+                method = "GET",
+                path = path,
+                bodyString = "",
+                authToken = profile.authToken,
+                isE2eeEnabled = profile.isE2eeEnabled,
+                encryptionKey = profile.encryptionKey
+            )
 
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                val elapsed = System.currentTimeMillis() - start
-                if (!response.isSuccessful) {
-                    val errMsg = extractErrorMessage(response)
-                    return@withContext CompanionStatusResult(
-                        isOnline = false,
-                        latencyMs = null,
-                        modeMismatchWarning = errMsg
+            try {
+                client.newCall(reqBuilder.build()).execute().use { response ->
+                    val elapsed = System.currentTimeMillis() - start
+                    if (!response.isSuccessful) {
+                        val errMsg = extractErrorMessage(response)
+                        return@withContext CompanionStatusResult(
+                            isOnline = false,
+                            latencyMs = null,
+                            modeMismatchWarning = errMsg
+                        )
+                    }
+                    val rawBody = response.body?.string() ?: ""
+                    val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                        CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                    } else {
+                        rawBody
+                    }
+                    val json = try {
+                        JSONObject(body)
+                    } catch (_: Exception) {
+                        JSONObject()
+                    }
+                    val hostname = json.optString("hostname", "")
+                    val os = json.optString("os", "")
+                    val isAuth = json.optBoolean("authenticated", false)
+                    val isE2ee = json.optBoolean("e2ee_enabled", false)
+                    val onlyE2ee = json.optBoolean("only_e2ee", false)
+
+                    // Proactively detect connection mode mismatches before user triggers actions
+                    var mismatch: String? = null
+                    val serverRequiresE2ee = isE2ee || onlyE2ee
+                    if (serverRequiresE2ee && !profile.isE2eeEnabled) {
+                        mismatch =
+                            "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled. Commands will be rejected."
+                    } else if (!serverRequiresE2ee && profile.isE2eeEnabled) {
+                        mismatch =
+                            "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled. Commands will be rejected."
+                    } else if (isAuth && profile.authToken.isBlank()) {
+                        mismatch =
+                            "Server requires an Auth Token, but none is configured in your app profile."
+                    }
+
+                    CompanionStatusResult(
+                        isOnline = true,
+                        latencyMs = elapsed,
+                        hostname = hostname,
+                        os = os,
+                        isAuthenticated = isAuth,
+                        isE2eeEnabled = isE2ee,
+                        isOnlyE2ee = onlyE2ee,
+                        modeMismatchWarning = mismatch
                     )
                 }
-                val rawBody = response.body?.string() ?: ""
-                val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
-                } else {
-                    rawBody
-                }
-                val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
-                val hostname = json.optString("hostname", "")
-                val os = json.optString("os", "")
-                val isAuth = json.optBoolean("authenticated", false)
-                val isE2ee = json.optBoolean("e2ee_enabled", false)
-                val onlyE2ee = json.optBoolean("only_e2ee", false)
-
-                // Proactively detect connection mode mismatches before user triggers actions
-                var mismatch: String? = null
-                val serverRequiresE2ee = isE2ee || onlyE2ee
-                if (serverRequiresE2ee && !profile.isE2eeEnabled) {
-                    mismatch = "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled. Commands will be rejected."
-                } else if (!serverRequiresE2ee && profile.isE2eeEnabled) {
-                    mismatch = "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled. Commands will be rejected."
-                } else if (isAuth && profile.authToken.isBlank()) {
-                    mismatch = "Server requires an Auth Token, but none is configured in your app profile."
-                }
-
-                CompanionStatusResult(
-                    isOnline = true,
-                    latencyMs = elapsed,
-                    hostname = hostname,
-                    os = os,
-                    isAuthenticated = isAuth,
-                    isE2eeEnabled = isE2ee,
-                    isOnlyE2ee = onlyE2ee,
-                    modeMismatchWarning = mismatch
-                )
+            } catch (_: Exception) {
+                CompanionStatusResult(isOnline = false, latencyMs = null)
             }
-        } catch (_: Exception) {
-            CompanionStatusResult(isOnline = false, latencyMs = null)
         }
-    }
 
     suspend fun ping(
         host: String,
@@ -224,7 +236,8 @@ class PcCompanionClient(
                     val errMsg = extractErrorMessage(response)
                     return@withContext Result.failure(Exception(errMsg))
                 }
-                val rawBody = response.body?.string() ?: return@withContext Result.failure(Exception("Empty body"))
+                val rawBody = response.body?.string()
+                    ?: return@withContext Result.failure(Exception("Empty body"))
                 val decryptedBody = if (isE2eeEnabled && encryptionKey.isNotBlank()) {
                     CryptoUtil.unwrapJsonIfEncrypted(rawBody, encryptionKey)
                 } else {
@@ -396,7 +409,8 @@ class PcCompanionClient(
                     val errMsg = extractErrorMessage(response)
                     return@withContext Result.failure(Exception(errMsg))
                 }
-                val rawBody = response.body?.string() ?: return@withContext Result.failure(Exception("Empty body"))
+                val rawBody = response.body?.string()
+                    ?: return@withContext Result.failure(Exception("Empty body"))
                 val decryptedBody = if (isE2eeEnabled && encryptionKey.isNotBlank()) {
                     CryptoUtil.unwrapJsonIfEncrypted(rawBody, encryptionKey)
                 } else {
@@ -609,7 +623,11 @@ class PcCompanionClient(
         val path = "/media/${action.endpoint}"
         val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
         val rawJsonPayload = "{}"
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, profile.encryptionKey, profile.isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(
+            rawJsonPayload,
+            profile.encryptionKey,
+            profile.isE2eeEnabled
+        )
 
         val reqBuilder = Request.Builder()
             .url(url)

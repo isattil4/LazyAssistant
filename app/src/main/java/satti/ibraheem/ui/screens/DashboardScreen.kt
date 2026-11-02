@@ -1,77 +1,19 @@
 package satti.ibraheem.ui.screens
 
-import satti.ibraheem.ui.components.dashboard.*
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.BrightnessHigh
-import androidx.compose.material.icons.filled.BrightnessLow
-import androidx.compose.material.icons.filled.BrightnessMedium
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.NightlightRound
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeMute
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,41 +22,30 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import satti.ibraheem.model.DashboardControlElement
-import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
-import kotlin.math.roundToInt
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.ui.components.PowerConfirmationDialog
-import satti.ibraheem.ui.components.SeekJumpIcon
-import satti.ibraheem.ui.theme.PulseAmber
-import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
-import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.components.dashboard.ConnectionStatusCard
+import satti.ibraheem.ui.components.dashboard.DisplayBrightnessCard
+import satti.ibraheem.ui.components.dashboard.DropIndicatorLine
+import satti.ibraheem.ui.components.dashboard.PowerControlGrid
+import satti.ibraheem.ui.components.dashboard.ReorderDragHandle
+import satti.ibraheem.ui.components.dashboard.SectionHeader
+import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
+import satti.ibraheem.ui.components.dashboard.SystemMediaCard
+import satti.ibraheem.ui.components.dashboard.SystemVolumeCard
+import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseEmerald
-import satti.ibraheem.ui.theme.PulseRose
-import satti.ibraheem.ui.theme.TextMutedDark
-import satti.ibraheem.ui.theme.TextPrimaryDark
-import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseUiState
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
@@ -210,7 +141,8 @@ fun DashboardScreen(
         controlList.forEachIndexed { index, element ->
             item(key = "control_item_${element.id}") {
                 val isBeingDragged = (draggedElement == element)
-                val dragIndex = if (draggedElement != null) controlList.indexOf(draggedElement) else -1
+                val dragIndex =
+                    if (draggedElement != null) controlList.indexOf(draggedElement) else -1
 
                 // Dynamic Space Displacement:
                 // Moving Up: If dragged element moves above a target element's midpoint, shift target element DOWN into empty space
@@ -288,7 +220,10 @@ fun DashboardScreen(
                                     if (currentDragIdx != -1) {
                                         val step = slotDisplacement.coerceAtLeast(100f)
                                         val rawDeltaSlots = (dragOffsetY / step).roundToInt()
-                                        targetDropIndex = (currentDragIdx + rawDeltaSlots).coerceIn(0, controlList.size - 1)
+                                        targetDropIndex = (currentDragIdx + rawDeltaSlots).coerceIn(
+                                            0,
+                                            controlList.size - 1
+                                        )
                                     }
                                 },
                                 onEndDrag = {
@@ -324,9 +259,11 @@ fun DashboardScreen(
                                 onToggleMute = onToggleMute
                             )
                         }
+
                         DashboardControlElement.UNIVERSAL_MEDIA -> {
                             SystemMediaCard(onAction = onSystemMediaAction)
                         }
+
                         DashboardControlElement.DISPLAY_BRIGHTNESS -> {
                             DisplayBrightnessCard(
                                 brightness = state.displayBrightness,
@@ -334,6 +271,7 @@ fun DashboardScreen(
                                 onStepBrightness = onStepBrightness
                             )
                         }
+
                         DashboardControlElement.VLC_PLAYER -> {
                             VlcQuickPlayerCard(
                                 state = state,

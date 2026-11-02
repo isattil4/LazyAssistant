@@ -35,11 +35,13 @@ class NetworkDiscoveryManager(private val context: Context) {
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
         try {
             broadcastList.add(InetAddress.getByName("255.255.255.255"))
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
         return broadcastList.distinct()
     }
@@ -49,7 +51,8 @@ class NetworkDiscoveryManager(private val context: Context) {
         onPcFound: (DiscoveredPc) -> Unit = {}
     ): List<DiscoveredPc> = withContext(Dispatchers.IO) {
         val foundPcs = mutableMapOf<String, DiscoveredPc>()
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val wifiManager =
+            context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         val multicastLock = wifiManager?.createMulticastLock("lazyass_multicast_lock")?.apply {
             setReferenceCounted(true)
         }
@@ -58,7 +61,8 @@ class NetworkDiscoveryManager(private val context: Context) {
         try {
             try {
                 multicastLock?.acquire()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
 
             socket = DatagramSocket().apply {
                 broadcast = true
@@ -80,9 +84,11 @@ class NetworkDiscoveryManager(private val context: Context) {
                 if (now - lastProbeSent >= 1000L) {
                     for (target in broadcastTargets) {
                         try {
-                            val sendPacket = DatagramPacket(probeBytes, probeBytes.size, target, DISCOVERY_PORT)
+                            val sendPacket =
+                                DatagramPacket(probeBytes, probeBytes.size, target, DISCOVERY_PORT)
                             socket.send(sendPacket)
-                        } catch (_: Exception) {}
+                        } catch (_: Exception) {
+                        }
                     }
                     lastProbeSent = now
                 }
@@ -101,19 +107,22 @@ class NetworkDiscoveryManager(private val context: Context) {
                     }
                 } catch (_: SocketTimeoutException) {
                     // Timeout expected when waiting for UDP datagrams
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         } finally {
             try {
                 socket?.close()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
             try {
                 if (multicastLock?.isHeld == true) {
                     multicastLock.release()
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         foundPcs.values.toList()
@@ -124,9 +133,13 @@ class NetworkDiscoveryManager(private val context: Context) {
             val json = JSONObject(payload)
             val service = json.optString("service", "")
             val app = json.optString("app", "")
-            if (service == "lazyass" || service == "deskpulse" || app.contains("Lazy") || json.has("os") || json.has("port")) {
+            if (service == "lazyass" || service == "deskpulse" || app.contains("Lazy") || json.has("os") || json.has(
+                    "port"
+                )
+            ) {
                 val explicitIp = json.optString("ip", "").trim()
-                val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp
+                val targetIp =
+                    if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp
                 val rawHostname = json.optString("hostname", json.optString("name", "")).trim()
                 val hostname = if (rawHostname.isNotBlank()) rawHostname else "PC ($targetIp)"
                 val osRaw = json.optString("os", "windows").lowercase()
@@ -148,7 +161,8 @@ class NetworkDiscoveryManager(private val context: Context) {
                     isE2eeEnabled = e2ee
                 )
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
         return null
     }
 }

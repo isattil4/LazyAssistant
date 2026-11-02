@@ -1,36 +1,65 @@
 package satti.ibraheem.ui.components.dashboard
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import satti.ibraheem.model.*
-import satti.ibraheem.ui.components.SeekJumpIcon
-import satti.ibraheem.ui.theme.*
+import satti.ibraheem.model.OsType
+import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.TextMutedDark
+import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseUiState
-import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 @Composable
 fun ConnectionStatusCard(
@@ -50,7 +79,14 @@ fun ConnectionStatusCard(
             .testTag("connection_status_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder.copy(alpha = 0.5f))))
+        border = CardDefaults.outlinedCardBorder().copy(
+            brush = Brush.horizontalGradient(
+                listOf(
+                    PulseBorder,
+                    PulseBorder.copy(alpha = 0.5f)
+                )
+            )
+        )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -69,10 +105,21 @@ fun ConnectionStatusCard(
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 when (state.overallStatus) {
-                                    satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> PulseEmerald.copy(alpha = 0.15f)
-                                    satti.ibraheem.viewmodel.OverallConnectionStatus.PARTIAL -> PulseAmber.copy(alpha = 0.15f)
-                                    satti.ibraheem.viewmodel.OverallConnectionStatus.OFFLINE -> PulseRose.copy(alpha = 0.15f)
-                                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> PulseCyan.copy(alpha = 0.15f)
+                                    satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> PulseEmerald.copy(
+                                        alpha = 0.15f
+                                    )
+
+                                    satti.ibraheem.viewmodel.OverallConnectionStatus.PARTIAL -> PulseAmber.copy(
+                                        alpha = 0.15f
+                                    )
+
+                                    satti.ibraheem.viewmodel.OverallConnectionStatus.OFFLINE -> PulseRose.copy(
+                                        alpha = 0.15f
+                                    )
+
+                                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> PulseCyan.copy(
+                                        alpha = 0.15f
+                                    )
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -129,10 +176,25 @@ fun ConnectionStatusCard(
             ) {
                 // Overall Status Pill
                 val (statusColor, statusText) = when (state.overallStatus) {
-                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, "Simulator (8ms)")
-                    satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> Pair(PulseEmerald, "Connected (${state.primaryLatencyMs ?: 8}ms)")
-                    satti.ibraheem.viewmodel.OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, "Partial (${state.primaryLatencyMs ?: 0}ms)")
-                    satti.ibraheem.viewmodel.OverallConnectionStatus.OFFLINE -> Pair(PulseRose, "Offline")
+                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> Pair(
+                        PulseCyan,
+                        "Simulator (8ms)"
+                    )
+
+                    satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> Pair(
+                        PulseEmerald,
+                        "Connected (${state.primaryLatencyMs ?: 8}ms)"
+                    )
+
+                    satti.ibraheem.viewmodel.OverallConnectionStatus.PARTIAL -> Pair(
+                        PulseAmber,
+                        "Partial (${state.primaryLatencyMs ?: 0}ms)"
+                    )
+
+                    satti.ibraheem.viewmodel.OverallConnectionStatus.OFFLINE -> Pair(
+                        PulseRose,
+                        "Offline"
+                    )
                 }
 
                 Box(
@@ -236,8 +298,20 @@ fun ConnectionStatusCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = PulseEmerald, modifier = Modifier.size(10.dp))
-                            Text("E2EE", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = PulseEmerald,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                "E2EE",
+                                color = PulseEmerald,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 } else if (profile?.authToken?.isNotBlank() == true) {
@@ -247,7 +321,14 @@ fun ConnectionStatusCard(
                             .background(PulseCyan.copy(alpha = 0.18f))
                             .padding(horizontal = 7.dp, vertical = 5.dp)
                     ) {
-                        Text("AUTH", color = PulseCyan, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
+                        Text(
+                            "AUTH",
+                            color = PulseCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 } else {
                     Box(
@@ -256,16 +337,37 @@ fun ConnectionStatusCard(
                             .background(PulseEmerald.copy(alpha = 0.12f))
                             .padding(horizontal = 7.dp, vertical = 5.dp)
                     ) {
-                        Text("OPEN LAN", color = PulseEmerald, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1, softWrap = false)
+                        Text(
+                            "OPEN LAN",
+                            color = PulseEmerald,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
                 // OS Badge
                 if (profile != null) {
                     val (osBg, osBorder, osText) = when (profile.osType) {
-                        OsType.WINDOWS -> Triple(PulseCyan.copy(alpha = 0.15f), PulseCyan.copy(alpha = 0.4f), PulseCyan)
-                        OsType.LINUX -> Triple(PulseAmber.copy(alpha = 0.15f), PulseAmber.copy(alpha = 0.4f), Color(0xFFFDE68A))
-                        OsType.MACOS -> Triple(Color(0xFFA855F7).copy(alpha = 0.18f), Color(0xFFA855F7).copy(alpha = 0.45f), Color(0xFFD8B4FE))
+                        OsType.WINDOWS -> Triple(
+                            PulseCyan.copy(alpha = 0.15f),
+                            PulseCyan.copy(alpha = 0.4f),
+                            PulseCyan
+                        )
+
+                        OsType.LINUX -> Triple(
+                            PulseAmber.copy(alpha = 0.15f),
+                            PulseAmber.copy(alpha = 0.4f),
+                            Color(0xFFFDE68A)
+                        )
+
+                        OsType.MACOS -> Triple(
+                            Color(0xFFA855F7).copy(alpha = 0.18f),
+                            Color(0xFFA855F7).copy(alpha = 0.45f),
+                            Color(0xFFD8B4FE)
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -351,7 +453,11 @@ fun ConnectionStatusCard(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Edit PC Profile", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Edit PC Profile",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -369,9 +475,15 @@ fun ConnectionStatusCard(
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("wake_on_lan_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wake_on_lan_button")
                 ) {
-                    Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Default.Bolt,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Wake PC via Wake-on-LAN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -395,7 +507,8 @@ fun ShutdownTimerBanner(
             .testTag("shutdown_timer_banner"),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = PulseRose.copy(alpha = 0.15f)),
-        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
+        border = CardDefaults.outlinedCardBorder()
+            .copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
     ) {
         Row(
             modifier = Modifier
@@ -450,7 +563,11 @@ fun ShutdownTimerBanner(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("cancel_shutdown_button")
             ) {
-                Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.Default.Cancel,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Cancel", fontSize = 12.sp)
             }

@@ -8,7 +8,11 @@ import java.net.InetAddress
 
 object WakeOnLanUtil {
 
-    suspend fun sendWakeOnLan(macAddress: String, broadcastIp: String = "255.255.255.255", port: Int = 9): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun sendWakeOnLan(
+        macAddress: String,
+        broadcastIp: String = "255.255.255.255",
+        port: Int = 9
+    ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val cleanMac = macAddress.replace(":", "").replace("-", "").trim()
             if (cleanMac.length != 12) {

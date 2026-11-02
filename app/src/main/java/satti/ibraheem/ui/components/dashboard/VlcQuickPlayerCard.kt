@@ -1,37 +1,54 @@
 package satti.ibraheem.ui.components.dashboard
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import satti.ibraheem.model.*
+import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.ui.components.SeekJumpIcon
-import satti.ibraheem.ui.theme.*
+import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.TextMutedDark
+import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseUiState
-import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 @Composable
 fun VlcQuickPlayerCard(
@@ -52,7 +69,14 @@ fun VlcQuickPlayerCard(
             .testTag("vlc_quick_player_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder)))
+        border = CardDefaults.outlinedCardBorder().copy(
+            brush = Brush.verticalGradient(
+                listOf(
+                    PulseAmber.copy(alpha = 0.4f),
+                    PulseBorder
+                )
+            )
+        )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             // Track header
@@ -71,7 +95,15 @@ fun VlcQuickPlayerCard(
                         modifier = Modifier
                             .size(46.dp)
                             .clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(PulseAmber, Color(0xFFD97706), PulseCardBgElevated))),
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        PulseAmber,
+                                        Color(0xFFD97706),
+                                        PulseCardBgElevated
+                                    )
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -159,7 +191,11 @@ fun VlcQuickPlayerCard(
                     onClick = onPrevious,
                     modifier = Modifier.testTag("vlc_previous_button")
                 ) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous Track", tint = TextPrimaryDark)
+                    Icon(
+                        Icons.Default.SkipPrevious,
+                        contentDescription = "Previous Track",
+                        tint = TextPrimaryDark
+                    )
                 }
 
                 // Jump -vlcSeekSeconds
@@ -213,7 +249,11 @@ fun VlcQuickPlayerCard(
                     onClick = onNext,
                     modifier = Modifier.testTag("vlc_next_button")
                 ) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next Track", tint = TextPrimaryDark)
+                    Icon(
+                        Icons.Default.SkipNext,
+                        contentDescription = "Next Track",
+                        tint = TextPrimaryDark
+                    )
                 }
             }
         }

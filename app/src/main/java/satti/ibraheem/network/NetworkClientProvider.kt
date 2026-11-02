@@ -15,8 +15,18 @@ object NetworkClientProvider {
 
     private val trustAllCerts = arrayOf<TrustManager>(
         object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkClientTrusted(
+                chain: Array<out X509Certificate>?,
+                authType: String?
+            ) {
+            }
+
+            override fun checkServerTrusted(
+                chain: Array<out X509Certificate>?,
+                authType: String?
+            ) {
+            }
+
             override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
         }
     )
@@ -50,7 +60,8 @@ object NetworkClientProvider {
             val trustManager = trustAllCerts[0] as X509TrustManager
             builder.sslSocketFactory(sslContext.socketFactory, trustManager)
             builder.hostnameVerifier(permissiveHostnameVerifier)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
 
         builder.build()
     }

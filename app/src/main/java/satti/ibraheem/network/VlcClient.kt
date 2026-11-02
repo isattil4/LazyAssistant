@@ -1,20 +1,19 @@
 package satti.ibraheem.network
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.util.CryptoUtil
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withContext
-import okhttp3.Credentials
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class VlcClient(
@@ -58,7 +57,11 @@ class VlcClient(
     }
 
     private fun extractErrorMessage(response: okhttp3.Response): String {
-        val rawBody = try { response.body?.string() } catch (_: Exception) { null }
+        val rawBody = try {
+            response.body?.string()
+        } catch (_: Exception) {
+            null
+        }
         if (!rawBody.isNullOrBlank()) {
             try {
                 val json = JSONObject(rawBody)
@@ -66,7 +69,8 @@ class VlcClient(
                 if (err.isNotBlank()) return err
                 val msg = json.optString("message", "")
                 if (msg.isNotBlank()) return msg
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
         return when (response.code) {
             401 -> "Unauthorized: Companion requires valid Auth Token"
@@ -81,7 +85,13 @@ class VlcClient(
 
         // Route strictly through Python companion server with configured mode (HTTPS, Auth Token, E2EE)
         val companionPath = "/vlc/status"
-        val companionUrl = "${buildCompanionBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
+        val companionUrl = "${
+            buildCompanionBaseUrl(
+                profile.host,
+                profile.agentPort,
+                profile.useHttps
+            )
+        }$companionPath"
         val reqBuilder = Request.Builder().url(companionUrl)
         applyCompanionHeaders(reqBuilder, profile, "GET", companionPath)
 
@@ -91,11 +101,12 @@ class VlcClient(
                 if (response.isSuccessful) {
                     val rawBody = response.body?.string()
                     if (!rawBody.isNullOrBlank()) {
-                        val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                            CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
-                        } else {
-                            rawBody
-                        }
+                        val body =
+                            if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                            } else {
+                                rawBody
+                            }
                         return@withContext parseVlcStatusJson(body, elapsed)
                     }
                     return@withContext VlcStatus(isConnected = true, latencyMs = elapsed)
@@ -130,7 +141,13 @@ class VlcClient(
 
         // Route strictly through Python companion server
         val companionPath = "/vlc/command"
-        val companionUrl = "${buildCompanionBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath?command=$command$paramString"
+        val companionUrl = "${
+            buildCompanionBaseUrl(
+                profile.host,
+                profile.agentPort,
+                profile.useHttps
+            )
+        }$companionPath?command=$command$paramString"
         val reqBuilder = Request.Builder().url(companionUrl)
         applyCompanionHeaders(reqBuilder, profile, "GET", companionPath)
 
@@ -139,11 +156,12 @@ class VlcClient(
                 if (response.isSuccessful) {
                     val rawBody = response.body?.string()
                     if (!rawBody.isNullOrBlank()) {
-                        val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                            CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
-                        } else {
-                            rawBody
-                        }
+                        val body =
+                            if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                            } else {
+                                rawBody
+                            }
                         return@withContext Result.success(parseVlcStatusJson(body))
                     }
                     return@withContext Result.success(VlcStatus(isConnected = true))
@@ -157,39 +175,53 @@ class VlcClient(
         }
     }
 
-    suspend fun getPlaylist(profile: PcProfile): Result<List<VlcPlaylistItem>> = withContext(Dispatchers.IO) {
-        // Route strictly through Python companion server
-        val companionPath = "/vlc/playlist"
-        val companionUrl = "${buildCompanionBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
-        val reqBuilder = Request.Builder().url(companionUrl)
-        applyCompanionHeaders(reqBuilder, profile, "GET", companionPath)
+    suspend fun getPlaylist(profile: PcProfile): Result<List<VlcPlaylistItem>> =
+        withContext(Dispatchers.IO) {
+            // Route strictly through Python companion server
+            val companionPath = "/vlc/playlist"
+            val companionUrl = "${
+                buildCompanionBaseUrl(
+                    profile.host,
+                    profile.agentPort,
+                    profile.useHttps
+                )
+            }$companionPath"
+            val reqBuilder = Request.Builder().url(companionUrl)
+            applyCompanionHeaders(reqBuilder, profile, "GET", companionPath)
 
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (response.isSuccessful) {
-                    val rawBody = response.body?.string()
-                    if (!rawBody.isNullOrBlank()) {
-                        val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                            CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
-                        } else {
-                            rawBody
+            try {
+                client.newCall(reqBuilder.build()).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val rawBody = response.body?.string()
+                        if (!rawBody.isNullOrBlank()) {
+                            val body =
+                                if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                                } else {
+                                    rawBody
+                                }
+                            return@withContext Result.success(parsePlaylistJson(body))
                         }
-                        return@withContext Result.success(parsePlaylistJson(body))
+                        return@withContext Result.success(emptyList())
+                    } else {
+                        val err = extractErrorMessage(response)
+                        return@withContext Result.failure(Exception(err))
                     }
-                    return@withContext Result.success(emptyList())
-                } else {
-                    val err = extractErrorMessage(response)
-                    return@withContext Result.failure(Exception(err))
                 }
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
 
     fun streamVlcEvents(profile: PcProfile): Flow<VlcStatus> = flow {
         val companionPath = "/vlc/events"
-        val companionUrl = "${buildCompanionBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
+        val companionUrl = "${
+            buildCompanionBaseUrl(
+                profile.host,
+                profile.agentPort,
+                profile.useHttps
+            )
+        }$companionPath"
         val reqBuilder = Request.Builder()
             .url(companionUrl)
             .header("Accept", "text/event-stream")
@@ -203,14 +235,24 @@ class VlcClient(
         val response = try {
             sseClient.newCall(reqBuilder.build()).execute()
         } catch (e: Exception) {
-            emit(VlcStatus(isConnected = false, errorMessage = e.localizedMessage ?: "Connection error"))
+            emit(
+                VlcStatus(
+                    isConnected = false,
+                    errorMessage = e.localizedMessage ?: "Connection error"
+                )
+            )
             return@flow
         }
 
         try {
             if (!response.isSuccessful) {
                 val err = extractErrorMessage(response)
-                emit(VlcStatus(isConnected = false, errorMessage = if (err.isNotBlank()) err else "HTTP ${response.code}"))
+                emit(
+                    VlcStatus(
+                        isConnected = false,
+                        errorMessage = if (err.isNotBlank()) err else "HTTP ${response.code}"
+                    )
+                )
                 return@flow
             }
             val source = response.body?.source() ?: return@flow
@@ -225,11 +267,12 @@ class VlcClient(
                     val rawData = line.removePrefix("data:").trim()
                     if (rawData.isNotBlank()) {
                         val parsed = try {
-                            val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                                CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey)
-                            } else {
-                                rawData
-                            }
+                            val body =
+                                if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                    CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey)
+                                } else {
+                                    rawData
+                                }
                             parseVlcStatusJson(body)
                         } catch (_: Exception) {
                             null
@@ -243,7 +286,8 @@ class VlcClient(
         } finally {
             try {
                 response.close()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }.flowOn(Dispatchers.IO)
 
@@ -277,7 +321,8 @@ class VlcClient(
                 }
             }
             traverse(root)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
         return result
     }
 

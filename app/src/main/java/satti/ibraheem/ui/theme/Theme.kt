@@ -103,6 +103,7 @@ fun DeskPulseTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+
         isAmoled -> AmoledDarkColorScheme
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
@@ -131,5 +132,10 @@ fun MyApplicationTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    DeskPulseTheme(darkTheme = darkTheme, amoledDark = amoledDark, dynamicColor = dynamicColor, content = content)
+    DeskPulseTheme(
+        darkTheme = darkTheme,
+        amoledDark = amoledDark,
+        dynamicColor = dynamicColor,
+        content = content
+    )
 }

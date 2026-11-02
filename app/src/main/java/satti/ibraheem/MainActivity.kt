@@ -15,33 +15,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
-import satti.ibraheem.model.AppThemeMode
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.OndemandVideo
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -74,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.ui.components.ConnectionStatusDialog
 import satti.ibraheem.ui.components.SettingsDialog
 import satti.ibraheem.ui.screens.DashboardScreen
@@ -82,7 +75,6 @@ import satti.ibraheem.ui.screens.ProfilesScreen
 import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.theme.DeskPulseTheme
 import satti.ibraheem.ui.theme.PulseAmber
-import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
@@ -102,7 +94,11 @@ enum class DeskPulseNavTab(
     DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     VLC("VLC Media", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
     PROFILES("Computers", Icons.Filled.Devices, Icons.Outlined.Devices),
-    GUIDE("Setup Guide", Icons.AutoMirrored.Filled.HelpOutline, Icons.AutoMirrored.Outlined.HelpOutline)
+    GUIDE(
+        "Setup Guide",
+        Icons.AutoMirrored.Filled.HelpOutline,
+        Icons.AutoMirrored.Outlined.HelpOutline
+    )
 }
 
 class MainActivity : ComponentActivity() {
@@ -145,9 +141,10 @@ class MainActivity : ComponentActivity() {
 
                 // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
                 val context = androidx.compose.ui.platform.LocalContext.current
-                val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                    contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-                ) { /* Result handled */ }
+                val notificationPermissionLauncher =
+                    androidx.activity.compose.rememberLauncherForActivityResult(
+                        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                    ) { /* Result handled */ }
 
                 LaunchedEffect(Unit) {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -233,7 +230,12 @@ class MainActivity : ComponentActivity() {
                         when (currentTab) {
                             DeskPulseNavTab.DASHBOARD -> DashboardScreen(
                                 state = state,
-                                onExecutePowerAction = { action, delayMins -> viewModel.executePowerAction(action, delayMins) },
+                                onExecutePowerAction = { action, delayMins ->
+                                    viewModel.executePowerAction(
+                                        action,
+                                        delayMins
+                                    )
+                                },
                                 onCancelShutdown = { viewModel.cancelScheduledShutdown() },
                                 onSetVolume = { viewModel.setSystemVolume(it) },
                                 onStepVolume = { viewModel.stepSystemVolume(it) },
@@ -251,8 +253,18 @@ class MainActivity : ComponentActivity() {
                                 onOpenConnectionDetails = { showConnectionDialog = true },
                                 onNavigateToVlc = { currentTab = DeskPulseNavTab.VLC },
                                 onNavigateToProfiles = { currentTab = DeskPulseNavTab.PROFILES },
-                                onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
-                                onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
+                                onReorderControls = { from, to ->
+                                    viewModel.reorderControls(
+                                        from,
+                                        to
+                                    )
+                                },
+                                onMoveControl = { element, direction ->
+                                    viewModel.moveControl(
+                                        element,
+                                        direction
+                                    )
+                                },
                                 onResetControlOrder = { viewModel.resetControlOrder() }
                             )
 
@@ -322,8 +334,16 @@ class MainActivity : ComponentActivity() {
                         onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
                         onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
                         onSetQuickTilesRequireUnlock = { viewModel.setQuickTilesRequireUnlock(it) },
-                        onSetQuickTilesShutdownDelay = { viewModel.setQuickTilesShutdownDelaySeconds(it) },
-                        onSetQuickTilesRestartDelay = { viewModel.setQuickTilesRestartDelaySeconds(it) },
+                        onSetQuickTilesShutdownDelay = {
+                            viewModel.setQuickTilesShutdownDelaySeconds(
+                                it
+                            )
+                        },
+                        onSetQuickTilesRestartDelay = {
+                            viewModel.setQuickTilesRestartDelaySeconds(
+                                it
+                            )
+                        },
                         onToggleSimulator = { viewModel.toggleSimulatedMode() },
                         onDismiss = { showSettingsDialog = false }
                     )
@@ -381,7 +401,10 @@ private fun DeskPulseTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = state.selectedProfile?.name ?: "Select PC",
-                                style = MaterialTheme.typography.labelSmall.copy(color = PulseCyan, fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
@@ -400,8 +423,16 @@ private fun DeskPulseTopBar(
                                 DropdownMenuItem(
                                     text = {
                                         Column {
-                                            Text(profile.name, color = TextPrimaryDark, fontWeight = FontWeight.Bold)
-                                            Text(profile.host, color = TextSecondaryDark, fontSize = 11.sp)
+                                            Text(
+                                                profile.name,
+                                                color = TextPrimaryDark,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                profile.host,
+                                                color = TextSecondaryDark,
+                                                fontSize = 11.sp
+                                            )
                                         }
                                     },
                                     onClick = {
@@ -411,7 +442,13 @@ private fun DeskPulseTopBar(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("+ Manage Computers", color = PulseCyan, fontWeight = FontWeight.Bold) },
+                                text = {
+                                    Text(
+                                        "+ Manage Computers",
+                                        color = PulseCyan,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
                                 onClick = {
                                     expandedDropdown = false
                                     onOpenProfiles()
@@ -426,7 +463,11 @@ private fun DeskPulseTopBar(
             // Live Connection Status Pill (Tappable to see details)
             val (statusColor, statusText) = when (state.overallStatus) {
                 OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, "Demo")
-                OverallConnectionStatus.ONLINE -> Pair(PulseEmerald, "${state.primaryLatencyMs ?: 8}ms")
+                OverallConnectionStatus.ONLINE -> Pair(
+                    PulseEmerald,
+                    "${state.primaryLatencyMs ?: 8}ms"
+                )
+
                 OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, "Partial")
                 OverallConnectionStatus.OFFLINE -> Pair(PulseRose, "Offline")
             }

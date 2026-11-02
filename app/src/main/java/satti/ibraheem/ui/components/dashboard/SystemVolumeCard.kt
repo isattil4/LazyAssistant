@@ -1,10 +1,18 @@
 package satti.ibraheem.ui.components.dashboard
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -12,29 +20,34 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeMute
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import satti.ibraheem.model.*
-import satti.ibraheem.ui.components.SeekJumpIcon
-import satti.ibraheem.ui.theme.*
-import satti.ibraheem.viewmodel.DeskPulseUiState
-import satti.ibraheem.viewmodel.OverallConnectionStatus
+import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.TextMutedDark
+import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
+
 @Composable
 fun SystemVolumeCard(
     volume: Int,
@@ -49,7 +62,8 @@ fun SystemVolumeCard(
             .testTag("system_volume_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+        border = CardDefaults.outlinedCardBorder()
+            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             // Volume Header Row with Readout and Mute
@@ -66,7 +80,11 @@ fun SystemVolumeCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (isMuted) PulseRose.copy(alpha = 0.2f) else PulseCyan.copy(alpha = 0.2f)),
+                            .background(
+                                if (isMuted) PulseRose.copy(alpha = 0.2f) else PulseCyan.copy(
+                                    alpha = 0.2f
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -147,10 +165,26 @@ fun SystemVolumeCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Stepper -5%
-                VolumeStepChip(label = "-10%", onClick = { onStepVolume(-10) }, modifier = Modifier.weight(1f))
-                VolumeStepChip(label = "-5%", onClick = { onStepVolume(-5) }, modifier = Modifier.weight(1f))
-                VolumeStepChip(label = "+5%", onClick = { onStepVolume(5) }, modifier = Modifier.weight(1f))
-                VolumeStepChip(label = "+10%", onClick = { onStepVolume(10) }, modifier = Modifier.weight(1f))
+                VolumeStepChip(
+                    label = "-10%",
+                    onClick = { onStepVolume(-10) },
+                    modifier = Modifier.weight(1f)
+                )
+                VolumeStepChip(
+                    label = "-5%",
+                    onClick = { onStepVolume(-5) },
+                    modifier = Modifier.weight(1f)
+                )
+                VolumeStepChip(
+                    label = "+5%",
+                    onClick = { onStepVolume(5) },
+                    modifier = Modifier.weight(1f)
+                )
+                VolumeStepChip(
+                    label = "+10%",
+                    onClick = { onStepVolume(10) },
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -160,7 +194,13 @@ fun SystemVolumeCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(0 to "0%", 25 to "25%", 50 to "50%", 75 to "75%", 100 to "100%").forEach { (targetVol, label) ->
+                listOf(
+                    0 to "0%",
+                    25 to "25%",
+                    50 to "50%",
+                    75 to "75%",
+                    100 to "100%"
+                ).forEach { (targetVol, label) ->
                     val isSelected = !isMuted && volume == targetVol
                     Box(
                         modifier = Modifier

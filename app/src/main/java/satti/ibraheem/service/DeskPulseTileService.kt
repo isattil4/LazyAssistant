@@ -23,7 +23,8 @@ internal fun TileService.runWithLockProtection(block: () -> Unit) {
     val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
     val requireUnlock = prefs.getBoolean("quick_tiles_require_unlock", false)
     if (requireUnlock && isLocked) {
-        Toast.makeText(applicationContext, "🔒 Unlock device to control PC", Toast.LENGTH_SHORT).show()
+        Toast.makeText(applicationContext, "🔒 Unlock device to control PC", Toast.LENGTH_SHORT)
+            .show()
         unlockAndRun {
             block()
         }
@@ -50,7 +51,8 @@ class DeskPulseTileService : TileService() {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(this@DeskPulseTileService, R.drawable.ic_qs_sleep)
+                tile.icon =
+                    Icon.createWithResource(this@DeskPulseTileService, R.drawable.ic_qs_sleep)
                 tile.label = "Sleep PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -70,7 +72,11 @@ class DeskPulseTileService : TileService() {
                 val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(applicationContext, "No default PC profile configured in Lazy Assistant", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "No default PC profile configured in Lazy Assistant",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     return@launch
                 }
@@ -83,10 +89,18 @@ class DeskPulseTileService : TileService() {
                 val result = pcClient.executePowerAction(profile, PowerAction.SLEEP, 0)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
-                        Toast.makeText(applicationContext, "💤 Sleep command sent to ${profile.name}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "💤 Sleep command sent to ${profile.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(applicationContext, "⚠️ Sleep failed: $err", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "⚠️ Sleep failed: $err",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
@@ -114,7 +128,8 @@ class DeskPulseMuteTileService : TileService() {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(this@DeskPulseMuteTileService, R.drawable.ic_qs_mute)
+                tile.icon =
+                    Icon.createWithResource(this@DeskPulseMuteTileService, R.drawable.ic_qs_mute)
                 tile.label = "Mute / Unmute"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -134,7 +149,11 @@ class DeskPulseMuteTileService : TileService() {
                 val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(applicationContext, "No default PC profile configured in Lazy Assistant", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "No default PC profile configured in Lazy Assistant",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     return@launch
                 }
@@ -156,7 +175,11 @@ class DeskPulseMuteTileService : TileService() {
                         ).show()
                     } else {
                         val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(applicationContext, "⚠️ Mute toggle failed: $err", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "⚠️ Mute toggle failed: $err",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
@@ -184,7 +207,10 @@ class DeskPulseHibernateTileService : TileService() {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(this@DeskPulseHibernateTileService, R.drawable.ic_qs_hibernate)
+                tile.icon = Icon.createWithResource(
+                    this@DeskPulseHibernateTileService,
+                    R.drawable.ic_qs_hibernate
+                )
                 tile.label = "Hibernate PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -204,7 +230,11 @@ class DeskPulseHibernateTileService : TileService() {
                 val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(applicationContext, "No default PC profile configured in Lazy Assistant", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "No default PC profile configured in Lazy Assistant",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     return@launch
                 }
@@ -217,10 +247,18 @@ class DeskPulseHibernateTileService : TileService() {
                 val result = pcClient.executePowerAction(profile, PowerAction.HIBERNATE, 0)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
-                        Toast.makeText(applicationContext, "❄️ Hibernate command sent to ${profile.name}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "❄️ Hibernate command sent to ${profile.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(applicationContext, "⚠️ Hibernate failed: $err", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "⚠️ Hibernate failed: $err",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
@@ -248,7 +286,8 @@ class DeskPulseLockTileService : TileService() {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(this@DeskPulseLockTileService, R.drawable.ic_qs_lock)
+                tile.icon =
+                    Icon.createWithResource(this@DeskPulseLockTileService, R.drawable.ic_qs_lock)
                 tile.label = "Lock PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -268,7 +307,11 @@ class DeskPulseLockTileService : TileService() {
                 val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(applicationContext, "No default PC profile configured in Lazy Assistant", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "No default PC profile configured in Lazy Assistant",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     return@launch
                 }
@@ -281,10 +324,18 @@ class DeskPulseLockTileService : TileService() {
                 val result = pcClient.executePowerAction(profile, PowerAction.LOCK, 0)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
-                        Toast.makeText(applicationContext, "🔒 PC Locked (${profile.name})", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "🔒 PC Locked (${profile.name})",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(applicationContext, "⚠️ Lock failed: $err", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "⚠️ Lock failed: $err",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
@@ -314,7 +365,10 @@ class DeskPulseShutdownTileService : TileService() {
             val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
             val delay = prefs.getInt("quick_tiles_shutdown_delay", 0)
             withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(this@DeskPulseShutdownTileService, R.drawable.ic_qs_shutdown)
+                tile.icon = Icon.createWithResource(
+                    this@DeskPulseShutdownTileService,
+                    R.drawable.ic_qs_shutdown
+                )
                 tile.label = "Shutdown PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -338,7 +392,11 @@ class DeskPulseShutdownTileService : TileService() {
                 val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(applicationContext, "No default PC profile configured in Lazy Assistant", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "No default PC profile configured in Lazy Assistant",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     return@launch
                 }
@@ -353,11 +411,16 @@ class DeskPulseShutdownTileService : TileService() {
                 val result = pcClient.executePowerAction(profile, PowerAction.SHUTDOWN, delay)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
-                        val msg = if (delay > 0) "⚡ Shutdown in ${delay}s on ${profile.name}" else "⚡ Shutdown initiated on ${profile.name}"
+                        val msg =
+                            if (delay > 0) "⚡ Shutdown in ${delay}s on ${profile.name}" else "⚡ Shutdown initiated on ${profile.name}"
                         Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
                     } else {
                         val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(applicationContext, "⚠️ Shutdown failed: $err", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "⚠️ Shutdown failed: $err",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
@@ -387,7 +450,10 @@ class DeskPulseRestartTileService : TileService() {
             val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
             val delay = prefs.getInt("quick_tiles_restart_delay", 0)
             withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(this@DeskPulseRestartTileService, R.drawable.ic_qs_restart)
+                tile.icon = Icon.createWithResource(
+                    this@DeskPulseRestartTileService,
+                    R.drawable.ic_qs_restart
+                )
                 tile.label = "Restart PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -411,7 +477,11 @@ class DeskPulseRestartTileService : TileService() {
                 val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(applicationContext, "No default PC profile configured in Lazy Assistant", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "No default PC profile configured in Lazy Assistant",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     return@launch
                 }
@@ -426,11 +496,16 @@ class DeskPulseRestartTileService : TileService() {
                 val result = pcClient.executePowerAction(profile, PowerAction.RESTART, delay)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
-                        val msg = if (delay > 0) "🔄 Restart in ${delay}s on ${profile.name}" else "🔄 Restart initiated on ${profile.name}"
+                        val msg =
+                            if (delay > 0) "🔄 Restart in ${delay}s on ${profile.name}" else "🔄 Restart initiated on ${profile.name}"
                         Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
                     } else {
                         val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(applicationContext, "⚠️ Restart failed: $err", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            applicationContext,
+                            "⚠️ Restart failed: $err",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()

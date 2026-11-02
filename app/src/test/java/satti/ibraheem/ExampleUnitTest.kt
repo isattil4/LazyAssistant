@@ -1,5 +1,9 @@
 package satti.ibraheem
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
@@ -7,10 +11,6 @@ import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.util.HapticIntensity
 import satti.ibraheem.viewmodel.DeskPulseUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 class ExampleUnitTest {
     @Test
@@ -166,7 +166,8 @@ class ExampleUnitTest {
         assertTrue(encrypted.iv.isNotBlank())
         assertTrue(encrypted.ciphertext.isNotBlank())
 
-        val decrypted = satti.ibraheem.util.CryptoUtil.decryptAesGcm(encrypted.iv, encrypted.ciphertext, secret)
+        val decrypted =
+            satti.ibraheem.util.CryptoUtil.decryptAesGcm(encrypted.iv, encrypted.ciphertext, secret)
         assertEquals(originalPlaintext, decrypted)
     }
 
@@ -183,8 +184,14 @@ class ExampleUnitTest {
         org.junit.Assert.assertNotEquals(enc1.ciphertext, enc2.ciphertext)
 
         // Both decrypt to the same original text
-        assertEquals(plaintext, satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc1.iv, enc1.ciphertext, secret))
-        assertEquals(plaintext, satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc2.iv, enc2.ciphertext, secret))
+        assertEquals(
+            plaintext,
+            satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc1.iv, enc1.ciphertext, secret)
+        )
+        assertEquals(
+            plaintext,
+            satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc2.iv, enc2.ciphertext, secret)
+        )
     }
 
     @Test(expected = Exception::class)
@@ -219,14 +226,19 @@ class ExampleUnitTest {
         val key = "encryption-passphrase"
         val plainJson = """{"volume":75}"""
 
-        val wrapped = satti.ibraheem.util.CryptoUtil.wrapJsonIfEncrypted(plainJson, key, isE2eeEnabled = true)
+        val wrapped =
+            satti.ibraheem.util.CryptoUtil.wrapJsonIfEncrypted(plainJson, key, isE2eeEnabled = true)
         assertTrue(wrapped.contains("\"encrypted\":true"))
 
         val unwrapped = satti.ibraheem.util.CryptoUtil.unwrapJsonIfEncrypted(wrapped, key)
         assertEquals(plainJson, unwrapped)
 
         // If E2EE is disabled, it leaves JSON plaintext
-        val plainWrapped = satti.ibraheem.util.CryptoUtil.wrapJsonIfEncrypted(plainJson, key, isE2eeEnabled = false)
+        val plainWrapped = satti.ibraheem.util.CryptoUtil.wrapJsonIfEncrypted(
+            plainJson,
+            key,
+            isE2eeEnabled = false
+        )
         assertEquals(plainJson, plainWrapped)
     }
 
@@ -280,9 +292,15 @@ class ExampleUnitTest {
         )
 
         // Verify non-secure profile has empty auth/key and plaintext HTTP
-        assertTrue("Auth token must be blank for non-secure mode", nonSecureProfile.authToken.isBlank())
+        assertTrue(
+            "Auth token must be blank for non-secure mode",
+            nonSecureProfile.authToken.isBlank()
+        )
         assertFalse("E2EE must be disabled for non-secure mode", nonSecureProfile.isE2eeEnabled)
-        assertTrue("Encryption key must be blank for non-secure mode", nonSecureProfile.encryptionKey.isBlank())
+        assertTrue(
+            "Encryption key must be blank for non-secure mode",
+            nonSecureProfile.encryptionKey.isBlank()
+        )
         assertFalse("HTTPS must be false for non-secure mode", nonSecureProfile.useHttps)
 
         // Verify entity roundtrip
@@ -391,7 +409,10 @@ class ExampleUnitTest {
             isSimulatedMode = explicitDemoDisabled,
             demoModeUserExplicitlyEnabled = explicitDemoDisabled
         )
-        assertFalse("App must not start in demo mode when configurations exist unless explicitly enabled", stateWithConfig.isSimulatedMode)
+        assertFalse(
+            "App must not start in demo mode when configurations exist unless explicitly enabled",
+            stateWithConfig.isSimulatedMode
+        )
 
         // When user explicitly enabled demo mode from settings
         val explicitDemoEnabled = true
@@ -399,7 +420,10 @@ class ExampleUnitTest {
             isSimulatedMode = explicitDemoEnabled,
             demoModeUserExplicitlyEnabled = explicitDemoEnabled
         )
-        assertTrue("App should start in demo mode if explicitly enabled from settings", stateWithExplicitDemo.isSimulatedMode)
+        assertTrue(
+            "App should start in demo mode if explicitly enabled from settings",
+            stateWithExplicitDemo.isSimulatedMode
+        )
     }
 
     @Test
@@ -453,7 +477,8 @@ class ExampleUnitTest {
 
     @Test
     fun testReorderingControlLogic() {
-        val list = satti.ibraheem.model.DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.toMutableList()
+        val list =
+            satti.ibraheem.model.DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.toMutableList()
         val firstItem = list.removeAt(0)
         list.add(2, firstItem)
 
@@ -465,7 +490,8 @@ class ExampleUnitTest {
 
     @Test
     fun testMoveControlUpAndDownClamping() {
-        val list = satti.ibraheem.model.DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.toMutableList()
+        val list =
+            satti.ibraheem.model.DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.toMutableList()
         val element = satti.ibraheem.model.DashboardControlElement.SYSTEM_VOLUME
         val currentIndex = list.indexOf(element)
         assertEquals(0, currentIndex)
@@ -493,7 +519,8 @@ class ExampleUnitTest {
         val serialized = customOrder.joinToString(",") { it.id }
         assertEquals("vlc_player,display_brightness,system_volume,universal_media", serialized)
 
-        val deserialized = serialized.split(",").mapNotNull { satti.ibraheem.model.DashboardControlElement.fromId(it) }
+        val deserialized = serialized.split(",")
+            .mapNotNull { satti.ibraheem.model.DashboardControlElement.fromId(it) }
         assertEquals(customOrder, deserialized)
     }
 

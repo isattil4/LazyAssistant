@@ -8,12 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,14 +22,12 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenLockPortrait
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,7 +35,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -54,7 +48,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.AppThemeMode
@@ -63,7 +56,6 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -149,7 +141,8 @@ fun SettingsDialog(
                         .testTag("theme_settings_card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -210,7 +203,11 @@ fun SettingsDialog(
                             AppThemeMode.values().forEach { mode ->
                                 val isSelected = state.themeMode == mode
                                 val (icon, label) = when (mode) {
-                                    AppThemeMode.SYSTEM -> Pair(Icons.Default.BrightnessAuto, "Auto")
+                                    AppThemeMode.SYSTEM -> Pair(
+                                        Icons.Default.BrightnessAuto,
+                                        "Auto"
+                                    )
+
                                     AppThemeMode.LIGHT -> Pair(Icons.Default.LightMode, "Light")
                                     AppThemeMode.DARK -> Pair(Icons.Default.DarkMode, "Dark")
                                 }
@@ -312,7 +309,8 @@ fun SettingsDialog(
                         .testTag("quick_settings_tiles_card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -373,7 +371,9 @@ fun SettingsDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Column(modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)) {
                                 Text(
                                     text = "Quick Shutdown Delay",
                                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -400,7 +400,13 @@ fun SettingsDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(0 to "0s", 5 to "5s", 10 to "10s", 30 to "30s", 60 to "60s").forEach { (seconds, label) ->
+                            listOf(
+                                0 to "0s",
+                                5 to "5s",
+                                10 to "10s",
+                                30 to "30s",
+                                60 to "60s"
+                            ).forEach { (seconds, label) ->
                                 val isSelected = state.quickTilesShutdownDelaySeconds == seconds
                                 Box(
                                     modifier = Modifier
@@ -443,23 +449,52 @@ fun SettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { onSetQuickTilesShutdownDelay((state.quickTilesShutdownDelaySeconds - 5).coerceAtLeast(0)) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    onClick = {
+                                        onSetQuickTilesShutdownDelay(
+                                            (state.quickTilesShutdownDelaySeconds - 5).coerceAtLeast(
+                                                0
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 2.dp
+                                    ),
                                     modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                 ) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Decrease shutdown delay", modifier = Modifier.size(12.dp))
+                                    Icon(
+                                        Icons.Default.Remove,
+                                        contentDescription = "Decrease shutdown delay",
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
                                 Text(
                                     text = "${state.quickTilesShutdownDelaySeconds}s",
-                                    style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = TextPrimaryDark,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                                 OutlinedButton(
-                                    onClick = { onSetQuickTilesShutdownDelay((state.quickTilesShutdownDelaySeconds + 5).coerceAtMost(300)) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    onClick = {
+                                        onSetQuickTilesShutdownDelay(
+                                            (state.quickTilesShutdownDelaySeconds + 5).coerceAtMost(
+                                                300
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 2.dp
+                                    ),
                                     modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Increase shutdown delay", modifier = Modifier.size(12.dp))
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = "Increase shutdown delay",
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
                             }
                         }
@@ -472,7 +507,9 @@ fun SettingsDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Column(modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)) {
                                 Text(
                                     text = "Quick Restart Delay",
                                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -499,7 +536,13 @@ fun SettingsDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(0 to "0s", 5 to "5s", 10 to "10s", 30 to "30s", 60 to "60s").forEach { (seconds, label) ->
+                            listOf(
+                                0 to "0s",
+                                5 to "5s",
+                                10 to "10s",
+                                30 to "30s",
+                                60 to "60s"
+                            ).forEach { (seconds, label) ->
                                 val isSelected = state.quickTilesRestartDelaySeconds == seconds
                                 Box(
                                     modifier = Modifier
@@ -542,23 +585,52 @@ fun SettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { onSetQuickTilesRestartDelay((state.quickTilesRestartDelaySeconds - 5).coerceAtLeast(0)) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    onClick = {
+                                        onSetQuickTilesRestartDelay(
+                                            (state.quickTilesRestartDelaySeconds - 5).coerceAtLeast(
+                                                0
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 2.dp
+                                    ),
                                     modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                 ) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Decrease restart delay", modifier = Modifier.size(12.dp))
+                                    Icon(
+                                        Icons.Default.Remove,
+                                        contentDescription = "Decrease restart delay",
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
                                 Text(
                                     text = "${state.quickTilesRestartDelaySeconds}s",
-                                    style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = TextPrimaryDark,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                                 OutlinedButton(
-                                    onClick = { onSetQuickTilesRestartDelay((state.quickTilesRestartDelaySeconds + 5).coerceAtMost(300)) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    onClick = {
+                                        onSetQuickTilesRestartDelay(
+                                            (state.quickTilesRestartDelaySeconds + 5).coerceAtMost(
+                                                300
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 2.dp
+                                    ),
                                     modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Increase restart delay", modifier = Modifier.size(12.dp))
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = "Increase restart delay",
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
                             }
                         }
@@ -572,7 +644,8 @@ fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -681,7 +754,8 @@ fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -743,7 +817,13 @@ fun SettingsDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                listOf(2 to "2s", 3 to "3s", 5 to "5s", 10 to "10s", 30 to "30s").forEach { (interval, label) ->
+                                listOf(
+                                    2 to "2s",
+                                    3 to "3s",
+                                    5 to "5s",
+                                    10 to "10s",
+                                    30 to "30s"
+                                ).forEach { (interval, label) ->
                                     val isSelected = state.heartbeatIntervalSeconds == interval
                                     Box(
                                         modifier = Modifier
@@ -781,23 +861,52 @@ fun SettingsDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { onSetHeartbeatInterval((state.heartbeatIntervalSeconds - 1).coerceAtLeast(1)) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        onClick = {
+                                            onSetHeartbeatInterval(
+                                                (state.heartbeatIntervalSeconds - 1).coerceAtLeast(
+                                                    1
+                                                )
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(
+                                            horizontal = 8.dp,
+                                            vertical = 2.dp
+                                        ),
                                         modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                     ) {
-                                        Icon(Icons.Default.Remove, contentDescription = "Decrease interval", modifier = Modifier.size(12.dp))
+                                        Icon(
+                                            Icons.Default.Remove,
+                                            contentDescription = "Decrease interval",
+                                            modifier = Modifier.size(12.dp)
+                                        )
                                     }
                                     Text(
                                         text = "${state.heartbeatIntervalSeconds}s",
-                                        style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = TextPrimaryDark,
+                                            fontWeight = FontWeight.Bold
+                                        ),
                                         modifier = Modifier.padding(horizontal = 4.dp)
                                     )
                                     OutlinedButton(
-                                        onClick = { onSetHeartbeatInterval((state.heartbeatIntervalSeconds + 1).coerceAtMost(120)) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        onClick = {
+                                            onSetHeartbeatInterval(
+                                                (state.heartbeatIntervalSeconds + 1).coerceAtMost(
+                                                    120
+                                                )
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(
+                                            horizontal = 8.dp,
+                                            vertical = 2.dp
+                                        ),
                                         modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                     ) {
-                                        Icon(Icons.Default.Add, contentDescription = "Increase interval", modifier = Modifier.size(12.dp))
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = "Increase interval",
+                                            modifier = Modifier.size(12.dp)
+                                        )
                                     }
                                 }
                             }
@@ -840,13 +949,19 @@ fun SettingsDialog(
                 }
 
                 // Section 4: VLC Media Remote Controls & Seek Time Customization
-                SectionHeaderLabel(title = "VLC PLAYBACK CONTROLS", icon = Icons.Default.OndemandVideo)
+                SectionHeaderLabel(
+                    title = "VLC PLAYBACK CONTROLS",
+                    icon = Icons.Default.OndemandVideo
+                )
 
                 Card(
-                    modifier = Modifier.fillMaxWidth().testTag("vlc_settings_card"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vlc_settings_card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -922,23 +1037,52 @@ fun SettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { onSetVlcSeekSeconds((state.vlcSeekSeconds - 5).coerceAtLeast(1)) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    onClick = {
+                                        onSetVlcSeekSeconds(
+                                            (state.vlcSeekSeconds - 5).coerceAtLeast(
+                                                1
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 2.dp
+                                    ),
                                     modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                 ) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Decrease seek time", modifier = Modifier.size(12.dp))
+                                    Icon(
+                                        Icons.Default.Remove,
+                                        contentDescription = "Decrease seek time",
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
                                 Text(
                                     text = "${state.vlcSeekSeconds}s",
-                                    style = MaterialTheme.typography.labelMedium.copy(color = TextPrimaryDark, fontWeight = FontWeight.Bold),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = TextPrimaryDark,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                                 OutlinedButton(
-                                    onClick = { onSetVlcSeekSeconds((state.vlcSeekSeconds + 5).coerceAtMost(300)) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    onClick = {
+                                        onSetVlcSeekSeconds(
+                                            (state.vlcSeekSeconds + 5).coerceAtMost(
+                                                300
+                                            )
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(
+                                        horizontal = 8.dp,
+                                        vertical = 2.dp
+                                    ),
                                     modifier = Modifier.size(height = 28.dp, width = 36.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = "Increase seek time", modifier = Modifier.size(12.dp))
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = "Increase seek time",
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
                             }
                         }
@@ -949,7 +1093,10 @@ fun SettingsDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = Color.White
+                ),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.testTag("settings_done_button")
             ) {
@@ -993,7 +1140,10 @@ private fun GranularToggleRow(
 }
 
 @Composable
-private fun SectionHeaderLabel(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+private fun SectionHeaderLabel(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)

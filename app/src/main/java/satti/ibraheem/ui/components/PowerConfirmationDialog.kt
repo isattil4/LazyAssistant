@@ -11,15 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,7 +42,6 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
-import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseRose
@@ -64,7 +60,11 @@ fun PowerConfirmationDialog(
 
     val (actionColor, actionIcon) = when (action) {
         PowerAction.SHUTDOWN -> Pair(PulseRose, Icons.Default.PowerSettingsNew)
-        PowerAction.HIBERNATE -> Pair(PulseAmber, ImageVector.vectorResource(R.drawable.ic_qs_hibernate))
+        PowerAction.HIBERNATE -> Pair(
+            PulseAmber,
+            ImageVector.vectorResource(R.drawable.ic_qs_hibernate)
+        )
+
         PowerAction.SLEEP -> Pair(Color(0xFF818CF8), Icons.Default.NightlightRound)
         PowerAction.RESTART -> Pair(PulseCyan, Icons.Default.RestartAlt)
         PowerAction.LOCK -> Pair(Color(0xFF94A3B8), Icons.Default.Lock)
@@ -120,7 +120,10 @@ fun PowerConfirmationDialog(
                         PowerAction.LOCK -> "Lock the user session on this computer?"
                         PowerAction.WAKE_ON_LAN -> "Broadcast Wake-on-LAN magic packet to wake this computer?"
                     },
-                    style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark, lineHeight = 20.sp)
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = TextSecondaryDark,
+                        lineHeight = 20.sp
+                    )
                 )
 
                 if (action.supportsTimer) {

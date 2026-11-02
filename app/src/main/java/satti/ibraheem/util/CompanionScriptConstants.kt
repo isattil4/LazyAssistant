@@ -22,7 +22,8 @@ object CompanionScriptConstants {
             else -> "Non-Secure Connection (Open LAN)"
         }
 
-        val protocolLabel = if (profile.useHttps) "HTTPS (TLS Self-Signed Certificate)" else "HTTP (Plain Unencrypted)"
+        val protocolLabel =
+            if (profile.useHttps) "HTTPS (TLS Self-Signed Certificate)" else "HTTP (Plain Unencrypted)"
         val headerBanner = """
 # ==============================================================================
 # LAZY ASSISTANT PRE-CONFIGURED SERVER SCRIPT
@@ -41,10 +42,19 @@ object CompanionScriptConstants {
         script = script.replace("DEFAULT_PORT = 5000", "DEFAULT_PORT = ${profile.agentPort}")
         script = script.replace("DEFAULT_TOKEN = \"\"", "DEFAULT_TOKEN = \"$escapedToken\"")
         script = script.replace("DEFAULT_KEY = \"\"", "DEFAULT_KEY = \"$escapedKey\"")
-        script = script.replace("DEFAULT_STRICT_E2EE = False", "DEFAULT_STRICT_E2EE = ${if (isStrictE2ee) "True" else "False"}")
-        script = script.replace("DEFAULT_USE_HTTPS = True", "DEFAULT_USE_HTTPS = ${if (profile.useHttps) "True" else "False"}")
+        script = script.replace(
+            "DEFAULT_STRICT_E2EE = False",
+            "DEFAULT_STRICT_E2EE = ${if (isStrictE2ee) "True" else "False"}"
+        )
+        script = script.replace(
+            "DEFAULT_USE_HTTPS = True",
+            "DEFAULT_USE_HTTPS = ${if (profile.useHttps) "True" else "False"}"
+        )
         script = script.replace("DEFAULT_VLC_PORT = 8080", "DEFAULT_VLC_PORT = ${profile.vlcPort}")
-        script = script.replace("DEFAULT_VLC_PASSWORD = \"\"", "DEFAULT_VLC_PASSWORD = \"$escapedVlcPassword\"")
+        script = script.replace(
+            "DEFAULT_VLC_PASSWORD = \"\"",
+            "DEFAULT_VLC_PASSWORD = \"$escapedVlcPassword\""
+        )
 
         return "$headerBanner\n\n$script"
     }

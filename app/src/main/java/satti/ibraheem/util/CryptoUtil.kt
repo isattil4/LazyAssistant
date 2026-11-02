@@ -6,7 +6,6 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import org.json.JSONObject
 
 data class EncryptedPayload(
     val iv: String,
@@ -24,7 +23,8 @@ data class EncryptedPayload(
                 return null
             }
             val ivMatch = Regex(""""iv"\s*:\s*"([^"]+)"""").find(trimmed)?.groupValues?.get(1)
-            val cipherMatch = Regex(""""ciphertext"\s*:\s*"([^"]+)"""").find(trimmed)?.groupValues?.get(1)
+            val cipherMatch =
+                Regex(""""ciphertext"\s*:\s*"([^"]+)"""").find(trimmed)?.groupValues?.get(1)
             return if (ivMatch != null && cipherMatch != null) {
                 EncryptedPayload(iv = ivMatch, ciphertext = cipherMatch, isEncrypted = true)
             } else {

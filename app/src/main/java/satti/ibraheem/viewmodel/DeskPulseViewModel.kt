@@ -4,28 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import satti.ibraheem.data.AppDatabase
-import satti.ibraheem.data.PcProfileEntity
-import satti.ibraheem.model.AppThemeMode
-import satti.ibraheem.model.DashboardControlElement
-import satti.ibraheem.model.OsType
-import satti.ibraheem.model.PcProfile
-import satti.ibraheem.model.PlaybackState
-import satti.ibraheem.model.PowerAction
-import satti.ibraheem.model.SystemAudioStatus
-import satti.ibraheem.model.SystemMediaAction
-import satti.ibraheem.model.VlcStatus
-import satti.ibraheem.network.PcCompanionClient
-import satti.ibraheem.network.VlcClient
-import satti.ibraheem.network.WakeOnLanUtil
-import satti.ibraheem.service.VlcMediaNotificationManager
-import satti.ibraheem.util.HapticFeedbackManager
-import satti.ibraheem.util.HapticIntensity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import satti.ibraheem.model.VlcPlaylistItem
-import satti.ibraheem.model.VlcTrackInfo
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +14,22 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import satti.ibraheem.data.AppDatabase
+import satti.ibraheem.data.PcProfileEntity
+import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.model.VlcPlaylistItem
+import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.PcCompanionClient
+import satti.ibraheem.network.VlcClient
+import satti.ibraheem.network.WakeOnLanUtil
+import satti.ibraheem.service.VlcMediaNotificationManager
+import satti.ibraheem.util.HapticFeedbackManager
+import satti.ibraheem.util.HapticIntensity
 
 class DeskPulseViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -66,8 +63,13 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun loadSettings() {
         val hapticEnabled = prefs.getBoolean("haptic_enabled", true)
-        val intensityStr = prefs.getString("haptic_intensity", HapticIntensity.MEDIUM.name) ?: HapticIntensity.MEDIUM.name
-        val intensity = try { HapticIntensity.valueOf(intensityStr) } catch (_: Exception) { HapticIntensity.MEDIUM }
+        val intensityStr = prefs.getString("haptic_intensity", HapticIntensity.MEDIUM.name)
+            ?: HapticIntensity.MEDIUM.name
+        val intensity = try {
+            HapticIntensity.valueOf(intensityStr)
+        } catch (_: Exception) {
+            HapticIntensity.MEDIUM
+        }
         val hapticButtons = prefs.getBoolean("haptic_buttons", true)
         val hapticSliders = prefs.getBoolean("haptic_sliders", true)
         val hapticPower = prefs.getBoolean("haptic_power", true)
@@ -75,8 +77,13 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         val heartbeatInterval = prefs.getInt("heartbeat_interval", 5)
         val vlcSeek = prefs.getInt("vlc_seek_seconds", 10)
         val demoExplicit = prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
-        val themeModeStr = prefs.getString("theme_mode", AppThemeMode.SYSTEM.name) ?: AppThemeMode.SYSTEM.name
-        val themeMode = try { AppThemeMode.valueOf(themeModeStr) } catch (_: Exception) { AppThemeMode.SYSTEM }
+        val themeModeStr =
+            prefs.getString("theme_mode", AppThemeMode.SYSTEM.name) ?: AppThemeMode.SYSTEM.name
+        val themeMode = try {
+            AppThemeMode.valueOf(themeModeStr)
+        } catch (_: Exception) {
+            AppThemeMode.SYSTEM
+        }
         val amoledDark = prefs.getBoolean("amoled_dark", false)
         val portraitLocked = prefs.getBoolean("portrait_locked", false)
         val quickTilesRequireUnlock = prefs.getBoolean("quick_tiles_require_unlock", false)
@@ -284,10 +291,12 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     // --- DASHBOARD REORDERABLE CONTROLS ---
 
     private fun loadControlOrder(): List<DashboardControlElement> {
-        val saved = prefs.getString("reorderable_control_order", null) ?: return DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+        val saved = prefs.getString("reorderable_control_order", null)
+            ?: return DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
         val ids = saved.split(",").filter { it.isNotBlank() }
         val resolved = ids.mapNotNull { DashboardControlElement.fromId(it) }
-        val missing = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.filterNot { resolved.contains(it) }
+        val missing =
+            DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.filterNot { resolved.contains(it) }
         return if (resolved.isNotEmpty()) resolved + missing else DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
     }
 
@@ -367,7 +376,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                         ?: domainProfiles.firstOrNull()
 
                     // Ensure demo mode does not start unless user explicitly enabled it in settings
-                    val userExplicitlyWantsDemo = prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
+                    val userExplicitlyWantsDemo =
+                        prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
 
                     _uiState.update {
                         it.copy(
@@ -398,7 +408,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
         val next = !_uiState.value.isSimulatedMode
         prefs.edit().putBoolean("demo_mode_user_explicitly_enabled", next).apply()
         _uiState.update {
-            val msg = if (next) "Demo mode enabled (interactive mock data)" else "Real network mode enabled (connecting to PC IP)"
+            val msg =
+                if (next) "Demo mode enabled (interactive mock data)" else "Real network mode enabled (connecting to PC IP)"
             it.copy(
                 isSimulatedMode = next,
                 demoModeUserExplicitlyEnabled = next,
@@ -455,7 +466,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     lastCheckedTimestamp = System.currentTimeMillis(),
                     modeMismatchWarning = modeMismatch,
                     connectionError = if (!online && !vlcRes.isConnected) {
-                        modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
+                        modeMismatch
+                            ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
                     } else modeMismatch
                 )
             }
@@ -495,7 +507,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     showNotification("Connected to ${profile.name} (${latency ?: vlcRes.latencyMs ?: 0}ms)")
                 } else {
                     triggerErrorHaptic()
-                    showNotification("Connection failed: PC is unreachable at ${profile.host}", isError = true)
+                    showNotification(
+                        "Connection failed: PC is unreachable at ${profile.host}",
+                        isError = true
+                    )
                 }
             }
         }
@@ -536,7 +551,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             }.onFailure { err ->
                 triggerErrorHaptic()
                 handleRejectionError(err.message)
-                showNotification("${action.title} failed: ${err.message ?: "Could not reach PC companion"}", isError = true)
+                showNotification(
+                    "${action.title} failed: ${err.message ?: "Could not reach PC companion"}",
+                    isError = true
+                )
             }
         }
     }
@@ -604,7 +622,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             result.onFailure { err ->
                 triggerErrorHaptic()
                 handleRejectionError(err.message)
-                showNotification("System volume error: ${err.message ?: "Could not reach PC"}", isError = true)
+                showNotification(
+                    "System volume error: ${err.message ?: "Could not reach PC"}",
+                    isError = true
+                )
             }
         }
     }
@@ -630,7 +651,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             result.onFailure { err ->
                 triggerErrorHaptic()
                 handleRejectionError(err.message)
-                showNotification("Mute toggle error: ${err.message ?: "Could not reach PC"}", isError = true)
+                showNotification(
+                    "Mute toggle error: ${err.message ?: "Could not reach PC"}",
+                    isError = true
+                )
             }
         }
     }
@@ -657,7 +681,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             result.onFailure { err ->
                 triggerErrorHaptic()
                 handleRejectionError(err.message)
-                showNotification("Display brightness error: ${err.message ?: "Could not reach PC"}", isError = true)
+                showNotification(
+                    "Display brightness error: ${err.message ?: "Could not reach PC"}",
+                    isError = true
+                )
             }
         }
     }
@@ -684,7 +711,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     state.selectedProfile,
                     state.vlcSeekSeconds
                 )
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -706,13 +734,18 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                             )
                         }
                         VlcMediaNotificationManager.cancelNotification(getApplication())
-                        showNotification("VLC Events: ${newStatus.errorMessage}. Tap refresh to reconnect.", isError = true)
+                        showNotification(
+                            "VLC Events: ${newStatus.errorMessage}. Tap refresh to reconnect.",
+                            isError = true
+                        )
                     } else {
                         _uiState.update { current ->
                             current.copy(
                                 isVlcOnline = newStatus.isConnected,
                                 vlcLatencyMs = newStatus.latencyMs ?: current.vlcLatencyMs,
-                                vlcStatus = if (newStatus.isConnected) newStatus else current.vlcStatus.copy(isConnected = false)
+                                vlcStatus = if (newStatus.isConnected) newStatus else current.vlcStatus.copy(
+                                    isConnected = false
+                                )
                             )
                         }
                         if (newStatus.isConnected) {
@@ -731,7 +764,10 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 VlcMediaNotificationManager.cancelNotification(getApplication())
-                showNotification("VLC Events: ${e.localizedMessage ?: "Connection error"}. Tap refresh to reconnect.", isError = true)
+                showNotification(
+                    "VLC Events: ${e.localizedMessage ?: "Connection error"}. Tap refresh to reconnect.",
+                    isError = true
+                )
             }
         }
     }
@@ -769,7 +805,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
                 // 1. Client-Side Progress Interpolation (advances smoothly every second while playing)
                 if (isPlaying && state.vlcStatus.lengthSeconds > 0) {
-                    val newTime = (state.vlcStatus.timeSeconds + 1).coerceAtMost(state.vlcStatus.lengthSeconds)
+                    val newTime =
+                        (state.vlcStatus.timeSeconds + 1).coerceAtMost(state.vlcStatus.lengthSeconds)
                     val isPlaybackFinished = newTime >= state.vlcStatus.lengthSeconds
                     _uiState.update {
                         it.copy(
@@ -812,7 +849,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     fun vlcTogglePlayPause() {
         triggerClickHaptic()
         val current = _uiState.value.vlcStatus.state
-        val nextState = if (current == PlaybackState.PLAYING) PlaybackState.PAUSED else PlaybackState.PLAYING
+        val nextState =
+            if (current == PlaybackState.PLAYING) PlaybackState.PAUSED else PlaybackState.PLAYING
 
         _uiState.update {
             it.copy(vlcStatus = it.vlcStatus.copy(state = nextState))
@@ -833,7 +871,13 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     fun vlcStop() {
         triggerClickHaptic()
         _uiState.update {
-            it.copy(vlcStatus = it.vlcStatus.copy(state = PlaybackState.STOPPED, timeSeconds = 0, positionPercent = 0f))
+            it.copy(
+                vlcStatus = it.vlcStatus.copy(
+                    state = PlaybackState.STOPPED,
+                    timeSeconds = 0,
+                    positionPercent = 0f
+                )
+            )
         }
         VlcMediaNotificationManager.cancelNotification(getApplication())
 
@@ -1028,8 +1072,18 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     vlcPlaylist = listOf(
-                        VlcPlaylistItem("1", "Hans Zimmer - Stay (Interstellar)", 412, isCurrent = true),
-                        VlcPlaylistItem("2", "Blade Runner 2049 - Tears in the Rain", 320, isCurrent = false),
+                        VlcPlaylistItem(
+                            "1",
+                            "Hans Zimmer - Stay (Interstellar)",
+                            412,
+                            isCurrent = true
+                        ),
+                        VlcPlaylistItem(
+                            "2",
+                            "Blade Runner 2049 - Tears in the Rain",
+                            320,
+                            isCurrent = false
+                        ),
                         VlcPlaylistItem("3", "Inception - Time", 275, isCurrent = false)
                     )
                 )
@@ -1055,7 +1109,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 state.copy(
                     vlcPlaylist = state.vlcPlaylist.map { it.copy(isCurrent = it.id == itemId) },
                     vlcStatus = state.vlcStatus.copy(
-                        title = state.vlcPlaylist.find { it.id == itemId }?.name ?: state.vlcStatus.title,
+                        title = state.vlcPlaylist.find { it.id == itemId }?.name
+                            ?: state.vlcStatus.title,
                         state = PlaybackState.PLAYING,
                         timeSeconds = 0
                     )
@@ -1100,13 +1155,19 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
 
         if (!profile.isWolEnabled) {
             triggerErrorHaptic()
-            showNotification("Wake-on-LAN is disabled for this PC in configurations", isError = true)
+            showNotification(
+                "Wake-on-LAN is disabled for this PC in configurations",
+                isError = true
+            )
             return
         }
 
         if (profile.macAddress.isBlank()) {
             triggerErrorHaptic()
-            showNotification("Please set MAC address in Profile settings to use Wake-on-LAN", isError = true)
+            showNotification(
+                "Please set MAC address in Profile settings to use Wake-on-LAN",
+                isError = true
+            )
             return
         }
 
@@ -1178,7 +1239,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
                 showNotification("Updated PC profile: ${profile.name}")
             }
             // Disable demo mode after PC configurations are saved, unless explicitly enabled by user
-            val userExplicitlyWantsDemo = prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
+            val userExplicitlyWantsDemo =
+                prefs.getBoolean("demo_mode_user_explicitly_enabled", false)
             if (!userExplicitlyWantsDemo) {
                 _uiState.update { it.copy(isSimulatedMode = false) }
                 refreshConnectionStatus(isManual = false)
@@ -1209,7 +1271,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
             msg.contains("Forbidden", ignoreCase = true) ||
             msg.contains("Unauthorized", ignoreCase = true) ||
             msg.contains("Decryption failed", ignoreCase = true) ||
-            msg.contains("E2EE", ignoreCase = true)) {
+            msg.contains("E2EE", ignoreCase = true)
+        ) {
             _uiState.update { it.copy(modeMismatchWarning = msg) }
             triggerErrorHaptic()
             showNotification("⚠️ Server Rejection: $msg", isError = true)
@@ -1246,7 +1309,8 @@ class DeskPulseViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     companion object {
-        const val PYTHON_COMPANION_SCRIPT = satti.ibraheem.util.CompanionScriptConstants.PYTHON_COMPANION_SCRIPT
+        const val PYTHON_COMPANION_SCRIPT =
+            satti.ibraheem.util.CompanionScriptConstants.PYTHON_COMPANION_SCRIPT
         var activeInstance: DeskPulseViewModel? = null
             private set
     }

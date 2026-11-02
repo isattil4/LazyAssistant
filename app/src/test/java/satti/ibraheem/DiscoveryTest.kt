@@ -3,15 +3,13 @@ package satti.ibraheem
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import satti.ibraheem.model.DiscoveredPc
-import satti.ibraheem.model.OsType
-
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import satti.ibraheem.model.DiscoveredPc
+import satti.ibraheem.model.OsType
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -152,7 +150,8 @@ class DiscoveryTest {
         val json = JSONObject(payload)
         val senderSocketIp = "10.0.0.255" // e.g. broadcast or relay IP
         val explicitIp = json.optString("ip", "").trim()
-        val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderSocketIp
+        val targetIp =
+            if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderSocketIp
 
         val discovered = DiscoveredPc(
             ip = targetIp,
@@ -180,7 +179,8 @@ class DiscoveryTest {
         val json = JSONObject(payload)
         val senderSocketIp = "192.168.1.255"
         val explicitIp = json.optString("ip", "").trim()
-        val targetIp = if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderSocketIp
+        val targetIp =
+            if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderSocketIp
         val rawHostname = json.optString("hostname", json.optString("name", "")).trim()
         val hostname = if (rawHostname.isNotBlank()) rawHostname else "PC ($targetIp)"
 

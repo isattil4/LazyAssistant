@@ -8,9 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaSession
-import android.media.session.PlaybackState as AndroidPlaybackState
 import android.os.Build
-import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,9 +22,7 @@ import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.VlcClient
 import satti.ibraheem.viewmodel.DeskPulseViewModel
-
-import android.os.Handler
-import android.os.Looper
+import android.media.session.PlaybackState as AndroidPlaybackState
 
 object VlcMediaNotificationManager {
 
@@ -38,57 +36,64 @@ object VlcMediaNotificationManager {
         mediaSession?.let { return it }
         synchronized(this) {
             mediaSession?.let { return it }
-            val session = MediaSession(context.applicationContext, "LazyAssistantVlcSession").apply {
-                val callback = object : MediaSession.Callback() {
-                    override fun onPlay() {
-                        triggerAction(context, VlcMediaReceiver.ACTION_PLAY_PAUSE)
-                    }
+            val session =
+                MediaSession(context.applicationContext, "LazyAssistantVlcSession").apply {
+                    val callback = object : MediaSession.Callback() {
+                        override fun onPlay() {
+                            triggerAction(context, VlcMediaReceiver.ACTION_PLAY_PAUSE)
+                        }
 
-                    override fun onPause() {
-                        triggerAction(context, VlcMediaReceiver.ACTION_PLAY_PAUSE)
-                    }
+                        override fun onPause() {
+                            triggerAction(context, VlcMediaReceiver.ACTION_PLAY_PAUSE)
+                        }
 
-                    override fun onSkipToNext() {
-                        triggerAction(context, VlcMediaReceiver.ACTION_NEXT)
-                    }
+                        override fun onSkipToNext() {
+                            triggerAction(context, VlcMediaReceiver.ACTION_NEXT)
+                        }
 
-                    override fun onSkipToPrevious() {
-                        triggerAction(context, VlcMediaReceiver.ACTION_PREV)
-                    }
+                        override fun onSkipToPrevious() {
+                            triggerAction(context, VlcMediaReceiver.ACTION_PREV)
+                        }
 
-                    override fun onFastForward() {
-                        triggerAction(context, VlcMediaReceiver.ACTION_SEEK_FWD)
-                    }
+                        override fun onFastForward() {
+                            triggerAction(context, VlcMediaReceiver.ACTION_SEEK_FWD)
+                        }
 
-                    override fun onRewind() {
-                        triggerAction(context, VlcMediaReceiver.ACTION_SEEK_BACK)
-                    }
+                        override fun onRewind() {
+                            triggerAction(context, VlcMediaReceiver.ACTION_SEEK_BACK)
+                        }
 
-                    override fun onSeekTo(pos: Long) {
-                        val sec = (pos / 1000L).toInt()
-                        val vm = DeskPulseViewModel.activeInstance
-                        if (vm != null) {
-                            val total = vm.uiState.value.vlcStatus.lengthSeconds
-                            if (total > 0) {
-                                val pct = (sec.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                vm.vlcSeekPosition(pct)
-                            }
-                        } else {
-                            CoroutineScope(Dispatchers.IO).launch {
-                                try {
-                                    val db = AppDatabase.getInstance(context.applicationContext)
-                                    val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-                                    if (profile != null) {
-                                        VlcClient().sendCommand(profile, "seek", mapOf("val" to "$sec"))
+                        override fun onSeekTo(pos: Long) {
+                            val sec = (pos / 1000L).toInt()
+                            val vm = DeskPulseViewModel.activeInstance
+                            if (vm != null) {
+                                val total = vm.uiState.value.vlcStatus.lengthSeconds
+                                if (total > 0) {
+                                    val pct = (sec.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                    vm.vlcSeekPosition(pct)
+                                }
+                            } else {
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    try {
+                                        val db = AppDatabase.getInstance(context.applicationContext)
+                                        val profile =
+                                            db.pcProfileDao().getDefaultProfile()?.toDomain()
+                                        if (profile != null) {
+                                            VlcClient().sendCommand(
+                                                profile,
+                                                "seek",
+                                                mapOf("val" to "$sec")
+                                            )
+                                        }
+                                    } catch (_: Exception) {
                                     }
-                                } catch (_: Exception) {}
+                                }
                             }
                         }
                     }
+                    setCallback(callback, Handler(Looper.getMainLooper()))
+                    isActive = true
                 }
-                setCallback(callback, Handler(Looper.getMainLooper()))
-                isActive = true
-            }
             mediaSession = session
             return session
         }
@@ -127,7 +132,9 @@ object VlcMediaNotificationManager {
     ) {
         val runnable = Runnable {
             try {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return@Runnable
+                val nm =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        ?: return@Runnable
 
                 // Stop and cancel notification when media playback is finished or connection is lost
                 val isPlaybackFinished = vlcStatus.state == PlaybackState.STOPPED ||
@@ -165,17 +172,18 @@ object VlcMediaNotificationManager {
                     .build()
                 session.setMetadata(metadata)
 
-                val stateCode = if (isPlaying) AndroidPlaybackState.STATE_PLAYING else AndroidPlaybackState.STATE_PAUSED
+                val stateCode =
+                    if (isPlaying) AndroidPlaybackState.STATE_PLAYING else AndroidPlaybackState.STATE_PAUSED
                 val playbackState = AndroidPlaybackState.Builder()
                     .setActions(
                         AndroidPlaybackState.ACTION_PLAY or
-                        AndroidPlaybackState.ACTION_PAUSE or
-                        AndroidPlaybackState.ACTION_PLAY_PAUSE or
-                        AndroidPlaybackState.ACTION_SKIP_TO_NEXT or
-                        AndroidPlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                        AndroidPlaybackState.ACTION_FAST_FORWARD or
-                        AndroidPlaybackState.ACTION_REWIND or
-                        AndroidPlaybackState.ACTION_SEEK_TO
+                                AndroidPlaybackState.ACTION_PAUSE or
+                                AndroidPlaybackState.ACTION_PLAY_PAUSE or
+                                AndroidPlaybackState.ACTION_SKIP_TO_NEXT or
+                                AndroidPlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                                AndroidPlaybackState.ACTION_FAST_FORWARD or
+                                AndroidPlaybackState.ACTION_REWIND or
+                                AndroidPlaybackState.ACTION_SEEK_TO
                     )
                     .setState(
                         stateCode,
@@ -210,18 +218,25 @@ object VlcMediaNotificationManager {
                 }
 
                 val actionRewind = Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_rewind),
+                    android.graphics.drawable.Icon.createWithResource(
+                        context,
+                        R.drawable.ic_notif_rewind
+                    ),
                     "-${seekSeconds}s",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_SEEK_BACK, 201)
                 ).build()
 
                 val actionPrev = Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_prev),
+                    android.graphics.drawable.Icon.createWithResource(
+                        context,
+                        R.drawable.ic_notif_prev
+                    ),
                     "Previous",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_PREV, 202)
                 ).build()
 
-                val playPauseIcon = if (isPlaying) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
+                val playPauseIcon =
+                    if (isPlaying) R.drawable.ic_notif_pause else R.drawable.ic_notif_play
                 val playPauseText = if (isPlaying) "Pause" else "Play"
                 val actionPlayPause = Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(context, playPauseIcon),
@@ -230,13 +245,19 @@ object VlcMediaNotificationManager {
                 ).build()
 
                 val actionNext = Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_next),
+                    android.graphics.drawable.Icon.createWithResource(
+                        context,
+                        R.drawable.ic_notif_next
+                    ),
                     "Next",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_NEXT, 204)
                 ).build()
 
                 val actionForward = Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notif_forward),
+                    android.graphics.drawable.Icon.createWithResource(
+                        context,
+                        R.drawable.ic_notif_forward
+                    ),
                     "+${seekSeconds}s",
                     createActionPendingIntent(VlcMediaReceiver.ACTION_SEEK_FWD, 205)
                 ).build()
@@ -266,7 +287,8 @@ object VlcMediaNotificationManager {
                 }.build()
 
                 nm.notify(NOTIFICATION_ID, notification)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
 
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -279,10 +301,12 @@ object VlcMediaNotificationManager {
     fun cancelNotification(context: Context) {
         val runnable = Runnable {
             try {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                val nm =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.cancel(NOTIFICATION_ID)
                 mediaSession?.isActive = false
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             runnable.run()

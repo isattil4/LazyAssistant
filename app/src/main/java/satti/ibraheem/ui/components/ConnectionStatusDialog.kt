@@ -10,11 +10,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,8 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
@@ -151,18 +147,21 @@ fun ConnectionStatusDialog(
                         "All Services Connected",
                         "Companion Agent & VLC HTTP reachable"
                     )
+
                     OverallConnectionStatus.PARTIAL -> listOf(
                         PulseAmber.copy(alpha = 0.15f),
                         PulseAmber.copy(alpha = 0.4f),
                         "Partial Connection",
                         if (state.isCompanionOnline) "Companion online, VLC offline" else "VLC online, Companion offline"
                     )
+
                     OverallConnectionStatus.OFFLINE -> listOf(
                         PulseRose.copy(alpha = 0.15f),
                         PulseRose.copy(alpha = 0.4f),
                         "Disconnected / Standby",
                         "Cannot reach ${profile?.host ?: "target host"}"
                     )
+
                     OverallConnectionStatus.SIMULATED -> listOf(
                         PulseCyan.copy(alpha = 0.15f),
                         PulseCyan.copy(alpha = 0.4f),
@@ -208,17 +207,25 @@ fun ConnectionStatusDialog(
                 // Mode Mismatch Warning
                 if (state.modeMismatchWarning != null) {
                     Card(
-                        modifier = Modifier.fillMaxWidth().testTag("dialog_mode_mismatch_warning"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_mode_mismatch_warning"),
                         shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = PulseRose.copy(alpha = 0.15f)),
-                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
+                        border = CardDefaults.outlinedCardBorder()
+                            .copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = PulseRose, modifier = Modifier.size(22.dp))
+                            Icon(
+                                Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = PulseRose,
+                                modifier = Modifier.size(22.dp)
+                            )
                             Column {
                                 Text(
                                     text = "SECURITY REJECTION / MODE MISMATCH",
@@ -291,7 +298,11 @@ fun ConnectionStatusDialog(
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isE2ee || isAuth) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(alpha = 0.4f)),
+                                        .background(
+                                            if (isE2ee || isAuth) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(
+                                                alpha = 0.4f
+                                            )
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -371,7 +382,8 @@ fun ConnectionStatusDialog(
                     )
 
                     if (state.lastCheckedTimestamp != null) {
-                        val secondsAgo = (System.currentTimeMillis() - state.lastCheckedTimestamp) / 1000
+                        val secondsAgo =
+                            (System.currentTimeMillis() - state.lastCheckedTimestamp) / 1000
                         Text(
                             text = if (secondsAgo < 5) "Checked just now" else "Checked ${secondsAgo}s ago",
                             style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
@@ -392,12 +404,34 @@ fun ConnectionStatusDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top
                         ) {
-                            Icon(Icons.Default.Info, contentDescription = null, tint = PulseAmber, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Default.Info,
+                                contentDescription = null,
+                                tint = PulseAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Column {
-                                Text("Connection Checklist:", color = PulseAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                Text("1. Make sure PC and phone are on the same Wi-Fi.", color = TextSecondaryDark, fontSize = 11.sp)
-                                Text("2. Start 'python lazy_assistant_server.py' on PC.", color = TextSecondaryDark, fontSize = 11.sp)
-                                Text("3. Allow Python through Windows Firewall if prompted.", color = TextSecondaryDark, fontSize = 11.sp)
+                                Text(
+                                    "Connection Checklist:",
+                                    color = PulseAmber,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    "1. Make sure PC and phone are on the same Wi-Fi.",
+                                    color = TextSecondaryDark,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    "2. Start 'python lazy_assistant_server.py' on PC.",
+                                    color = TextSecondaryDark,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    "3. Allow Python through Windows Firewall if prompted.",
+                                    color = TextSecondaryDark,
+                                    fontSize = 11.sp
+                                )
                             }
                         }
                     }
@@ -407,7 +441,10 @@ fun ConnectionStatusDialog(
         confirmButton = {
             Button(
                 onClick = onRefresh,
-                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = Color.Black
+                ),
                 shape = RoundedCornerShape(8.dp),
                 enabled = !state.isCheckingConnection,
                 modifier = Modifier.testTag("test_connection_dialog_button")
@@ -453,7 +490,8 @@ private fun ServiceStatusRow(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+        border = CardDefaults.outlinedCardBorder()
+            .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
         Row(
             modifier = Modifier
@@ -465,13 +503,19 @@ private fun ServiceStatusRow(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 8.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isOnline) PulseEmerald.copy(alpha = 0.2f) else PulseRose.copy(alpha = 0.2f)),
+                        .background(
+                            if (isOnline) PulseEmerald.copy(alpha = 0.2f) else PulseRose.copy(
+                                alpha = 0.2f
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -505,8 +549,16 @@ private fun ServiceStatusRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (isOnline) PulseEmerald.copy(alpha = 0.18f) else PulseRose.copy(alpha = 0.18f))
-                    .border(0.8.dp, (if (isOnline) PulseEmerald else PulseRose).copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .background(
+                        if (isOnline) PulseEmerald.copy(alpha = 0.18f) else PulseRose.copy(
+                            alpha = 0.18f
+                        )
+                    )
+                    .border(
+                        0.8.dp,
+                        (if (isOnline) PulseEmerald else PulseRose).copy(alpha = 0.4f),
+                        RoundedCornerShape(12.dp)
+                    )
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(

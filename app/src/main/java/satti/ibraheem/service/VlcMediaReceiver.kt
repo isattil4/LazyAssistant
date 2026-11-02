@@ -40,8 +40,17 @@ class VlcMediaReceiver : BroadcastReceiver() {
                         ACTION_PLAY_PAUSE -> client.sendCommand(profile, "pl_pause")
                         ACTION_PREV -> client.sendCommand(profile, "pl_previous")
                         ACTION_NEXT -> client.sendCommand(profile, "pl_next")
-                        ACTION_SEEK_BACK -> client.sendCommand(profile, "seek", mapOf("val" to "-${seekSeconds}S"))
-                        ACTION_SEEK_FWD -> client.sendCommand(profile, "seek", mapOf("val" to "+${seekSeconds}S"))
+                        ACTION_SEEK_BACK -> client.sendCommand(
+                            profile,
+                            "seek",
+                            mapOf("val" to "-${seekSeconds}S")
+                        )
+
+                        ACTION_SEEK_FWD -> client.sendCommand(
+                            profile,
+                            "seek",
+                            mapOf("val" to "+${seekSeconds}S")
+                        )
                     }
                 }
             } catch (_: Exception) {

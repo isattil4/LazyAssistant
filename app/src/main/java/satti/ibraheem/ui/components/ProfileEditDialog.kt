@@ -1,10 +1,6 @@
 package satti.ibraheem.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,8 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
@@ -43,10 +37,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,25 +53,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import kotlinx.coroutines.launch
-import satti.ibraheem.model.DiscoveredPc
-import satti.ibraheem.network.NetworkDiscoveryManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.NetworkDiscoveryManager
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -224,7 +218,9 @@ fun ProfileEditDialog(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -335,7 +331,11 @@ fun ProfileEditDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(PulseEmerald.copy(alpha = 0.15f))
-                                    .border(0.8.dp, PulseEmerald.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                    .border(
+                                        0.8.dp,
+                                        PulseEmerald.copy(alpha = 0.4f),
+                                        RoundedCornerShape(6.dp)
+                                    )
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Row(
@@ -393,7 +393,9 @@ fun ProfileEditDialog(
                                             .testTag("discovered_pc_${pc.ip.replace('.', '_')}"),
                                         shape = RoundedCornerShape(8.dp),
                                         colors = CardDefaults.cardColors(
-                                            containerColor = if (isCurrentConfig) PulseCyan.copy(alpha = 0.18f) else PulseCardBg
+                                            containerColor = if (isCurrentConfig) PulseCyan.copy(
+                                                alpha = 0.18f
+                                            ) else PulseCardBg
                                         ),
                                         border = CardDefaults.outlinedCardBorder().copy(
                                             brush = Brush.horizontalGradient(
@@ -414,7 +416,9 @@ fun ProfileEditDialog(
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
@@ -422,9 +426,17 @@ fun ProfileEditDialog(
                                                         .clip(CircleShape)
                                                         .background(
                                                             when (pc.osType) {
-                                                                OsType.WINDOWS -> Color(0xFF0078D4).copy(alpha = 0.22f)
-                                                                OsType.LINUX -> PulseAmber.copy(alpha = 0.22f)
-                                                                OsType.MACOS -> Color(0xFFA855F7).copy(alpha = 0.22f)
+                                                                OsType.WINDOWS -> Color(0xFF0078D4).copy(
+                                                                    alpha = 0.22f
+                                                                )
+
+                                                                OsType.LINUX -> PulseAmber.copy(
+                                                                    alpha = 0.22f
+                                                                )
+
+                                                                OsType.MACOS -> Color(0xFFA855F7).copy(
+                                                                    alpha = 0.22f
+                                                                )
                                                             }
                                                         ),
                                                     contentAlignment = Alignment.Center
@@ -446,7 +458,9 @@ fun ProfileEditDialog(
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(
+                                                            6.dp
+                                                        )
                                                     ) {
                                                         Text(
                                                             text = pc.hostname,
@@ -457,7 +471,10 @@ fun ProfileEditDialog(
                                                             ),
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f, fill = false)
+                                                            modifier = Modifier.weight(
+                                                                1f,
+                                                                fill = false
+                                                            )
                                                         )
 
                                                         val (osBg, osBorder, osText) = when (pc.osType) {
@@ -466,11 +483,13 @@ fun ProfileEditDialog(
                                                                 Color(0xFF0078D4).copy(alpha = 0.55f),
                                                                 Color(0xFF93C5FD)
                                                             )
+
                                                             OsType.LINUX -> Triple(
                                                                 PulseAmber.copy(alpha = 0.22f),
                                                                 PulseAmber.copy(alpha = 0.55f),
                                                                 Color(0xFFFDE68A)
                                                             )
+
                                                             OsType.MACOS -> Triple(
                                                                 Color(0xFFA855F7).copy(alpha = 0.22f),
                                                                 Color(0xFFA855F7).copy(alpha = 0.55f),
@@ -482,8 +501,15 @@ fun ProfileEditDialog(
                                                             modifier = Modifier
                                                                 .clip(RoundedCornerShape(4.dp))
                                                                 .background(osBg)
-                                                                .border(0.8.dp, osBorder, RoundedCornerShape(4.dp))
-                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                .border(
+                                                                    0.8.dp,
+                                                                    osBorder,
+                                                                    RoundedCornerShape(4.dp)
+                                                                )
+                                                                .padding(
+                                                                    horizontal = 6.dp,
+                                                                    vertical = 2.dp
+                                                                )
                                                         ) {
                                                             Text(
                                                                 text = when (pc.osType) {
@@ -501,7 +527,9 @@ fun ProfileEditDialog(
                                                     }
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(
+                                                            6.dp
+                                                        )
                                                     ) {
                                                         Text(
                                                             text = "${pc.ip}:${pc.port}",
@@ -516,9 +544,20 @@ fun ProfileEditDialog(
                                                             Box(
                                                                 modifier = Modifier
                                                                     .clip(RoundedCornerShape(3.dp))
-                                                                    .background(PulseEmerald.copy(alpha = 0.2f))
-                                                                    .border(0.6.dp, PulseEmerald.copy(alpha = 0.4f), RoundedCornerShape(3.dp))
-                                                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                                                    .background(
+                                                                        PulseEmerald.copy(
+                                                                            alpha = 0.2f
+                                                                        )
+                                                                    )
+                                                                    .border(
+                                                                        0.6.dp,
+                                                                        PulseEmerald.copy(alpha = 0.4f),
+                                                                        RoundedCornerShape(3.dp)
+                                                                    )
+                                                                    .padding(
+                                                                        horizontal = 5.dp,
+                                                                        vertical = 1.5.dp
+                                                                    )
                                                             ) {
                                                                 Text(
                                                                     text = "E2EE",
@@ -534,8 +573,15 @@ fun ProfileEditDialog(
                                                                 modifier = Modifier
                                                                     .clip(RoundedCornerShape(3.dp))
                                                                     .background(PulseCyan.copy(alpha = 0.2f))
-                                                                    .border(0.6.dp, PulseCyan.copy(alpha = 0.4f), RoundedCornerShape(3.dp))
-                                                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                                                    .border(
+                                                                        0.6.dp,
+                                                                        PulseCyan.copy(alpha = 0.4f),
+                                                                        RoundedCornerShape(3.dp)
+                                                                    )
+                                                                    .padding(
+                                                                        horizontal = 5.dp,
+                                                                        vertical = 1.5.dp
+                                                                    )
                                                             ) {
                                                                 Text(
                                                                     text = "AUTH",
@@ -560,18 +606,28 @@ fun ProfileEditDialog(
                                                     if (pc.isE2eeEnabled) {
                                                         securityMode = SecurityConnectionMode.E2EE
                                                     } else if (pc.isAuthenticated) {
-                                                        securityMode = SecurityConnectionMode.TOKEN_AUTH
+                                                        securityMode =
+                                                            SecurityConnectionMode.TOKEN_AUTH
                                                     }
-                                                    autoConfiguredBanner = "${pc.hostname} (${pc.ip})"
+                                                    autoConfiguredBanner =
+                                                        "${pc.hostname} (${pc.ip})"
                                                     hostError = false
                                                 },
                                                 shape = RoundedCornerShape(6.dp),
                                                 colors = ButtonDefaults.outlinedButtonColors(
-                                                    containerColor = if (isCurrentConfig) PulseCyan.copy(alpha = 0.2f) else Color.Transparent,
+                                                    containerColor = if (isCurrentConfig) PulseCyan.copy(
+                                                        alpha = 0.2f
+                                                    ) else Color.Transparent,
                                                     contentColor = PulseCyan
                                                 ),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-                                                border = BorderStroke(0.8.dp, PulseCyan.copy(alpha = 0.6f))
+                                                contentPadding = PaddingValues(
+                                                    horizontal = 8.dp,
+                                                    vertical = 3.dp
+                                                ),
+                                                border = BorderStroke(
+                                                    0.8.dp,
+                                                    PulseCyan.copy(alpha = 0.6f)
+                                                )
                                             ) {
                                                 Text(
                                                     text = if (isCurrentConfig) "Configured" else "1-Tap Setup",
@@ -589,7 +645,11 @@ fun ProfileEditDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(PulseAmber.copy(alpha = 0.1f))
-                                    .border(0.8.dp, PulseAmber.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                    .border(
+                                        0.8.dp,
+                                        PulseAmber.copy(alpha = 0.3f),
+                                        RoundedCornerShape(6.dp)
+                                    )
                                     .padding(8.dp)
                             ) {
                                 Text(
@@ -610,7 +670,9 @@ fun ProfileEditDialog(
                     label = { Text("Computer Name") },
                     placeholder = { Text("e.g. Living Room Gaming PC") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pc_name_input"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pc_name_input"),
                     colors = textFieldColors()
                 )
 
@@ -624,7 +686,9 @@ fun ProfileEditDialog(
                     placeholder = { Text("192.168.1.xxx") },
                     isError = hostError,
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pc_host_input"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pc_host_input"),
                     colors = textFieldColors()
                 )
 
@@ -638,7 +702,9 @@ fun ProfileEditDialog(
                         label = { Text("Agent Port") },
                         placeholder = { Text("5000") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("pc_agent_port_input"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pc_agent_port_input"),
                         colors = textFieldColors()
                     )
 
@@ -648,7 +714,9 @@ fun ProfileEditDialog(
                         label = { Text("VLC Port") },
                         placeholder = { Text("8080") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("pc_vlc_port_input"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pc_vlc_port_input"),
                         colors = textFieldColors()
                     )
                 }
@@ -659,7 +727,9 @@ fun ProfileEditDialog(
                     label = { Text("VLC Web Password") },
                     placeholder = { Text("Password in VLC Preferences") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pc_vlc_password_input"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pc_vlc_password_input"),
                     colors = textFieldColors()
                 )
 
@@ -668,7 +738,8 @@ fun ProfileEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(
@@ -733,19 +804,27 @@ fun ProfileEditDialog(
                                 label = { Text("Target MAC Address") },
                                 placeholder = { Text("00:1A:2B:3C:4D:5E") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("pc_mac_input"),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pc_mac_input"),
                                 colors = textFieldColors()
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Required to broadcast magic packets over LAN to wake this machine.",
-                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 11.sp)
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = TextMutedDark,
+                                    fontSize = 11.sp
+                                )
                             )
                         } else {
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "Wake-on-LAN action buttons will not be shown on the dashboard for this device.",
-                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 11.sp)
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = TextMutedDark,
+                                    fontSize = 11.sp
+                                )
                             )
                         }
                     }
@@ -809,7 +888,9 @@ fun ProfileEditDialog(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(end = 8.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Security,
@@ -843,7 +924,11 @@ fun ProfileEditDialog(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(badgeColor.copy(alpha = 0.18f))
-                                    .border(0.8.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                    .border(
+                                        0.8.dp,
+                                        badgeColor.copy(alpha = 0.4f),
+                                        RoundedCornerShape(6.dp)
+                                    )
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
@@ -880,7 +965,11 @@ fun ProfileEditDialog(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) activeColor.copy(alpha = 0.22f) else Color(0xFF0F1420))
+                                        .background(
+                                            if (isSelected) activeColor.copy(alpha = 0.22f) else Color(
+                                                0xFF0F1420
+                                            )
+                                        )
                                         .border(
                                             1.dp,
                                             if (isSelected) activeColor else PulseBorder,
@@ -895,19 +984,22 @@ fun ProfileEditDialog(
                                                     encryptionKey = ""
                                                     useHttps = false
                                                 }
+
                                                 SecurityConnectionMode.TOKEN_AUTH -> {
                                                     isE2eeEnabled = false
                                                     if (authToken.isBlank()) {
                                                         authToken = CryptoUtil.generateRandomToken()
                                                     }
                                                 }
+
                                                 SecurityConnectionMode.E2EE -> {
                                                     isE2eeEnabled = true
                                                     if (authToken.isBlank()) {
                                                         authToken = CryptoUtil.generateRandomToken()
                                                     }
                                                     if (encryptionKey.isBlank()) {
-                                                        encryptionKey = CryptoUtil.generateStrongEncryptionKey()
+                                                        encryptionKey =
+                                                            CryptoUtil.generateStrongEncryptionKey()
                                                     }
                                                 }
                                             }
@@ -955,7 +1047,11 @@ fun ProfileEditDialog(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(PulseEmerald.copy(alpha = 0.10f))
-                                    .border(1.dp, PulseEmerald.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                                    .border(
+                                        1.dp,
+                                        PulseEmerald.copy(alpha = 0.3f),
+                                        RoundedCornerShape(8.dp)
+                                    )
                                     .padding(10.dp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1008,7 +1104,9 @@ fun ProfileEditDialog(
                                             )
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth().testTag("pc_auth_token_input"),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("pc_auth_token_input"),
                                     colors = textFieldColors()
                                 )
 
@@ -1019,18 +1117,37 @@ fun ProfileEditDialog(
                                 ) {
                                     Text(
                                         text = "HMAC-SHA256 signatures verified",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp),
-                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = TextMutedDark,
+                                            fontSize = 10.sp
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 6.dp)
                                     )
                                     OutlinedButton(
                                         onClick = { authToken = CryptoUtil.generateRandomToken() },
                                         shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        contentPadding = PaddingValues(
+                                            horizontal = 10.dp,
+                                            vertical = 4.dp
+                                        ),
                                         modifier = Modifier.testTag("generate_auth_token_button")
                                     ) {
-                                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(13.dp), tint = PulseCyan)
+                                        Icon(
+                                            Icons.Default.AutoFixHigh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp),
+                                            tint = PulseCyan
+                                        )
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Generate", fontSize = 11.sp, color = PulseCyan, fontWeight = FontWeight.Bold, softWrap = false)
+                                        Text(
+                                            "Generate",
+                                            fontSize = 11.sp,
+                                            color = PulseCyan,
+                                            fontWeight = FontWeight.Bold,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -1047,7 +1164,9 @@ fun ProfileEditDialog(
                                     singleLine = true,
                                     visualTransformation = if (showEncryptionKey) VisualTransformation.None else PasswordVisualTransformation(),
                                     trailingIcon = {
-                                        IconButton(onClick = { showEncryptionKey = !showEncryptionKey }) {
+                                        IconButton(onClick = {
+                                            showEncryptionKey = !showEncryptionKey
+                                        }) {
                                             Icon(
                                                 imageVector = if (showEncryptionKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                                 contentDescription = if (showEncryptionKey) "Hide key" else "Show key",
@@ -1055,7 +1174,9 @@ fun ProfileEditDialog(
                                             )
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth().testTag("pc_encryption_key_input"),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("pc_encryption_key_input"),
                                     colors = textFieldColors()
                                 )
 
@@ -1066,18 +1187,39 @@ fun ProfileEditDialog(
                                 ) {
                                     Text(
                                         text = "AES-256-GCM AEAD encryption",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontSize = 10.sp),
-                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = TextMutedDark,
+                                            fontSize = 10.sp
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 6.dp)
                                     )
                                     OutlinedButton(
-                                        onClick = { encryptionKey = CryptoUtil.generateStrongEncryptionKey() },
+                                        onClick = {
+                                            encryptionKey = CryptoUtil.generateStrongEncryptionKey()
+                                        },
                                         shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        contentPadding = PaddingValues(
+                                            horizontal = 10.dp,
+                                            vertical = 4.dp
+                                        ),
                                         modifier = Modifier.testTag("generate_encryption_key_button")
                                     ) {
-                                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(13.dp), tint = PulseAmber)
+                                        Icon(
+                                            Icons.Default.Key,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp),
+                                            tint = PulseAmber
+                                        )
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Generate", fontSize = 11.sp, color = PulseAmber, fontWeight = FontWeight.Bold, softWrap = false)
+                                        Text(
+                                            "Generate",
+                                            fontSize = 11.sp,
+                                            color = PulseAmber,
+                                            fontWeight = FontWeight.Bold,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -1119,12 +1261,24 @@ fun ProfileEditDialog(
 
                 // Export Configured Server Script Card
                 Card(
-                    modifier = Modifier.fillMaxWidth().testTag("export_configured_script_card"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_configured_script_card"),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(PulseEmerald.copy(alpha = 0.5f), PulseBorder)))
+                    border = CardDefaults.outlinedCardBorder().copy(
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                PulseEmerald.copy(alpha = 0.5f),
+                                PulseBorder
+                            )
+                        )
+                    )
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1133,7 +1287,9 @@ fun ProfileEditDialog(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1175,16 +1331,26 @@ fun ProfileEditDialog(
                                     .background(
                                         when (securityMode) {
                                             SecurityConnectionMode.E2EE -> PulseEmerald.copy(alpha = 0.2f)
-                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(alpha = 0.2f)
-                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(alpha = 0.12f)
+                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(
+                                                alpha = 0.2f
+                                            )
+
+                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(
+                                                alpha = 0.12f
+                                            )
                                         }
                                     )
                                     .border(
                                         0.8.dp,
                                         when (securityMode) {
                                             SecurityConnectionMode.E2EE -> PulseEmerald.copy(alpha = 0.5f)
-                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(alpha = 0.5f)
-                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(alpha = 0.3f)
+                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(
+                                                alpha = 0.5f
+                                            )
+
+                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(
+                                                alpha = 0.3f
+                                            )
                                         },
                                         RoundedCornerShape(6.dp)
                                     )
@@ -1211,19 +1377,36 @@ fun ProfileEditDialog(
 
                         Text(
                             text = "Export or copy lazy_assistant_server.py pre-loaded with agent port $agentPort${if (securityMode == SecurityConnectionMode.E2EE) ", your AES-256 key" else if (securityMode == SecurityConnectionMode.TOKEN_AUTH) ", your Auth Token" else ""} to run directly on your PC without command line flags.",
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, fontSize = 11.sp, lineHeight = 15.sp)
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextSecondaryDark,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
                         )
 
                         Button(
                             onClick = { showExportDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = PulseEmerald, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PulseEmerald,
+                                contentColor = Color.Black
+                            ),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("export_configured_script_from_dialog_button")
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_configured_script_from_dialog_button")
                         ) {
-                            Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Export Configured Server Script (.py)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                "Export Configured Server Script (.py)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
@@ -1260,10 +1443,14 @@ fun ProfileEditDialog(
                     }
                     val validAgentPort = agentPort.toIntOrNull() ?: 5000
                     val validVlcPort = vlcPort.toIntOrNull() ?: 8080
-                    val finalAuthToken = if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
-                    val finalIsE2ee = securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank()
-                    val finalEncryptionKey = if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
-                    val finalHttps = if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
+                    val finalAuthToken =
+                        if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
+                    val finalIsE2ee =
+                        securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank()
+                    val finalEncryptionKey =
+                        if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
+                    val finalHttps =
+                        if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
 
                     val profile = PcProfile(
                         id = initialProfile?.id ?: 0L,
@@ -1284,7 +1471,10 @@ fun ProfileEditDialog(
                     onSave(profile)
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = Color.Black
+                ),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.testTag("save_profile_button")
             ) {
@@ -1305,9 +1495,11 @@ fun ProfileEditDialog(
     if (showExportDialog) {
         val validAgentPort = agentPort.toIntOrNull() ?: 5000
         val validVlcPort = vlcPort.toIntOrNull() ?: 8080
-        val finalAuthToken = if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
+        val finalAuthToken =
+            if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
         val finalIsE2ee = securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank()
-        val finalEncryptionKey = if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
+        val finalEncryptionKey =
+            if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
         val finalHttps = if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
 
         val previewProfile = PcProfile(

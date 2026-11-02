@@ -26,10 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.automirrored.filled.VolumeMute
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
@@ -43,9 +42,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.automirrored.filled.VolumeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeMute
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -89,7 +85,6 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -316,7 +311,8 @@ fun VlcScreen(
         // Interactive Scrubber
         item {
             Column(modifier = Modifier.fillMaxWidth()) {
-                val currentFraction = if (isUserScrubbing) scrubPosition else vlc.positionPercent.coerceIn(0f, 1f)
+                val currentFraction =
+                    if (isUserScrubbing) scrubPosition else vlc.positionPercent.coerceIn(0f, 1f)
 
                 Slider(
                     value = currentFraction,
@@ -472,7 +468,10 @@ fun VlcScreen(
             ) {
                 Text(
                     text = "Seek Interval",
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark, fontWeight = FontWeight.SemiBold)
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = TextMutedDark,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(5, 10, 15, 30, 60).forEach { sec ->
@@ -481,7 +480,11 @@ fun VlcScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                .border(1.dp, if (isSelected) PulseAmber else Color.Transparent, RoundedCornerShape(6.dp))
+                                .border(
+                                    1.dp,
+                                    if (isSelected) PulseAmber else Color.Transparent,
+                                    RoundedCornerShape(6.dp)
+                                )
                                 .clickable { onSetSeekSeconds?.invoke(sec) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -511,7 +514,8 @@ fun VlcScreen(
                     .testTag("vlc_volume_card"),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+                border = CardDefaults.outlinedCardBorder()
+                    .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -571,7 +575,9 @@ fun VlcScreen(
                             onSetVlcVolume(localVolume.toInt())
                         },
                         valueRange = 0f..200f,
-                        modifier = Modifier.fillMaxWidth().testTag("vlc_volume_slider"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vlc_volume_slider"),
                         colors = SliderDefaults.colors(
                             thumbColor = if (displayVolume > 100) PulseRose else PulseAmber,
                             activeTrackColor = if (displayVolume > 100) PulseRose else PulseAmber,
@@ -586,7 +592,12 @@ fun VlcScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(-10 to "-10%", -5 to "-5%", 5 to "+5%", 10 to "+10%").forEach { (delta, label) ->
+                        listOf(
+                            -10 to "-10%",
+                            -5 to "-5%",
+                            5 to "+5%",
+                            10 to "+10%"
+                        ).forEach { (delta, label) ->
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -618,7 +629,13 @@ fun VlcScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(0 to "Mute", 50 to "50%", 100 to "100%", 150 to "150%", 200 to "200% Max").forEach { (vol, label) ->
+                        listOf(
+                            0 to "Mute",
+                            50 to "50%",
+                            100 to "100%",
+                            150 to "150%",
+                            200 to "200% Max"
+                        ).forEach { (vol, label) ->
                             val isSelected = displayVolume == vol
                             Box(
                                 modifier = Modifier
@@ -626,7 +643,9 @@ fun VlcScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         if (isSelected) {
-                                            if (vol > 100) PulseRose.copy(alpha = 0.25f) else PulseAmber.copy(alpha = 0.25f)
+                                            if (vol > 100) PulseRose.copy(alpha = 0.25f) else PulseAmber.copy(
+                                                alpha = 0.25f
+                                            )
                                         } else PulseCardBgElevated
                                     )
                                     .clickable {
@@ -659,14 +678,20 @@ fun VlcScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+                border = CardDefaults.outlinedCardBorder()
+                    .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Speed, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Default.Speed,
+                            contentDescription = null,
+                            tint = PulseCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
                             text = "Playback Speed",
                             style = MaterialTheme.typography.titleMedium.copy(
@@ -683,7 +708,8 @@ fun VlcScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
-                            val isSelected = (vlc.playbackRate - rate).let { kotlin.math.abs(it) < 0.05f }
+                            val isSelected =
+                                (vlc.playbackRate - rate).let { kotlin.math.abs(it) < 0.05f }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -826,7 +852,9 @@ fun VlcScreen(
                                         if (item.formattedDuration.isNotBlank()) {
                                             Text(
                                                 text = item.formattedDuration,
-                                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = TextMutedDark
+                                                )
                                             )
                                         }
                                     }
@@ -911,7 +939,11 @@ fun VlcScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isSelected) PulseAmber.copy(alpha = 0.15f) else PulseCardBgElevated)
-                                    .border(1.dp, if (isSelected) PulseAmber else Color.Transparent, RoundedCornerShape(8.dp))
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) PulseAmber else Color.Transparent,
+                                        RoundedCornerShape(8.dp)
+                                    )
                                     .clickable {
                                         onSetAudioTrack(track.id)
                                     }
@@ -968,7 +1000,11 @@ fun VlcScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isNoneSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated)
-                                .border(1.dp, if (isNoneSelected) PulseCyan else Color.Transparent, RoundedCornerShape(8.dp))
+                                .border(
+                                    1.dp,
+                                    if (isNoneSelected) PulseCyan else Color.Transparent,
+                                    RoundedCornerShape(8.dp)
+                                )
                                 .clickable {
                                     onSetSubtitleTrack(-1)
                                 }
@@ -1000,7 +1036,11 @@ fun VlcScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated)
-                                    .border(1.dp, if (isSelected) PulseCyan else Color.Transparent, RoundedCornerShape(8.dp))
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) PulseCyan else Color.Transparent,
+                                        RoundedCornerShape(8.dp)
+                                    )
                                     .clickable {
                                         onSetSubtitleTrack(track.id)
                                     }

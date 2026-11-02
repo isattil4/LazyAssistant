@@ -1,10 +1,10 @@
 package satti.ibraheem.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,29 +19,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.ExportConfiguredScriptDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
-import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -125,7 +120,11 @@ fun ProfilesScreen(
                     border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
                     modifier = Modifier.testTag("scan_lan_button")
                 ) {
-                    Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Default.Radar,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Scan LAN", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
@@ -135,12 +134,19 @@ fun ProfilesScreen(
                         editingProfile = null
                         showEditDialog = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = Color.Black
+                    ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("add_pc_button")
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Add PC", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
@@ -213,7 +219,12 @@ private fun PcProfileItemCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = if (isSelected) PulseCardBgElevated else PulseCardBg),
         border = CardDefaults.outlinedCardBorder().copy(
-            brush = if (isSelected) Brush.horizontalGradient(listOf(PulseCyan, PulseCyan.copy(alpha = 0.4f)))
+            brush = if (isSelected) Brush.horizontalGradient(
+                listOf(
+                    PulseCyan,
+                    PulseCyan.copy(alpha = 0.4f)
+                )
+            )
             else Brush.horizontalGradient(listOf(PulseBorder, PulseBorder))
         )
     ) {
@@ -226,7 +237,9 @@ private fun PcProfileItemCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -263,7 +276,11 @@ private fun PcProfileItemCard(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(PulseCyan.copy(alpha = 0.2f))
-                                        .border(0.8.dp, PulseCyan.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                                        .border(
+                                            0.8.dp,
+                                            PulseCyan.copy(alpha = 0.4f),
+                                            RoundedCornerShape(4.dp)
+                                        )
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
@@ -301,7 +318,12 @@ private fun PcProfileItemCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(14.dp))
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = PulseCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
                             Text(
                                 text = "Active",
                                 color = PulseCyan,
@@ -325,7 +347,10 @@ private fun PcProfileItemCard(
             ) {
                 // OS, MAC, and Security Info with persistent badges
                 Row(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp).horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -348,7 +373,11 @@ private fun PcProfileItemCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(PulseEmerald.copy(alpha = 0.2f))
-                                .border(0.8.dp, PulseEmerald.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                .border(
+                                    0.8.dp,
+                                    PulseEmerald.copy(alpha = 0.4f),
+                                    RoundedCornerShape(6.dp)
+                                )
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -367,7 +396,11 @@ private fun PcProfileItemCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(PulseCyan.copy(alpha = 0.2f))
-                                .border(0.8.dp, PulseCyan.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                .border(
+                                    0.8.dp,
+                                    PulseCyan.copy(alpha = 0.4f),
+                                    RoundedCornerShape(6.dp)
+                                )
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -386,7 +419,11 @@ private fun PcProfileItemCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(PulseEmerald.copy(alpha = 0.12f))
-                                .border(0.8.dp, PulseEmerald.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                .border(
+                                    0.8.dp,
+                                    PulseEmerald.copy(alpha = 0.3f),
+                                    RoundedCornerShape(6.dp)
+                                )
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -407,12 +444,19 @@ private fun PcProfileItemCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(PulseEmerald.copy(alpha = 0.15f))
-                                .border(0.8.dp, PulseEmerald.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                .border(
+                                    0.8.dp,
+                                    PulseEmerald.copy(alpha = 0.35f),
+                                    RoundedCornerShape(6.dp)
+                                )
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "WOL",
-                                style = MaterialTheme.typography.labelSmall.copy(color = PulseEmerald, fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseEmerald,
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -438,9 +482,16 @@ private fun PcProfileItemCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
                         onClick = onExport,
-                        modifier = Modifier.size(36.dp).testTag("export_script_button_${profile.id}")
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("export_script_button_${profile.id}")
                     ) {
-                        Icon(Icons.Default.Terminal, contentDescription = "Export Server Script", tint = PulseEmerald, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Terminal,
+                            contentDescription = "Export Server Script",
+                            tint = PulseEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
                     if (!profile.isDefault) {
@@ -448,7 +499,12 @@ private fun PcProfileItemCard(
                             onClick = onSetDefault,
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Default.StarOutline, contentDescription = "Set Default", tint = TextMutedDark, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.StarOutline,
+                                contentDescription = "Set Default",
+                                tint = TextMutedDark,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
 
@@ -456,14 +512,24 @@ private fun PcProfileItemCard(
                         onClick = onEdit,
                         modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit Profile", tint = PulseCyan, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Edit Profile",
+                            tint = PulseCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Profile", tint = PulseRose, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Delete Profile",
+                            tint = PulseRose,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
