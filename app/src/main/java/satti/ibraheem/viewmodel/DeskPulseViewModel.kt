@@ -30,7 +30,7 @@ import satti.ibraheem.util.CompanionScriptConstants
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
 
-class DeskPulseViewModel(
+class DeskPulseViewModel @JvmOverloads constructor(
     application: Application,
     private val prefsRepo: DeskPulsePreferencesRepository = DeskPulsePreferencesRepository.getInstance(application),
     private val systemRepo: PcSystemRepository = PcSystemRepository(),
