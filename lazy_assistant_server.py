@@ -60,7 +60,7 @@ import datetime
 import urllib.request
 import urllib.parse
 import ssl
-from flask import Flask, request, jsonify, Response
+from flask import Flask, request, jsonify, Response, has_request_context, stream_with_context
 
 # Pre-configuration profile slots (injected when exported from Lazy Assistant app)
 DEFAULT_PORT = 5000
@@ -69,6 +69,8 @@ DEFAULT_KEY = ""
 DEFAULT_STRICT_E2EE = False
 DEFAULT_USE_HTTPS = True
 ACTIVE_USE_HTTPS = False
+DEFAULT_VLC_PORT = 8080
+DEFAULT_VLC_PASSWORD = ""
 
 app = Flask(__name__)
 OS_NAME = platform.system().lower()
@@ -85,7 +87,8 @@ parser.add_argument("--http", action="store_true", help="Disable HTTPS and run i
 parser.add_argument("--https", action="store_true", help="Enable HTTPS (TLS encrypted) with auto-generated self-signed certificate")
 parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem)")
 parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem)")
-parser.add_argument("--vlc-port", type=int, default=8080, help="VLC media player HTTP port to proxy (default: 8080)")
+parser.add_argument("--vlc-port", type=int, default=int(os.environ.get("VLC_PORT", DEFAULT_VLC_PORT)), help="VLC media player HTTP port to proxy (default: 8080 or pre-configured)")
+parser.add_argument("--vlc-password", "--vlc-pass", default=os.environ.get("VLC_PASSWORD", DEFAULT_VLC_PASSWORD), help="VLC media player HTTP web password (default: empty or pre-configured)")
 cli_args, _ = parser.parse_known_args()
 
 def detect_adapters():
@@ -842,22 +845,29 @@ def media_stop():
 # ==============================================================================
 # VLC MEDIA PLAYER PROXY ENDPOINTS (All VLC traffic routed through Python server)
 # ==============================================================================
-def _proxy_to_vlc(subpath, params=None):
+def _proxy_to_vlc(subpath, params=None, port=None, password=None):
+    req_headers = request.headers if has_request_context() else {}
     vlc_port = (
-        request.headers.get("X-VLC-Port") or
+        port or
+        req_headers.get("X-VLC-Port") or
         (params.get("vlc_port") if params else None) or
+        (str(cli_args.vlc_port) if cli_args.vlc_port else None) or
         os.environ.get("VLC_PORT") or
-        str(cli_args.vlc_port)
+        str(DEFAULT_VLC_PORT)
     )
     try:
         vlc_port = int(vlc_port)
     except Exception:
-        vlc_port = 8080
+        vlc_port = DEFAULT_VLC_PORT if DEFAULT_VLC_PORT else 8080
 
     vlc_pass = (
-        request.headers.get("X-VLC-Password") or
-        (params.get("vlc_password") if params else None) or
-        os.environ.get("VLC_PASSWORD", "")
+        password if password is not None else (
+            req_headers.get("X-VLC-Password") or
+            (params.get("vlc_password") if params else None) or
+            cli_args.vlc_password or
+            DEFAULT_VLC_PASSWORD or
+            os.environ.get("VLC_PASSWORD", "")
+        )
     )
 
     query = ""
@@ -933,12 +943,20 @@ def vlc_proxy_events():
     vlc_port = (
         request.headers.get("X-VLC-Port") or
         request.args.get("vlc_port") or
+        (str(cli_args.vlc_port) if cli_args.vlc_port else None) or
         os.environ.get("VLC_PORT") or
-        str(cli_args.vlc_port)
+        str(DEFAULT_VLC_PORT)
     )
+    try:
+        vlc_port = int(vlc_port)
+    except Exception:
+        vlc_port = DEFAULT_VLC_PORT if DEFAULT_VLC_PORT else 8080
+
     vlc_pass = (
         request.headers.get("X-VLC-Password") or
         request.args.get("vlc_password") or
+        cli_args.vlc_password or
+        DEFAULT_VLC_PASSWORD or
         os.environ.get("VLC_PASSWORD", "")
     )
 
@@ -952,7 +970,7 @@ def vlc_proxy_events():
 
         while True:
             now = time.time()
-            data, code = _proxy_to_vlc("status.json", params={"vlc_port": vlc_port, "vlc_password": vlc_pass})
+            data, code = _proxy_to_vlc("status.json", port=vlc_port, password=vlc_pass)
 
             if code == 200 and isinstance(data, dict):
                 curr_state = data.get("state")
@@ -988,7 +1006,7 @@ def vlc_proxy_events():
                     last_state = "offline"
                     last_time = -1
                     last_push_time = now
-                    err_dict = {"state": "stopped", "time": 0, "length": 0, "volume": 0, "error": data.get("error", "VLC not reachable")}
+                    err_dict = {"state": "stopped", "time": 0, "length": 0, "volume": 0, "error": data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"}
                     payload_str = format_payload_str(err_dict, is_enc)
                     yield f"data: {payload_str}\n\n"
                 elif now - last_push_time >= 15.0:
@@ -998,7 +1016,7 @@ def vlc_proxy_events():
             time.sleep(0.5)
 
     return Response(
-        event_stream(),
+        stream_with_context(event_stream()),
         mimetype="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -1282,7 +1300,8 @@ if __name__ == '__main__':
     else:
         print(" Security Mode: [NON-SECURE - Open LAN]")
     print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
-    print(f" VLC Proxying: Active on {protocol_str}://0.0.0.0:{server_port}/vlc/ (proxies local VLC port {cli_args.vlc_port})")
+    vlc_auth_str = "password configured" if (cli_args.vlc_password or DEFAULT_VLC_PASSWORD) else "no password"
+    print(f" VLC Proxying: Active on {protocol_str}://0.0.0.0:{server_port}/vlc/ (proxies local VLC port {cli_args.vlc_port}, {vlc_auth_str})")
     print(f" Local Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
     print(f" Broadcast Policy: Stops when connected | Restarts after 3h idle")
     if selected_adapter:

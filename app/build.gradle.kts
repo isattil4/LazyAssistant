@@ -68,7 +68,14 @@ android {
         compose = true
         buildConfig = true
     }
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.dependency.dir", "/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
+            }
+        }
+    }
     dependenciesInfo {
         includeInApk = false
         includeInBundle = true
@@ -103,7 +110,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
-    // implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -147,3 +154,22 @@ dependencies {
     "ksp"(libs.androidx.room.compiler)
     "ksp"(libs.moshi.kotlin.codegen)
 }
+
+tasks.register("syncCompanionScript") {
+    val serverScript = rootProject.file("lazy_assistant_server.py")
+    val assetsDir = file("src/main/assets")
+    val assetTarget = file("src/main/assets/lazy_assistant_server.py")
+    inputs.file(serverScript)
+    outputs.file(assetTarget)
+    doLast {
+        if (!assetsDir.exists()) assetsDir.mkdirs()
+        if (serverScript.exists()) {
+            serverScript.copyTo(assetTarget, overwrite = true)
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn("syncCompanionScript")
+}
+

@@ -34,6 +34,18 @@ class HapticFeedbackManager(context: Context) {
 
     fun performClick(enabled: Boolean, intensity: HapticIntensity = HapticIntensity.MEDIUM) {
         if (!enabled || vibrator == null || !vibrator.hasVibrator()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val effectId = if (intensity == HapticIntensity.LIGHT) {
+                    VibrationEffect.EFFECT_TICK
+                } else {
+                    VibrationEffect.EFFECT_CLICK
+                }
+                vibrator.vibrate(VibrationEffect.createPredefined(effectId))
+                return
+            } catch (_: Exception) {
+            }
+        }
         val duration = when (intensity) {
             HapticIntensity.LIGHT -> 15L
             HapticIntensity.MEDIUM -> 30L
@@ -49,6 +61,13 @@ class HapticFeedbackManager(context: Context) {
 
     fun performPowerAction(enabled: Boolean, intensity: HapticIntensity = HapticIntensity.MEDIUM) {
         if (!enabled || vibrator == null || !vibrator.hasVibrator()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
+                return
+            } catch (_: Exception) {
+            }
+        }
         val duration = when (intensity) {
             HapticIntensity.LIGHT -> 40L
             HapticIntensity.MEDIUM -> 75L
@@ -64,6 +83,13 @@ class HapticFeedbackManager(context: Context) {
 
     fun performSliderTick(enabled: Boolean, intensity: HapticIntensity = HapticIntensity.MEDIUM) {
         if (!enabled || vibrator == null || !vibrator.hasVibrator()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                return
+            } catch (_: Exception) {
+            }
+        }
         val duration = when (intensity) {
             HapticIntensity.LIGHT -> 8L
             HapticIntensity.MEDIUM -> 14L

@@ -128,7 +128,7 @@ fun ProfileEditDialog(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val discoveryManager = remember { NetworkDiscoveryManager(context) }
+    val discoveryRepo = remember { satti.ibraheem.data.PcDiscoveryRepository(context) }
 
     var isScanning by remember { mutableStateOf(false) }
     var discoveredPcs by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
@@ -142,7 +142,7 @@ fun ProfileEditDialog(
         discoveredPcs = emptyList()
         autoConfiguredBanner = null
         coroutineScope.launch {
-            discoveryManager.scanForPcs(
+            discoveryRepo.scanForPcs(
                 timeoutMs = 3500L,
                 onPcFound = { pc ->
                     discoveredPcs = (discoveredPcs + pc).distinctBy { it.ip }

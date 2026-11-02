@@ -21,7 +21,7 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.VlcClient
-import satti.ibraheem.viewmodel.DeskPulseViewModel
+import satti.ibraheem.data.VlcPlaybackRepository
 import android.media.session.PlaybackState as AndroidPlaybackState
 
 object VlcMediaNotificationManager {
@@ -64,31 +64,8 @@ object VlcMediaNotificationManager {
                         }
 
                         override fun onSeekTo(pos: Long) {
-                            val sec = (pos / 1000L).toInt()
-                            val vm = DeskPulseViewModel.activeInstance
-                            if (vm != null) {
-                                val total = vm.uiState.value.vlcStatus.lengthSeconds
-                                if (total > 0) {
-                                    val pct = (sec.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                                    vm.vlcSeekPosition(pct)
-                                }
-                            } else {
-                                CoroutineScope(Dispatchers.IO).launch {
-                                    try {
-                                        val db = AppDatabase.getInstance(context.applicationContext)
-                                        val profile =
-                                            db.pcProfileDao().getDefaultProfile()?.toDomain()
-                                        if (profile != null) {
-                                            VlcClient().sendCommand(
-                                                profile,
-                                                "seek",
-                                                mapOf("val" to "$sec")
-                                            )
-                                        }
-                                    } catch (_: Exception) {
-                                    }
-                                }
-                            }
+                            val sec = pos / 1000L
+                            VlcPlaybackRepository.getInstance(context.applicationContext).seekToSeconds(sec)
                         }
                     }
                     setCallback(callback, Handler(Looper.getMainLooper()))

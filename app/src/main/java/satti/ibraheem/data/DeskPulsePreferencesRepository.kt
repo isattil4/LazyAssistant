@@ -1,0 +1,201 @@
+package satti.ibraheem.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.util.HapticIntensity
+import java.io.IOException
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "deskpulse_settings",
+    produceMigrations = { context ->
+        listOf(SharedPreferencesMigration(context, "deskpulse_settings"))
+    }
+)
+
+data class UserSettings(
+    val hapticEnabled: Boolean = true,
+    val hapticIntensity: HapticIntensity = HapticIntensity.MEDIUM,
+    val hapticOnButtons: Boolean = true,
+    val hapticOnSliders: Boolean = true,
+    val hapticOnPowerActions: Boolean = true,
+    val autoHeartbeatEnabled: Boolean = true,
+    val heartbeatIntervalSeconds: Int = 5,
+    val vlcSeekSeconds: Int = 10,
+    val demoModeUserExplicitlyEnabled: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val isAmoledDark: Boolean = false,
+    val isPortraitLocked: Boolean = false,
+    val quickTilesRequireUnlock: Boolean = false,
+    val quickTilesShutdownDelaySeconds: Int = 0,
+    val quickTilesRestartDelaySeconds: Int = 0,
+    val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+)
+
+class DeskPulsePreferencesRepository private constructor(private val context: Context) {
+
+    private val dataStore = context.dataStore
+
+    val settingsFlow: Flow<UserSettings> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            val hapticIntensityStr = prefs[KEY_HAPTIC_INTENSITY] ?: HapticIntensity.MEDIUM.name
+            val hapticIntensity = try {
+                HapticIntensity.valueOf(hapticIntensityStr)
+            } catch (_: Exception) {
+                HapticIntensity.MEDIUM
+            }
+
+            val themeModeStr = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
+            val themeMode = try {
+                AppThemeMode.valueOf(themeModeStr)
+            } catch (_: Exception) {
+                AppThemeMode.SYSTEM
+            }
+
+            val rawControlOrder = prefs[KEY_CONTROL_ORDER]
+            val controlOrder = parseControlOrder(rawControlOrder)
+
+            UserSettings(
+                hapticEnabled = prefs[KEY_HAPTIC_ENABLED] ?: true,
+                hapticIntensity = hapticIntensity,
+                hapticOnButtons = prefs[KEY_HAPTIC_BUTTONS] ?: true,
+                hapticOnSliders = prefs[KEY_HAPTIC_SLIDERS] ?: true,
+                hapticOnPowerActions = prefs[KEY_HAPTIC_POWER] ?: true,
+                autoHeartbeatEnabled = prefs[KEY_HEARTBEAT_ENABLED] ?: true,
+                heartbeatIntervalSeconds = prefs[KEY_HEARTBEAT_INTERVAL] ?: 5,
+                vlcSeekSeconds = prefs[KEY_VLC_SEEK_SECONDS] ?: 10,
+                demoModeUserExplicitlyEnabled = prefs[KEY_DEMO_EXPLICIT] ?: false,
+                themeMode = themeMode,
+                isAmoledDark = prefs[KEY_AMOLED_DARK] ?: false,
+                isPortraitLocked = prefs[KEY_PORTRAIT_LOCKED] ?: false,
+                quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: false,
+                quickTilesShutdownDelaySeconds = prefs[KEY_QUICK_TILES_SHUTDOWN_DELAY] ?: 0,
+                quickTilesRestartDelaySeconds = prefs[KEY_QUICK_TILES_RESTART_DELAY] ?: 0,
+                controlOrder = controlOrder
+            )
+        }
+
+    suspend fun getSettings(): UserSettings = settingsFlow.first()
+
+    suspend fun setHapticEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_HAPTIC_ENABLED] = enabled }
+    }
+
+    suspend fun setHapticIntensity(intensity: HapticIntensity) {
+        dataStore.edit { it[KEY_HAPTIC_INTENSITY] = intensity.name }
+    }
+
+    suspend fun setHapticOnButtons(enabled: Boolean) {
+        dataStore.edit { it[KEY_HAPTIC_BUTTONS] = enabled }
+    }
+
+    suspend fun setHapticOnSliders(enabled: Boolean) {
+        dataStore.edit { it[KEY_HAPTIC_SLIDERS] = enabled }
+    }
+
+    suspend fun setHapticOnPowerActions(enabled: Boolean) {
+        dataStore.edit { it[KEY_HAPTIC_POWER] = enabled }
+    }
+
+    suspend fun setAutoHeartbeatEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_HEARTBEAT_ENABLED] = enabled }
+    }
+
+    suspend fun setHeartbeatIntervalSeconds(seconds: Int) {
+        dataStore.edit { it[KEY_HEARTBEAT_INTERVAL] = seconds.coerceIn(1, 120) }
+    }
+
+    suspend fun setVlcSeekSeconds(seconds: Int) {
+        dataStore.edit { it[KEY_VLC_SEEK_SECONDS] = seconds.coerceIn(1, 300) }
+    }
+
+    suspend fun setDemoModeExplicit(enabled: Boolean) {
+        dataStore.edit { it[KEY_DEMO_EXPLICIT] = enabled }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAmoledDark(enabled: Boolean) {
+        dataStore.edit { it[KEY_AMOLED_DARK] = enabled }
+    }
+
+    suspend fun setPortraitLocked(locked: Boolean) {
+        dataStore.edit { it[KEY_PORTRAIT_LOCKED] = locked }
+    }
+
+    suspend fun setQuickTilesRequireUnlock(require: Boolean) {
+        dataStore.edit { it[KEY_QUICK_TILES_REQUIRE_UNLOCK] = require }
+    }
+
+    suspend fun setQuickTilesShutdownDelaySeconds(seconds: Int) {
+        dataStore.edit { it[KEY_QUICK_TILES_SHUTDOWN_DELAY] = seconds.coerceIn(0, 300) }
+    }
+
+    suspend fun setQuickTilesRestartDelaySeconds(seconds: Int) {
+        dataStore.edit { it[KEY_QUICK_TILES_RESTART_DELAY] = seconds.coerceIn(0, 300) }
+    }
+
+    suspend fun setControlOrder(list: List<DashboardControlElement>) {
+        dataStore.edit { it[KEY_CONTROL_ORDER] = list.joinToString(",") { item -> item.id } }
+    }
+
+    private fun parseControlOrder(saved: String?): List<DashboardControlElement> {
+        if (saved.isNullOrBlank()) return DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+        val ids = saved.split(",").filter { it.isNotBlank() }
+        val resolved = ids.mapNotNull { DashboardControlElement.fromId(it) }
+        val missing = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS.filterNot { resolved.contains(it) }
+        return if (resolved.isNotEmpty()) resolved + missing else DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+    }
+
+    companion object {
+        private val KEY_HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
+        private val KEY_HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
+        private val KEY_HAPTIC_BUTTONS = booleanPreferencesKey("haptic_buttons")
+        private val KEY_HAPTIC_SLIDERS = booleanPreferencesKey("haptic_sliders")
+        private val KEY_HAPTIC_POWER = booleanPreferencesKey("haptic_power")
+        private val KEY_HEARTBEAT_ENABLED = booleanPreferencesKey("heartbeat_enabled")
+        private val KEY_HEARTBEAT_INTERVAL = intPreferencesKey("heartbeat_interval")
+        private val KEY_VLC_SEEK_SECONDS = intPreferencesKey("vlc_seek_seconds")
+        private val KEY_DEMO_EXPLICIT = booleanPreferencesKey("demo_mode_user_explicitly_enabled")
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_AMOLED_DARK = booleanPreferencesKey("amoled_dark")
+        private val KEY_PORTRAIT_LOCKED = booleanPreferencesKey("portrait_locked")
+        private val KEY_QUICK_TILES_REQUIRE_UNLOCK = booleanPreferencesKey("quick_tiles_require_unlock")
+        private val KEY_QUICK_TILES_SHUTDOWN_DELAY = intPreferencesKey("quick_tiles_shutdown_delay")
+        private val KEY_QUICK_TILES_RESTART_DELAY = intPreferencesKey("quick_tiles_restart_delay")
+        private val KEY_CONTROL_ORDER = stringPreferencesKey("reorderable_control_order")
+
+        @Volatile
+        private var INSTANCE: DeskPulsePreferencesRepository? = null
+
+        fun getInstance(context: Context): DeskPulsePreferencesRepository {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: DeskPulsePreferencesRepository(context.applicationContext).also {
+                    INSTANCE = it
+                }
+            }
+        }
+    }
+}

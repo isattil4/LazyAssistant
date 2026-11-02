@@ -9,9 +9,11 @@ import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import satti.ibraheem.R
 import satti.ibraheem.data.AppDatabase
+import satti.ibraheem.data.DeskPulsePreferencesRepository
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.PcCompanionClient
 
@@ -20,8 +22,8 @@ import satti.ibraheem.network.PcCompanionClient
  * If locked and unlock is required, prompts user to unlock and runs block on success.
  */
 internal fun TileService.runWithLockProtection(block: () -> Unit) {
-    val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
-    val requireUnlock = prefs.getBoolean("quick_tiles_require_unlock", false)
+    val prefsRepo = DeskPulsePreferencesRepository.getInstance(applicationContext)
+    val requireUnlock = runBlocking { prefsRepo.getSettings().quickTilesRequireUnlock }
     if (requireUnlock && isLocked) {
         Toast.makeText(applicationContext, "🔒 Unlock device to control PC", Toast.LENGTH_SHORT)
             .show()
@@ -362,8 +364,8 @@ class DeskPulseShutdownTileService : TileService() {
         scope.launch {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
-            val delay = prefs.getInt("quick_tiles_shutdown_delay", 0)
+            val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+                .getSettings().quickTilesShutdownDelaySeconds
             withContext(Dispatchers.Main) {
                 tile.icon = Icon.createWithResource(
                     this@DeskPulseShutdownTileService,
@@ -406,8 +408,8 @@ class DeskPulseShutdownTileService : TileService() {
                     tile.updateTile()
                 }
 
-                val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
-                val delay = prefs.getInt("quick_tiles_shutdown_delay", 0)
+                val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+                    .getSettings().quickTilesShutdownDelaySeconds
                 val result = pcClient.executePowerAction(profile, PowerAction.SHUTDOWN, delay)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
@@ -447,8 +449,8 @@ class DeskPulseRestartTileService : TileService() {
         scope.launch {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
-            val delay = prefs.getInt("quick_tiles_restart_delay", 0)
+            val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+                .getSettings().quickTilesRestartDelaySeconds
             withContext(Dispatchers.Main) {
                 tile.icon = Icon.createWithResource(
                     this@DeskPulseRestartTileService,
@@ -491,8 +493,8 @@ class DeskPulseRestartTileService : TileService() {
                     tile.updateTile()
                 }
 
-                val prefs = getSharedPreferences("deskpulse_settings", Context.MODE_PRIVATE)
-                val delay = prefs.getInt("quick_tiles_restart_delay", 0)
+                val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+                    .getSettings().quickTilesRestartDelaySeconds
                 val result = pcClient.executePowerAction(profile, PowerAction.RESTART, delay)
                 withContext(Dispatchers.Main) {
                     if (result.isSuccess) {
