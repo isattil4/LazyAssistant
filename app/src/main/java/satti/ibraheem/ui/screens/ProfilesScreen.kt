@@ -52,11 +52,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.ExportConfiguredScriptDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
+import satti.ibraheem.ui.components.ProfileExportImportDialog
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -74,9 +76,11 @@ fun ProfilesScreen(
     onSelectProfile: (PcProfile) -> Unit,
     onSaveProfile: (PcProfile) -> Unit,
     onDeleteProfile: (PcProfile) -> Unit,
-    onSetDefaultProfile: (PcProfile) -> Unit
+    onSetDefaultProfile: (PcProfile) -> Unit,
+    onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> }
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
+    var showBackupRestoreDialog by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
     var exportingProfile by remember { mutableStateOf<PcProfile?>(null) }
 
@@ -87,7 +91,7 @@ fun ProfilesScreen(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Add PC Button Bar
+        // Target Computers Header & Primary Action Buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -109,6 +113,23 @@ fun ProfilesScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { showBackupRestoreDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
+                    modifier = Modifier.testTag("backup_restore_profiles_button")
+                ) {
+                    Icon(
+                        Icons.Default.Backup,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Backup", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+
                 OutlinedButton(
                     onClick = {
                         editingProfile = null
@@ -196,6 +217,16 @@ fun ProfilesScreen(
         ExportConfiguredScriptDialog(
             profile = exportingProfile!!,
             onDismiss = { exportingProfile = null }
+        )
+    }
+
+    if (showBackupRestoreDialog) {
+        ProfileExportImportDialog(
+            profiles = state.profiles,
+            onImportProfiles = { imported, replace ->
+                onImportProfiles(imported, replace)
+            },
+            onDismiss = { showBackupRestoreDialog = false }
         )
     }
 }

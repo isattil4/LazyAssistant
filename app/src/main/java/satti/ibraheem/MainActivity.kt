@@ -242,6 +242,7 @@ class MainActivity : ComponentActivity() {
                                 onToggleMute = { viewModel.toggleSystemMute() },
                                 onSetBrightness = { viewModel.setDisplayBrightness(it) },
                                 onStepBrightness = { viewModel.stepDisplayBrightness(it) },
+                                onSelectBrightnessMonitor = { viewModel.selectBrightnessMonitor(it) },
                                 onVlcTogglePlayPause = { viewModel.vlcTogglePlayPause() },
                                 onVlcStop = { viewModel.vlcStop() },
                                 onVlcNext = { viewModel.vlcNext() },
@@ -294,7 +295,8 @@ class MainActivity : ComponentActivity() {
                                 onSelectProfile = { viewModel.selectProfile(it) },
                                 onSaveProfile = { viewModel.saveProfile(it) },
                                 onDeleteProfile = { viewModel.deleteProfile(it) },
-                                onSetDefaultProfile = { viewModel.setDefaultProfile(it) }
+                                onSetDefaultProfile = { viewModel.setDefaultProfile(it) },
+                                onImportProfiles = { imported, replace -> viewModel.importProfiles(imported, replace) }
                             )
 
                             DeskPulseNavTab.GUIDE -> GuideScreen()

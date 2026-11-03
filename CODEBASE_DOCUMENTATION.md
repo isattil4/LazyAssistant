@@ -464,11 +464,7 @@ gradle :app:testDebugUnitTest
 #### Prerequisites
 Install required Python dependencies:
 ```bash
-# Windows:
-pip install flask pycaw cryptography screen_brightness_control
-
-# Linux / macOS:
-pip3 install flask cryptography screen_brightness_control
+pip install flask pycaw cryptography screen_brightness_control pyOpenSSL
 ```
 
 #### Running the Server
@@ -635,8 +631,8 @@ fi
 
 #### Method 2: Testing with pyOpenSSL (Ad-hoc)
 ```bash
-pip install pyOpenSSL
-# In deskpulse_server.py:
+pip install flask pycaw cryptography screen_brightness_control pyOpenSSL
+# In lazy_assistant_server.py:
 app.run(host='0.0.0.0', port=server_port, ssl_context='adhoc')
 ```
 

@@ -57,6 +57,7 @@ fun DashboardScreen(
     onToggleMute: () -> Unit,
     onSetBrightness: (Int) -> Unit,
     onStepBrightness: (Int) -> Unit,
+    onSelectBrightnessMonitor: (String?) -> Unit = {},
     onVlcTogglePlayPause: () -> Unit,
     onVlcStop: () -> Unit,
     onVlcNext: () -> Unit,
@@ -266,9 +267,10 @@ fun DashboardScreen(
 
                         DashboardControlElement.DISPLAY_BRIGHTNESS -> {
                             DisplayBrightnessCard(
-                                brightness = state.displayBrightness,
+                                brightnessState = state.displayBrightnessState,
                                 onBrightnessChange = onSetBrightness,
-                                onStepBrightness = onStepBrightness
+                                onStepBrightness = onStepBrightness,
+                                onSelectMonitor = onSelectBrightnessMonitor
                             )
                         }
 

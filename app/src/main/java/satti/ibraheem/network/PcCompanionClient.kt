@@ -7,6 +7,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import satti.ibraheem.model.DisplayBrightnessState
+import satti.ibraheem.model.DisplayMonitor
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemAudioStatus
@@ -382,14 +384,14 @@ class PcCompanionClient(
         return toggleMute(profile, targetMute)
     }
 
-    suspend fun getDisplayBrightness(
+    suspend fun getDisplayBrightnessStatus(
         host: String,
         port: Int,
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
         useHttps: Boolean = false
-    ): Result<Int> = withContext(Dispatchers.IO) {
+    ): Result<DisplayBrightnessState> = withContext(Dispatchers.IO) {
         val path = "/display/brightness"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
         val reqBuilder = Request.Builder().url(url)
@@ -417,16 +419,42 @@ class PcCompanionClient(
                     rawBody
                 }
                 val json = JSONObject(decryptedBody)
+                val supported = json.optBoolean("supported", true)
                 val brightness = json.optInt("brightness", 80).coerceIn(0, 100)
-                Result.success(brightness)
+                val errorMsg = if (json.has("error")) json.optString("error") else null
+
+                val monitorsList = mutableListOf<DisplayMonitor>()
+                val monitorsArray = json.optJSONArray("monitors")
+                if (monitorsArray != null) {
+                    for (i in 0 until monitorsArray.length()) {
+                        val mObj = monitorsArray.getJSONObject(i)
+                        monitorsList.add(
+                            DisplayMonitor(
+                                id = mObj.optString("id", i.toString()),
+                                name = mObj.optString("name", "Display ${i + 1}"),
+                                brightness = mObj.optInt("brightness", brightness).coerceIn(0, 100)
+                            )
+                        )
+                    }
+                }
+
+                Result.success(
+                    DisplayBrightnessState(
+                        isSupported = supported,
+                        currentBrightness = brightness,
+                        selectedMonitorId = null,
+                        monitors = monitorsList,
+                        unsupportedReason = if (!supported) (errorMsg ?: "Hardware brightness control is unsupported on this PC's display.") else null
+                    )
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun getDisplayBrightness(profile: PcProfile): Result<Int> =
-        getDisplayBrightness(
+    suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<DisplayBrightnessState> =
+        getDisplayBrightnessStatus(
             host = profile.host,
             port = profile.agentPort,
             authToken = profile.authToken,
@@ -435,10 +463,16 @@ class PcCompanionClient(
             useHttps = profile.useHttps
         )
 
+    suspend fun getDisplayBrightness(profile: PcProfile): Result<Int> {
+        val res = getDisplayBrightnessStatus(profile)
+        return res.map { it.currentBrightness }
+    }
+
     suspend fun setDisplayBrightness(
         host: String,
         port: Int,
         brightness: Int,
+        displayId: String? = null,
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
@@ -447,7 +481,12 @@ class PcCompanionClient(
         val clamped = brightness.coerceIn(0, 100)
         val path = "/display/brightness"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
-        val rawJsonPayload = JSONObject().put("brightness", clamped).toString()
+        val rawJsonPayload = JSONObject().apply {
+            put("brightness", clamped)
+            if (displayId != null) {
+                put("display", displayId)
+            }
+        }.toString()
         val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled)
 
         val reqBuilder = Request.Builder()
@@ -478,11 +517,16 @@ class PcCompanionClient(
         }
     }
 
-    suspend fun setDisplayBrightness(profile: PcProfile, brightness: Int): Result<Int> =
+    suspend fun setDisplayBrightness(
+        profile: PcProfile,
+        brightness: Int,
+        displayId: String? = null
+    ): Result<Int> =
         setDisplayBrightness(
             host = profile.host,
             port = profile.agentPort,
             brightness = brightness,
+            displayId = displayId,
             authToken = profile.authToken,
             isE2eeEnabled = profile.isE2eeEnabled,
             encryptionKey = profile.encryptionKey,

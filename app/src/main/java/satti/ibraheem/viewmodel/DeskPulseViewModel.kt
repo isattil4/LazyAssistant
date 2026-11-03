@@ -30,15 +30,25 @@ import satti.ibraheem.util.CompanionScriptConstants
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
 
-class DeskPulseViewModel @JvmOverloads constructor(
+class DeskPulseViewModel(
     application: Application,
-    private val prefsRepo: DeskPulsePreferencesRepository = DeskPulsePreferencesRepository.getInstance(application),
-    private val systemRepo: PcSystemRepository = PcSystemRepository(),
-    private val vlcPlaybackRepo: VlcPlaybackRepository = VlcPlaybackRepository.getInstance(application),
-    private val vlcMediaRepo: VlcMediaRepository = VlcMediaRepository(),
-    private val hapticManager: HapticFeedbackManager = HapticFeedbackManager(application),
-    private val dao: PcProfileDao = AppDatabase.getInstance(application).pcProfileDao()
+    private val prefsRepo: DeskPulsePreferencesRepository,
+    private val systemRepo: PcSystemRepository,
+    private val vlcPlaybackRepo: VlcPlaybackRepository,
+    private val vlcMediaRepo: VlcMediaRepository,
+    private val hapticManager: HapticFeedbackManager,
+    private val dao: PcProfileDao
 ) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(
+        application = application,
+        prefsRepo = DeskPulsePreferencesRepository.getInstance(application),
+        systemRepo = PcSystemRepository(),
+        vlcPlaybackRepo = VlcPlaybackRepository.getInstance(application),
+        vlcMediaRepo = VlcMediaRepository(),
+        hapticManager = HapticFeedbackManager(application),
+        dao = AppDatabase.getInstance(application).pcProfileDao()
+    )
 
     private val _uiState = MutableStateFlow(DeskPulseUiState())
     val uiState: StateFlow<DeskPulseUiState> = _uiState.asStateFlow()
@@ -149,6 +159,11 @@ class DeskPulseViewModel @JvmOverloads constructor(
                 _uiState.update { it.copy(isLoadingPlaylist = loading) }
             }
         }
+        viewModelScope.launch {
+            vlcPlaybackRepo.reconnectionState.collectLatest { recon ->
+                _uiState.update { it.copy(reconnectionState = recon) }
+            }
+        }
     }
 
     // --- HAPTIC TRIGGER METHODS ---
@@ -234,14 +249,12 @@ class DeskPulseViewModel @JvmOverloads constructor(
         viewModelScope.launch { prefsRepo.setHeartbeatIntervalSeconds(clamped) }
         triggerClickHaptic()
         startHeartbeat()
-        showNotification("Heartbeat check interval: ${clamped}s")
     }
 
     fun setVlcSeekSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(1, 300)
         viewModelScope.launch { prefsRepo.setVlcSeekSeconds(clamped) }
         triggerClickHaptic()
-        showNotification("VLC skip step: ${clamped}s")
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
@@ -249,20 +262,18 @@ class DeskPulseViewModel @JvmOverloads constructor(
         triggerClickHaptic()
         vlcPlaybackRepo.setActiveProfile(_uiState.value.selectedProfile, enabled)
         if (!enabled) {
-            refreshConnectionStatus(isManual = true)
+            refreshConnectionStatus(isManual = false)
         }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch { prefsRepo.setThemeMode(mode) }
         triggerClickHaptic()
-        showNotification("Theme set to ${mode.displayName}")
     }
 
     fun setAmoledDark(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAmoledDark(enabled) }
         triggerClickHaptic()
-        showNotification(if (enabled) "AMOLED Pure Black enabled" else "Standard dark theme enabled")
     }
 
     fun toggleThemeMode(isCurrentlyDark: Boolean) {
@@ -273,27 +284,23 @@ class DeskPulseViewModel @JvmOverloads constructor(
     fun setPortraitLocked(locked: Boolean) {
         viewModelScope.launch { prefsRepo.setPortraitLocked(locked) }
         triggerClickHaptic()
-        showNotification(if (locked) "App locked to Portrait mode" else "Auto-rotation enabled")
     }
 
     fun setQuickTilesRequireUnlock(require: Boolean) {
         viewModelScope.launch { prefsRepo.setQuickTilesRequireUnlock(require) }
         triggerClickHaptic()
-        showNotification(if (require) "Quick Tiles require unlocked device" else "Quick Tiles usable on lock screen")
     }
 
     fun setQuickTilesShutdownDelaySeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 300)
         viewModelScope.launch { prefsRepo.setQuickTilesShutdownDelaySeconds(clamped) }
         triggerClickHaptic()
-        showNotification(if (clamped > 0) "Quick Shutdown delay: ${clamped}s" else "Quick Shutdown: Immediate (0s)")
     }
 
     fun setQuickTilesRestartDelaySeconds(seconds: Int) {
         val clamped = seconds.coerceIn(0, 300)
         viewModelScope.launch { prefsRepo.setQuickTilesRestartDelaySeconds(clamped) }
         triggerClickHaptic()
-        showNotification(if (clamped > 0) "Quick Restart delay: ${clamped}s" else "Quick Restart: Immediate (0s)")
     }
 
     // --- DASHBOARD REORDERING ---
@@ -360,6 +367,10 @@ class DeskPulseViewModel @JvmOverloads constructor(
         val profile = _uiState.value.selectedProfile ?: return
         pingJob?.cancel()
 
+        if (isManual) {
+            vlcPlaybackRepo.resetReconnection()
+        }
+
         pingJob = viewModelScope.launch {
             _uiState.update { it.copy(isCheckingConnection = true) }
 
@@ -373,7 +384,16 @@ class DeskPulseViewModel @JvmOverloads constructor(
                         vlcLatencyMs = 12L,
                         isCheckingConnection = false,
                         lastCheckedTimestamp = System.currentTimeMillis(),
-                        connectionError = null
+                        connectionError = null,
+                        displayBrightnessState = satti.ibraheem.model.DisplayBrightnessState(
+                            isSupported = true,
+                            currentBrightness = 80,
+                            selectedMonitorId = null,
+                            monitors = listOf(
+                                satti.ibraheem.model.DisplayMonitor("0", "LG UltraWide 34\"", 80),
+                                satti.ibraheem.model.DisplayMonitor("1", "Dell 27\" 4K", 65)
+                            )
+                        )
                     )
                 }
                 if (isManual) {
@@ -418,8 +438,13 @@ class DeskPulseViewModel @JvmOverloads constructor(
                 }.onFailure { err ->
                     handleRejectionError(err.message)
                 }
-                systemRepo.getDisplayBrightness(profile).onSuccess { brightness ->
-                    _uiState.update { it.copy(displayBrightness = brightness) }
+                systemRepo.getDisplayBrightnessStatus(profile).onSuccess { brightnessState ->
+                    _uiState.update {
+                        it.copy(
+                            displayBrightnessState = brightnessState,
+                            displayBrightness = brightnessState.effectiveBrightness
+                        )
+                    }
                 }.onFailure { err ->
                     handleRejectionError(err.message)
                 }
@@ -453,7 +478,7 @@ class DeskPulseViewModel @JvmOverloads constructor(
             },
             onError = { errMsg ->
                 _uiState.update { it.copy(isVlcOnline = false, vlcStatus = it.vlcStatus.copy(isConnected = false)) }
-                showNotification("VLC Events: $errMsg. Tap refresh to reconnect.", isError = true)
+                showNotification(errMsg, isError = true)
             }
         )
     }
@@ -578,10 +603,39 @@ class DeskPulseViewModel @JvmOverloads constructor(
         }
     }
 
+    fun selectBrightnessMonitor(monitorId: String?) {
+        triggerClickHaptic()
+        _uiState.update { current ->
+            val updatedState = current.displayBrightnessState.copy(selectedMonitorId = monitorId)
+            current.copy(
+                displayBrightnessState = updatedState,
+                displayBrightness = updatedState.effectiveBrightness
+            )
+        }
+    }
+
     fun setDisplayBrightness(newBrightness: Int) {
         val clamped = newBrightness.coerceIn(0, 100)
         triggerSliderTickHaptic()
-        _uiState.update { it.copy(displayBrightness = clamped) }
+
+        val selectedMonId = _uiState.value.displayBrightnessState.selectedMonitorId
+        _uiState.update { current ->
+            val updatedMonitors = if (selectedMonId != null) {
+                current.displayBrightnessState.monitors.map { m ->
+                    if (m.id == selectedMonId) m.copy(brightness = clamped) else m
+                }
+            } else {
+                current.displayBrightnessState.monitors.map { it.copy(brightness = clamped) }
+            }
+            val nextBrightnessState = current.displayBrightnessState.copy(
+                currentBrightness = clamped,
+                monitors = updatedMonitors
+            )
+            current.copy(
+                displayBrightness = clamped,
+                displayBrightnessState = nextBrightnessState
+            )
+        }
 
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) return
@@ -589,7 +643,7 @@ class DeskPulseViewModel @JvmOverloads constructor(
         brightnessJob?.cancel()
         brightnessJob = viewModelScope.launch {
             delay(50)
-            systemRepo.setDisplayBrightness(profile, clamped).onFailure { err ->
+            systemRepo.setDisplayBrightness(profile, clamped, selectedMonId).onFailure { err ->
                 triggerErrorHaptic()
                 handleRejectionError(err.message)
                 showNotification("Display brightness error: ${err.message ?: "Could not reach PC"}", isError = true)
@@ -599,7 +653,38 @@ class DeskPulseViewModel @JvmOverloads constructor(
 
     fun stepDisplayBrightness(delta: Int) {
         triggerClickHaptic()
-        setDisplayBrightness(_uiState.value.displayBrightness + delta)
+        val currentVal = _uiState.value.displayBrightnessState.effectiveBrightness
+        setDisplayBrightness(currentVal + delta)
+    }
+
+    fun exportProfilesJson(): String {
+        return satti.ibraheem.util.ProfileBackupUtil.exportToJson(_uiState.value.profiles)
+    }
+
+    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (replaceExisting) {
+                    dao.deleteAllProfiles()
+                }
+                var hasDefault = false
+                val entities = imported.mapIndexed { idx, p ->
+                    val makeDefault = if (!hasDefault && (p.isDefault || (idx == 0 && replaceExisting))) {
+                        hasDefault = true
+                        true
+                    } else {
+                        false
+                    }
+                    PcProfileEntity.fromDomain(p.copy(id = 0, isDefault = makeDefault))
+                }
+                dao.insertAll(entities)
+                triggerSuccessHaptic()
+                showNotification("Successfully imported ${imported.size} PC profile(s)!")
+            } catch (e: Exception) {
+                triggerErrorHaptic()
+                showNotification("Failed to import profiles: ${e.localizedMessage ?: "Database error"}", isError = true)
+            }
+        }
     }
 
     fun sendWakeOnLan() {

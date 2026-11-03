@@ -75,7 +75,7 @@ Supported Features:
   3. End-to-End Encryption: AES-256-GCM AEAD encryption with fresh 96-bit random IVs.
 
 Quick Start:
-  pip install flask pycaw cryptography screen_brightness_control
+  pip install flask pycaw cryptography screen_brightness_control pyOpenSSL
   python lazy_assistant_server.py
 
 Run in Authenticated Mode:
@@ -515,60 +515,157 @@ def get_windows_audio():
     return 50, False
 
 CURRENT_BRIGHTNESS = 80
+MONITORS_CACHE = []
 
-def get_system_brightness():
-    global CURRENT_BRIGHTNESS
+def get_monitors_brightness():
+    global CURRENT_BRIGHTNESS, MONITORS_CACHE
+    monitors = []
+
+    # 1. Primary approach: screen_brightness_control (supports multi-monitor on Windows and Linux)
     try:
         import screen_brightness_control as sbc
-        b = sbc.get_brightness()
-        if isinstance(b, list) and len(b) > 0:
-            CURRENT_BRIGHTNESS = int(b[0])
-            return CURRENT_BRIGHTNESS
-        elif isinstance(b, (int, float)):
-            CURRENT_BRIGHTNESS = int(b)
-            return CURRENT_BRIGHTNESS
-    except Exception:
-        pass
-    if 'windows' in OS_NAME:
         try:
-            cmd = "powershell -Command \"(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness).CurrentBrightness\""
-            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL).decode().strip()
-            if out.isdigit():
-                CURRENT_BRIGHTNESS = int(out)
-                return CURRENT_BRIGHTNESS
+            detailed = sbc.get_brightness(detailed=True)
+            if isinstance(detailed, list) and len(detailed) > 0:
+                for idx, m in enumerate(detailed):
+                    m_name = m.get('name') or m.get('model') or f"Display {idx + 1}"
+                    m_val = m.get('brightness', 80)
+                    monitors.append({
+                        "id": str(idx),
+                        "name": str(m_name),
+                        "brightness": max(0, min(100, int(m_val)))
+                    })
+                if monitors:
+                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                    MONITORS_CACHE = monitors
+                    return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
         except Exception:
             pass
+
+        b = sbc.get_brightness()
+        if isinstance(b, list) and len(b) > 0:
+            for idx, val in enumerate(b):
+                monitors.append({
+                    "id": str(idx),
+                    "name": f"Display {idx + 1}",
+                    "brightness": max(0, min(100, int(val)))
+                })
+            CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+            MONITORS_CACHE = monitors
+            return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+        elif isinstance(b, (int, float)):
+            CURRENT_BRIGHTNESS = int(b)
+            monitors = [{"id": "0", "name": "Primary Display", "brightness": CURRENT_BRIGHTNESS}]
+            MONITORS_CACHE = monitors
+            return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+    except Exception:
+        pass
+
+    # 2. Windows WMI fallback (Get-CimInstance WmiMonitorBrightness)
+    if 'windows' in OS_NAME:
+        try:
+            cmd = "powershell -Command \"Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Select-Object -ExpandProperty CurrentBrightness\""
+            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL).decode().strip()
+            lines = [l.strip() for l in out.splitlines() if l.strip().isdigit()]
+            if lines:
+                for idx, line in enumerate(lines):
+                    monitors.append({
+                        "id": str(idx),
+                        "name": f"Monitor {idx + 1}",
+                        "brightness": max(0, min(100, int(line)))
+                    })
+                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+        except Exception:
+            pass
+
+    # 3. macOS 'brightness -l' fallback
     elif 'darwin' in OS_NAME:
         try:
             out = subprocess.check_output("brightness -l", shell=True, stderr=subprocess.DEVNULL).decode()
+            display_count = 0
             for line in out.splitlines():
-                if "brightness" in line:
-                    val = float(line.split()[-1])
-                    CURRENT_BRIGHTNESS = int(val * 100)
-                    return CURRENT_BRIGHTNESS
+                line_lower = line.lower()
+                if "brightness" in line_lower and ("=" in line or ":" in line):
+                    val_str = line.split("=" if "=" in line else ":")[-1].strip()
+                    try:
+                        val = float(val_str)
+                        monitors.append({
+                            "id": str(display_count),
+                            "name": f"Display {display_count + 1}",
+                            "brightness": max(0, min(100, int(val * 100)))
+                        })
+                        display_count += 1
+                    except Exception:
+                        pass
+                elif "display" in line_lower and "brightness" in line_lower:
+                    try:
+                        val = float(line.split()[-1].strip())
+                        monitors.append({
+                            "id": str(display_count),
+                            "name": f"Display {display_count + 1}",
+                            "brightness": max(0, min(100, int(val * 100)))
+                        })
+                        display_count += 1
+                    except Exception:
+                        pass
+            if monitors:
+                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
         except Exception:
             pass
+
+    # 4. Linux 'brightnessctl' fallback
     elif 'linux' in OS_NAME:
         try:
             out = subprocess.check_output("brightnessctl g", shell=True, stderr=subprocess.DEVNULL).decode().strip()
             max_b = subprocess.check_output("brightnessctl m", shell=True, stderr=subprocess.DEVNULL).decode().strip()
             if out.isdigit() and max_b.isdigit() and int(max_b) > 0:
-                CURRENT_BRIGHTNESS = int((int(out) / int(max_b)) * 100)
-                return CURRENT_BRIGHTNESS
+                val = int((int(out) / int(max_b)) * 100)
+                CURRENT_BRIGHTNESS = val
+                monitors = [{"id": "0", "name": "Built-in Display", "brightness": val}]
+                MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
         except Exception:
             pass
-    return CURRENT_BRIGHTNESS
 
-def set_system_brightness(percent):
+    # If all detection methods fail, brightness control is unsupported on this PC hardware/monitor
+    return {
+        "supported": False,
+        "brightness": 0,
+        "monitors": [],
+        "error": "Display brightness is not supported by this PC's hardware or display drivers."
+    }
+
+def get_system_brightness():
+    res = get_monitors_brightness()
+    return res.get("brightness", 0)
+
+def set_system_brightness(percent, display_id=None):
     global CURRENT_BRIGHTNESS
     clamped = max(0, min(100, int(percent)))
     CURRENT_BRIGHTNESS = clamped
+
+    # 1. Try screen_brightness_control
     try:
         import screen_brightness_control as sbc
-        sbc.set_brightness(clamped)
-        return True
+        if display_id is not None and str(display_id).lower() != "all":
+            try:
+                target_idx = int(display_id)
+                sbc.set_brightness(clamped, display=target_idx)
+                return True
+            except Exception:
+                sbc.set_brightness(clamped, display=str(display_id))
+                return True
+        else:
+            sbc.set_brightness(clamped)
+            return True
     except Exception:
         pass
+
+    # 2. Windows WMI fallback
     if 'windows' in OS_NAME:
         try:
             cmd = f"powershell -Command \"(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, {clamped})\""
@@ -576,19 +673,27 @@ def set_system_brightness(percent):
             return True
         except Exception:
             pass
+
+    # 3. macOS fallback
     elif 'darwin' in OS_NAME:
         try:
-            subprocess.run(f"brightness {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if display_id is not None and str(display_id).isdigit():
+                subprocess.run(f"brightness -d {display_id} {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                subprocess.run(f"brightness {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         except Exception:
             pass
+
+    # 4. Linux fallback
     elif 'linux' in OS_NAME:
         try:
             subprocess.run(f"brightnessctl set {clamped}%", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         except Exception:
             pass
-    return True
+
+    return False
 
 def decrypt_payload_if_needed(raw_data):
     if hasattr(request, '_decrypted_payload') and request._decrypted_payload is not None:
@@ -804,12 +909,12 @@ def set_mute():
 
 @app.route('/display/brightness', methods=['GET'])
 def get_brightness_route():
-    b = get_system_brightness()
+    result = get_monitors_brightness()
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-DeskPulse-Encrypted") == "true"
     )
-    return format_response({"brightness": b}, is_enc)
+    return format_response(result, is_enc)
 
 @app.route('/display/brightness', methods=['POST'])
 def set_brightness_route():
@@ -820,8 +925,10 @@ def set_brightness_route():
     )
     data = decrypt_payload_if_needed(raw_data)
     b = int(data.get('brightness', 80))
-    set_system_brightness(b)
-    return format_response({"brightness": max(0, min(100, b))}, is_enc)
+    display_id = data.get('display')
+    set_system_brightness(b, display_id=display_id)
+    result = get_monitors_brightness()
+    return format_response(result, is_enc)
 
 def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
     if 'windows' in OS_NAME:
