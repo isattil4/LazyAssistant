@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PcProfile
@@ -69,7 +70,6 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.DeskPulseUiState
-
 @Composable
 fun ProfilesScreen(
     state: DeskPulseUiState,
@@ -92,25 +92,12 @@ fun ProfilesScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         // Target Computers Header & Primary Action Buttons
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "TARGET COMPUTERS",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        color = PulseCyan,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.2.sp
-                    )
-                )
-                Text(
-                    text = "${state.profiles.size} saved computer profiles",
-                    style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
-                )
-            }
+        ){
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
@@ -127,7 +114,7 @@ fun ProfilesScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Backup", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Backup/Restore", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
 
                 OutlinedButton(
@@ -171,6 +158,26 @@ fun ProfilesScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Add PC", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "TARGET COMPUTERS",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = PulseCyan,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.2.sp
+                    )
+                )
+                Text(
+                    text = "${state.profiles.size} saved computer profiles",
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                )
             }
         }
 
@@ -567,3 +574,36 @@ private fun PcProfileItemCard(
         }
     }
 }
+
+@Preview(showBackground = true)
+@Composable
+fun ProfilesScreenPreview() {
+    ProfilesScreen(
+        state = DeskPulseUiState(
+            profiles = listOf(
+                PcProfile(
+                    id = 1L,
+                    name = "Main Workstation",
+                    host = "192.168.1.100",
+                    isDefault = true
+                ),
+                PcProfile(
+                    id = 2L,
+                    name = "Gaming Rig",
+                    host = "192.168.1.101"
+                )
+            ),
+            selectedProfile = PcProfile(
+                id = 1L,
+                name = "Main Workstation",
+                host = "192.168.1.100",
+                isDefault = true
+            )
+        ),
+        onSelectProfile = {},
+        onSaveProfile = {},
+        onDeleteProfile = {},
+        onSetDefaultProfile = {}
+    )
+}
+

@@ -8,7 +8,7 @@ import satti.ibraheem.model.PcProfile
 object ProfileBackupUtil {
 
     private const val BACKUP_SCHEMA_VERSION = 1
-    private const val APP_IDENTIFIER = "DeskPulse"
+    private const val APP_IDENTIFIER = "Lazy Ass"
 
     fun exportToJson(profiles: List<PcProfile>): String {
         val root = JSONObject()
