@@ -114,12 +114,20 @@ class DeskPulseViewModel(
                     dao.insertProfile(defaultProfile)
                 } else {
                     val domainProfiles = entities.map { it.toDomain() }
-                    val currentSelectedId = _uiState.value.selectedProfile?.id
-                    val selected = domainProfiles.find { it.id == currentSelectedId }
+                    val currentSelected = _uiState.value.selectedProfile
+                    val selected = domainProfiles.find { it.id == currentSelected?.id }
                         ?: domainProfiles.find { it.isDefault }
                         ?: domainProfiles.firstOrNull()
 
                     val isSimulated = _uiState.value.demoModeUserExplicitlyEnabled
+                    val profileChanged = currentSelected == null ||
+                        currentSelected.id != selected?.id ||
+                        currentSelected.host != selected?.host ||
+                        currentSelected.vlcPort != selected?.vlcPort ||
+                        currentSelected.agentPort != selected?.agentPort ||
+                        currentSelected.vlcPassword != selected?.vlcPassword ||
+                        currentSelected.encryptionKey != selected?.encryptionKey ||
+                        currentSelected.authToken != selected?.authToken
 
                     _uiState.update {
                         it.copy(
@@ -129,9 +137,11 @@ class DeskPulseViewModel(
                         )
                     }
 
-                    vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
-                    refreshConnectionStatus(isManual = false)
-                    startVlcEventStream(selected)
+                    if (profileChanged) {
+                        vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
+                        refreshConnectionStatus(isManual = false)
+                        startVlcEventStream(selected)
+                    }
                 }
             }
         }
