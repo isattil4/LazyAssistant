@@ -1590,75 +1590,7 @@ fi
                     }
                 }
 
-                // Feature 3: Controlled Exponential Backoff
-                item {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("reconnection_guide_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(listOf(PulseEmerald.copy(alpha = 0.4f), PulseBorder))
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(PulseEmerald.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.Bolt,
-                                        contentDescription = null,
-                                        tint = PulseEmerald,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Exponential Backoff Reconnection",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimaryDark
-                                        )
-                                    )
-                                    Text(
-                                        text = "Smart, bounded automatic network recovery",
-                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "When your PC goes to sleep, restarts, or experiences a Wi-Fi hiccup, LazyAss does not aggressively hammer the network or drain your phone's battery:",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = TextSecondaryDark,
-                                    lineHeight = 19.sp
-                                )
-                            )
-
-                            Text(
-                                text = "• Bounded Retries: The app attempts up to 3 automatic reconnects with gentle delays (2s -> 5s -> 10s).\n• Real-Time Countdown: The VLC player displays a live countdown badge ('Reconnecting in Xs...').\n• Safe Exhaustion: If the PC remains unreachable after 3 attempts, retries pause and a manual 'Refresh' action is presented so you are always in control.",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = TextSecondaryDark,
-                                    lineHeight = 19.sp
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // Feature 4: Quick Settings Tiles Card
+                // Feature 3: Quick Settings Tiles Card
                 item {
                     Card(
                         modifier = Modifier
@@ -1826,7 +1758,7 @@ fi
                     }
                 }
 
-                // Feature 5: Wake-on-LAN Card
+                // Feature 4: Wake-on-LAN Card
                 item {
                     Card(
                         modifier = Modifier
