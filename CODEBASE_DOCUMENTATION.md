@@ -23,7 +23,7 @@
        |                                   |
        v                                   v
 +-----------------------+       +-------------------------------+
-|  DeskPulseViewModel   |       |       AppDatabase (Room)      |
+|  LazyAssViewModel   |       |       AppDatabase (Room)      |
 |  (StateFlow UI State) |       |  (Profiles, Dashboard Order)  |
 +-----------------------+       +-------------------------------+
        |
@@ -259,8 +259,8 @@
 
 ### 2.6. ViewModel & State Layer (`satti.ibraheem.viewmodel`)
 
-#### `DeskPulseUiState.kt`
-- **Data Class**: `data class DeskPulseUiState`
+#### `LazyAssUiState.kt`
+- **Data Class**: `data class LazyAssUiState`
 - **Role**: Single source of truth immutable state container consumed by Jetpack Compose.
 - **Key State Properties**:
   - `profiles: List<PcProfile>`
@@ -279,11 +279,11 @@
   - `OverallConnectionStatus`: PC & VLC connection state indicator.
   - `UiNotification`: Transient snackbar messages with error/success styling.
 
-#### `DeskPulseViewModel.kt`
-- **Class**: `class DeskPulseViewModel(...) : ViewModel()`
+#### `LazyAssViewModel.kt`
+- **Class**: `class LazyAssViewModel(...) : ViewModel()`
 - **Role**: Core application coordinator and business logic engine.
 - **Key Responsibilities**:
-  - **StateFlow Exposure**: Exposes `uiState: StateFlow<DeskPulseUiState>`.
+  - **StateFlow Exposure**: Exposes `uiState: StateFlow<LazyAssUiState>`.
   - **Debounced Sliders**:
     - `volumeJob: Job?` cancels in-flight network requests and debounces audio adjustments by 50ms while UI state updates instantaneously.
     - `brightnessJob: Job?` cancels in-flight brightness requests and debounces monitor updates by 50ms.
@@ -396,7 +396,7 @@
   - `PitchBlack` (`#000000`): OLED battery saver.
 
 ##### `Theme.kt`
-- Custom `DeskPulseTheme` Composable handling dynamic color switches, custom color palettes, and window edge-to-edge system bar coloring.
+- Custom `LazyAssTheme` Composable handling dynamic color switches, custom color palettes, and window edge-to-edge system bar coloring.
 
 ##### `Type.kt`
 - Material 3 typography definitions utilizing clean, legible sans-serif font weights and letter spacings.
@@ -453,7 +453,7 @@ gradle :app:testDebugUnitTest
 1. Add an entry to `DashboardControlElement.kt`.
 2. Create the composable card under `satti.ibraheem.ui.components.dashboard`.
 3. Add the corresponding branch to the `when (element)` block in `DashboardScreen.kt`.
-4. Add any required endpoints to `PcCompanionClient.kt` and `DeskPulseViewModel.kt`.
+4. Add any required endpoints to `PcCompanionClient.kt` and `LazyAssViewModel.kt`.
 
 ---
 
@@ -653,11 +653,11 @@ https://192.168.1.100:5443 {
 
 Lazy Assistant provides 5 system `TileService` implementations for instant control without unlocking or opening the application:
 
-1. **Sleep PC (`DeskPulseTileService`)**: Sends immediate Sleep / Standby command to the default computer.
-2. **Mute PC (`DeskPulseMuteTileService`)**: Toggles master volume mute and unmute with real-time bidirectional state sync and visual indicator.
-3. **Hibernate PC (`DeskPulseHibernateTileService`)**: Sends immediate Hibernate command (custom ascending ZZZ icon).
-4. **Lock PC (`DeskPulseLockTileService`)**: Instantly locks the remote desktop workstation session.
-5. **Shutdown PC (`DeskPulseShutdownTileService`)**: Initiates a clean remote system power down.
+1. **Sleep PC (`LazyAssTileService`)**: Sends immediate Sleep / Standby command to the default computer.
+2. **Mute PC (`LazyAssMuteTileService`)**: Toggles master volume mute and unmute with real-time bidirectional state sync and visual indicator.
+3. **Hibernate PC (`LazyAssHibernateTileService`)**: Sends immediate Hibernate command (custom ascending ZZZ icon).
+4. **Lock PC (`LazyAssLockTileService`)**: Instantly locks the remote desktop workstation session.
+5. **Shutdown PC (`LazyAssShutdownTileService`)**: Initiates a clean remote system power down.
 
 #### Long-Press Behavior
 Long-pressing any of the Quick Settings tiles launches the app directly into `MainActivity` via `android.service.quicksettings.action.QS_TILE_PREFERENCES` instead of opening the system App Info page.

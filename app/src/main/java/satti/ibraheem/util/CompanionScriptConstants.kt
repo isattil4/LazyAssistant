@@ -142,7 +142,7 @@ parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Compan
 parser.add_argument("--key", "-k", default="", help="AES-256 secret key for End-to-End Encryption (E2EE)")
 parser.add_argument("--only-e2ee", "--e2ee", action="store_true", help="Start strictly in End-to-End Encrypted (E2EE) mode only")
 parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
-parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("DESKPULSE_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
+parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
 parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
 parser.add_argument("--http", action="store_true", help="Disable HTTPS and run in plain unencrypted HTTP")
 parser.add_argument("--https", action="store_true", help="Enable HTTPS (TLS encrypted) with auto-generated self-signed certificate")
@@ -399,9 +399,9 @@ def ensure_self_signed_cert(cert_path="cert.pem", key_path="key.pem"):
             return None, None
 
 # Security & Authentication Configuration (Read from CLI args, env vars, or defaults)
-AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("DESKPULSE_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
-ENCRYPTION_KEY = (cli_args.key or os.environ.get("LAZY_ASSISTANT_ENCRYPTION_KEY", "") or os.environ.get("DESKPULSE_ENCRYPTION_KEY", "") or DEFAULT_KEY).strip()
-STRICT_E2EE = cli_args.only_e2ee or (os.environ.get("LAZY_ASSISTANT_ONLY_E2EE", os.environ.get("DESKPULSE_ONLY_E2EE", "")).lower() in ("1", "true", "yes")) or DEFAULT_STRICT_E2EE
+AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
+ENCRYPTION_KEY = (cli_args.key or os.environ.get("LAZY_ASSISTANT_ENCRYPTION_KEY", "") or os.environ.get("LAZYASS_ENCRYPTION_KEY", "") or DEFAULT_KEY).strip()
+STRICT_E2EE = cli_args.only_e2ee or (os.environ.get("LAZY_ASSISTANT_ONLY_E2EE", os.environ.get("LAZYASS_ONLY_E2EE", "")).lower() in ("1", "true", "yes")) or DEFAULT_STRICT_E2EE
 
 # If strict E2EE mode was requested but key wasn't provided yet, prompt for it
 if STRICT_E2EE and not ENCRYPTION_KEY:
@@ -747,7 +747,7 @@ def format_response(data_dict, request_was_encrypted=False):
 # Stops broadcasting when connected, restarts if idle > 3 hours
 LAST_CONNECTION_TIME = 0.0
 IS_CONNECTED = False
-IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("DESKPULSE_IDLE_RESTART_SEC", 3 * 3600)))
+IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600)))
 
 @app.before_request
 def authenticate_request():
@@ -762,7 +762,7 @@ def authenticate_request():
     # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches
     is_client_encrypted = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
 
     if (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
@@ -801,7 +801,7 @@ def authenticate_request():
         auth_header = request.headers.get("Authorization", "")
         custom_token = (
             request.headers.get("X-LazyAssistant-Token") or
-            request.headers.get("X-DeskPulse-Token", "")
+            request.headers.get("X-LazyAss-Token", "")
         )
         token = ""
         if auth_header.startswith("Bearer "):
@@ -817,11 +817,11 @@ def authenticate_request():
         # Check HMAC-SHA256 signature if present
         sig = (
             request.headers.get("X-LazyAssistant-Signature") or
-            request.headers.get("X-DeskPulse-Signature", "")
+            request.headers.get("X-LazyAss-Signature", "")
         )
         ts = (
             request.headers.get("X-LazyAssistant-Timestamp") or
-            request.headers.get("X-DeskPulse-Timestamp", "")
+            request.headers.get("X-LazyAss-Timestamp", "")
         )
         if sig and ts:
             body_str = request.get_data(as_text=True)
@@ -834,7 +834,7 @@ def authenticate_request():
 def status():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = {
         "status": "online",
@@ -866,7 +866,7 @@ def audio_status():
 
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     return format_response(result, is_enc)
 
@@ -875,7 +875,7 @@ def set_volume():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     vol = int(data.get('volume', 50))
@@ -893,7 +893,7 @@ def set_mute():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     muted = bool(data.get('muted', False))
@@ -912,7 +912,7 @@ def get_brightness_route():
     result = get_monitors_brightness()
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     return format_response(result, is_enc)
 
@@ -921,7 +921,7 @@ def set_brightness_route():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     b = int(data.get('brightness', 80))
@@ -962,7 +962,7 @@ def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
 def media_play_pause():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB3,
@@ -975,7 +975,7 @@ def media_play_pause():
 def media_next():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB0,
@@ -988,7 +988,7 @@ def media_next():
 def media_previous():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB1,
@@ -1001,7 +1001,7 @@ def media_previous():
 def media_stop():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB2,
@@ -1067,7 +1067,7 @@ def _proxy_to_vlc(subpath, params=None, port=None, password=None):
 def vlc_proxy_status():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data, code = _proxy_to_vlc("status.json", params=dict(request.args))
     if code != 200:
@@ -1078,7 +1078,7 @@ def vlc_proxy_status():
 def vlc_proxy_command():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     req_params = dict(request.args)
     if request.is_json:
@@ -1095,7 +1095,7 @@ def vlc_proxy_command():
 def vlc_proxy_playlist():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
     if code != 200:
@@ -1106,7 +1106,7 @@ def vlc_proxy_playlist():
 def vlc_proxy_events():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     vlc_port = (
         request.headers.get("X-VLC-Port") or
@@ -1208,7 +1208,7 @@ def shutdown():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
@@ -1229,7 +1229,7 @@ def restart():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
@@ -1249,7 +1249,7 @@ def restart():
 def hibernate():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         _delayed_exec("shutdown /h", 1.5)
@@ -1263,7 +1263,7 @@ def hibernate():
 def sleep():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
@@ -1277,7 +1277,7 @@ def sleep():
 def lock():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
@@ -1291,7 +1291,7 @@ def lock():
 def cancel_shutdown():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         subprocess.run("shutdown /a", shell=True)
@@ -1308,7 +1308,7 @@ def select_network_adapter():
         print(f"  [{idx}] {ad['name']} -> IP: {ad['ip']} (Broadcast: {ad['broadcast']})")
     print("=" * 60)
 
-    env_choice = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("DESKPULSE_BROADCAST_ADAPTER", ""))).strip()
+    env_choice = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))).strip()
     if env_choice:
         if env_choice.isdigit():
             c = int(env_choice)

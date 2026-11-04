@@ -46,7 +46,7 @@
 
         <!-- Quick Settings Tile Services (Notification Shade) -->
         <service
-            android:name=".service.DeskPulseTileService"
+            android:name=".service.LazyAssTileService"
             android:icon="@drawable/ic_qs_sleep"
             android:label="@string/tile_sleep_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -57,7 +57,7 @@
         </service>
 
         <service
-            android:name=".service.DeskPulseMuteTileService"
+            android:name=".service.LazyAssMuteTileService"
             android:icon="@drawable/ic_qs_mute"
             android:label="@string/tile_mute_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -68,7 +68,7 @@
         </service>
 
         <service
-            android:name=".service.DeskPulseHibernateTileService"
+            android:name=".service.LazyAssHibernateTileService"
             android:icon="@drawable/ic_qs_hibernate"
             android:label="@string/tile_hibernate_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -79,7 +79,7 @@
         </service>
 
         <service
-            android:name=".service.DeskPulseLockTileService"
+            android:name=".service.LazyAssLockTileService"
             android:icon="@drawable/ic_qs_lock"
             android:label="@string/tile_lock_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -90,7 +90,7 @@
         </service>
 
         <service
-            android:name=".service.DeskPulseShutdownTileService"
+            android:name=".service.LazyAssShutdownTileService"
             android:icon="@drawable/ic_qs_shutdown"
             android:label="@string/tile_shutdown_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -101,7 +101,7 @@
         </service>
 
         <service
-            android:name=".service.DeskPulseRestartTileService"
+            android:name=".service.LazyAssRestartTileService"
             android:icon="@drawable/ic_qs_restart"
             android:label="@string/tile_restart_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"

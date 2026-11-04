@@ -69,11 +69,11 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.ui.theme.DeskPulseTheme
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 fun ProfilesScreen(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onSelectProfile: (PcProfile) -> Unit,
     onSaveProfile: (PcProfile) -> Unit,
     onDeleteProfile: (PcProfile) -> Unit,
@@ -140,9 +140,9 @@ fun ProfilesScreen(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Backup",
+                    text = "Backup/Restore",
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1
                 )
             }
@@ -605,9 +605,9 @@ private fun PcProfileItemCard(
 @Preview(showBackground = true, backgroundColor = 0xFF0B132B)
 @Composable
 fun ProfilesScreenPreview() {
-    DeskPulseTheme(darkTheme = true) {
+    LazyAssTheme(darkTheme = true) {
         ProfilesScreen(
-            state = DeskPulseUiState(
+            state = LazyAssUiState(
                 profiles = listOf(
                     PcProfile(
                         id = 1L,

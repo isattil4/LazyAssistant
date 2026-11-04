@@ -70,22 +70,26 @@ class PcCompanionClient(
         encryptionKey: String
     ) {
         val timestamp = System.currentTimeMillis()
+        builder.header("X-LazyAss-Timestamp", timestamp.toString())
         builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
         builder.header("X-DeskPulse-Timestamp", timestamp.toString())
 
         if (authToken.isNotBlank()) {
             builder.header("Authorization", "Bearer $authToken")
+            builder.header("X-LazyAss-Token", authToken)
             builder.header("X-LazyAssistant-Token", authToken)
             builder.header("X-DeskPulse-Token", authToken)
             // Compute HMAC-SHA256 signature for complete request authentication and integrity
             val signaturePayload =
                 CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
             val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
+            builder.header("X-LazyAss-Signature", signature)
             builder.header("X-LazyAssistant-Signature", signature)
             builder.header("X-DeskPulse-Signature", signature)
         }
 
         if (isE2eeEnabled && encryptionKey.isNotBlank()) {
+            builder.header("X-LazyAss-Encrypted", "true")
             builder.header("X-LazyAssistant-Encrypted", "true")
             builder.header("X-DeskPulse-Encrypted", "true")
         }

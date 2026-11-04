@@ -23,7 +23,7 @@ enum class OverallConnectionStatus {
     SIMULATED     // In interactive simulation demo mode
 }
 
-data class DeskPulseUiState(
+data class LazyAssUiState(
     val profiles: List<PcProfile> = emptyList(),
     val selectedProfile: PcProfile? = null,
     val isCompanionOnline: Boolean = false,

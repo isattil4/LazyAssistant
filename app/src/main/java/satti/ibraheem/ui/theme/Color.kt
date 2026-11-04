@@ -38,7 +38,7 @@ val RawPulseRoseLight = Color(0xFFE11D48)
 val RawPulsePurple = Color(0xFF8B5CF6)
 
 // Theme Colors Container
-data class DeskPulseColors(
+data class LazyAssColors(
     val background: Color,
     val cardBg: Color,
     val cardBgElevated: Color,
@@ -54,7 +54,7 @@ data class DeskPulseColors(
     val isDark: Boolean
 )
 
-val DarkDeskPulseColors = DeskPulseColors(
+val DarkLazyAssColors = LazyAssColors(
     background = RawDarkBg,
     cardBg = RawDarkCardBg,
     cardBgElevated = RawDarkCardBgElevated,
@@ -71,7 +71,7 @@ val DarkDeskPulseColors = DeskPulseColors(
 )
 
 // AMOLED Pitch Black (#000000) Palette for maximum OLED battery savings
-val AmoledDeskPulseColors = DeskPulseColors(
+val AmoledLazyAssColors = LazyAssColors(
     background = Color(0xFF000000),
     cardBg = Color(0xFF000000),
     cardBgElevated = Color(0xFF0E1116),
@@ -87,7 +87,7 @@ val AmoledDeskPulseColors = DeskPulseColors(
     isDark = true
 )
 
-val LightDeskPulseColors = DeskPulseColors(
+val LightLazyAssColors = LazyAssColors(
     background = RawLightBg,
     cardBg = RawLightCardBg,
     cardBgElevated = RawLightCardBgElevated,
@@ -103,67 +103,67 @@ val LightDeskPulseColors = DeskPulseColors(
     isDark = false
 )
 
-val LocalDeskPulseColors = staticCompositionLocalOf { DarkDeskPulseColors }
+val LocalLazyAssColors = staticCompositionLocalOf { DarkLazyAssColors }
 
 // Dynamic theme-aware accessors so all existing components seamlessly adopt Light & Dark themes
 val PulseDarkBg: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.background
+    get() = LocalLazyAssColors.current.background
 
 val PulseCardBg: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.cardBg
+    get() = LocalLazyAssColors.current.cardBg
 
 val PulseCardBgElevated: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.cardBgElevated
+    get() = LocalLazyAssColors.current.cardBgElevated
 
 val PulseBorder: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.border
+    get() = LocalLazyAssColors.current.border
 
 val TextPrimaryDark: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.textPrimary
+    get() = LocalLazyAssColors.current.textPrimary
 
 val TextSecondaryDark: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.textSecondary
+    get() = LocalLazyAssColors.current.textSecondary
 
 val TextMutedDark: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.textMuted
+    get() = LocalLazyAssColors.current.textMuted
 
 val PulseCyan: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.cyan
+    get() = LocalLazyAssColors.current.cyan
 
 val PulseCyanGlow: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.cyanGlow
+    get() = LocalLazyAssColors.current.cyanGlow
 
 val PulseEmerald: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.emerald
+    get() = LocalLazyAssColors.current.emerald
 
 val PulseAmber: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.amber
+    get() = LocalLazyAssColors.current.amber
 
 val PulseRose: Color
     @Composable
     @ReadOnlyComposable
-    get() = LocalDeskPulseColors.current.rose
+    get() = LocalLazyAssColors.current.rose
 
 val PulsePurple: Color = RawPulsePurple

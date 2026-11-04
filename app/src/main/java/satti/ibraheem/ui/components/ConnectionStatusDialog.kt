@@ -59,12 +59,12 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 @Composable
 fun ConnectionStatusDialog(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onRefresh: () -> Unit,
     onOpenGuide: () -> Unit,
     onDismiss: () -> Unit

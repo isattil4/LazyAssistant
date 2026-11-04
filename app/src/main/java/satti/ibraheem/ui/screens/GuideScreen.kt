@@ -72,7 +72,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseViewModel
+import satti.ibraheem.viewmodel.LazyAssViewModel
 import androidx.compose.material.icons.filled.AutoAwesome
 import java.io.File
 
@@ -99,7 +99,7 @@ fun GuideScreen() {
     fun shareScriptFile() {
         try {
             val scriptFile = File(context.cacheDir, "lazy_assistant_server.py")
-            scriptFile.writeText(DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
+            scriptFile.writeText(LazyAssViewModel.PYTHON_COMPANION_SCRIPT)
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -120,7 +120,7 @@ fun GuideScreen() {
             }
             context.startActivity(Intent.createChooser(shareIntent, "Share Python Server Script"))
         } catch (_: Exception) {
-            copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
+            copyToClipboard("server_py", LazyAssViewModel.PYTHON_COMPANION_SCRIPT)
         }
     }
 
@@ -1306,7 +1306,7 @@ fi
                                 onClick = {
                                     copyToClipboard(
                                         "server_py",
-                                        DeskPulseViewModel.PYTHON_COMPANION_SCRIPT
+                                        LazyAssViewModel.PYTHON_COMPANION_SCRIPT
                                     )
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1471,7 +1471,7 @@ fi
                             }
 
                             Text(
-                                text = "DeskPulse supports controlling the brightness of individual displays or all monitors simultaneously across Windows, macOS, and Linux:",
+                                text = "LazyAss supports controlling the brightness of individual displays or all monitors simultaneously across Windows, macOS, and Linux:",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
                                     lineHeight = 19.sp
@@ -1512,7 +1512,7 @@ fi
 
                             // Step 2: Individual Display Selection
                             Text(
-                                text = "• Monitor Selection Chips: When 2 or more monitors are detected, the Dashboard displays selector tabs ('All Displays', 'Display 1', 'Display 2') with current brightness readouts.\n• Hardware Support Check: If a desktop monitor lacks DDC/CI or external display drivers do not allow software adjustment, DeskPulse automatically grays out the card and displays an informative banner instead of failing silently.",
+                                text = "• Monitor Selection Chips: When 2 or more monitors are detected, the Dashboard displays selector tabs ('All Displays', 'Display 1', 'Display 2') with current brightness readouts.\n• Hardware Support Check: If a desktop monitor lacks DDC/CI or external display drivers do not allow software adjustment, LazyAss automatically grays out the card and displays an informative banner instead of failing silently.",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
                                     lineHeight = 19.sp
@@ -1640,7 +1640,7 @@ fi
                             }
 
                             Text(
-                                text = "When your PC goes to sleep, restarts, or experiences a Wi-Fi hiccup, DeskPulse does not aggressively hammer the network or drain your phone's battery:",
+                                text = "When your PC goes to sleep, restarts, or experiences a Wi-Fi hiccup, LazyAss does not aggressively hammer the network or drain your phone's battery:",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
                                     lineHeight = 19.sp

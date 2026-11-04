@@ -44,12 +44,12 @@ import satti.ibraheem.ui.components.dashboard.SystemMediaCard
 import satti.ibraheem.ui.components.dashboard.SystemVolumeCard
 import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onExecutePowerAction: (PowerAction, Int) -> Unit,
     onCancelShutdown: () -> Unit,
     onSetVolume: (Int) -> Unit,

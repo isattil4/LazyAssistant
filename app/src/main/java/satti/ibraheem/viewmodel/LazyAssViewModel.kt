@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.AppDatabase
-import satti.ibraheem.data.DeskPulsePreferencesRepository
+import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
 import satti.ibraheem.data.PcSystemRepository
@@ -30,9 +30,9 @@ import satti.ibraheem.util.CompanionScriptConstants
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
 
-class DeskPulseViewModel(
+class LazyAssViewModel(
     application: Application,
-    private val prefsRepo: DeskPulsePreferencesRepository,
+    private val prefsRepo: LazyAssPreferencesRepository,
     private val systemRepo: PcSystemRepository,
     private val vlcPlaybackRepo: VlcPlaybackRepository,
     private val vlcMediaRepo: VlcMediaRepository,
@@ -42,7 +42,7 @@ class DeskPulseViewModel(
 
     constructor(application: Application) : this(
         application = application,
-        prefsRepo = DeskPulsePreferencesRepository.getInstance(application),
+        prefsRepo = LazyAssPreferencesRepository.getInstance(application),
         systemRepo = PcSystemRepository(),
         vlcPlaybackRepo = VlcPlaybackRepository.getInstance(application),
         vlcMediaRepo = VlcMediaRepository(),
@@ -50,8 +50,8 @@ class DeskPulseViewModel(
         dao = AppDatabase.getInstance(application).pcProfileDao()
     )
 
-    private val _uiState = MutableStateFlow(DeskPulseUiState())
-    val uiState: StateFlow<DeskPulseUiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(LazyAssUiState())
+    val uiState: StateFlow<LazyAssUiState> = _uiState.asStateFlow()
 
     private val _isVlcScreenActive = MutableStateFlow(false)
 

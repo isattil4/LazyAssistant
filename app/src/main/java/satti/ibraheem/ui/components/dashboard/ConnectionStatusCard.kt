@@ -59,11 +59,11 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
 fun ConnectionStatusCard(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onRefresh: () -> Unit,
     onWakeOnLan: () -> Unit,
     onChangeTarget: () -> Unit,

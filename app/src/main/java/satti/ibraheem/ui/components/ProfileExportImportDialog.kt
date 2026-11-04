@@ -106,7 +106,7 @@ fun ProfileExportImportDialog(
 
     fun copyExportJson() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("DeskPulse Profiles Backup", exportJsonText)
+        val clip = ClipData.newPlainText("LazyAss Profiles Backup", exportJsonText)
         clipboard.setPrimaryClip(clip)
         copiedToClipboard = true
     }
@@ -122,7 +122,7 @@ fun ProfileExportImportDialog(
     fun shareExportJson() {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/json"
-            putExtra(Intent.EXTRA_SUBJECT, "DeskPulse PC Profiles Backup")
+            putExtra(Intent.EXTRA_SUBJECT, "LazyAss PC Profiles Backup")
             putExtra(Intent.EXTRA_TEXT, exportJsonText)
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share PC Profiles Backup"))
@@ -347,7 +347,7 @@ fun ProfileExportImportDialog(
                             onValueChange = { importInputText = it },
                             placeholder = {
                                 Text(
-                                    "{\n  \"app\": \"DeskPulse\",\n  \"profiles\": [...]\n}",
+                                    "{\n  \"app\": \"LazyAss\",\n  \"profiles\": [...]\n}",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
                                     color = TextMutedDark

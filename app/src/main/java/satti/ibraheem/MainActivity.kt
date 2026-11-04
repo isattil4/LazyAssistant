@@ -73,7 +73,7 @@ import satti.ibraheem.ui.screens.DashboardScreen
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.ProfilesScreen
 import satti.ibraheem.ui.screens.VlcScreen
-import satti.ibraheem.ui.theme.DeskPulseTheme
+import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -83,10 +83,10 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseViewModel
+import satti.ibraheem.viewmodel.LazyAssViewModel
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
-enum class DeskPulseNavTab(
+enum class LazyAssNavTab(
     val title: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
@@ -103,7 +103,7 @@ enum class DeskPulseNavTab(
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: DeskPulseViewModel by viewModels()
+    private val viewModel: LazyAssViewModel by viewModels()
     private val pendingNavigateToVlc = mutableStateOf(false)
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -132,8 +132,8 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
 
-            DeskPulseTheme(darkTheme = isDarkTheme, amoledDark = state.isAmoledDark) {
-                var currentTab by remember { mutableStateOf(DeskPulseNavTab.DASHBOARD) }
+            LazyAssTheme(darkTheme = isDarkTheme, amoledDark = state.isAmoledDark) {
+                var currentTab by remember { mutableStateOf(LazyAssNavTab.DASHBOARD) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 var showConnectionDialog by remember { mutableStateOf(false) }
@@ -161,14 +161,14 @@ class MainActivity : ComponentActivity() {
                 // Automatically switch to VLC tab when opened via VLC media notification
                 LaunchedEffect(pendingNavigateToVlc.value) {
                     if (pendingNavigateToVlc.value) {
-                        currentTab = DeskPulseNavTab.VLC
+                        currentTab = LazyAssNavTab.VLC
                         pendingNavigateToVlc.value = false
                     }
                 }
 
                 // Handle back press if user is on sub-screens
-                BackHandler(enabled = currentTab != DeskPulseNavTab.DASHBOARD) {
-                    currentTab = DeskPulseNavTab.DASHBOARD
+                BackHandler(enabled = currentTab != LazyAssNavTab.DASHBOARD) {
+                    currentTab = LazyAssNavTab.DASHBOARD
                 }
 
                 // Dynamically lock/unlock portrait orientation
@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     topBar = {
-                        DeskPulseTopBar(
+                        LazyAssTopBar(
                             state = state,
                             onSelectProfile = { viewModel.selectProfile(it) },
                             onToggleSimulator = { viewModel.toggleSimulatedMode() },
@@ -205,12 +205,12 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenProfiles = {
                                 viewModel.triggerClickHaptic()
-                                currentTab = DeskPulseNavTab.PROFILES
+                                currentTab = LazyAssNavTab.PROFILES
                             }
                         )
                     },
                     bottomBar = {
-                        DeskPulseBottomNav(
+                        LazyAssBottomNav(
                             currentTab = currentTab,
                             isDarkTheme = isDarkTheme,
                             onSelectTab = {
@@ -228,7 +228,7 @@ class MainActivity : ComponentActivity() {
                             .padding(innerPadding)
                     ) {
                         when (currentTab) {
-                            DeskPulseNavTab.DASHBOARD -> DashboardScreen(
+                            LazyAssNavTab.DASHBOARD -> DashboardScreen(
                                 state = state,
                                 onExecutePowerAction = { action, delayMins ->
                                     viewModel.executePowerAction(
@@ -252,8 +252,8 @@ class MainActivity : ComponentActivity() {
                                 onSendWakeOnLan = { viewModel.sendWakeOnLan() },
                                 onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
                                 onOpenConnectionDetails = { showConnectionDialog = true },
-                                onNavigateToVlc = { currentTab = DeskPulseNavTab.VLC },
-                                onNavigateToProfiles = { currentTab = DeskPulseNavTab.PROFILES },
+                                onNavigateToVlc = { currentTab = LazyAssNavTab.VLC },
+                                onNavigateToProfiles = { currentTab = LazyAssNavTab.PROFILES },
                                 onReorderControls = { from, to ->
                                     viewModel.reorderControls(
                                         from,
@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
                                 onResetControlOrder = { viewModel.resetControlOrder() }
                             )
 
-                            DeskPulseNavTab.VLC -> VlcScreen(
+                            LazyAssNavTab.VLC -> VlcScreen(
                                 state = state,
                                 onTogglePlayPause = { viewModel.vlcTogglePlayPause() },
                                 onStop = { viewModel.vlcStop() },
@@ -290,7 +290,7 @@ class MainActivity : ComponentActivity() {
                                 onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) }
                             )
 
-                            DeskPulseNavTab.PROFILES -> ProfilesScreen(
+                            LazyAssNavTab.PROFILES -> ProfilesScreen(
                                 state = state,
                                 onSelectProfile = { viewModel.selectProfile(it) },
                                 onSaveProfile = { viewModel.saveProfile(it) },
@@ -299,7 +299,7 @@ class MainActivity : ComponentActivity() {
                                 onImportProfiles = { imported, replace -> viewModel.importProfiles(imported, replace) }
                             )
 
-                            DeskPulseNavTab.GUIDE -> GuideScreen()
+                            LazyAssNavTab.GUIDE -> GuideScreen()
                         }
                     }
                 }
@@ -310,7 +310,7 @@ class MainActivity : ComponentActivity() {
                         state = state,
                         onRefresh = { viewModel.refreshConnectionStatus(isManual = true) },
                         onOpenGuide = {
-                            currentTab = DeskPulseNavTab.GUIDE
+                            currentTab = LazyAssNavTab.GUIDE
                             showConnectionDialog = false
                         },
                         onDismiss = { showConnectionDialog = false }
@@ -357,8 +357,8 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeskPulseTopBar(
-    state: satti.ibraheem.viewmodel.DeskPulseUiState,
+private fun LazyAssTopBar(
+    state: satti.ibraheem.viewmodel.LazyAssUiState,
     onSelectProfile: (satti.ibraheem.model.PcProfile) -> Unit,
     onToggleSimulator: () -> Unit,
     onOpenConnectionStatus: () -> Unit,
@@ -528,10 +528,10 @@ private fun DeskPulseTopBar(
 }
 
 @Composable
-private fun DeskPulseBottomNav(
-    currentTab: DeskPulseNavTab,
+private fun LazyAssBottomNav(
+    currentTab: LazyAssNavTab,
     isDarkTheme: Boolean,
-    onSelectTab: (DeskPulseNavTab) -> Unit
+    onSelectTab: (LazyAssNavTab) -> Unit
 ) {
     NavigationBar(
         containerColor = PulseCardBg,
@@ -539,9 +539,9 @@ private fun DeskPulseBottomNav(
         tonalElevation = 8.dp,
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .testTag("deskpulse_bottom_navigation")
+            .testTag("lazyass_bottom_navigation")
     ) {
-        DeskPulseNavTab.values().forEach { tab ->
+        LazyAssNavTab.values().forEach { tab ->
             val isSelected = currentTab == tab
 
             NavigationBarItem(
