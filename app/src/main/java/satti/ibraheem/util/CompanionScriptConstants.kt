@@ -75,7 +75,7 @@ Supported Features:
   3. End-to-End Encryption: AES-256-GCM AEAD encryption with fresh 96-bit random IVs.
 
 Quick Start:
-  pip install flask pycaw cryptography screen_brightness_control
+  pip install flask pycaw cryptography screen_brightness_control pyOpenSSL
   python lazy_assistant_server.py
 
 Run in Authenticated Mode:
@@ -142,7 +142,7 @@ parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Compan
 parser.add_argument("--key", "-k", default="", help="AES-256 secret key for End-to-End Encryption (E2EE)")
 parser.add_argument("--only-e2ee", "--e2ee", action="store_true", help="Start strictly in End-to-End Encrypted (E2EE) mode only")
 parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
-parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("DESKPULSE_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
+parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
 parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
 parser.add_argument("--http", action="store_true", help="Disable HTTPS and run in plain unencrypted HTTP")
 parser.add_argument("--https", action="store_true", help="Enable HTTPS (TLS encrypted) with auto-generated self-signed certificate")
@@ -399,9 +399,9 @@ def ensure_self_signed_cert(cert_path="cert.pem", key_path="key.pem"):
             return None, None
 
 # Security & Authentication Configuration (Read from CLI args, env vars, or defaults)
-AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("DESKPULSE_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
-ENCRYPTION_KEY = (cli_args.key or os.environ.get("LAZY_ASSISTANT_ENCRYPTION_KEY", "") or os.environ.get("DESKPULSE_ENCRYPTION_KEY", "") or DEFAULT_KEY).strip()
-STRICT_E2EE = cli_args.only_e2ee or (os.environ.get("LAZY_ASSISTANT_ONLY_E2EE", os.environ.get("DESKPULSE_ONLY_E2EE", "")).lower() in ("1", "true", "yes")) or DEFAULT_STRICT_E2EE
+AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
+ENCRYPTION_KEY = (cli_args.key or os.environ.get("LAZY_ASSISTANT_ENCRYPTION_KEY", "") or os.environ.get("LAZYASS_ENCRYPTION_KEY", "") or DEFAULT_KEY).strip()
+STRICT_E2EE = cli_args.only_e2ee or (os.environ.get("LAZY_ASSISTANT_ONLY_E2EE", os.environ.get("LAZYASS_ONLY_E2EE", "")).lower() in ("1", "true", "yes")) or DEFAULT_STRICT_E2EE
 
 # If strict E2EE mode was requested but key wasn't provided yet, prompt for it
 if STRICT_E2EE and not ENCRYPTION_KEY:
@@ -515,60 +515,157 @@ def get_windows_audio():
     return 50, False
 
 CURRENT_BRIGHTNESS = 80
+MONITORS_CACHE = []
 
-def get_system_brightness():
-    global CURRENT_BRIGHTNESS
+def get_monitors_brightness():
+    global CURRENT_BRIGHTNESS, MONITORS_CACHE
+    monitors = []
+
+    # 1. Primary approach: screen_brightness_control (supports multi-monitor on Windows and Linux)
     try:
         import screen_brightness_control as sbc
-        b = sbc.get_brightness()
-        if isinstance(b, list) and len(b) > 0:
-            CURRENT_BRIGHTNESS = int(b[0])
-            return CURRENT_BRIGHTNESS
-        elif isinstance(b, (int, float)):
-            CURRENT_BRIGHTNESS = int(b)
-            return CURRENT_BRIGHTNESS
-    except Exception:
-        pass
-    if 'windows' in OS_NAME:
         try:
-            cmd = "powershell -Command \"(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness).CurrentBrightness\""
-            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL).decode().strip()
-            if out.isdigit():
-                CURRENT_BRIGHTNESS = int(out)
-                return CURRENT_BRIGHTNESS
+            detailed = sbc.get_brightness(detailed=True)
+            if isinstance(detailed, list) and len(detailed) > 0:
+                for idx, m in enumerate(detailed):
+                    m_name = m.get('name') or m.get('model') or f"Display {idx + 1}"
+                    m_val = m.get('brightness', 80)
+                    monitors.append({
+                        "id": str(idx),
+                        "name": str(m_name),
+                        "brightness": max(0, min(100, int(m_val)))
+                    })
+                if monitors:
+                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                    MONITORS_CACHE = monitors
+                    return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
         except Exception:
             pass
+
+        b = sbc.get_brightness()
+        if isinstance(b, list) and len(b) > 0:
+            for idx, val in enumerate(b):
+                monitors.append({
+                    "id": str(idx),
+                    "name": f"Display {idx + 1}",
+                    "brightness": max(0, min(100, int(val)))
+                })
+            CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+            MONITORS_CACHE = monitors
+            return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+        elif isinstance(b, (int, float)):
+            CURRENT_BRIGHTNESS = int(b)
+            monitors = [{"id": "0", "name": "Primary Display", "brightness": CURRENT_BRIGHTNESS}]
+            MONITORS_CACHE = monitors
+            return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+    except Exception:
+        pass
+
+    # 2. Windows WMI fallback (Get-CimInstance WmiMonitorBrightness)
+    if 'windows' in OS_NAME:
+        try:
+            cmd = "powershell -Command \"Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Select-Object -ExpandProperty CurrentBrightness\""
+            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL).decode().strip()
+            lines = [l.strip() for l in out.splitlines() if l.strip().isdigit()]
+            if lines:
+                for idx, line in enumerate(lines):
+                    monitors.append({
+                        "id": str(idx),
+                        "name": f"Monitor {idx + 1}",
+                        "brightness": max(0, min(100, int(line)))
+                    })
+                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+        except Exception:
+            pass
+
+    # 3. macOS 'brightness -l' fallback
     elif 'darwin' in OS_NAME:
         try:
             out = subprocess.check_output("brightness -l", shell=True, stderr=subprocess.DEVNULL).decode()
+            display_count = 0
             for line in out.splitlines():
-                if "brightness" in line:
-                    val = float(line.split()[-1])
-                    CURRENT_BRIGHTNESS = int(val * 100)
-                    return CURRENT_BRIGHTNESS
+                line_lower = line.lower()
+                if "brightness" in line_lower and ("=" in line or ":" in line):
+                    val_str = line.split("=" if "=" in line else ":")[-1].strip()
+                    try:
+                        val = float(val_str)
+                        monitors.append({
+                            "id": str(display_count),
+                            "name": f"Display {display_count + 1}",
+                            "brightness": max(0, min(100, int(val * 100)))
+                        })
+                        display_count += 1
+                    except Exception:
+                        pass
+                elif "display" in line_lower and "brightness" in line_lower:
+                    try:
+                        val = float(line.split()[-1].strip())
+                        monitors.append({
+                            "id": str(display_count),
+                            "name": f"Display {display_count + 1}",
+                            "brightness": max(0, min(100, int(val * 100)))
+                        })
+                        display_count += 1
+                    except Exception:
+                        pass
+            if monitors:
+                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
         except Exception:
             pass
+
+    # 4. Linux 'brightnessctl' fallback
     elif 'linux' in OS_NAME:
         try:
             out = subprocess.check_output("brightnessctl g", shell=True, stderr=subprocess.DEVNULL).decode().strip()
             max_b = subprocess.check_output("brightnessctl m", shell=True, stderr=subprocess.DEVNULL).decode().strip()
             if out.isdigit() and max_b.isdigit() and int(max_b) > 0:
-                CURRENT_BRIGHTNESS = int((int(out) / int(max_b)) * 100)
-                return CURRENT_BRIGHTNESS
+                val = int((int(out) / int(max_b)) * 100)
+                CURRENT_BRIGHTNESS = val
+                monitors = [{"id": "0", "name": "Built-in Display", "brightness": val}]
+                MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
         except Exception:
             pass
-    return CURRENT_BRIGHTNESS
 
-def set_system_brightness(percent):
+    # If all detection methods fail, brightness control is unsupported on this PC hardware/monitor
+    return {
+        "supported": False,
+        "brightness": 0,
+        "monitors": [],
+        "error": "Display brightness is not supported by this PC's hardware or display drivers."
+    }
+
+def get_system_brightness():
+    res = get_monitors_brightness()
+    return res.get("brightness", 0)
+
+def set_system_brightness(percent, display_id=None):
     global CURRENT_BRIGHTNESS
     clamped = max(0, min(100, int(percent)))
     CURRENT_BRIGHTNESS = clamped
+
+    # 1. Try screen_brightness_control
     try:
         import screen_brightness_control as sbc
-        sbc.set_brightness(clamped)
-        return True
+        if display_id is not None and str(display_id).lower() != "all":
+            try:
+                target_idx = int(display_id)
+                sbc.set_brightness(clamped, display=target_idx)
+                return True
+            except Exception:
+                sbc.set_brightness(clamped, display=str(display_id))
+                return True
+        else:
+            sbc.set_brightness(clamped)
+            return True
     except Exception:
         pass
+
+    # 2. Windows WMI fallback
     if 'windows' in OS_NAME:
         try:
             cmd = f"powershell -Command \"(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, {clamped})\""
@@ -576,19 +673,27 @@ def set_system_brightness(percent):
             return True
         except Exception:
             pass
+
+    # 3. macOS fallback
     elif 'darwin' in OS_NAME:
         try:
-            subprocess.run(f"brightness {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if display_id is not None and str(display_id).isdigit():
+                subprocess.run(f"brightness -d {display_id} {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                subprocess.run(f"brightness {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         except Exception:
             pass
+
+    # 4. Linux fallback
     elif 'linux' in OS_NAME:
         try:
             subprocess.run(f"brightnessctl set {clamped}%", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         except Exception:
             pass
-    return True
+
+    return False
 
 def decrypt_payload_if_needed(raw_data):
     if hasattr(request, '_decrypted_payload') and request._decrypted_payload is not None:
@@ -642,7 +747,7 @@ def format_response(data_dict, request_was_encrypted=False):
 # Stops broadcasting when connected, restarts if idle > 3 hours
 LAST_CONNECTION_TIME = 0.0
 IS_CONNECTED = False
-IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("DESKPULSE_IDLE_RESTART_SEC", 3 * 3600)))
+IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600)))
 
 @app.before_request
 def authenticate_request():
@@ -657,7 +762,7 @@ def authenticate_request():
     # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches
     is_client_encrypted = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
 
     if (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
@@ -696,7 +801,7 @@ def authenticate_request():
         auth_header = request.headers.get("Authorization", "")
         custom_token = (
             request.headers.get("X-LazyAssistant-Token") or
-            request.headers.get("X-DeskPulse-Token", "")
+            request.headers.get("X-LazyAss-Token", "")
         )
         token = ""
         if auth_header.startswith("Bearer "):
@@ -712,11 +817,11 @@ def authenticate_request():
         # Check HMAC-SHA256 signature if present
         sig = (
             request.headers.get("X-LazyAssistant-Signature") or
-            request.headers.get("X-DeskPulse-Signature", "")
+            request.headers.get("X-LazyAss-Signature", "")
         )
         ts = (
             request.headers.get("X-LazyAssistant-Timestamp") or
-            request.headers.get("X-DeskPulse-Timestamp", "")
+            request.headers.get("X-LazyAss-Timestamp", "")
         )
         if sig and ts:
             body_str = request.get_data(as_text=True)
@@ -729,7 +834,7 @@ def authenticate_request():
 def status():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = {
         "status": "online",
@@ -761,7 +866,7 @@ def audio_status():
 
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     return format_response(result, is_enc)
 
@@ -770,7 +875,7 @@ def set_volume():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     vol = int(data.get('volume', 50))
@@ -788,7 +893,7 @@ def set_mute():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     muted = bool(data.get('muted', False))
@@ -804,24 +909,26 @@ def set_mute():
 
 @app.route('/display/brightness', methods=['GET'])
 def get_brightness_route():
-    b = get_system_brightness()
+    result = get_monitors_brightness()
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
-    return format_response({"brightness": b}, is_enc)
+    return format_response(result, is_enc)
 
 @app.route('/display/brightness', methods=['POST'])
 def set_brightness_route():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     b = int(data.get('brightness', 80))
-    set_system_brightness(b)
-    return format_response({"brightness": max(0, min(100, b))}, is_enc)
+    display_id = data.get('display')
+    set_system_brightness(b, display_id=display_id)
+    result = get_monitors_brightness()
+    return format_response(result, is_enc)
 
 def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
     if 'windows' in OS_NAME:
@@ -855,7 +962,7 @@ def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
 def media_play_pause():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB3,
@@ -868,7 +975,7 @@ def media_play_pause():
 def media_next():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB0,
@@ -881,7 +988,7 @@ def media_next():
 def media_previous():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB1,
@@ -894,7 +1001,7 @@ def media_previous():
 def media_stop():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     send_system_media_key(
         0xB2,
@@ -960,7 +1067,7 @@ def _proxy_to_vlc(subpath, params=None, port=None, password=None):
 def vlc_proxy_status():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data, code = _proxy_to_vlc("status.json", params=dict(request.args))
     if code != 200:
@@ -971,7 +1078,7 @@ def vlc_proxy_status():
 def vlc_proxy_command():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     req_params = dict(request.args)
     if request.is_json:
@@ -988,7 +1095,7 @@ def vlc_proxy_command():
 def vlc_proxy_playlist():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
     if code != 200:
@@ -999,7 +1106,7 @@ def vlc_proxy_playlist():
 def vlc_proxy_events():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     vlc_port = (
         request.headers.get("X-VLC-Port") or
@@ -1101,7 +1208,7 @@ def shutdown():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
@@ -1122,7 +1229,7 @@ def restart():
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
@@ -1142,7 +1249,7 @@ def restart():
 def hibernate():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         _delayed_exec("shutdown /h", 1.5)
@@ -1156,7 +1263,7 @@ def hibernate():
 def sleep():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
@@ -1170,7 +1277,7 @@ def sleep():
 def lock():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
@@ -1184,7 +1291,7 @@ def lock():
 def cancel_shutdown():
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-DeskPulse-Encrypted") == "true"
+        request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     if 'windows' in OS_NAME:
         subprocess.run("shutdown /a", shell=True)
@@ -1201,7 +1308,7 @@ def select_network_adapter():
         print(f"  [{idx}] {ad['name']} -> IP: {ad['ip']} (Broadcast: {ad['broadcast']})")
     print("=" * 60)
 
-    env_choice = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("DESKPULSE_BROADCAST_ADAPTER", ""))).strip()
+    env_choice = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))).strip()
     if env_choice:
         if env_choice.isdigit():
             c = int(env_choice)

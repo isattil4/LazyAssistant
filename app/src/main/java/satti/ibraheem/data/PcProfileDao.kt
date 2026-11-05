@@ -36,4 +36,10 @@ interface PcProfileDao {
 
     @Query("SELECT COUNT(*) FROM pc_profiles")
     suspend fun getCount(): Int
+
+    @Query("DELETE FROM pc_profiles")
+    suspend fun deleteAllProfiles()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(profiles: List<PcProfileEntity>)
 }

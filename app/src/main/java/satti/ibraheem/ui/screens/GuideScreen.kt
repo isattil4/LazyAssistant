@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -71,15 +72,15 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseViewModel
+import satti.ibraheem.viewmodel.LazyAssViewModel
+import androidx.compose.material.icons.filled.AutoAwesome
 import java.io.File
 
 enum class GuideTab(val title: String, val icon: ImageVector) {
     SECURITY("Security", Icons.Default.Security),
     COMPANION("PC Server", Icons.Default.Terminal),
-    TILES("Quick Tiles", Icons.Default.Bolt),
     VLC("VLC Player", Icons.Default.OndemandVideo),
-    WOL("Wake-LAN", Icons.Default.Bolt)
+    FEATURES("Features", Icons.Default.AutoAwesome)
 }
 
 @Composable
@@ -98,7 +99,7 @@ fun GuideScreen() {
     fun shareScriptFile() {
         try {
             val scriptFile = File(context.cacheDir, "lazy_assistant_server.py")
-            scriptFile.writeText(DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
+            scriptFile.writeText(LazyAssViewModel.PYTHON_COMPANION_SCRIPT)
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -119,7 +120,7 @@ fun GuideScreen() {
             }
             context.startActivity(Intent.createChooser(shareIntent, "Share Python Server Script"))
         } catch (_: Exception) {
-            copyToClipboard("server_py", DeskPulseViewModel.PYTHON_COMPANION_SCRIPT)
+            copyToClipboard("server_py", LazyAssViewModel.PYTHON_COMPANION_SCRIPT)
         }
     }
 
@@ -171,27 +172,32 @@ fun GuideScreen() {
                                 RoundedCornerShape(8.dp)
                             )
                             .clickable { selectedTab = tab }
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = 8.dp, horizontal = 2.dp)
                             .testTag("guide_tab_${tab.name.lowercase()}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = null,
                                 tint = if (isSelected) PulseCyan else TextMutedDark,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = tab.title,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (isSelected) PulseCyan else TextSecondaryDark,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp
-                                )
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -587,17 +593,17 @@ fun GuideScreen() {
                                 )
                             )
 
-                            // Step 1: Install cryptography
+                            // Step 1: Install requirements (Grouped command)
                             CodeSnippetBox(
-                                title = "# Step 1: Install cryptography dependency on PC:",
-                                code = "pip install cryptography",
+                                title = "# Step 1: Install PC server requirements (grouped):",
+                                code = "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL",
                                 onCopy = {
                                     copyToClipboard(
-                                        "pip_crypto",
-                                        "pip install cryptography"
+                                        "pip_req",
+                                        "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL"
                                     )
                                 },
-                                isCopied = copiedItem == "pip_crypto"
+                                isCopied = copiedItem == "pip_req"
                             )
 
                             // Step 2: Strict E2EE CLI Flag (Cross-Platform - Easiest & Safest)
@@ -912,7 +918,7 @@ fi
                             )
                             TroubleshootItem(
                                 title = "HTTP 403 Forbidden: Decryption Failed (Bad Key / Tag)",
-                                solution = "The AES-256 Shared Secret in your app profile does not match the PC server's key, or the 'cryptography' library is missing. Re-check the passphrase in your PC Profile (pip install cryptography)."
+                                solution = "The AES-256 Shared Secret in your app profile does not match the PC server's key, or the 'cryptography' library is missing. Re-check the passphrase in your PC Profile (run: pip install flask pycaw cryptography screen_brightness_control pyOpenSSL)."
                             )
                             TroubleshootItem(
                                 title = "HTTP 401 Unauthorized: Authentication Mismatch",
@@ -1009,17 +1015,17 @@ fi
                                 isCopied = copiedItem == "openssl_cmd"
                             )
 
-                            // Method 2: On-the-Fly pyOpenSSL
+                            // Method 2: On-the-Fly pyOpenSSL (included in grouped install)
                             CodeSnippetBox(
-                                title = "# Method 2: Ad-Hoc Testing via pyOpenSSL:",
-                                code = "pip install pyOpenSSL\n# In lazy_assistant_server.py: app.run(..., ssl_context='adhoc')",
+                                title = "# Method 2: Ad-Hoc Testing via pyOpenSSL (Included in grouped install):",
+                                code = "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL\n# In lazy_assistant_server.py: app.run(..., ssl_context='adhoc')",
                                 onCopy = {
                                     copyToClipboard(
-                                        "pyopenssl_cmd",
-                                        "pip install pyOpenSSL"
+                                        "pip_req",
+                                        "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL"
                                     )
                                 },
-                                isCopied = copiedItem == "pyopenssl_cmd"
+                                isCopied = copiedItem == "pip_req"
                             )
 
                             // Method 3: Reverse Proxy
@@ -1165,12 +1171,12 @@ fi
                             }
 
                             CodeSnippetBox(
-                                title = "# Step 1: Install requirements (terminal / cmd)",
-                                code = "pip install flask pycaw cryptography screen_brightness_control",
+                                title = "# Step 1: Install all requirements (single grouped command)",
+                                code = "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL",
                                 onCopy = {
                                     copyToClipboard(
                                         "pip_req",
-                                        "pip install flask pycaw cryptography screen_brightness_control"
+                                        "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL"
                                     )
                                 },
                                 isCopied = copiedItem == "pip_req"
@@ -1300,7 +1306,7 @@ fi
                                 onClick = {
                                     copyToClipboard(
                                         "server_py",
-                                        DeskPulseViewModel.PYTHON_COMPANION_SCRIPT
+                                        LazyAssViewModel.PYTHON_COMPANION_SCRIPT
                                     )
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1327,8 +1333,264 @@ fi
                 }
             }
 
-            GuideTab.TILES -> {
-                // Section: Quick Settings Tiles Card
+            GuideTab.VLC -> {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vlc_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseAmber.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseAmber.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.OndemandVideo,
+                                        contentDescription = null,
+                                        tint = PulseAmber,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                Column {
+                                    Text(
+                                        text = "Enable VLC Web Interface",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Built into VLC — no third-party plugins needed",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            GuideStepItem(
+                                number = "1",
+                                title = "Open Preferences in VLC",
+                                description = "Launch VLC on your PC and press Ctrl+P (or Tools > Preferences)."
+                            )
+                            GuideStepItem(
+                                number = "2",
+                                title = "Show All Settings",
+                                description = "At the bottom left under 'Show settings', select the 'All' radio button."
+                            )
+                            GuideStepItem(
+                                number = "3",
+                                title = "Enable Web Interface",
+                                description = "In the left panel, click Interface > Main interfaces, then check the 'Web' checkbox."
+                            )
+                            GuideStepItem(
+                                number = "4",
+                                title = "Set Lua HTTP Password",
+                                description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password (e.g. 'admin') and click Save. Restart VLC!"
+                            )
+                            GuideStepItem(
+                                number = "5",
+                                title = "Server Credentials (CLI vs Pre-Configured)",
+                                description = "If running the standalone script from this guide, pass your VLC credentials via CLI arguments: 'python lazy_assistant_server.py --vlc-password <password>' (and '--vlc-port <port>' if customized). Alternatively, configure your computer in the Computers screen and export the tailored script where VLC port and password are pre-loaded automatically!"
+                            )
+                        }
+                    }
+                }
+            }
+
+            GuideTab.FEATURES -> {
+                // Feature 1: Multi-Monitor Display Brightness
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("multi_monitor_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseAmber.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseAmber.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = PulseAmber,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Multi-Monitor Brightness Control",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Individual display tuning and hardware compatibility",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "LazyAss supports controlling the brightness of individual displays or all monitors simultaneously across Windows, macOS, and Linux:",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
+                            )
+
+                            // Step 1: Python library recommendation
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PulseCardBgElevated)
+                                    .border(1.dp, PulseBorder, RoundedCornerShape(8.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "Grouped Server Requirements (Includes screen_brightness_control):",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = PulseAmber,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            color = TextPrimaryDark,
+                                            fontSize = 12.sp
+                                        )
+                                    )
+                                    Text(
+                                        text = "On macOS, the server leverages 'brightness -l' (install via 'brew install brightness').",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                                    )
+                                }
+                            }
+
+                            // Step 2: Individual Display Selection
+                            Text(
+                                text = "• Monitor Selection Chips: When 2 or more monitors are detected, the Dashboard displays selector tabs ('All Displays', 'Display 1', 'Display 2') with current brightness readouts.\n• Hardware Support Check: If a desktop monitor lacks DDC/CI or external display drivers do not allow software adjustment, LazyAss automatically grays out the card and displays an informative banner instead of failing silently.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Feature 2: Profile Export & Import (JSON Backup)
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_backup_guide_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.4f), PulseBorder))
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.ContentCopy,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Profile JSON Backup & Restore",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Migrate computer configurations between devices",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Never re-enter IP addresses, MAC addresses, or encryption keys manually when switching phones or reinstalling the app:",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
+                            )
+
+                            Text(
+                                text = "1. Export: Open the 'Computers' tab and tap 'Backup'. You can view formatted JSON, copy it to your clipboard, or share it via email, messaging, or cloud drive.\n2. Import with Live Validation: Switch to the 'Import Backup' tab, paste your JSON, and watch the live schema validator instantly confirm profile names and IP addresses.\n3. Merge or Replace: Choose whether to merge imported profiles with your existing computers or replace all entries for a pristine restore.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Feature 3: Quick Settings Tiles Card
                 item {
                     Card(
                         modifier = Modifier
@@ -1495,96 +1757,8 @@ fi
                         }
                     }
                 }
-            }
 
-            GuideTab.VLC -> {
-                item {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vlc_guide_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                        border = CardDefaults.outlinedCardBorder().copy(
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    PulseAmber.copy(alpha = 0.4f),
-                                    PulseBorder
-                                )
-                            )
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(PulseAmber.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.OndemandVideo,
-                                        contentDescription = null,
-                                        tint = PulseAmber,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-
-                                Column {
-                                    Text(
-                                        text = "Enable VLC Web Interface",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimaryDark
-                                        )
-                                    )
-                                    Text(
-                                        text = "Built into VLC — no third-party plugins needed",
-                                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            GuideStepItem(
-                                number = "1",
-                                title = "Open Preferences in VLC",
-                                description = "Launch VLC on your PC and press Ctrl+P (or Tools > Preferences)."
-                            )
-                            GuideStepItem(
-                                number = "2",
-                                title = "Show All Settings",
-                                description = "At the bottom left under 'Show settings', select the 'All' radio button."
-                            )
-                            GuideStepItem(
-                                number = "3",
-                                title = "Enable Web Interface",
-                                description = "In the left panel, click Interface > Main interfaces, then check the 'Web' checkbox."
-                            )
-                            GuideStepItem(
-                                number = "4",
-                                title = "Set Lua HTTP Password",
-                                description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password (e.g. 'admin') and click Save. Restart VLC!"
-                            )
-                            GuideStepItem(
-                                number = "5",
-                                title = "Server Credentials (CLI vs Pre-Configured)",
-                                description = "If running the standalone script from this guide, pass your VLC credentials via CLI arguments: 'python lazy_assistant_server.py --vlc-password <password>' (and '--vlc-port <port>' if customized). Alternatively, configure your computer in the Computers screen and export the tailored script where VLC port and password are pre-loaded automatically!"
-                            )
-                        }
-                    }
-                }
-            }
-
-            GuideTab.WOL -> {
+                // Feature 4: Wake-on-LAN Card
                 item {
                     Card(
                         modifier = Modifier

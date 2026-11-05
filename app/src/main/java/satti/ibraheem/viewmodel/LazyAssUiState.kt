@@ -2,7 +2,9 @@ package satti.ibraheem.viewmodel
 
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
@@ -21,7 +23,7 @@ enum class OverallConnectionStatus {
     SIMULATED     // In interactive simulation demo mode
 }
 
-data class DeskPulseUiState(
+data class LazyAssUiState(
     val profiles: List<PcProfile> = emptyList(),
     val selectedProfile: PcProfile? = null,
     val isCompanionOnline: Boolean = false,
@@ -34,6 +36,8 @@ data class DeskPulseUiState(
     val modeMismatchWarning: String? = null,
     val systemAudio: SystemAudioStatus = SystemAudioStatus(volume = 55, isMuted = false),
     val displayBrightness: Int = 80,
+    val displayBrightnessState: DisplayBrightnessState = DisplayBrightnessState(),
+    val reconnectionState: ReconnectionState = ReconnectionState(),
     val vlcStatus: VlcStatus = VlcStatus(),
     val vlcPlaylist: List<VlcPlaylistItem> = emptyList(),
     val isLoadingPlaylist: Boolean = false,

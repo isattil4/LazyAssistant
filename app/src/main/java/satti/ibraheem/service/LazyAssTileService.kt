@@ -13,7 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import satti.ibraheem.R
 import satti.ibraheem.data.AppDatabase
-import satti.ibraheem.data.DeskPulsePreferencesRepository
+import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.PcCompanionClient
 
@@ -22,7 +22,7 @@ import satti.ibraheem.network.PcCompanionClient
  * If locked and unlock is required, prompts user to unlock and runs block on success.
  */
 internal fun TileService.runWithLockProtection(block: () -> Unit) {
-    val prefsRepo = DeskPulsePreferencesRepository.getInstance(applicationContext)
+    val prefsRepo = LazyAssPreferencesRepository.getInstance(applicationContext)
     val requireUnlock = runBlocking { prefsRepo.getSettings().quickTilesRequireUnlock }
     if (requireUnlock && isLocked) {
         Toast.makeText(applicationContext, "🔒 Unlock device to control PC", Toast.LENGTH_SHORT)
@@ -38,7 +38,7 @@ internal fun TileService.runWithLockProtection(block: () -> Unit) {
 /**
  * Quick Settings Tile: Stateless 1-Tap Sleep single-action trigger for the default computer.
  */
-class DeskPulseTileService : TileService() {
+class LazyAssTileService : TileService() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val pcClient = PcCompanionClient()
 
@@ -54,7 +54,7 @@ class DeskPulseTileService : TileService() {
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
                 tile.icon =
-                    Icon.createWithResource(this@DeskPulseTileService, R.drawable.ic_qs_sleep)
+                    Icon.createWithResource(this@LazyAssTileService, R.drawable.ic_qs_sleep)
                 tile.label = "Sleep PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -115,7 +115,7 @@ class DeskPulseTileService : TileService() {
 /**
  * Quick Settings Tile: Stateless 1-Tap Mute / Unmute single-action trigger for the default computer.
  */
-class DeskPulseMuteTileService : TileService() {
+class LazyAssMuteTileService : TileService() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val pcClient = PcCompanionClient()
 
@@ -131,7 +131,7 @@ class DeskPulseMuteTileService : TileService() {
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
                 tile.icon =
-                    Icon.createWithResource(this@DeskPulseMuteTileService, R.drawable.ic_qs_mute)
+                    Icon.createWithResource(this@LazyAssMuteTileService, R.drawable.ic_qs_mute)
                 tile.label = "Mute / Unmute"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -194,7 +194,7 @@ class DeskPulseMuteTileService : TileService() {
 /**
  * Quick Settings Tile: Stateless 1-Tap Hibernate single-action trigger for the default computer.
  */
-class DeskPulseHibernateTileService : TileService() {
+class LazyAssHibernateTileService : TileService() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val pcClient = PcCompanionClient()
 
@@ -210,7 +210,7 @@ class DeskPulseHibernateTileService : TileService() {
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
                 tile.icon = Icon.createWithResource(
-                    this@DeskPulseHibernateTileService,
+                    this@LazyAssHibernateTileService,
                     R.drawable.ic_qs_hibernate
                 )
                 tile.label = "Hibernate PC"
@@ -273,7 +273,7 @@ class DeskPulseHibernateTileService : TileService() {
 /**
  * Quick Settings Tile: Stateless 1-Tap Lock PC single-action trigger for the default computer.
  */
-class DeskPulseLockTileService : TileService() {
+class LazyAssLockTileService : TileService() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val pcClient = PcCompanionClient()
 
@@ -289,7 +289,7 @@ class DeskPulseLockTileService : TileService() {
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
             withContext(Dispatchers.Main) {
                 tile.icon =
-                    Icon.createWithResource(this@DeskPulseLockTileService, R.drawable.ic_qs_lock)
+                    Icon.createWithResource(this@LazyAssLockTileService, R.drawable.ic_qs_lock)
                 tile.label = "Lock PC"
                 tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -350,7 +350,7 @@ class DeskPulseLockTileService : TileService() {
 /**
  * Quick Settings Tile: Stateless 1-Tap Shutdown single-action trigger for the default computer with configurable delay.
  */
-class DeskPulseShutdownTileService : TileService() {
+class LazyAssShutdownTileService : TileService() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val pcClient = PcCompanionClient()
 
@@ -364,11 +364,11 @@ class DeskPulseShutdownTileService : TileService() {
         scope.launch {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+            val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
                 .getSettings().quickTilesShutdownDelaySeconds
             withContext(Dispatchers.Main) {
                 tile.icon = Icon.createWithResource(
-                    this@DeskPulseShutdownTileService,
+                    this@LazyAssShutdownTileService,
                     R.drawable.ic_qs_shutdown
                 )
                 tile.label = "Shutdown PC"
@@ -408,7 +408,7 @@ class DeskPulseShutdownTileService : TileService() {
                     tile.updateTile()
                 }
 
-                val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+                val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
                     .getSettings().quickTilesShutdownDelaySeconds
                 val result = pcClient.executePowerAction(profile, PowerAction.SHUTDOWN, delay)
                 withContext(Dispatchers.Main) {
@@ -435,7 +435,7 @@ class DeskPulseShutdownTileService : TileService() {
 /**
  * Quick Settings Tile: Stateless 1-Tap Restart single-action trigger for the default computer with configurable delay.
  */
-class DeskPulseRestartTileService : TileService() {
+class LazyAssRestartTileService : TileService() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private val pcClient = PcCompanionClient()
 
@@ -449,11 +449,11 @@ class DeskPulseRestartTileService : TileService() {
         scope.launch {
             val db = AppDatabase.getInstance(applicationContext)
             val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+            val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
                 .getSettings().quickTilesRestartDelaySeconds
             withContext(Dispatchers.Main) {
                 tile.icon = Icon.createWithResource(
-                    this@DeskPulseRestartTileService,
+                    this@LazyAssRestartTileService,
                     R.drawable.ic_qs_restart
                 )
                 tile.label = "Restart PC"
@@ -493,7 +493,7 @@ class DeskPulseRestartTileService : TileService() {
                     tile.updateTile()
                 }
 
-                val delay = DeskPulsePreferencesRepository.getInstance(applicationContext)
+                val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
                     .getSettings().quickTilesRestartDelaySeconds
                 val result = pcClient.executePowerAction(profile, PowerAction.RESTART, delay)
                 withContext(Dispatchers.Main) {

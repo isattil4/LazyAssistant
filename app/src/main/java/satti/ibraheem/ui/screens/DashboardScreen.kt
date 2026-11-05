@@ -44,12 +44,12 @@ import satti.ibraheem.ui.components.dashboard.SystemMediaCard
 import satti.ibraheem.ui.components.dashboard.SystemVolumeCard
 import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onExecutePowerAction: (PowerAction, Int) -> Unit,
     onCancelShutdown: () -> Unit,
     onSetVolume: (Int) -> Unit,
@@ -57,6 +57,7 @@ fun DashboardScreen(
     onToggleMute: () -> Unit,
     onSetBrightness: (Int) -> Unit,
     onStepBrightness: (Int) -> Unit,
+    onSelectBrightnessMonitor: (String?) -> Unit = {},
     onVlcTogglePlayPause: () -> Unit,
     onVlcStop: () -> Unit,
     onVlcNext: () -> Unit,
@@ -266,9 +267,10 @@ fun DashboardScreen(
 
                         DashboardControlElement.DISPLAY_BRIGHTNESS -> {
                             DisplayBrightnessCard(
-                                brightness = state.displayBrightness,
+                                brightnessState = state.displayBrightnessState,
                                 onBrightnessChange = onSetBrightness,
-                                onStepBrightness = onStepBrightness
+                                onStepBrightness = onStepBrightness,
+                                onSelectMonitor = onSelectBrightnessMonitor
                             )
                         }
 

@@ -20,9 +20,9 @@ import satti.ibraheem.util.HapticIntensity
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "deskpulse_settings",
+    name = "lazyass_settings",
     produceMigrations = { context ->
-        listOf(SharedPreferencesMigration(context, "deskpulse_settings"))
+        listOf(SharedPreferencesMigration(context, "lazyass_settings"))
     }
 )
 
@@ -45,7 +45,7 @@ data class UserSettings(
     val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
 )
 
-class DeskPulsePreferencesRepository private constructor(private val context: Context) {
+class LazyAssPreferencesRepository private constructor(private val context: Context) {
 
     private val dataStore = context.dataStore
 
@@ -188,11 +188,11 @@ class DeskPulsePreferencesRepository private constructor(private val context: Co
         private val KEY_CONTROL_ORDER = stringPreferencesKey("reorderable_control_order")
 
         @Volatile
-        private var INSTANCE: DeskPulsePreferencesRepository? = null
+        private var INSTANCE: LazyAssPreferencesRepository? = null
 
-        fun getInstance(context: Context): DeskPulsePreferencesRepository {
+        fun getInstance(context: Context): LazyAssPreferencesRepository {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: DeskPulsePreferencesRepository(context.applicationContext).also {
+                INSTANCE ?: LazyAssPreferencesRepository(context.applicationContext).also {
                     INSTANCE = it
                 }
             }

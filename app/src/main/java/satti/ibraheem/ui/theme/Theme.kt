@@ -91,7 +91,7 @@ private val LightColorScheme = lightColorScheme(
 )
 
 @Composable
-fun DeskPulseTheme(
+fun LazyAssTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     amoledDark: Boolean = false,
     dynamicColor: Boolean = false,
@@ -110,12 +110,12 @@ fun DeskPulseTheme(
     }
 
     val customColors = when {
-        isAmoled -> AmoledDeskPulseColors
-        darkTheme -> DarkDeskPulseColors
-        else -> LightDeskPulseColors
+        isAmoled -> AmoledLazyAssColors
+        darkTheme -> DarkLazyAssColors
+        else -> LightLazyAssColors
     }
 
-    CompositionLocalProvider(LocalDeskPulseColors provides customColors) {
+    CompositionLocalProvider(LocalLazyAssColors provides customColors) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
@@ -132,7 +132,7 @@ fun MyApplicationTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    DeskPulseTheme(
+    LazyAssTheme(
         darkTheme = darkTheme,
         amoledDark = amoledDark,
         dynamicColor = dynamicColor,

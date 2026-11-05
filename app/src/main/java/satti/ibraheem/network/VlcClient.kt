@@ -32,6 +32,7 @@ class VlcClient(
         path: String
     ) {
         val timestamp = System.currentTimeMillis()
+        builder.header("X-LazyAss-Timestamp", timestamp.toString())
         builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
         builder.header("X-DeskPulse-Timestamp", timestamp.toString())
 
@@ -42,15 +43,18 @@ class VlcClient(
 
         if (profile.authToken.isNotBlank()) {
             builder.header("Authorization", "Bearer ${profile.authToken}")
+            builder.header("X-LazyAss-Token", profile.authToken)
             builder.header("X-LazyAssistant-Token", profile.authToken)
             builder.header("X-DeskPulse-Token", profile.authToken)
             val signaturePayload = CryptoUtil.buildSignaturePayload(timestamp, method, path, "")
             val signature = CryptoUtil.computeHmacSha256(signaturePayload, profile.authToken)
+            builder.header("X-LazyAss-Signature", signature)
             builder.header("X-LazyAssistant-Signature", signature)
             builder.header("X-DeskPulse-Signature", signature)
         }
 
         if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+            builder.header("X-LazyAss-Encrypted", "true")
             builder.header("X-LazyAssistant-Encrypted", "true")
             builder.header("X-DeskPulse-Encrypted", "true")
         }

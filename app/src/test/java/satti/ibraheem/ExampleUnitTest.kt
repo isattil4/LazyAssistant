@@ -9,7 +9,7 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.util.HapticIntensity
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 class ExampleUnitTest {
@@ -53,24 +53,24 @@ class ExampleUnitTest {
 
     @Test
     fun testOverallConnectionStatusLogic() {
-        val simState = DeskPulseUiState(isSimulatedMode = true)
+        val simState = LazyAssUiState(isSimulatedMode = true)
         assertEquals(OverallConnectionStatus.SIMULATED, simState.overallStatus)
 
-        val onlineState = DeskPulseUiState(
+        val onlineState = LazyAssUiState(
             isSimulatedMode = false,
             isCompanionOnline = true,
             isVlcOnline = true
         )
         assertEquals(OverallConnectionStatus.ONLINE, onlineState.overallStatus)
 
-        val partialState = DeskPulseUiState(
+        val partialState = LazyAssUiState(
             isSimulatedMode = false,
             isCompanionOnline = true,
             isVlcOnline = false
         )
         assertEquals(OverallConnectionStatus.PARTIAL, partialState.overallStatus)
 
-        val offlineState = DeskPulseUiState(
+        val offlineState = LazyAssUiState(
             isSimulatedMode = false,
             isCompanionOnline = false,
             isVlcOnline = false
@@ -99,7 +99,7 @@ class ExampleUnitTest {
 
     @Test
     fun testAppThemeModeDetection() {
-        val defaultState = DeskPulseUiState()
+        val defaultState = LazyAssUiState()
         assertEquals(satti.ibraheem.model.AppThemeMode.SYSTEM, defaultState.themeMode)
 
         // When mode is SYSTEM, it reflects phone's mode
@@ -140,7 +140,7 @@ class ExampleUnitTest {
 
     @Test
     fun testAmoledDarkModeState() {
-        val defaultState = DeskPulseUiState()
+        val defaultState = LazyAssUiState()
         assertFalse("AMOLED dark mode should be disabled by default", defaultState.isAmoledDark)
 
         val amoledEnabledState = defaultState.copy(isAmoledDark = true)
@@ -158,7 +158,7 @@ class ExampleUnitTest {
 
     @Test
     fun testAes256GcmEncryptionDecryptionRoundtrip() {
-        val secret = "my-super-secret-deskpulse-passkey-2026"
+        val secret = "my-super-secret-lazyass-passkey-2026"
         val originalPlaintext = """{"action":"shutdown","delay":60,"volume":80}"""
 
         val encrypted = satti.ibraheem.util.CryptoUtil.encryptAesGcm(originalPlaintext, secret)
@@ -207,7 +207,7 @@ class ExampleUnitTest {
 
     @Test
     fun testHmacSha256SignatureComputation() {
-        val token = "deskpulse_auth_token_xyz"
+        val token = "lazyass_auth_token_xyz"
         val payload = "1774261800000\nPOST\n/power/shutdown\n{\"delay\":0}"
 
         val sig1 = satti.ibraheem.util.CryptoUtil.computeHmacSha256(payload, token)
@@ -343,7 +343,7 @@ class ExampleUnitTest {
 
     @Test
     fun testDisplayBrightnessClampingAndState() {
-        val stateDefault = DeskPulseUiState()
+        val stateDefault = LazyAssUiState()
         assertEquals(80, stateDefault.displayBrightness)
 
         // Clamping logic tests
@@ -384,7 +384,7 @@ class ExampleUnitTest {
 
     @Test
     fun testVlcCustomSeekIntervals() {
-        val stateDefault = DeskPulseUiState()
+        val stateDefault = LazyAssUiState()
         assertEquals(10, stateDefault.vlcSeekSeconds)
 
         val custom15 = stateDefault.copy(vlcSeekSeconds = 15)
@@ -405,7 +405,7 @@ class ExampleUnitTest {
     fun testDemoModeStartupConfigurations() {
         // When user has configurations and has NOT explicitly enabled demo mode
         val explicitDemoDisabled = false
-        val stateWithConfig = DeskPulseUiState(
+        val stateWithConfig = LazyAssUiState(
             isSimulatedMode = explicitDemoDisabled,
             demoModeUserExplicitlyEnabled = explicitDemoDisabled
         )
@@ -416,7 +416,7 @@ class ExampleUnitTest {
 
         // When user explicitly enabled demo mode from settings
         val explicitDemoEnabled = true
-        val stateWithExplicitDemo = DeskPulseUiState(
+        val stateWithExplicitDemo = LazyAssUiState(
             isSimulatedMode = explicitDemoEnabled,
             demoModeUserExplicitlyEnabled = explicitDemoEnabled
         )
@@ -428,7 +428,7 @@ class ExampleUnitTest {
 
     @Test
     fun testHeartbeatIntervals() {
-        val stateDefault = DeskPulseUiState()
+        val stateDefault = LazyAssUiState()
         assertEquals(5, stateDefault.heartbeatIntervalSeconds)
 
         val fastState = stateDefault.copy(heartbeatIntervalSeconds = 2)
@@ -526,7 +526,7 @@ class ExampleUnitTest {
 
     @Test
     fun testPortraitLockSettingInUiState() {
-        val defaultState = satti.ibraheem.viewmodel.DeskPulseUiState()
+        val defaultState = satti.ibraheem.viewmodel.LazyAssUiState()
         assertFalse("Default state should not have portrait locked", defaultState.isPortraitLocked)
 
         val lockedState = defaultState.copy(isPortraitLocked = true)

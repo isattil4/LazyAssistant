@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -68,11 +71,11 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
 fun VlcScreen(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onTogglePlayPause: () -> Unit,
     onStop: () -> Unit,
     onNext: () -> Unit,
@@ -131,6 +134,16 @@ fun VlcScreen(
                 onOpenDetails = onOpenConnectionDetails,
                 onRefresh = onRefreshConnection
             )
+        }
+
+        // Controlled Exponential Backoff Reconnection Banner
+        if (state.reconnectionState.isReconnecting || state.reconnectionState.hasExhaustedRetries) {
+            item {
+                VlcReconnectionBanner(
+                    reconnectionState = state.reconnectionState,
+                    onRefresh = onRefreshConnection
+                )
+            }
         }
 
         // Animated Media Artwork & Track Info Card
@@ -295,7 +308,7 @@ fun VlcScreen(
 
 @Composable
 private fun VlcTargetHeader(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onOpenDetails: () -> Unit,
     onRefresh: () -> Unit
 ) {
@@ -377,6 +390,87 @@ private fun VlcTargetHeader(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun VlcReconnectionBanner(
+    reconnectionState: satti.ibraheem.model.ReconnectionState,
+    onRefresh: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (reconnectionState.isReconnecting) PulseAmber.copy(alpha = 0.15f)
+                else PulseRose.copy(alpha = 0.15f)
+            )
+            .border(
+                1.dp,
+                if (reconnectionState.isReconnecting) PulseAmber.copy(alpha = 0.4f)
+                else PulseRose.copy(alpha = 0.4f),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (reconnectionState.isReconnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = PulseAmber,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = PulseRose,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Column {
+                    Text(
+                        text = if (reconnectionState.isReconnecting) {
+                            "Reconnecting in ${reconnectionState.nextRetrySeconds}s..."
+                        } else {
+                            "Auto-reconnect exhausted (${reconnectionState.maxAttempts} attempts)"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = if (reconnectionState.isReconnecting) PulseAmber else PulseRose
+                        )
+                    )
+                    Text(
+                        text = if (reconnectionState.isReconnecting) {
+                            "Attempt ${reconnectionState.attempt} of ${reconnectionState.maxAttempts} with exponential backoff"
+                        } else {
+                            "Connection lost after ${reconnectionState.maxAttempts} attempts. Tap Refresh."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(color = TextSecondaryDark)
+                    )
+                }
+            }
+
+            TextButton(
+                onClick = onRefresh,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (reconnectionState.isReconnecting) PulseAmber else PulseRose
+                )
+            ) {
+                Text("Refresh", fontWeight = FontWeight.Bold)
             }
         }
     }

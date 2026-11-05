@@ -373,29 +373,96 @@ class VlcPlaybackRepository private constructor(
         }
     }
 
+    private val _reconnectionState = MutableStateFlow(satti.ibraheem.model.ReconnectionState())
+    val reconnectionState: StateFlow<satti.ibraheem.model.ReconnectionState> = _reconnectionState.asStateFlow()
+
+    fun resetReconnection() {
+        _reconnectionState.value = satti.ibraheem.model.ReconnectionState()
+    }
+
     fun startStream(
         profile: PcProfile,
         onStatus: (VlcStatus) -> Unit,
         onError: (String) -> Unit
     ) {
         streamJob?.cancel()
-        if (isSimulatedMode) return
+        if (isSimulatedMode) {
+            _reconnectionState.value = satti.ibraheem.model.ReconnectionState()
+            return
+        }
 
         streamJob = scope.launch {
-            try {
-                mediaRepo.streamVlcEvents(profile).collect { newStatus ->
-                    if (!newStatus.isConnected && !newStatus.errorMessage.isNullOrBlank()) {
-                        updateStatus(_vlcStatus.value.copy(isConnected = false))
-                        onError(newStatus.errorMessage)
+            var attempt = 0
+            val maxAttempts = 3
+            val backoffDelays = listOf(2, 5, 10)
+
+            while (isActive) {
+                var streamFailed = false
+                var failureReason = "VLC stream disconnected"
+
+                try {
+                    mediaRepo.streamVlcEvents(profile).collect { newStatus ->
+                        if (!newStatus.isConnected && !newStatus.errorMessage.isNullOrBlank()) {
+                            streamFailed = true
+                            failureReason = newStatus.errorMessage
+                            updateStatus(_vlcStatus.value.copy(isConnected = false))
+                            return@collect
+                        } else {
+                            // Connected successfully - reset reconnection attempt counters
+                            attempt = 0
+                            _reconnectionState.value = satti.ibraheem.model.ReconnectionState()
+                            updateStatus(newStatus)
+                            onStatus(newStatus)
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    streamFailed = true
+                    failureReason = e.localizedMessage ?: "VLC event stream disconnected"
+                    updateStatus(_vlcStatus.value.copy(isConnected = false))
+                }
+
+                if (!isActive) break
+
+                if (streamFailed) {
+                    if (attempt < maxAttempts) {
+                        val currentAttemptNumber = attempt + 1
+                        val delaySeconds = backoffDelays.getOrElse(attempt) { 10 }
+                        attempt = currentAttemptNumber
+
+                        _reconnectionState.value = satti.ibraheem.model.ReconnectionState(
+                            isReconnecting = true,
+                            attempt = attempt,
+                            maxAttempts = maxAttempts,
+                            nextRetrySeconds = delaySeconds,
+                            hasExhaustedRetries = false,
+                            lastError = failureReason
+                        )
+
+                        // Countdown loop second by second for responsive UI
+                        for (sec in delaySeconds downTo 1) {
+                            if (!isActive) break
+                            _reconnectionState.update { it.copy(nextRetrySeconds = sec) }
+                            delay(1000L)
+                        }
+
+                        if (!isActive) break
+                        _reconnectionState.update { it.copy(nextRetrySeconds = 0) }
+                        // Loops back to re-execute streamVlcEvents
                     } else {
-                        updateStatus(newStatus)
-                        onStatus(newStatus)
+                        // Max attempts exhausted: stop retrying and require manual refresh
+                        _reconnectionState.value = satti.ibraheem.model.ReconnectionState(
+                            isReconnecting = false,
+                            attempt = maxAttempts,
+                            maxAttempts = maxAttempts,
+                            nextRetrySeconds = 0,
+                            hasExhaustedRetries = true,
+                            lastError = failureReason
+                        )
+                        onError("Connection lost after $maxAttempts retry attempts. Tap Refresh to reconnect.")
+                        break
                     }
                 }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                updateStatus(_vlcStatus.value.copy(isConnected = false))
-                onError(e.localizedMessage ?: "VLC event stream disconnected")
             }
         }
     }
@@ -403,6 +470,7 @@ class VlcPlaybackRepository private constructor(
     fun stopStream() {
         streamJob?.cancel()
         streamJob = null
+        _reconnectionState.value = satti.ibraheem.model.ReconnectionState()
     }
 
     companion object {

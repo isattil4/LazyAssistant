@@ -50,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +94,7 @@ enum class SecurityConnectionMode(val title: String, val subtitle: String) {
 @Composable
 fun ProfileEditDialog(
     initialProfile: PcProfile? = null,
+    autoStartScan: Boolean = false,
     onSave: (PcProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -150,6 +152,12 @@ fun ProfileEditDialog(
             )
             isScanning = false
             hasScanned = true
+        }
+    }
+
+    LaunchedEffect(autoStartScan) {
+        if (autoStartScan && initialProfile == null) {
+            startScan()
         }
     }
 

@@ -31,8 +31,12 @@ class PcSystemRepository(
         return client.getDisplayBrightness(profile)
     }
 
-    suspend fun setDisplayBrightness(profile: PcProfile, brightnessPercent: Int): Result<Int> {
-        return client.setDisplayBrightness(profile, brightnessPercent)
+    suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<satti.ibraheem.model.DisplayBrightnessState> {
+        return client.getDisplayBrightnessStatus(profile)
+    }
+
+    suspend fun setDisplayBrightness(profile: PcProfile, brightnessPercent: Int, displayId: String? = null): Result<Int> {
+        return client.setDisplayBrightness(profile, brightnessPercent, displayId)
     }
 
     suspend fun executePowerAction(

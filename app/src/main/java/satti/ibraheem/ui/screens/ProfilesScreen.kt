@@ -52,11 +52,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.ExportConfiguredScriptDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
+import satti.ibraheem.ui.components.ProfileExportImportDialog
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -66,18 +69,21 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.DeskPulseUiState
-
+import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 fun ProfilesScreen(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     onSelectProfile: (PcProfile) -> Unit,
     onSaveProfile: (PcProfile) -> Unit,
     onDeleteProfile: (PcProfile) -> Unit,
-    onSetDefaultProfile: (PcProfile) -> Unit
+    onSetDefaultProfile: (PcProfile) -> Unit,
+    onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> }
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
+    var showBackupRestoreDialog by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
+    var autoScanOnOpen by remember { mutableStateOf(false) }
     var exportingProfile by remember { mutableStateOf<PcProfile?>(null) }
 
     Column(
@@ -87,7 +93,7 @@ fun ProfilesScreen(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Add PC Button Bar
+        // Target Computers Section Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -107,49 +113,96 @@ fun ProfilesScreen(
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                 )
             }
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        editingProfile = null
-                        showEditDialog = true
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier.testTag("scan_lan_button")
-                ) {
-                    Icon(
-                        Icons.Default.Radar,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Scan LAN", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                }
+        Spacer(modifier = Modifier.height(10.dp))
 
-                Button(
-                    onClick = {
-                        editingProfile = null
-                        showEditDialog = true
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseCyan,
-                        contentColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("add_pc_button")
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add PC", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
+        // Primary Action Buttons (Backup/Restore, Scan LAN, Add PC)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { showBackupRestoreDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("backup_restore_profiles_button")
+            ) {
+                Icon(
+                    Icons.Default.Backup,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Backup/Restore",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    editingProfile = null
+                    autoScanOnOpen = true
+                    showEditDialog = true
+                },
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("scan_lan_button")
+            ) {
+                Icon(
+                    Icons.Default.Radar,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Scan LAN",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+            }
+
+            Button(
+                onClick = {
+                    editingProfile = null
+                    autoScanOnOpen = false
+                    showEditDialog = true
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = Color.Black
+                ),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("add_pc_button")
+            ) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Add PC",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
             }
         }
 
@@ -169,6 +222,7 @@ fun ProfilesScreen(
                     onSelect = { onSelectProfile(profile) },
                     onEdit = {
                         editingProfile = profile
+                        autoScanOnOpen = false
                         showEditDialog = true
                     },
                     onExport = {
@@ -184,6 +238,7 @@ fun ProfilesScreen(
     if (showEditDialog) {
         ProfileEditDialog(
             initialProfile = editingProfile,
+            autoStartScan = autoScanOnOpen,
             onSave = { savedProfile ->
                 onSaveProfile(savedProfile)
                 showEditDialog = false
@@ -196,6 +251,16 @@ fun ProfilesScreen(
         ExportConfiguredScriptDialog(
             profile = exportingProfile!!,
             onDismiss = { exportingProfile = null }
+        )
+    }
+
+    if (showBackupRestoreDialog) {
+        ProfileExportImportDialog(
+            profiles = state.profiles,
+            onImportProfiles = { imported, replace ->
+                onImportProfiles(imported, replace)
+            },
+            onDismiss = { showBackupRestoreDialog = false }
         )
     }
 }
@@ -536,3 +601,38 @@ private fun PcProfileItemCard(
         }
     }
 }
+
+@Preview(showBackground = true, backgroundColor = 0xFF0B132B)
+@Composable
+fun ProfilesScreenPreview() {
+    LazyAssTheme(darkTheme = true) {
+        ProfilesScreen(
+            state = LazyAssUiState(
+                profiles = listOf(
+                    PcProfile(
+                        id = 1L,
+                        name = "Main Workstation",
+                        host = "192.168.1.100",
+                        isDefault = true
+                    ),
+                    PcProfile(
+                        id = 2L,
+                        name = "Gaming Rig",
+                        host = "192.168.1.101"
+                    )
+                ),
+                selectedProfile = PcProfile(
+                    id = 1L,
+                    name = "Main Workstation",
+                    host = "192.168.1.100",
+                    isDefault = true
+                )
+            ),
+            onSelectProfile = {},
+            onSaveProfile = {},
+            onDeleteProfile = {},
+            onSetDefaultProfile = {}
+        )
+    }
+}
+

@@ -61,11 +61,11 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.HapticIntensity
-import satti.ibraheem.viewmodel.DeskPulseUiState
+import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
 fun SettingsDialog(
-    state: DeskPulseUiState,
+    state: LazyAssUiState,
     isSystemInDark: Boolean,
     isDarkTheme: Boolean,
     onSetThemeMode: (AppThemeMode) -> Unit,
