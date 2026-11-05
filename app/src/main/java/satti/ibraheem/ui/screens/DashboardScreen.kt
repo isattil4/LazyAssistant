@@ -304,6 +304,7 @@ fun DashboardScreen(
         PowerConfirmationDialog(
             action = action,
             pcName = state.selectedProfile?.name ?: "Target PC",
+            deviceRole = state.deviceRole,
             onConfirm = { delayMinutes ->
                 onExecutePowerAction(action, delayMinutes)
                 pendingPowerAction = null

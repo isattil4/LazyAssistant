@@ -26,6 +26,27 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     }
 )
 
+private val KEY_HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
+private val KEY_HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
+private val KEY_HAPTIC_BUTTONS = booleanPreferencesKey("haptic_buttons")
+private val KEY_HAPTIC_SLIDERS = booleanPreferencesKey("haptic_sliders")
+private val KEY_HAPTIC_POWER = booleanPreferencesKey("haptic_power")
+private val KEY_HEARTBEAT_ENABLED = booleanPreferencesKey("heartbeat_enabled")
+private val KEY_HEARTBEAT_INTERVAL = intPreferencesKey("heartbeat_interval")
+private val KEY_VLC_SEEK_SECONDS = intPreferencesKey("vlc_seek_seconds")
+private val KEY_DEMO_EXPLICIT = booleanPreferencesKey("demo_mode_user_explicitly_enabled")
+private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+private val KEY_AMOLED_DARK = booleanPreferencesKey("amoled_dark")
+private val KEY_PORTRAIT_LOCKED = booleanPreferencesKey("portrait_locked")
+private val KEY_QUICK_TILES_REQUIRE_UNLOCK = booleanPreferencesKey("quick_tiles_require_unlock")
+private val KEY_QUICK_TILES_SHUTDOWN_DELAY = intPreferencesKey("quick_tiles_shutdown_delay")
+private val KEY_QUICK_TILES_RESTART_DELAY = intPreferencesKey("quick_tiles_restart_delay")
+private val KEY_CONTROL_ORDER = stringPreferencesKey("reorderable_control_order")
+private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
+private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
+private val KEY_DEVICE_ROLE = stringPreferencesKey("device_role")
+private val KEY_DEVICE_TOKEN = stringPreferencesKey("device_token")
+
 data class UserSettings(
     val hapticEnabled: Boolean = true,
     val hapticIntensity: HapticIntensity = HapticIntensity.MEDIUM,
@@ -42,7 +63,11 @@ data class UserSettings(
     val quickTilesRequireUnlock: Boolean = false,
     val quickTilesShutdownDelaySeconds: Int = 0,
     val quickTilesRestartDelaySeconds: Int = 0,
-    val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+    val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS,
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val deviceRole: String = "admin",
+    val deviceToken: String = ""
 )
 
 class LazyAssPreferencesRepository private constructor(private val context: Context) {
@@ -91,7 +116,11 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
                 quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: false,
                 quickTilesShutdownDelaySeconds = prefs[KEY_QUICK_TILES_SHUTDOWN_DELAY] ?: 0,
                 quickTilesRestartDelaySeconds = prefs[KEY_QUICK_TILES_RESTART_DELAY] ?: 0,
-                controlOrder = controlOrder
+                controlOrder = controlOrder,
+                deviceId = prefs[KEY_DEVICE_ID] ?: "",
+                deviceName = prefs[KEY_DEVICE_NAME] ?: "",
+                deviceRole = prefs[KEY_DEVICE_ROLE] ?: "admin",
+                deviceToken = prefs[KEY_DEVICE_TOKEN] ?: ""
             )
         }
 
@@ -169,24 +198,36 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
         return if (resolved.isNotEmpty()) resolved + missing else DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
     }
 
-    companion object {
-        private val KEY_HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
-        private val KEY_HAPTIC_INTENSITY = stringPreferencesKey("haptic_intensity")
-        private val KEY_HAPTIC_BUTTONS = booleanPreferencesKey("haptic_buttons")
-        private val KEY_HAPTIC_SLIDERS = booleanPreferencesKey("haptic_sliders")
-        private val KEY_HAPTIC_POWER = booleanPreferencesKey("haptic_power")
-        private val KEY_HEARTBEAT_ENABLED = booleanPreferencesKey("heartbeat_enabled")
-        private val KEY_HEARTBEAT_INTERVAL = intPreferencesKey("heartbeat_interval")
-        private val KEY_VLC_SEEK_SECONDS = intPreferencesKey("vlc_seek_seconds")
-        private val KEY_DEMO_EXPLICIT = booleanPreferencesKey("demo_mode_user_explicitly_enabled")
-        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
-        private val KEY_AMOLED_DARK = booleanPreferencesKey("amoled_dark")
-        private val KEY_PORTRAIT_LOCKED = booleanPreferencesKey("portrait_locked")
-        private val KEY_QUICK_TILES_REQUIRE_UNLOCK = booleanPreferencesKey("quick_tiles_require_unlock")
-        private val KEY_QUICK_TILES_SHUTDOWN_DELAY = intPreferencesKey("quick_tiles_shutdown_delay")
-        private val KEY_QUICK_TILES_RESTART_DELAY = intPreferencesKey("quick_tiles_restart_delay")
-        private val KEY_CONTROL_ORDER = stringPreferencesKey("reorderable_control_order")
+    suspend fun getDeviceId(): String {
+        val current = dataStore.data.first()[KEY_DEVICE_ID]
+        if (!current.isNullOrBlank()) return current
+        val generated = java.util.UUID.randomUUID().toString()
+        dataStore.edit { it[KEY_DEVICE_ID] = generated }
+        return generated
+    }
 
+    suspend fun getDeviceName(): String {
+        val current = dataStore.data.first()[KEY_DEVICE_NAME]
+        if (!current.isNullOrBlank()) return current
+        val defaultName = android.os.Build.MODEL.takeIf { !it.isNullOrBlank() } ?: "Android Remote"
+        dataStore.edit { it[KEY_DEVICE_NAME] = defaultName }
+        return defaultName
+    }
+
+    suspend fun setDeviceName(name: String) {
+        val clean = name.trim().takeIf { it.isNotBlank() } ?: (android.os.Build.MODEL ?: "Android Remote")
+        dataStore.edit { it[KEY_DEVICE_NAME] = clean }
+    }
+
+    suspend fun setDeviceRole(role: String) {
+        dataStore.edit { it[KEY_DEVICE_ROLE] = role }
+    }
+
+    suspend fun setDeviceToken(token: String) {
+        dataStore.edit { it[KEY_DEVICE_TOKEN] = token }
+    }
+
+    companion object {
         @Volatile
         private var INSTANCE: LazyAssPreferencesRepository? = null
 

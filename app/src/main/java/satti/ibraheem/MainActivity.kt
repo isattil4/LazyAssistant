@@ -347,6 +347,10 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         onToggleSimulator = { viewModel.toggleSimulatedMode() },
+                        onPairWithPin = { viewModel.pairDevice(it) },
+                        onRevokeClient = { viewModel.revokeClient(it) },
+                        onUpdateDeviceName = { viewModel.updateDeviceName(it) },
+                        onRefreshClients = { viewModel.refreshConnectedClients() },
                         onDismiss = { showSettingsDialog = false }
                     )
                 }

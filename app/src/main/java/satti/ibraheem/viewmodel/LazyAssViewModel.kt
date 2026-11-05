@@ -60,12 +60,24 @@ class LazyAssViewModel(
     private var heartbeatJob: Job? = null
     private var volumeJob: Job? = null
     private var brightnessJob: Job? = null
+    private var sseEventsJob: Job? = null
+    private var lastKnownStateVersion: Long = 0L
 
     init {
         observeSettings()
         observeProfiles()
         observePlaybackState()
+        initDeviceIdentity()
         startHeartbeat()
+    }
+
+    private fun initDeviceIdentity() {
+        viewModelScope.launch {
+            val id = prefsRepo.getDeviceId()
+            val name = prefsRepo.getDeviceName()
+            val settings = prefsRepo.getSettings()
+            _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
+        }
     }
 
     private fun observeSettings() {
@@ -413,11 +425,17 @@ class LazyAssViewModel(
                 return@launch
             }
 
-            val statusResult = systemRepo.checkStatus(profile)
+            val devId = prefsRepo.getDeviceId()
+            val devName = prefsRepo.getDeviceName()
+            val statusResult = systemRepo.checkStatus(profile, devId, devName)
             val online = statusResult.isOnline
             val latency = statusResult.latencyMs
             val modeMismatch = statusResult.modeMismatchWarning
             val vlcRes = vlcMediaRepo.getStatus(profile)
+
+            if (statusResult.stateVersion > lastKnownStateVersion) {
+                lastKnownStateVersion = statusResult.stateVersion
+            }
 
             _uiState.update {
                 it.copy(
@@ -429,6 +447,8 @@ class LazyAssViewModel(
                     isCheckingConnection = false,
                     lastCheckedTimestamp = System.currentTimeMillis(),
                     modeMismatchWarning = modeMismatch,
+                    deviceRole = statusResult.deviceRole,
+                    stateVersion = statusResult.stateVersion,
                     connectionError = if (!online && !vlcRes.isConnected) {
                         modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
                     } else modeMismatch
@@ -458,6 +478,8 @@ class LazyAssViewModel(
                 }.onFailure { err ->
                     handleRejectionError(err.message)
                 }
+                refreshConnectedClients()
+                startSystemEventStream(profile)
             }
 
             if (online || vlcRes.isConnected) {
@@ -574,6 +596,7 @@ class LazyAssViewModel(
 
     fun setSystemVolume(newVolume: Int) {
         val clamped = newVolume.coerceIn(0, 100)
+        lastKnownStateVersion++
         triggerSliderTickHaptic()
         _uiState.update { it.copy(systemAudio = it.systemAudio.copy(volume = clamped, isMuted = false)) }
 
@@ -598,6 +621,7 @@ class LazyAssViewModel(
 
     fun toggleSystemMute() {
         triggerClickHaptic()
+        lastKnownStateVersion++
         val newMute = !_uiState.value.systemAudio.isMuted
         _uiState.update { it.copy(systemAudio = it.systemAudio.copy(isMuted = newMute)) }
 
@@ -626,6 +650,7 @@ class LazyAssViewModel(
 
     fun setDisplayBrightness(newBrightness: Int) {
         val clamped = newBrightness.coerceIn(0, 100)
+        lastKnownStateVersion++
         triggerSliderTickHaptic()
 
         val selectedMonId = _uiState.value.displayBrightnessState.selectedMonitorId
@@ -896,6 +921,111 @@ class LazyAssViewModel(
         _uiState.update { it.copy(modeMismatchWarning = null) }
     }
 
+    fun startSystemEventStream(profile: PcProfile?) {
+        if (profile == null || _uiState.value.isSimulatedMode) return
+        sseEventsJob?.cancel()
+        sseEventsJob = viewModelScope.launch {
+            val devId = prefsRepo.getDeviceId()
+            val devName = prefsRepo.getDeviceName()
+            systemRepo.streamSystemEvents(profile, devId, devName).collect { event ->
+                if (event.version >= lastKnownStateVersion) {
+                    lastKnownStateVersion = event.version
+                    _uiState.update { current ->
+                        var updatedAudio = current.systemAudio
+                        if (event.volume != null) {
+                            updatedAudio = updatedAudio.copy(volume = event.volume, isMuted = event.muted ?: false)
+                        } else if (event.muted != null) {
+                            updatedAudio = updatedAudio.copy(isMuted = event.muted)
+                        }
+                        var updatedBrightness = current.displayBrightness
+                        var updatedBrightnessState = current.displayBrightnessState
+                        if (event.brightness != null) {
+                            updatedBrightness = event.brightness
+                            updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
+                        }
+                        current.copy(
+                            systemAudio = updatedAudio,
+                            displayBrightness = updatedBrightness,
+                            displayBrightnessState = updatedBrightnessState,
+                            stateVersion = event.version,
+                            isSseConnected = true
+                        )
+                    }
+                    if (event.event == "client_paired" || event.event == "client_revoked") {
+                        refreshConnectedClients()
+                    }
+                }
+            }
+        }
+    }
+
+    fun pairDevice(pin: String) {
+        val profile = _uiState.value.selectedProfile ?: return
+        triggerClickHaptic()
+        viewModelScope.launch {
+            val devId = prefsRepo.getDeviceId()
+            val devName = prefsRepo.getDeviceName()
+            _uiState.update { it.copy(isExecutingAction = true) }
+            val res = systemRepo.pairDevice(profile, pin, devId, devName)
+            _uiState.update { it.copy(isExecutingAction = false) }
+            res.onSuccess { pairRes ->
+                triggerSuccessHaptic()
+                prefsRepo.setDeviceRole(pairRes.role)
+                if (pairRes.token.isNotBlank()) {
+                    prefsRepo.setDeviceToken(pairRes.token)
+                }
+                _uiState.update { it.copy(deviceRole = pairRes.role) }
+                showNotification("Paired with ${profile.name} as ${pairRes.role.uppercase()}")
+                refreshConnectedClients()
+                refreshConnectionStatus(isManual = false)
+            }.onFailure { err ->
+                triggerErrorHaptic()
+                showNotification("Pairing failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun revokeClient(targetDeviceId: String) {
+        val profile = _uiState.value.selectedProfile ?: return
+        triggerClickHaptic()
+        viewModelScope.launch {
+            val devId = prefsRepo.getDeviceId()
+            val devName = prefsRepo.getDeviceName()
+            systemRepo.revokeClient(profile, targetDeviceId, devId, devName)
+                .onSuccess {
+                    triggerSuccessHaptic()
+                    showNotification("Revoked device remote access")
+                    refreshConnectedClients()
+                }
+                .onFailure { err ->
+                    triggerErrorHaptic()
+                    showNotification("Revoke failed: ${err.message}", isError = true)
+                }
+        }
+    }
+
+    fun updateDeviceName(newName: String) {
+        triggerClickHaptic()
+        viewModelScope.launch {
+            prefsRepo.setDeviceName(newName)
+            _uiState.update { it.copy(deviceName = newName) }
+            showNotification("Device name updated to '$newName'")
+            refreshConnectedClients()
+        }
+    }
+
+    fun refreshConnectedClients() {
+        val profile = _uiState.value.selectedProfile ?: return
+        if (_uiState.value.isSimulatedMode) return
+        viewModelScope.launch {
+            val devId = prefsRepo.getDeviceId()
+            val devName = prefsRepo.getDeviceName()
+            systemRepo.getClients(profile, devId, devName).onSuccess { clients ->
+                _uiState.update { it.copy(connectedClients = clients) }
+            }
+        }
+    }
+
     fun clearNotification() {
         _uiState.update { it.copy(lastNotification = null) }
     }
@@ -910,6 +1040,7 @@ class LazyAssViewModel(
         super.onCleared()
         VlcMediaNotificationManager.cancelNotification(getApplication())
         vlcPlaybackRepo.stopStream()
+        sseEventsJob?.cancel()
         pingJob?.cancel()
         timerJob?.cancel()
         heartbeatJob?.cancel()
@@ -918,7 +1049,7 @@ class LazyAssViewModel(
     }
 
     companion object {
-        const val PYTHON_COMPANION_SCRIPT =
+        val PYTHON_COMPANION_SCRIPT =
             CompanionScriptConstants.PYTHON_COMPANION_SCRIPT
     }
 }

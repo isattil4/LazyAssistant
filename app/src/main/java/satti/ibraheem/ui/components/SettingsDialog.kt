@@ -8,22 +8,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenLockPortrait
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -35,12 +44,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,14 +64,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -84,8 +103,16 @@ fun SettingsDialog(
     onSetQuickTilesShutdownDelay: (Int) -> Unit = {},
     onSetQuickTilesRestartDelay: (Int) -> Unit = {},
     onToggleSimulator: () -> Unit,
+    onPairWithPin: (String) -> Unit = {},
+    onRevokeClient: (String) -> Unit = {},
+    onUpdateDeviceName: (String) -> Unit = {},
+    onRefreshClients: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var editedDeviceName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
+    var pinInput by remember { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("app_settings_dialog"),
@@ -948,6 +975,296 @@ fun SettingsDialog(
                     }
                 }
 
+                // Section 3.5: Multi-Device Remote & Pairing
+                SectionHeaderLabel(title = "MULTI-DEVICE & REMOTE PAIRING", icon = Icons.Default.Devices)
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("multi_device_pairing_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Current Remote Identity Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "This Remote Device",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                )
+                                Text(
+                                    text = "${state.deviceName} • ID: ${state.deviceId.take(8)}...",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+
+                            // Role Chip Badge
+                            val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isAdmin) PulseEmerald.copy(alpha = 0.2f) else PulseAmber.copy(alpha = 0.2f))
+                                    .border(
+                                        1.dp,
+                                        if (isAdmin) PulseEmerald else PulseAmber,
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAdmin) Icons.Default.Security else Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = if (isAdmin) PulseEmerald else PulseAmber,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (isAdmin) "ADMIN" else "GUEST",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (isAdmin) PulseEmerald else PulseAmber,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        // Pub/Sub SSE Sync Status indicator
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (state.isSseConnected) PulseEmerald else PulseAmber)
+                            )
+                            Text(
+                                text = if (state.isSseConnected) {
+                                    "Live Pub/Sub Stream Connected (v${state.stateVersion})"
+                                } else {
+                                    "Polling / Idle Standby Mode"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = if (state.isSseConnected) PulseEmerald else TextSecondaryDark,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            )
+                        }
+
+                        // Edit Friendly Name Button
+                        OutlinedButton(
+                            onClick = {
+                                editedDeviceName = state.deviceName
+                                showEditNameDialog = true
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("edit_device_name_button"),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp, horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Change Remote Name", color = PulseCyan, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // 4-Digit PIN Pairing Input for Admin authorization
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "PAIR DEVICE (ADMIN PRIVILEGES)",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            )
+                            Text(
+                                text = "Enter the 4-digit PIN displayed on the PC server terminal or logs to authorize administrative power controls.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 16.sp)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = pinInput,
+                                    onValueChange = { if (it.length <= 6) pinInput = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("4-digit PIN", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("pin_pairing_input"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = PulseCyan,
+                                        unfocusedBorderColor = PulseBorder,
+                                        focusedLabelColor = PulseCyan,
+                                        unfocusedLabelColor = TextSecondaryDark,
+                                        cursorColor = PulseCyan,
+                                        focusedTextColor = TextPrimaryDark,
+                                        unfocusedTextColor = TextPrimaryDark
+                                    )
+                                )
+
+                                Button(
+                                    onClick = {
+                                        if (pinInput.isNotBlank()) {
+                                            onPairWithPin(pinInput.trim())
+                                            pinInput = ""
+                                        }
+                                    },
+                                    enabled = pinInput.length >= 4,
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PulseCyan,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .size(height = 54.dp, width = 90.dp)
+                                        .testTag("pair_pin_submit_button")
+                                ) {
+                                    Text("Pair", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // Active Connected Devices List
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CONNECTED REMOTES (${state.connectedClients.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            )
+                            IconButton(
+                                onClick = onRefreshClients,
+                                modifier = Modifier.size(24.dp).testTag("refresh_connected_clients_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "Refresh connected devices",
+                                    tint = PulseCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        if (state.connectedClients.isEmpty()) {
+                            Text(
+                                text = "No other active remotes registered with PC server.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextMutedDark,
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                                )
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                state.connectedClients.forEach { client ->
+                                    val isCurrentDevice = client.deviceId == state.deviceId
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(PulseCardBg)
+                                            .border(
+                                                1.dp,
+                                                if (isCurrentDevice) PulseCyan.copy(alpha = 0.4f) else PulseBorder,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .padding(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = client.name.ifBlank { "Remote Client" },
+                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = TextPrimaryDark
+                                                        )
+                                                    )
+                                                    if (isCurrentDevice) {
+                                                        Text(
+                                                            text = "(You)",
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                color = PulseCyan,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 10.sp
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "${client.ip} • ${client.role.uppercase()} • ${if (client.isActive) "Active" else "Idle"}",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        color = TextMutedDark,
+                                                        fontSize = 10.sp
+                                                    )
+                                                )
+                                            }
+
+                                            // Show Revoke button if current device is Admin and target is another device
+                                            if (state.deviceRole.equals("admin", ignoreCase = true) && !isCurrentDevice) {
+                                                OutlinedButton(
+                                                    onClick = { onRevokeClient(client.deviceId) },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = PulseRose
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.size(height = 28.dp, width = 72.dp)
+                                                ) {
+                                                    Text("Revoke", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Section 4: VLC Media Remote Controls & Seek Time Customization
                 SectionHeaderLabel(
                     title = "VLC PLAYBACK CONTROLS",
@@ -1104,6 +1421,51 @@ fun SettingsDialog(
             }
         }
     )
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            title = {
+                Text(
+                    text = "Edit Remote Device Name",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = TextPrimaryDark)
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editedDeviceName,
+                    onValueChange = { editedDeviceName = it },
+                    label = { Text("Device Friendly Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_device_name_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PulseCyan,
+                        unfocusedBorderColor = PulseBorder,
+                        focusedTextColor = TextPrimaryDark,
+                        unfocusedTextColor = TextPrimaryDark
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editedDeviceName.isNotBlank()) {
+                            onUpdateDeviceName(editedDeviceName.trim())
+                        }
+                        showEditNameDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White)
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showEditNameDialog = false }) {
+                    Text("Cancel", color = TextSecondaryDark)
+                }
+            }
+        )
+    }
 }
 
 @Composable

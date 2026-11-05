@@ -1,6 +1,7 @@
 package satti.ibraheem.viewmodel
 
 import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.PcProfile
@@ -69,7 +70,14 @@ data class LazyAssUiState(
     val quickTilesShutdownDelaySeconds: Int = 0,
     val quickTilesRestartDelaySeconds: Int = 0,
     // Reorderable standard dashboard controls (Power Control is static and excluded)
-    val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS
+    val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS,
+    // Multi-Device & Pairing State
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val deviceRole: String = "admin", // "admin" or "guest"
+    val connectedClients: List<ConnectedClient> = emptyList(),
+    val stateVersion: Long = 0L,
+    val isSseConnected: Boolean = false
 ) {
     val overallStatus: OverallConnectionStatus
         get() = when {

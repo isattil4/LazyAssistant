@@ -1,18 +1,24 @@
 package satti.ibraheem.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.DisplayMonitor
+import satti.ibraheem.model.PairResult
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemAudioStatus
+import satti.ibraheem.model.SystemBroadcastEvent
 import satti.ibraheem.util.CryptoUtil
+import java.util.concurrent.TimeUnit
 
 data class CompanionStatusResult(
     val isOnline: Boolean,
@@ -22,7 +28,11 @@ data class CompanionStatusResult(
     val isAuthenticated: Boolean = false,
     val isE2eeEnabled: Boolean = false,
     val isOnlyE2ee: Boolean = false,
-    val modeMismatchWarning: String? = null
+    val modeMismatchWarning: String? = null,
+    val stateVersion: Long = 0L,
+    val deviceRole: String = "admin",
+    val activeClients: Int = 1,
+    val pairedClients: Int = 1
 )
 
 class PcCompanionClient(
@@ -49,8 +59,8 @@ class PcCompanionClient(
             }
         }
         return when (response.code) {
-            401 -> "Unauthorized: Server requires an authentication token"
-            403 -> "Forbidden: Server rejected request (mode mismatch or invalid key)"
+            401 -> "Unauthorized: Server requires an authentication token or device PIN"
+            403 -> "Forbidden: Server rejected request (mode mismatch, invalid key, or Admin role required)"
             else -> "HTTP ${response.code}"
         }
     }
@@ -67,19 +77,34 @@ class PcCompanionClient(
         bodyString: String,
         authToken: String,
         isE2eeEnabled: Boolean,
-        encryptionKey: String
+        encryptionKey: String,
+        deviceId: String = "",
+        deviceName: String = ""
     ) {
         val timestamp = System.currentTimeMillis()
         builder.header("X-LazyAss-Timestamp", timestamp.toString())
         builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
         builder.header("X-DeskPulse-Timestamp", timestamp.toString())
 
+        if (deviceId.isNotBlank()) {
+            builder.header("X-LazyAss-Device-Id", deviceId)
+            builder.header("X-LazyAssistant-Device-Id", deviceId)
+            builder.header("X-DeskPulse-Device-Id", deviceId)
+            builder.header("X-Device-Id", deviceId)
+        }
+
+        if (deviceName.isNotBlank()) {
+            builder.header("X-LazyAss-Device-Name", deviceName)
+            builder.header("X-LazyAssistant-Device-Name", deviceName)
+            builder.header("X-DeskPulse-Device-Name", deviceName)
+            builder.header("X-Device-Name", deviceName)
+        }
+
         if (authToken.isNotBlank()) {
             builder.header("Authorization", "Bearer $authToken")
             builder.header("X-LazyAss-Token", authToken)
             builder.header("X-LazyAssistant-Token", authToken)
             builder.header("X-DeskPulse-Token", authToken)
-            // Compute HMAC-SHA256 signature for complete request authentication and integrity
             val signaturePayload =
                 CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
             val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
@@ -95,7 +120,11 @@ class PcCompanionClient(
         }
     }
 
-    suspend fun checkStatus(profile: PcProfile): CompanionStatusResult =
+    suspend fun checkStatus(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): CompanionStatusResult =
         withContext(Dispatchers.IO) {
             val start = System.currentTimeMillis()
             val path = "/status"
@@ -108,7 +137,9 @@ class PcCompanionClient(
                 bodyString = "",
                 authToken = profile.authToken,
                 isE2eeEnabled = profile.isE2eeEnabled,
-                encryptionKey = profile.encryptionKey
+                encryptionKey = profile.encryptionKey,
+                deviceId = deviceId,
+                deviceName = deviceName
             )
 
             try {
@@ -138,6 +169,10 @@ class PcCompanionClient(
                     val isAuth = json.optBoolean("authenticated", false)
                     val isE2ee = json.optBoolean("e2ee_enabled", false)
                     val onlyE2ee = json.optBoolean("only_e2ee", false)
+                    val stateVersion = json.optLong("state_version", 0L)
+                    val deviceRole = json.optString("device_role", "admin")
+                    val activeClients = json.optInt("active_clients", 1)
+                    val pairedClients = json.optInt("paired_clients", 1)
 
                     // Proactively detect connection mode mismatches before user triggers actions
                     var mismatch: String? = null
@@ -161,7 +196,11 @@ class PcCompanionClient(
                         isAuthenticated = isAuth,
                         isE2eeEnabled = isE2ee,
                         isOnlyE2ee = onlyE2ee,
-                        modeMismatchWarning = mismatch
+                        modeMismatchWarning = mismatch,
+                        stateVersion = stateVersion,
+                        deviceRole = deviceRole,
+                        activeClients = activeClients,
+                        pairedClients = pairedClients
                     )
                 }
             } catch (_: Exception) {
@@ -702,6 +741,252 @@ class PcCompanionClient(
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun pairDevice(
+        profile: PcProfile,
+        pin: String,
+        deviceId: String,
+        deviceName: String
+    ): Result<PairResult> = withContext(Dispatchers.IO) {
+        val path = "/pair"
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val rawJson = JSONObject().apply {
+            put("pin", pin)
+            put("device_id", deviceId)
+            put("device_name", deviceName)
+        }.toString()
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJson, profile.encryptionKey, profile.isE2eeEnabled)
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(finalBody.toRequestBody(jsonMediaType))
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "POST",
+            path = path,
+            bodyString = finalBody,
+            authToken = profile.authToken,
+            isE2eeEnabled = profile.isE2eeEnabled,
+            encryptionKey = profile.encryptionKey,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                val rawBody = response.body?.string() ?: ""
+                val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                } else {
+                    rawBody
+                }
+                if (response.isSuccessful) {
+                    val json = JSONObject(body)
+                    Result.success(
+                        PairResult(
+                            isSuccess = true,
+                            deviceId = json.optString("device_id", deviceId),
+                            deviceName = json.optString("device_name", deviceName),
+                            role = json.optString("role", "guest"),
+                            token = json.optString("token", "")
+                        )
+                    )
+                } else {
+                    val err = extractErrorMessage(response)
+                    Result.failure(Exception(err))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getClients(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<List<ConnectedClient>> = withContext(Dispatchers.IO) {
+        val path = "/clients"
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val reqBuilder = Request.Builder().url(url)
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "GET",
+            path = path,
+            bodyString = "",
+            authToken = profile.authToken,
+            isE2eeEnabled = profile.isE2eeEnabled,
+            encryptionKey = profile.encryptionKey,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception(extractErrorMessage(response)))
+                }
+                val rawBody = response.body?.string() ?: ""
+                val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                } else {
+                    rawBody
+                }
+                val json = JSONObject(body)
+                val arr = json.optJSONArray("clients") ?: org.json.JSONArray()
+                val list = mutableListOf<ConnectedClient>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    list.add(
+                        ConnectedClient(
+                            deviceId = item.optString("device_id"),
+                            name = item.optString("name"),
+                            role = item.optString("role", "guest"),
+                            lastSeen = item.optLong("last_seen", 0L),
+                            ip = item.optString("last_ip", ""),
+                            isActive = item.optBoolean("is_active", false)
+                        )
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeClient(
+        profile: PcProfile,
+        targetDeviceId: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val path = "/clients/revoke"
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val rawJson = JSONObject().apply {
+            put("device_id", targetDeviceId)
+        }.toString()
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJson, profile.encryptionKey, profile.isE2eeEnabled)
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(finalBody.toRequestBody(jsonMediaType))
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "POST",
+            path = path,
+            bodyString = finalBody,
+            authToken = profile.authToken,
+            isE2eeEnabled = profile.isE2eeEnabled,
+            encryptionKey = profile.encryptionKey,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (response.isSuccessful) {
+                    Result.success(true)
+                } else {
+                    val err = extractErrorMessage(response)
+                    Result.failure(Exception(err))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun streamSystemEvents(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Flow<SystemBroadcastEvent> = flow {
+        val path = "/events"
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Accept", "text/event-stream")
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "GET",
+            path = path,
+            bodyString = "",
+            authToken = profile.authToken,
+            isE2eeEnabled = profile.isE2eeEnabled,
+            encryptionKey = profile.encryptionKey,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        val sseClient = client.newBuilder()
+            .connectTimeout(3000, TimeUnit.MILLISECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+
+        val response = try {
+            sseClient.newCall(reqBuilder.build()).execute()
+        } catch (_: Exception) {
+            return@flow
+        }
+
+        try {
+            if (!response.isSuccessful) return@flow
+            val source = response.body?.source() ?: return@flow
+            while (true) {
+                val line = try {
+                    if (source.exhausted()) break
+                    source.readUtf8Line() ?: break
+                } catch (_: Exception) {
+                    break
+                }
+                if (line.startsWith("data:")) {
+                    val rawData = line.removePrefix("data:").trim()
+                    if (rawData.isNotBlank()) {
+                        val parsed = try {
+                            val body =
+                                if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                    CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey)
+                                } else {
+                                    rawData
+                                }
+                            val json = JSONObject(body)
+                            val ver = json.optLong("version", 0L)
+                            val evType = json.optString("event", "")
+                            val dataObj = json.optJSONObject("data")
+                            val srcDev = json.optString("source_device_id", "")
+                            val vol = dataObj?.optInt("volume")
+                            val muted = if (dataObj?.has("muted") == true) dataObj.optBoolean("muted") else null
+                            val bright = dataObj?.optInt("brightness")
+                            val pwr = dataObj?.optString("action")
+                            SystemBroadcastEvent(
+                                version = ver,
+                                event = evType,
+                                volume = vol,
+                                muted = muted,
+                                brightness = bright,
+                                powerAction = pwr,
+                                sourceDeviceId = srcDev
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (parsed != null) {
+                            emit(parsed)
+                        }
+                    }
+                }
+            }
+        } finally {
+            try {
+                response.close()
+            } catch (_: Exception) {
+            }
         }
     }
 }

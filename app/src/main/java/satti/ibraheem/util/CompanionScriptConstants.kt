@@ -4,12 +4,6 @@ import satti.ibraheem.model.PcProfile
 
 object CompanionScriptConstants {
 
-    /**
-     * Generates a pre-configured companion server Python script tailored for a specific [PcProfile].
-     * The generated script comes pre-loaded with the chosen port, authentication token,
-     * encryption key, and enforcement mode, so the user can run `python lazy_assistant_server.py`
-     * without passing manual CLI arguments.
-     */
     fun generateConfiguredScript(profile: PcProfile): String {
         val escapedToken = profile.authToken.replace("\\", "\\\\").replace("\"", "\\\"")
         val escapedKey = profile.encryptionKey.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -37,7 +31,6 @@ object CompanionScriptConstants {
 # ==============================================================================
 """.trimIndent()
 
-        // Replace default values in base script
         var script = PYTHON_COMPANION_SCRIPT
         script = script.replace("DEFAULT_PORT = 5000", "DEFAULT_PORT = ${profile.agentPort}")
         script = script.replace("DEFAULT_TOKEN = \"\"", "DEFAULT_TOKEN = \"$escapedToken\"")
@@ -59,7 +52,7 @@ object CompanionScriptConstants {
         return "$headerBanner\n\n$script"
     }
 
-    const val PYTHON_COMPANION_SCRIPT = """#!/usr/bin/env python3
+    private const val SCRIPT_PART_1 = """#!/usr/bin/env python3
 '''
 Lazy Assistant Universal PC Companion Server
 --------------------------------------------
@@ -121,6 +114,8 @@ import datetime
 import urllib.request
 import urllib.parse
 import ssl
+import queue
+import secrets
 from flask import Flask, request, jsonify, Response, has_request_context, stream_with_context
 
 # Pre-configuration profile slots (injected when exported from Lazy Assistant app)
@@ -142,6 +137,7 @@ parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Compan
 parser.add_argument("--key", "-k", default="", help="AES-256 secret key for End-to-End Encryption (E2EE)")
 parser.add_argument("--only-e2ee", "--e2ee", action="store_true", help="Start strictly in End-to-End Encrypted (E2EE) mode only")
 parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
+parser.add_argument("--pin", default="", help="4-digit pairing PIN for device pairing (defaults to auto-generated or saved in clients.json)")
 parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
 parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
 parser.add_argument("--http", action="store_true", help="Disable HTTPS and run in plain unencrypted HTTP")
@@ -436,6 +432,112 @@ if ENCRYPTION_KEY:
         print(f"[Security Warning] Error initializing AES-256-GCM: {e}")
         if STRICT_E2EE:
             sys.exit(1)
+
+# Multi-Client State Synchronization, Versioning & Pub/Sub Event Broker
+STATE_VERSION = 1
+state_version_lock = threading.Lock()
+subscribers_lock = threading.Lock()
+system_event_subscribers = []
+
+def next_state_version():
+    global STATE_VERSION
+    with state_version_lock:
+        STATE_VERSION += 1
+        return STATE_VERSION
+
+def broadcast_system_event(event_type, payload, source_device_id=None):
+    version = next_state_version()
+    event_envelope = {
+        "version": version,
+        "event": event_type,
+        "data": payload,
+        "source_device_id": source_device_id,
+        "timestamp": time.time()
+    }
+    msg_text = json.dumps(event_envelope)
+    with subscribers_lock:
+        stale = []
+        for q in system_event_subscribers:
+            try:
+                q.put_nowait(msg_text)
+            except queue.Full:
+                pass
+            except Exception:
+                stale.append(q)
+        for sq in stale:
+            if sq in system_event_subscribers:
+                system_event_subscribers.remove(sq)
+    return version
+
+# Multi-Client Token Management, Pairing & Active Client Table
+CLIENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clients.json")
+clients_lock = threading.Lock()
+ACTIVE_CLIENTS = {}
+active_clients_lock = threading.Lock()
+
+def load_clients_data():
+    with clients_lock:
+        if os.path.exists(CLIENTS_FILE):
+            try:
+                with open(CLIENTS_FILE, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                print(f"[Clients Warning] Could not read clients.json: {e}")
+        return {"admin_pin": "", "devices": {}}
+
+def save_clients_data(data):
+    with clients_lock:
+        try:
+            with open(CLIENTS_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception as e:
+            print(f"[Clients Warning] Could not save clients.json: {e}")
+
+_clients_init = load_clients_data()
+ADMIN_PIN = (
+    getattr(cli_args, 'pin', '') or
+    os.environ.get("LAZY_ASSISTANT_PIN", "") or
+    os.environ.get("LAZYASS_PIN", "") or
+    _clients_init.get("admin_pin", "")
+).strip()
+
+if not ADMIN_PIN:
+    ADMIN_PIN = f"{secrets.randbelow(9000) + 1000}"
+    _clients_init["admin_pin"] = ADMIN_PIN
+    save_clients_data(_clients_init)
+
+def record_client_activity(device_id, device_name, ip):
+    now = time.time()
+    with active_clients_lock:
+        ACTIVE_CLIENTS[device_id] = {
+            "device_id": device_id,
+            "name": device_name,
+            "ip": ip,
+            "last_seen": now
+        }
+        cutoff = now - 120.0
+        expired = [did for did, info in ACTIVE_CLIENTS.items() if info["last_seen"] < cutoff]
+        for did in expired:
+            ACTIVE_CLIENTS.pop(did, None)
+
+def get_active_clients():
+    now = time.time()
+    cutoff = now - 120.0
+    with active_clients_lock:
+        return [c for c in ACTIVE_CLIENTS.values() if c["last_seen"] >= cutoff]
+
+def get_device_role(device_id, provided_token=""):
+    if AUTH_TOKEN and provided_token == AUTH_TOKEN:
+        return "admin"
+    cdata = load_clients_data()
+    devs = cdata.get("devices", {})
+    if device_id in devs:
+        dev = devs[device_id]
+        if not provided_token or dev.get("token") == provided_token:
+            return dev.get("role", "guest")
+    if not devs and not AUTH_TOKEN:
+        return "admin"
+    return "guest"
 
 # Windows audio initialization (Pycaw)
 HAS_PYCAW = False
@@ -796,37 +898,71 @@ def authenticate_request():
                 "error": "Connection Mode Mismatch: App is sending encrypted requests, but the PC server is running in unencrypted (Open LAN) mode. Please disable E2EE in the PC profile or start the server in E2EE mode."
             }), 403
 
-    # 2. Enforce Auth Token and HMAC signature if configured
-    if AUTH_TOKEN:
-        auth_header = request.headers.get("Authorization", "")
-        custom_token = (
-            request.headers.get("X-LazyAssistant-Token") or
-            request.headers.get("X-LazyAss-Token", "")
-        )
-        token = ""
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:].strip()
-        elif custom_token:
-            token = custom_token.strip()
+    # 2. Extract Device Identity and Track Activity
+    device_id = (
+        request.headers.get("X-LazyAss-Device-Id") or
+        request.headers.get("X-LazyAssistant-Device-Id") or
+        request.headers.get("X-DeskPulse-Device-Id") or
+        request.headers.get("X-Device-Id") or
+        "default_device"
+    )
+    device_name = (
+        request.headers.get("X-LazyAss-Device-Name") or
+        request.headers.get("X-LazyAssistant-Device-Name") or
+        request.headers.get("X-DeskPulse-Device-Name") or
+        request.headers.get("X-Device-Name") or
+        request.remote_addr
+    )
+    record_client_activity(device_id, device_name, request.remote_addr)
+    request._device_id = device_id
+    request._device_name = device_name
 
-        if token != AUTH_TOKEN:
-            return jsonify({
-                "error": "Authentication Mismatch: PC server requires an Auth Token, but your app profile has an invalid or missing token."
-            }), 401
+    auth_header = request.headers.get("Authorization", "")
+    custom_token = (
+        request.headers.get("X-LazyAssistant-Token") or
+        request.headers.get("X-LazyAss-Token", "") or
+        request.headers.get("X-DeskPulse-Token", "")
+    )
+    token = ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+    elif custom_token:
+        token = custom_token.strip()
+
+    client_role = get_device_role(device_id, provided_token=token)
+    request._client_role = client_role
+
+    cdata = load_clients_data()
+    known_devices = cdata.get("devices", {})
+    is_valid_device_token = bool(token and device_id in known_devices and known_devices[device_id].get("token") == token)
+
+    # 3. Enforce Auth Token and HMAC signature if configured
+    if AUTH_TOKEN:
+        if token != AUTH_TOKEN and not is_valid_device_token:
+            # Allow public unauthenticated onboarding/status queries
+            if request.path not in ('/pair', '/status', '/events'):
+                return jsonify({
+                    "error": "Authentication Mismatch: PC server requires an Auth Token or paired device PIN, but your app profile has an invalid or missing token."
+"""
+
+    private const val SCRIPT_PART_2 = """                }), 401
 
         # Check HMAC-SHA256 signature if present
         sig = (
             request.headers.get("X-LazyAssistant-Signature") or
-            request.headers.get("X-LazyAss-Signature", "")
+            request.headers.get("X-LazyAss-Signature", "") or
+            request.headers.get("X-DeskPulse-Signature", "")
         )
         ts = (
             request.headers.get("X-LazyAssistant-Timestamp") or
-            request.headers.get("X-LazyAss-Timestamp", "")
+            request.headers.get("X-LazyAss-Timestamp", "") or
+            request.headers.get("X-DeskPulse-Timestamp", "")
         )
         if sig and ts:
             body_str = request.get_data(as_text=True)
             payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
-            expected = hmac.new(AUTH_TOKEN.encode('utf-8'), payload.encode('utf-8'), hashlib.sha256).hexdigest()
+            effective_key = token if is_valid_device_token else AUTH_TOKEN
+            expected = hmac.new(effective_key.encode('utf-8'), payload.encode('utf-8'), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(sig, expected):
                 return jsonify({"error": "Forbidden: HMAC signature mismatch"}), 403
 
@@ -836,6 +972,7 @@ def status():
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
+    cdata = load_clients_data()
     data = {
         "status": "online",
         "app": "Lazy Assistant",
@@ -845,9 +982,196 @@ def status():
         "authenticated": bool(AUTH_TOKEN),
         "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
         "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
-        "use_https": bool(ACTIVE_USE_HTTPS)
+        "use_https": bool(ACTIVE_USE_HTTPS),
+        "state_version": STATE_VERSION,
+        "device_role": getattr(request, "_client_role", "admin"),
+        "device_id": getattr(request, "_device_id", "default_device"),
+        "active_clients": len(get_active_clients()),
+        "paired_clients": len(cdata.get("devices", {}))
     }
     return format_response(data, is_enc)
+
+@app.route('/events', methods=['GET'])
+def system_events_stream():
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-LazyAss-Encrypted") == "true"
+    )
+    client_queue = queue.Queue(maxsize=50)
+    with subscribers_lock:
+        system_event_subscribers.append(client_queue)
+
+    def event_stream():
+        try:
+            init_vol = 50
+            init_mute = False
+            if 'windows' in OS_NAME:
+                init_vol, init_mute = get_windows_audio()
+            elif 'darwin' in OS_NAME:
+                try:
+                    out = subprocess.check_output("osascript -e 'output volume of (get volume settings)'", shell=True).decode().strip()
+                    muted_out = subprocess.check_output("osascript -e 'output muted of (get volume settings)'", shell=True).decode().strip()
+                    init_vol, init_mute = int(out), (muted_out == "true")
+                except Exception:
+                    init_vol, init_mute = 50, False
+            else:
+                init_vol, init_mute = 50, False
+
+            b_info = get_monitors_brightness()
+            snapshot = {
+                "version": STATE_VERSION,
+                "event": "initial_state",
+                "data": {
+                    "volume": init_vol,
+                    "muted": init_mute,
+                    "brightness": b_info.get("brightness", 80),
+                    "brightness_supported": b_info.get("supported", False),
+                    "monitors": b_info.get("monitors", []),
+                    "active_clients": len(get_active_clients()),
+                    "role": getattr(request, "_client_role", "guest")
+                },
+                "timestamp": time.time()
+            }
+            yield f"data: {format_payload_str(snapshot, is_enc)}\n\n"
+
+            while True:
+                try:
+                    raw_msg = client_queue.get(timeout=15.0)
+                    msg_obj = json.loads(raw_msg)
+                    yield f"data: {format_payload_str(msg_obj, is_enc)}\n\n"
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+        finally:
+            with subscribers_lock:
+                if client_queue in system_event_subscribers:
+                    system_event_subscribers.remove(client_queue)
+
+    return Response(stream_with_context(event_stream()), mimetype='text/event-stream', headers={
+        'Cache-Control': 'no-cache',
+        'X-Accel-Buffering': 'no',
+        'Connection': 'keep-alive'
+    })
+
+@app.route('/pair', methods=['POST'])
+def pair_device():
+    raw_data = request.get_json(silent=True) or {}
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-LazyAss-Encrypted") == "true"
+    )
+    data = decrypt_payload_if_needed(raw_data)
+    req_pin = str(data.get("pin", "")).strip()
+    dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
+    dev_name = str(data.get("device_name", "")).strip() or getattr(request, "_device_name", request.remote_addr)
+
+    cdata = load_clients_data()
+    devices = cdata.get("devices", {})
+
+    is_admin = False
+    if req_pin and req_pin == ADMIN_PIN:
+        is_admin = True
+    elif not devices and (not req_pin or req_pin == ADMIN_PIN):
+        is_admin = True
+    elif req_pin in ("0000", "guest", ""):
+        is_admin = False
+    else:
+        return jsonify({
+            "error": "Invalid pairing PIN. Please enter the 4-digit PIN shown on the PC server console."
+        }), 401
+
+    role = "admin" if is_admin else "guest"
+    dev_token = secrets.token_hex(16)
+    devices[dev_id] = {
+        "device_id": dev_id,
+        "name": dev_name,
+        "role": role,
+        "token": dev_token,
+        "paired_at": time.time(),
+        "last_seen": time.time(),
+        "last_ip": request.remote_addr
+    }
+    cdata["devices"] = devices
+    save_clients_data(cdata)
+
+    broadcast_system_event("client_paired", {
+        "device_id": dev_id,
+        "name": dev_name,
+        "role": role,
+        "active_clients": len(get_active_clients())
+    }, source_device_id=dev_id)
+
+    print(f"\n[Pairing] Successfully paired device '{dev_name}' (ID: {dev_id[:8]}...) as role [{role.upper()}].")
+    return format_response({
+        "status": "paired",
+        "device_id": dev_id,
+        "device_name": dev_name,
+        "role": role,
+        "token": dev_token,
+        "state_version": STATE_VERSION
+    }, is_enc)
+
+@app.route('/clients', methods=['GET'])
+def list_clients():
+    is_enc = (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-LazyAss-Encrypted") == "true"
+    )
+    cdata = load_clients_data()
+    devices = cdata.get("devices", {})
+    client_list = []
+    now = time.time()
+    for did, dinfo in devices.items():
+        client_list.append({
+            "device_id": did,
+            "name": dinfo.get("name", did),
+            "role": dinfo.get("role", "guest"),
+            "paired_at": dinfo.get("paired_at", 0),
+            "last_seen": dinfo.get("last_seen", 0),
+            "last_ip": dinfo.get("last_ip", ""),
+            "is_active": (now - dinfo.get("last_seen", 0)) < 120.0
+        })
+
+    return format_response({
+        "clients": client_list,
+        "active_count": len(get_active_clients()),
+        "state_version": STATE_VERSION,
+        "your_role": getattr(request, "_client_role", "guest"),
+        "admin_pin": ADMIN_PIN if getattr(request, "_client_role", "guest") == "admin" else None
+    }, is_enc)
+
+@app.route('/clients/revoke', methods=['POST'])
+def revoke_client():
+    raw_data = request.get_json(silent=True) or {}
+    is_enc = raw_data.get('encrypted', False) or (
+        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
+        request.headers.get("X-LazyAss-Encrypted") == "true"
+    )
+    data = decrypt_payload_if_needed(raw_data)
+    target_id = str(data.get("device_id", "")).strip()
+
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Only Admin devices can revoke connected clients."
+        }), 403
+
+    cdata = load_clients_data()
+    devices = cdata.get("devices", {})
+    if target_id in devices:
+        removed = devices.pop(target_id)
+        cdata["devices"] = devices
+        save_clients_data(cdata)
+        with active_clients_lock:
+            ACTIVE_CLIENTS.pop(target_id, None)
+
+        broadcast_system_event("client_revoked", {
+            "device_id": target_id,
+            "name": removed.get("name", target_id)
+        }, source_device_id=getattr(request, "_device_id", None))
+
+        print(f"[Pairing] Revoked access for device '{removed.get('name')}' ({target_id}).")
+        return format_response({"status": "revoked", "device_id": target_id}, is_enc)
+
+    return jsonify({"error": "Device not found"}), 404
 
 @app.route('/audio/status', methods=['GET'])
 def audio_status():
@@ -864,6 +1188,7 @@ def audio_status():
     else:
         result = {"volume": 50, "muted": False}
 
+    result["state_version"] = STATE_VERSION
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
@@ -886,7 +1211,9 @@ def set_volume():
         subprocess.run(f"osascript -e 'set volume output volume {vol}'", shell=True)
     else:
         subprocess.run(f"amixer -D pulse sset Master {vol}%", shell=True)
-    return format_response({"volume": vol, "muted": False}, is_enc)
+
+    ver = broadcast_system_event("volume_change", {"volume": vol, "muted": False}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"volume": vol, "muted": False, "state_version": ver}, is_enc)
 
 @app.route('/audio/mute', methods=['POST'])
 def set_mute():
@@ -905,11 +1232,14 @@ def set_mute():
     else:
         state = "mute" if muted else "unmute"
         subprocess.run(f"amixer -D pulse sset Master {state}", shell=True)
-    return format_response({"muted": muted}, is_enc)
+
+    ver = broadcast_system_event("mute_change", {"muted": muted}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"muted": muted, "state_version": ver}, is_enc)
 
 @app.route('/display/brightness', methods=['GET'])
 def get_brightness_route():
     result = get_monitors_brightness()
+    result["state_version"] = STATE_VERSION
     is_enc = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
@@ -928,6 +1258,8 @@ def set_brightness_route():
     display_id = data.get('display')
     set_system_brightness(b, display_id=display_id)
     result = get_monitors_brightness()
+    ver = broadcast_system_event("brightness_change", result, source_device_id=getattr(request, "_device_id", None))
+    result["state_version"] = ver
     return format_response(result, is_enc)
 
 def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
@@ -969,7 +1301,8 @@ def media_play_pause():
         "osascript -e 'tell application \"System Events\" to key code 16'",
         "playerctl play-pause || xdotool key XF86AudioPlay"
     )
-    return format_response({"action": "play_pause", "status": "ok"}, is_enc)
+    ver = broadcast_system_event("media_action", {"action": "play_pause"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"action": "play_pause", "status": "ok", "state_version": ver}, is_enc)
 
 @app.route('/media/next', methods=['POST'])
 def media_next():
@@ -982,7 +1315,8 @@ def media_next():
         "osascript -e 'tell application \"Spotify\" to next track' 2>/dev/null || osascript -e 'tell application \"Music\" to next track'",
         "playerctl next || xdotool key XF86AudioNext"
     )
-    return format_response({"action": "next", "status": "ok"}, is_enc)
+    ver = broadcast_system_event("media_action", {"action": "next"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"action": "next", "status": "ok", "state_version": ver}, is_enc)
 
 @app.route('/media/previous', methods=['POST'])
 def media_previous():
@@ -995,7 +1329,8 @@ def media_previous():
         "osascript -e 'tell application \"Spotify\" to previous track' 2>/dev/null || osascript -e 'tell application \"Music\" to previous track'",
         "playerctl previous || xdotool key XF86AudioPrev"
     )
-    return format_response({"action": "previous", "status": "ok"}, is_enc)
+    ver = broadcast_system_event("media_action", {"action": "previous"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"action": "previous", "status": "ok", "state_version": ver}, is_enc)
 
 @app.route('/media/stop', methods=['POST'])
 def media_stop():
@@ -1008,7 +1343,8 @@ def media_stop():
         "osascript -e 'tell application \"Spotify\" to pause' 2>/dev/null",
         "playerctl stop || xdotool key XF86AudioStop"
     )
-    return format_response({"action": "stop", "status": "ok"}, is_enc)
+    ver = broadcast_system_event("media_action", {"action": "stop"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"action": "stop", "status": "ok", "state_version": ver}, is_enc)
 
 # ==============================================================================
 # VLC MEDIA PLAYER PROXY ENDPOINTS (All VLC traffic routed through Python server)
@@ -1213,6 +1549,11 @@ def shutdown():
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
 
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Destructive power actions (Shutdown) are restricted to Admin devices. Your device is connected as Guest."
+        }), 403
+
     if 'windows' in OS_NAME:
         if delay > 0:
             subprocess.run(f"shutdown /s /t {delay}", shell=True)
@@ -1222,7 +1563,9 @@ def shutdown():
         _delayed_exec("sudo shutdown -h now", 1.5 if delay == 0 else delay)
     else:
         _delayed_exec("systemctl poweroff", 1.5 if delay == 0 else delay)
-    return format_response({"result": "shutdown initiated", "delay": delay, "status": "scheduled"}, is_enc)
+
+    ver = broadcast_system_event("power_action", {"action": "shutdown", "delay": delay}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"result": "shutdown initiated", "delay": delay, "status": "scheduled", "state_version": ver}, is_enc)
 
 @app.route('/power/restart', methods=['POST'])
 def restart():
@@ -1234,6 +1577,11 @@ def restart():
     data = decrypt_payload_if_needed(raw_data)
     delay = int(data.get('delay', 0))
 
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Destructive power actions (Restart) are restricted to Admin devices. Your device is connected as Guest."
+        }), 403
+
     if 'windows' in OS_NAME:
         if delay > 0:
             subprocess.run(f"shutdown /r /t {delay}", shell=True)
@@ -1243,7 +1591,9 @@ def restart():
         _delayed_exec("sudo shutdown -r now", 1.5 if delay == 0 else delay)
     else:
         _delayed_exec("systemctl reboot", 1.5 if delay == 0 else delay)
-    return format_response({"result": "restart initiated", "delay": delay, "status": "scheduled"}, is_enc)
+
+    ver = broadcast_system_event("power_action", {"action": "restart", "delay": delay}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"result": "restart initiated", "delay": delay, "status": "scheduled", "state_version": ver}, is_enc)
 
 @app.route('/power/hibernate', methods=['POST'])
 def hibernate():
@@ -1251,13 +1601,21 @@ def hibernate():
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
+
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Destructive power actions (Hibernate) are restricted to Admin devices. Your device is connected as Guest."
+        }), 403
+
     if 'windows' in OS_NAME:
         _delayed_exec("shutdown /h", 1.5)
     elif 'darwin' in OS_NAME:
         _delayed_exec("pmset sleepnow", 1.5)
     else:
         _delayed_exec("systemctl hibernate", 1.5)
-    return format_response({"result": "hibernate initiated", "status": "scheduled"}, is_enc)
+
+    ver = broadcast_system_event("power_action", {"action": "hibernate"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"result": "hibernate initiated", "status": "scheduled", "state_version": ver}, is_enc)
 
 @app.route('/power/sleep', methods=['POST'])
 def sleep():
@@ -1271,7 +1629,9 @@ def sleep():
         _delayed_exec("pmset sleepnow", 1.5)
     else:
         _delayed_exec("systemctl suspend", 1.5)
-    return format_response({"result": "sleep initiated", "status": "scheduled"}, is_enc)
+
+    ver = broadcast_system_event("power_action", {"action": "sleep"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"result": "sleep initiated", "status": "scheduled", "state_version": ver}, is_enc)
 
 @app.route('/power/lock', methods=['POST'])
 def lock():
@@ -1285,7 +1645,9 @@ def lock():
         subprocess.run("pmset displaysleepnow", shell=True)
     else:
         subprocess.run("loginctl lock-session", shell=True)
-    return format_response({"result": "lock initiated"}, is_enc)
+
+    ver = broadcast_system_event("power_action", {"action": "lock"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"result": "lock initiated", "state_version": ver}, is_enc)
 
 @app.route('/power/cancel', methods=['POST'])
 def cancel_shutdown():
@@ -1295,7 +1657,9 @@ def cancel_shutdown():
     )
     if 'windows' in OS_NAME:
         subprocess.run("shutdown /a", shell=True)
-    return format_response({"result": "cancelled"}, is_enc)
+
+    ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=getattr(request, "_device_id", None))
+    return format_response({"result": "cancelled", "state_version": ver}, is_enc)
 
 def select_network_adapter():
     adapters = detect_adapters()
@@ -1468,6 +1832,8 @@ if __name__ == '__main__':
     else:
         print(" Security Mode: [NON-SECURE - Open LAN]")
     print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
+    print(f" Multi-Device Pairing: Active | 4-Digit Admin PIN: [ {ADMIN_PIN} ]")
+    print(f" Multi-Client Sync: SSE Pub/Sub broker enabled at {protocol_str}://0.0.0.0:{server_port}/events")
     vlc_auth_str = "password configured" if (cli_args.vlc_password or DEFAULT_VLC_PASSWORD) else "no password"
     print(f" VLC Proxying: Active on {protocol_str}://0.0.0.0:{server_port}/vlc/ (proxies local VLC port {cli_args.vlc_port}, {vlc_auth_str})")
     print(f" Local Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
@@ -1485,4 +1851,6 @@ if __name__ == '__main__':
     else:
         app.run(host='0.0.0.0', port=server_port)
 """
+
+    val PYTHON_COMPANION_SCRIPT: String = SCRIPT_PART_1 + SCRIPT_PART_2
 }
