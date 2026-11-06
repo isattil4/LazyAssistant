@@ -746,10 +746,14 @@ def set_system_brightness(percent, display_id=None):
 def decrypt_payload_if_needed(raw_data):
     if hasattr(request, '_decrypted_payload') and request._decrypted_payload is not None:
         return request._decrypted_payload
+    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
     if not isinstance(raw_data, dict) or not raw_data.get('encrypted'):
+        # Whitelisted onboarding endpoints like /pair allow initial plain PIN pairing even if server has E2EE enabled
+        if request.path in ["/pair", "/health"] or is_https:
+            return raw_data if isinstance(raw_data, dict) else {}
         if HAS_CRYPTO and ENCRYPTION_KEY:
             raise ValueError("Unencrypted payload rejected in E2EE mode")
-        return raw_data
+        return raw_data if isinstance(raw_data, dict) else {}
     if not HAS_CRYPTO or not aes_gcm_cipher:
         return raw_data
     try:
@@ -1015,7 +1019,11 @@ def pair_device():
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
-    data = decrypt_payload_if_needed(raw_data)
+    try:
+        data = decrypt_payload_if_needed(raw_data)
+    except Exception as e:
+        print(f"[Pairing] Payload decryption warning: {e}, using raw data if dict")
+        data = raw_data if isinstance(raw_data, dict) else {}
     req_pin = str(data.get("pin", "")).strip()
     dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
     dev_name = str(data.get("device_name", "")).strip() or getattr(request, "_device_name", request.remote_addr)

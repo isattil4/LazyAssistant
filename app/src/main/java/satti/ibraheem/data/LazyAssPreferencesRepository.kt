@@ -46,6 +46,7 @@ private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
 private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
 private val KEY_DEVICE_ROLE = stringPreferencesKey("device_role")
 private val KEY_DEVICE_TOKEN = stringPreferencesKey("device_token")
+private val KEY_PROFILES_INITIALIZED = booleanPreferencesKey("profiles_initialized")
 
 data class UserSettings(
     val hapticEnabled: Boolean = true,
@@ -225,6 +226,14 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
 
     suspend fun setDeviceToken(token: String) {
         dataStore.edit { it[KEY_DEVICE_TOKEN] = token }
+    }
+
+    suspend fun hasInitializedProfiles(): Boolean {
+        return dataStore.data.first()[KEY_PROFILES_INITIALIZED] ?: false
+    }
+
+    suspend fun markProfilesInitialized() {
+        dataStore.edit { it[KEY_PROFILES_INITIALIZED] = true }
     }
 
     companion object {

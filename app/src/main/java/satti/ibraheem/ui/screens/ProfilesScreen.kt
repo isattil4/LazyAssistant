@@ -251,32 +251,86 @@ fun ProfilesScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 80.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(state.profiles, key = { it.id }) { profile ->
-                val isSelected = state.selectedProfile?.id == profile.id
+        if (state.profiles.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("empty_profiles_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = BorderStroke(1.dp, PulseBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PulseCyan.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Computer,
+                                contentDescription = null,
+                                tint = PulseCyan,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Text(
+                            text = "No Computers Configured",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimaryDark
+                            )
+                        )
+                        Text(
+                            text = "All profiles have been removed. Scan a QR code or add a PC manually to reconnect.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextSecondaryDark,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 80.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(state.profiles, key = { it.id }) { profile ->
+                    val isSelected = state.selectedProfile?.id == profile.id
 
-                PcProfileItemCard(
-                    profile = profile,
-                    isSelected = isSelected,
-                    onSelect = { onSelectProfile(profile) },
-                    onEdit = {
-                        editingProfile = profile
-                        autoScanOnOpen = false
-                        showEditDialog = true
-                    },
-                    onExport = {
-                        exportingProfile = profile
-                    },
-                    onShareQr = {
-                        qrShareProfile = profile
-                    },
-                    onDelete = { onDeleteProfile(profile) },
-                    onSetDefault = { onSetDefaultProfile(profile) }
-                )
+                    PcProfileItemCard(
+                        profile = profile,
+                        isSelected = isSelected,
+                        onSelect = { onSelectProfile(profile) },
+                        onEdit = {
+                            editingProfile = profile
+                            autoScanOnOpen = false
+                            showEditDialog = true
+                        },
+                        onExport = {
+                            exportingProfile = profile
+                        },
+                        onShareQr = {
+                            qrShareProfile = profile
+                        },
+                        onDelete = { onDeleteProfile(profile) },
+                        onSetDefault = { onSetDefaultProfile(profile) }
+                    )
+                }
             }
         }
     }

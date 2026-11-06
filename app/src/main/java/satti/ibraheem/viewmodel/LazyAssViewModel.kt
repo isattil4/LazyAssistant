@@ -114,7 +114,8 @@ class LazyAssViewModel(
     private fun observeProfiles() {
         viewModelScope.launch {
             dao.getAllProfiles().collectLatest { entities ->
-                if (entities.isEmpty()) {
+                val alreadyInitialized = prefsRepo.hasInitializedProfiles()
+                if (entities.isEmpty() && !alreadyInitialized) {
                     val defaultProfile = PcProfileEntity(
                         name = "My Desktop PC",
                         host = "192.168.1.100",
@@ -126,6 +127,17 @@ class LazyAssViewModel(
                         isDefault = true
                     )
                     dao.insertProfile(defaultProfile)
+                    prefsRepo.markProfilesInitialized()
+                } else if (entities.isEmpty()) {
+                    // User has deleted all profiles: state must reflect no profiles
+                    _uiState.update {
+                        it.copy(
+                            profiles = emptyList(),
+                            selectedProfile = null
+                        )
+                    }
+                    vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
+                    sseEventsJob?.cancel()
                 } else {
                     val domainProfiles = entities.map { it.toDomain() }
                     val currentSelected = _uiState.value.selectedProfile
@@ -999,18 +1011,21 @@ class LazyAssViewModel(
         viewModelScope.launch {
             triggerSuccessHaptic()
             val existingList = dao.getAllProfiles().first()
-            val existing = existingList.find { it.host == payload.host && it.agentPort == payload.port }
-            val profileToSave = payload.toDomainProfile().copy(
-                id = existing?.id ?: 0L,
-                isDefault = existing?.isDefault ?: (existingList.isEmpty())
-            )
-            val finalId = if (existing != null) {
-                dao.updateProfile(PcProfileEntity.fromDomain(profileToSave))
-                existing.id
+            val baseDomain = payload.toDomainProfile()
+            // Always create a new profile when scanning QR. If a profile with the same name exists, append role/counter
+            val nameCount = existingList.count { it.name.startsWith(baseDomain.name) }
+            val uniqueName = if (nameCount > 0) {
+                "${baseDomain.name} (${payload.role.replaceFirstChar { it.uppercase() }}${if (nameCount > 1) " $nameCount" else ""})"
             } else {
-                dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
+                baseDomain.name
             }
-            val finalProfile = profileToSave.copy(id = finalId)
+            val profileToSave = baseDomain.copy(
+                id = 0L,
+                name = uniqueName,
+                isDefault = existingList.isEmpty()
+            )
+            val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
+            val finalProfile = profileToSave.copy(id = newId)
 
             _uiState.update {
                 it.copy(
@@ -1024,10 +1039,12 @@ class LazyAssViewModel(
                 prefsRepo.setDeviceToken(payload.token)
             }
 
-            showNotification("Connected to ${finalProfile.name} as ${payload.role.uppercase()}")
+            showNotification("Added & connected to ${finalProfile.name} as ${payload.role.uppercase()}")
 
-            if (payload.pin.isNotBlank()) {
-                pairDevice(payload.pin)
+            // If token is missing, or a pin was provided, perform pairing to register with server and retrieve session token/key
+            if (payload.token.isBlank() || payload.pin.isNotBlank()) {
+                val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
+                pairDevice(pairPin)
             } else {
                 refreshConnectionStatus(isManual = true)
             }

@@ -86,9 +86,9 @@ data class QrConnectionPayload(
                 vlcPort = profile.vlcPort,
                 useHttps = profile.useHttps,
                 role = if (isAdmin) "admin" else "guest",
-                // For admin QR codes, provide the token or pin. For guest, omit sensitive token or use PIN if configured
-                token = if (isAdmin) profile.authToken else "",
-                pin = pin,
+                // Provide token for immediate authorized access; if no admin token, provide pin
+                token = profile.authToken,
+                pin = if (isAdmin) pin else (pin.ifBlank { "guest" }),
                 encryptionKey = if (profile.useHttps) "" else profile.encryptionKey,
                 isE2eeEnabled = if (profile.useHttps) false else profile.isE2eeEnabled,
                 vlcPassword = profile.vlcPassword,
