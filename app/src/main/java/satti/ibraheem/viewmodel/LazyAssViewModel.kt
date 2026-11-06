@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -17,6 +18,7 @@ import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
+import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
@@ -974,6 +976,14 @@ class LazyAssViewModel(
                 if (pairRes.token.isNotBlank()) {
                     prefsRepo.setDeviceToken(pairRes.token)
                 }
+                if (!pairRes.e2eeKey.isNullOrBlank()) {
+                    val updatedProfile = profile.copy(
+                        encryptionKey = pairRes.e2eeKey,
+                        isE2eeEnabled = true
+                    )
+                    dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+                    _uiState.update { it.copy(selectedProfile = updatedProfile) }
+                }
                 _uiState.update { it.copy(deviceRole = pairRes.role) }
                 showNotification("Paired with ${profile.name} as ${pairRes.role.uppercase()}")
                 refreshConnectedClients()
@@ -981,6 +991,45 @@ class LazyAssViewModel(
             }.onFailure { err ->
                 triggerErrorHaptic()
                 showNotification("Pairing failed: ${err.message}", isError = true)
+            }
+        }
+    }
+
+    fun connectFromQrPayload(payload: QrConnectionPayload) {
+        viewModelScope.launch {
+            triggerSuccessHaptic()
+            val existingList = dao.getAllProfiles().first()
+            val existing = existingList.find { it.host == payload.host && it.agentPort == payload.port }
+            val profileToSave = payload.toDomainProfile().copy(
+                id = existing?.id ?: 0L,
+                isDefault = existing?.isDefault ?: (existingList.isEmpty())
+            )
+            val finalId = if (existing != null) {
+                dao.updateProfile(PcProfileEntity.fromDomain(profileToSave))
+                existing.id
+            } else {
+                dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
+            }
+            val finalProfile = profileToSave.copy(id = finalId)
+
+            _uiState.update {
+                it.copy(
+                    selectedProfile = finalProfile,
+                    deviceRole = payload.role,
+                    isSimulatedMode = false
+                )
+            }
+            prefsRepo.setDeviceRole(payload.role)
+            if (payload.token.isNotBlank()) {
+                prefsRepo.setDeviceToken(payload.token)
+            }
+
+            showNotification("Connected to ${finalProfile.name} as ${payload.role.uppercase()}")
+
+            if (payload.pin.isNotBlank()) {
+                pairDevice(payload.pin)
+            } else {
+                refreshConnectionStatus(isManual = true)
             }
         }
     }

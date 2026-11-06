@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ScreenLockPortrait
@@ -107,11 +109,14 @@ fun SettingsDialog(
     onRevokeClient: (String) -> Unit = {},
     onUpdateDeviceName: (String) -> Unit = {},
     onRefreshClients: () -> Unit = {},
+    onScanQr: (satti.ibraheem.util.QrConnectionPayload) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var showEditNameDialog by remember { mutableStateOf(false) }
     var editedDeviceName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
     var pinInput by remember { mutableStateOf("") }
+    var showQrShareDialog by remember { mutableStateOf(false) }
+    var showQrScanDialog by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1150,6 +1155,62 @@ fun SettingsDialog(
                                     Text("Pair", fontWeight = FontWeight.Bold)
                                 }
                             }
+
+                            // Quick QR Connect Buttons (Invite Guest/Admin or Scan Client QR)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { showQrShareDialog = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_share_qr_button"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PulseCyan.copy(alpha = 0.2f),
+                                        contentColor = PulseCyan
+                                    ),
+                                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.QrCode2,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = PulseCyan
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(
+                                        "Invite via QR",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { showQrScanDialog = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_scan_qr_button"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PulseCyan.copy(alpha = 0.2f),
+                                        contentColor = PulseCyan
+                                    ),
+                                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.QrCodeScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = PulseCyan
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(
+                                        "Scan QR Code",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
                         }
 
                         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
@@ -1464,6 +1525,25 @@ fun SettingsDialog(
                     Text("Cancel", color = TextSecondaryDark)
                 }
             }
+        )
+    }
+
+    // QR Share Invitation Dialog (Guest vs Admin selection)
+    if (showQrShareDialog && state.selectedProfile != null) {
+        QrShareDialog(
+            profile = state.selectedProfile,
+            onDismiss = { showQrShareDialog = false }
+        )
+    }
+
+    // QR Code Scanner Dialog
+    if (showQrScanDialog) {
+        QrScanDialog(
+            onQrScanned = { payload ->
+                showQrScanDialog = false
+                onScanQr(payload)
+            },
+            onDismiss = { showQrScanDialog = false }
         )
     }
 }

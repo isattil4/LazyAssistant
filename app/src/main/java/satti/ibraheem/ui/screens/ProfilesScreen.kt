@@ -56,10 +56,15 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.ExportConfiguredScriptDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.ProfileExportImportDialog
+import satti.ibraheem.ui.components.QrScanDialog
+import satti.ibraheem.ui.components.QrShareDialog
+import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -71,6 +76,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.viewmodel.LazyAssUiState
+
 @Composable
 fun ProfilesScreen(
     state: LazyAssUiState,
@@ -78,10 +84,13 @@ fun ProfilesScreen(
     onSaveProfile: (PcProfile) -> Unit,
     onDeleteProfile: (PcProfile) -> Unit,
     onSetDefaultProfile: (PcProfile) -> Unit,
-    onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> }
+    onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> },
+    onScanQr: (QrConnectionPayload) -> Unit = {}
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
     var showBackupRestoreDialog by remember { mutableStateOf(false) }
+    var showQrScanDialog by remember { mutableStateOf(false) }
+    var qrShareProfile by remember { mutableStateOf<PcProfile?>(null) }
     var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
     var autoScanOnOpen by remember { mutableStateOf(false) }
     var exportingProfile by remember { mutableStateOf<PcProfile?>(null) }
@@ -117,92 +126,126 @@ fun ProfilesScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Primary Action Buttons (Backup/Restore, Scan LAN, Add PC)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = { showBackupRestoreDialog = true },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("backup_restore_profiles_button")
+        // Primary Action Buttons (Backup/Restore, Scan QR, Scan LAN, Add PC)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.Backup,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Backup/Restore",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp,
-                    maxLines = 1
-                )
+                OutlinedButton(
+                    onClick = { showBackupRestoreDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("backup_restore_profiles_button")
+                ) {
+                    Icon(
+                        Icons.Default.Backup,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Backup/Restore",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { showQrScanDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseEmerald),
+                    border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("scan_qr_button")
+                ) {
+                    Icon(
+                        Icons.Default.QrCodeScanner,
+                        contentDescription = null,
+                        tint = PulseEmerald,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Scan QR",
+                        color = PulseEmerald,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
             }
 
-            OutlinedButton(
-                onClick = {
-                    editingProfile = null
-                    autoScanOnOpen = true
-                    showEditDialog = true
-                },
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("scan_lan_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.Radar,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Scan LAN",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
-            }
+                OutlinedButton(
+                    onClick = {
+                        editingProfile = null
+                        autoScanOnOpen = true
+                        showEditDialog = true
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("scan_lan_button")
+                ) {
+                    Icon(
+                        Icons.Default.Radar,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Scan LAN",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
 
-            Button(
-                onClick = {
-                    editingProfile = null
-                    autoScanOnOpen = false
-                    showEditDialog = true
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = Color.Black
-                ),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("add_pc_button")
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Add PC",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
+                Button(
+                    onClick = {
+                        editingProfile = null
+                        autoScanOnOpen = false
+                        showEditDialog = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("add_pc_button")
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Add PC",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
@@ -227,6 +270,9 @@ fun ProfilesScreen(
                     },
                     onExport = {
                         exportingProfile = profile
+                    },
+                    onShareQr = {
+                        qrShareProfile = profile
                     },
                     onDelete = { onDeleteProfile(profile) },
                     onSetDefault = { onSetDefaultProfile(profile) }
@@ -263,6 +309,23 @@ fun ProfilesScreen(
             onDismiss = { showBackupRestoreDialog = false }
         )
     }
+
+    if (showQrScanDialog) {
+        QrScanDialog(
+            onQrScanned = { payload ->
+                onScanQr(payload)
+                showQrScanDialog = false
+            },
+            onDismiss = { showQrScanDialog = false }
+        )
+    }
+
+    if (qrShareProfile != null) {
+        QrShareDialog(
+            profile = qrShareProfile!!,
+            onDismiss = { qrShareProfile = null }
+        )
+    }
 }
 
 @Composable
@@ -272,6 +335,7 @@ private fun PcProfileItemCard(
     onSelect: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
+    onShareQr: () -> Unit,
     onDelete: () -> Unit,
     onSetDefault: () -> Unit
 ) {
@@ -555,6 +619,20 @@ private fun PcProfileItemCard(
                             Icons.Default.Terminal,
                             contentDescription = "Export Server Script",
                             tint = PulseEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onShareQr,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("share_qr_button_${profile.id}")
+                    ) {
+                        Icon(
+                            Icons.Default.QrCode2,
+                            contentDescription = "Share via QR Code",
+                            tint = PulseCyan,
                             modifier = Modifier.size(18.dp)
                         )
                     }

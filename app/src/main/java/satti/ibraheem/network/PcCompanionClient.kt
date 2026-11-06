@@ -79,7 +79,8 @@ class PcCompanionClient(
         isE2eeEnabled: Boolean,
         encryptionKey: String,
         deviceId: String = "",
-        deviceName: String = ""
+        deviceName: String = "",
+        useHttps: Boolean = false
     ) {
         val timestamp = System.currentTimeMillis()
         builder.header("X-LazyAss-Timestamp", timestamp.toString())
@@ -113,7 +114,8 @@ class PcCompanionClient(
             builder.header("X-DeskPulse-Signature", signature)
         }
 
-        if (isE2eeEnabled && encryptionKey.isNotBlank()) {
+        // Disable E2EE headers if HTTPS is active (TLS already provides transport encryption)
+        if (!useHttps && isE2eeEnabled && encryptionKey.isNotBlank()) {
             builder.header("X-LazyAss-Encrypted", "true")
             builder.header("X-LazyAssistant-Encrypted", "true")
             builder.header("X-DeskPulse-Encrypted", "true")
@@ -757,7 +759,8 @@ class PcCompanionClient(
             put("device_id", deviceId)
             put("device_name", deviceName)
         }.toString()
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJson, profile.encryptionKey, profile.isE2eeEnabled)
+        // The client sends the 4-digit PIN in plain JSON (or over TLS) to /pair
+        val finalBody = rawJson
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -769,20 +772,16 @@ class PcCompanionClient(
             path = path,
             bodyString = finalBody,
             authToken = profile.authToken,
-            isE2eeEnabled = profile.isE2eeEnabled,
-            encryptionKey = profile.encryptionKey,
+            isE2eeEnabled = false, // /pair does not require pre-request E2EE
+            encryptionKey = "",
             deviceId = deviceId,
-            deviceName = deviceName
+            deviceName = deviceName,
+            useHttps = profile.useHttps
         )
 
         try {
             client.newCall(reqBuilder.build()).execute().use { response ->
-                val rawBody = response.body?.string() ?: ""
-                val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
-                } else {
-                    rawBody
-                }
+                val body = response.body?.string() ?: ""
                 if (response.isSuccessful) {
                     val json = JSONObject(body)
                     Result.success(
@@ -791,7 +790,8 @@ class PcCompanionClient(
                             deviceId = json.optString("device_id", deviceId),
                             deviceName = json.optString("device_name", deviceName),
                             role = json.optString("role", "guest"),
-                            token = json.optString("token", "")
+                            token = json.optString("token", ""),
+                            e2eeKey = json.optString("e2ee_key").takeIf { it.isNotBlank() }
                         )
                     )
                 } else {

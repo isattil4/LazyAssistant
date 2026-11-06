@@ -831,7 +831,8 @@ def format_payload_str(data_dict, request_was_encrypted=False):
     return json.dumps(data_dict)
 
 def format_response(data_dict, request_was_encrypted=False):
-    if request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
+    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
+    if not is_https and request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
         try:
             plain_bytes = json.dumps(data_dict).encode('utf-8')
             iv = os.urandom(12)
@@ -854,6 +855,11 @@ IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", o
 @app.before_request
 def authenticate_request():
     global LAST_CONNECTION_TIME, IS_CONNECTED
+
+    # Whitelist onboarding and health endpoints from pre-request auth and E2EE enforcement
+    if request.path in ["/health", "/pair"]:
+        return None
+
     now = time.time()
     LAST_CONNECTION_TIME = now
     if not IS_CONNECTED:
@@ -861,13 +867,19 @@ def authenticate_request():
         print(f"\n[Auto-Discovery] Connection established with client {request.remote_addr} ({request.method} {request.path}).")
         print("  -> Stopping UDP broadcast beacon (device is now connected).")
 
-    # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches
+    # Disable E2EE if HTTPS is enabled (TLS already encrypts all traffic)
+    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
+
+    # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches (HTTP only)
     is_client_encrypted = (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
 
-    if (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
+    if is_https:
+        # Transport-layer TLS is active; application-layer E2EE is bypassed
+        pass
+    elif (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
         if not is_client_encrypted:
             return jsonify({
                 "error": "Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode. Your app profile is sending unencrypted requests. Please enable E2EE in the PC profile."
@@ -943,12 +955,12 @@ def authenticate_request():
             if request.path not in ('/pair', '/status', '/events'):
                 return jsonify({
                     "error": "Authentication Mismatch: PC server requires an Auth Token or paired device PIN, but your app profile has an invalid or missing token."
-"""
-
-    private const val SCRIPT_PART_2 = """                }), 401
+                }), 401
 
         # Check HMAC-SHA256 signature if present
-        sig = (
+"""
+
+    private const val SCRIPT_PART_2 = """        sig = (
             request.headers.get("X-LazyAssistant-Signature") or
             request.headers.get("X-LazyAss-Signature", "") or
             request.headers.get("X-DeskPulse-Signature", "")
@@ -1101,14 +1113,19 @@ def pair_device():
     }, source_device_id=dev_id)
 
     print(f"\n[Pairing] Successfully paired device '{dev_name}' (ID: {dev_id[:8]}...) as role [{role.upper()}].")
-    return format_response({
+    res_payload = {
         "status": "paired",
         "device_id": dev_id,
         "device_name": dev_name,
         "role": role,
         "token": dev_token,
         "state_version": STATE_VERSION
-    }, is_enc)
+    }
+    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
+    if ENCRYPTION_KEY and not is_https:
+        res_payload["e2ee_key"] = ENCRYPTION_KEY
+
+    return format_response(res_payload, is_enc)
 
 @app.route('/clients', methods=['GET'])
 def list_clients():
