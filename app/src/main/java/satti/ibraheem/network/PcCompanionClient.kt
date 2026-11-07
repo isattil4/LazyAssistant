@@ -190,7 +190,7 @@ class PcCompanionClient(
                             "Server requires an Auth Token, but none is configured in your app profile."
                     }
 
-                    CompanionStatusResult(
+                    val result = CompanionStatusResult(
                         isOnline = true,
                         latencyMs = elapsed,
                         hostname = hostname,
@@ -204,8 +204,11 @@ class PcCompanionClient(
                         activeClients = activeClients,
                         pairedClients = pairedClients
                     )
+                    satti.ibraheem.util.AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
+                    result
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                satti.ibraheem.util.AppLogger.w("PcClient", "GET /status failed for ${profile.host}: ${e.message}")
                 CompanionStatusResult(isOnline = false, latencyMs = null)
             }
         }

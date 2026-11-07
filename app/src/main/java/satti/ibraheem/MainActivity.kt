@@ -353,6 +353,9 @@ class MainActivity : ComponentActivity() {
                         onUpdateDeviceName = { viewModel.updateDeviceName(it) },
                         onRefreshClients = { viewModel.refreshConnectedClients() },
                         onScanQr = { viewModel.connectFromQrPayload(it) },
+                        onToggleDebugMode = { viewModel.setDebugMode(it) },
+                        onSetLogLevel = { viewModel.setLogLevel(it) },
+                        onClearLogs = { viewModel.clearLogs() },
                         onDismiss = { showSettingsDialog = false }
                     )
                 }

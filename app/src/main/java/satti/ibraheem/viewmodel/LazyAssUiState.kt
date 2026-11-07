@@ -77,7 +77,11 @@ data class LazyAssUiState(
     val deviceRole: String = "admin", // "admin" or "guest"
     val connectedClients: List<ConnectedClient> = emptyList(),
     val stateVersion: Long = 0L,
-    val isSseConnected: Boolean = false
+    val isSseConnected: Boolean = false,
+    // Debug Mode & Logging
+    val isDebugMode: Boolean = false,
+    val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG,
+    val appLogs: List<satti.ibraheem.model.AppLogEntry> = emptyList()
 ) {
     val overallStatus: OverallConnectionStatus
         get() = when {

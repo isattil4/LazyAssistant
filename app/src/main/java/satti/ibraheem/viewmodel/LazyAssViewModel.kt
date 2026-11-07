@@ -69,8 +69,17 @@ class LazyAssViewModel(
         observeSettings()
         observeProfiles()
         observePlaybackState()
+        observeLogs()
         initDeviceIdentity()
         startHeartbeat()
+    }
+
+    private fun observeLogs() {
+        viewModelScope.launch {
+            satti.ibraheem.util.AppLogger.logs.collectLatest { logs ->
+                _uiState.update { it.copy(appLogs = logs) }
+            }
+        }
     }
 
     private fun initDeviceIdentity() {
@@ -79,12 +88,15 @@ class LazyAssViewModel(
             val name = prefsRepo.getDeviceName()
             val settings = prefsRepo.getSettings()
             _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
+            satti.ibraheem.util.AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
         }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
             prefsRepo.settingsFlow.collectLatest { settings ->
+                satti.ibraheem.util.AppLogger.setDebugMode(settings.isDebugMode)
+                satti.ibraheem.util.AppLogger.setMinLogLevel(settings.logLevel)
                 _uiState.update { current ->
                     current.copy(
                         hapticEnabled = settings.hapticEnabled,
@@ -103,7 +115,9 @@ class LazyAssViewModel(
                         quickTilesRequireUnlock = settings.quickTilesRequireUnlock,
                         quickTilesShutdownDelaySeconds = settings.quickTilesShutdownDelaySeconds,
                         quickTilesRestartDelaySeconds = settings.quickTilesRestartDelaySeconds,
-                        controlOrder = settings.controlOrder
+                        controlOrder = settings.controlOrder,
+                        isDebugMode = settings.isDebugMode,
+                        logLevel = settings.logLevel
                     )
                 }
                 vlcPlaybackRepo.setSeekSeconds(settings.vlcSeekSeconds)
@@ -1097,9 +1111,35 @@ class LazyAssViewModel(
     }
 
     private fun showNotification(message: String, isError: Boolean = false) {
+        if (isError) {
+            satti.ibraheem.util.AppLogger.e("Notification", message)
+        } else {
+            satti.ibraheem.util.AppLogger.i("Notification", message)
+        }
         _uiState.update {
             it.copy(lastNotification = UiNotification(message = message, isError = isError))
         }
+    }
+
+    fun setDebugMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setDebugMode(enabled)
+            satti.ibraheem.util.AppLogger.setDebugMode(enabled)
+            satti.ibraheem.util.AppLogger.i("Settings", "Debug mode set to $enabled")
+        }
+    }
+
+    fun setLogLevel(level: satti.ibraheem.model.LogLevel) {
+        viewModelScope.launch {
+            prefsRepo.setLogLevel(level)
+            satti.ibraheem.util.AppLogger.setMinLogLevel(level)
+            satti.ibraheem.util.AppLogger.i("Settings", "Log level set to ${level.label}")
+        }
+    }
+
+    fun clearLogs() {
+        satti.ibraheem.util.AppLogger.clear()
+        showNotification("Application logs cleared")
     }
 
     override fun onCleared() {

@@ -47,6 +47,8 @@ private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
 private val KEY_DEVICE_ROLE = stringPreferencesKey("device_role")
 private val KEY_DEVICE_TOKEN = stringPreferencesKey("device_token")
 private val KEY_PROFILES_INITIALIZED = booleanPreferencesKey("profiles_initialized")
+private val KEY_DEBUG_MODE = booleanPreferencesKey("debug_mode")
+private val KEY_LOG_LEVEL = stringPreferencesKey("log_level")
 
 data class UserSettings(
     val hapticEnabled: Boolean = true,
@@ -68,7 +70,9 @@ data class UserSettings(
     val deviceId: String = "",
     val deviceName: String = "",
     val deviceRole: String = "admin",
-    val deviceToken: String = ""
+    val deviceToken: String = "",
+    val isDebugMode: Boolean = false,
+    val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG
 )
 
 class LazyAssPreferencesRepository private constructor(private val context: Context) {
@@ -101,6 +105,9 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
             val rawControlOrder = prefs[KEY_CONTROL_ORDER]
             val controlOrder = parseControlOrder(rawControlOrder)
 
+            val logLevelStr = prefs[KEY_LOG_LEVEL] ?: satti.ibraheem.model.LogLevel.DEBUG.name
+            val logLevel = satti.ibraheem.model.LogLevel.fromString(logLevelStr)
+
             UserSettings(
                 hapticEnabled = prefs[KEY_HAPTIC_ENABLED] ?: true,
                 hapticIntensity = hapticIntensity,
@@ -121,7 +128,9 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
                 deviceId = prefs[KEY_DEVICE_ID] ?: "",
                 deviceName = prefs[KEY_DEVICE_NAME] ?: "",
                 deviceRole = prefs[KEY_DEVICE_ROLE] ?: "admin",
-                deviceToken = prefs[KEY_DEVICE_TOKEN] ?: ""
+                deviceToken = prefs[KEY_DEVICE_TOKEN] ?: "",
+                isDebugMode = prefs[KEY_DEBUG_MODE] ?: false,
+                logLevel = logLevel
             )
         }
 
@@ -234,6 +243,14 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
 
     suspend fun markProfilesInitialized() {
         dataStore.edit { it[KEY_PROFILES_INITIALIZED] = true }
+    }
+
+    suspend fun setDebugMode(enabled: Boolean) {
+        dataStore.edit { it[KEY_DEBUG_MODE] = enabled }
+    }
+
+    suspend fun setLogLevel(level: satti.ibraheem.model.LogLevel) {
+        dataStore.edit { it[KEY_LOG_LEVEL] = level.name }
     }
 
     companion object {

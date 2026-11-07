@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,11 +20,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -51,10 +54,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,6 +116,9 @@ fun SettingsDialog(
     onUpdateDeviceName: (String) -> Unit = {},
     onRefreshClients: () -> Unit = {},
     onScanQr: (satti.ibraheem.util.QrConnectionPayload) -> Unit = {},
+    onToggleDebugMode: (Boolean) -> Unit = {},
+    onSetLogLevel: (satti.ibraheem.model.LogLevel) -> Unit = {},
+    onClearLogs: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var showEditNameDialog by remember { mutableStateOf(false) }
@@ -117,55 +126,87 @@ fun SettingsDialog(
     var pinInput by remember { mutableStateOf("") }
     var showQrShareDialog by remember { mutableStateOf(false) }
     var showQrScanDialog by remember { mutableStateOf(false) }
+    var showLoggingDialog by remember { mutableStateOf(false) }
+    val dialogSnackbarHostState = remember { SnackbarHostState() }
 
-    AlertDialog(
+    LaunchedEffect(state.lastNotification) {
+        state.lastNotification?.let { notif ->
+            dialogSnackbarHostState.showSnackbar(notif.message)
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("app_settings_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PulseCyan.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = null,
-                        tint = PulseCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Column {
-                    Text(
-                        text = "App Settings",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                    Text(
-                        text = "Theme, quick tiles, haptics & network",
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                    )
-                }
-            }
-        },
-        text = {
-            Column(
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .testTag("app_settings_dialog"),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, PulseBorder)
             ) {
-                // Section 0: Appearance & Theme
-                SectionHeaderLabel(title = "APPEARANCE & THEME", icon = Icons.Default.Palette)
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // Header Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PulseCyan.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = null,
+                                tint = PulseCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = "App Settings",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimaryDark
+                                )
+                            )
+                            Text(
+                                text = "Theme, quick tiles, haptics & network",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Section 0: Appearance & Theme
+                        SectionHeaderLabel(title = "APPEARANCE & THEME", icon = Icons.Default.Palette)
 
                 Card(
                     modifier = Modifier
@@ -1466,22 +1507,175 @@ fun SettingsDialog(
                         }
                     }
                 }
+
+                // Section 5: Diagnostics, Debug Mode & Message Logs
+                SectionHeaderLabel(
+                    title = "DIAGNOSTICS & LOGGING",
+                    icon = Icons.Default.BugReport
+                )
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("diagnostics_settings_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                    border = CardDefaults.outlinedCardBorder()
+                        .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Debug Mode Toggle Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Debug Mode",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimaryDark
+                                    )
+                                )
+                                Text(
+                                    text = "Capture detailed network requests, pairing events, and heartbeat telemetry",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                                )
+                            }
+                            Switch(
+                                checked = state.isDebugMode,
+                                onCheckedChange = { onToggleDebugMode(it) },
+                                colors = switchColors(),
+                                modifier = Modifier.testTag("debug_mode_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // Logging Level Selection
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "LOGGING VERBOSITY LEVEL",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            )
+                            Text(
+                                text = "Filter messages displayed and stored in the application log buffer",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                satti.ibraheem.model.LogLevel.entries.forEach { level ->
+                                    val isSelected = state.logLevel == level
+                                    val chipColor = when (level) {
+                                        satti.ibraheem.model.LogLevel.VERBOSE -> Color.Gray
+                                        satti.ibraheem.model.LogLevel.DEBUG -> PulseCyan
+                                        satti.ibraheem.model.LogLevel.INFO -> PulseEmerald
+                                        satti.ibraheem.model.LogLevel.WARN -> PulseAmber
+                                        satti.ibraheem.model.LogLevel.ERROR -> PulseRose
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isSelected) chipColor.copy(alpha = 0.25f) else PulseCardBg)
+                                            .border(
+                                                1.dp,
+                                                if (isSelected) chipColor else PulseBorder,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable { onSetLogLevel(level) }
+                                            .padding(vertical = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = level.label.take(4),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = if (isSelected) chipColor else TextSecondaryDark,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 10.sp
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+                        // Open Logs Screen / Window Button
+                        Button(
+                            onClick = { showLoggingDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("view_logs_button"),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PulseCyan,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(vertical = 10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.History,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = Color.White
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "View App & System Messages (${state.appLogs.size})",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("settings_done_button")
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                Text("Done", fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.testTag("settings_done_button")
+                ) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
             }
         }
-    )
+    }
+
+        // Overlayed SnackbarHost directly inside the Dialog window on top of settings surface
+        SnackbarHost(
+            hostState = dialogSnackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 16.dp)
+        )
+    }
+}
 
     if (showEditNameDialog) {
         AlertDialog(
@@ -1544,6 +1738,17 @@ fun SettingsDialog(
                 onScanQr(payload)
             },
             onDismiss = { showQrScanDialog = false }
+        )
+    }
+
+    // Diagnostics & App Logging Dialog
+    if (showLoggingDialog) {
+        LoggingDialog(
+            logs = state.appLogs,
+            currentLogLevel = state.logLevel,
+            onSetLogLevel = onSetLogLevel,
+            onClearLogs = onClearLogs,
+            onDismiss = { showLoggingDialog = false }
         )
     }
 }
