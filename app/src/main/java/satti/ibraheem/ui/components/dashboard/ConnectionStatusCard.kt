@@ -286,8 +286,35 @@ fun ConnectionStatusCard(
                     }
                 }
 
-                // Security E2EE / Auth / Open LAN Badge
-                if (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank()) {
+                // Security HTTPS / E2EE / Auth / Open LAN Badge
+                if (profile?.useHttps == true) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(PulseCyan.copy(alpha = 0.18f))
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = PulseCyan,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                "HTTPS",
+                                color = PulseCyan,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                } else if (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank()) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))

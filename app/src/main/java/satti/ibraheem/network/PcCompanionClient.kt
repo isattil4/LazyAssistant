@@ -141,7 +141,8 @@ class PcCompanionClient(
                 isE2eeEnabled = profile.isE2eeEnabled,
                 encryptionKey = profile.encryptionKey,
                 deviceId = deviceId,
-                deviceName = deviceName
+                deviceName = deviceName,
+                useHttps = profile.useHttps
             )
 
             try {
@@ -156,8 +157,8 @@ class PcCompanionClient(
                         )
                     }
                     val rawBody = response.body?.string() ?: ""
-                    val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                        CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                    val body = if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                        CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey, profile.useHttps)
                     } else {
                         rawBody
                     }
@@ -176,16 +177,19 @@ class PcCompanionClient(
                     val activeClients = json.optInt("active_clients", 1)
                     val pairedClients = json.optInt("paired_clients", 1)
 
-                    // Proactively detect connection mode mismatches before user triggers actions
+                    // Proactively detect connection mode mismatches before user triggers actions (HTTP only)
                     var mismatch: String? = null
-                    val serverRequiresE2ee = isE2ee || onlyE2ee
-                    if (serverRequiresE2ee && !profile.isE2eeEnabled) {
-                        mismatch =
-                            "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled. Commands will be rejected."
-                    } else if (!serverRequiresE2ee && profile.isE2eeEnabled) {
-                        mismatch =
-                            "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled. Commands will be rejected."
-                    } else if (isAuth && profile.authToken.isBlank()) {
+                    if (!profile.useHttps) {
+                        val serverRequiresE2ee = isE2ee || onlyE2ee
+                        if (serverRequiresE2ee && !profile.isE2eeEnabled) {
+                            mismatch =
+                                "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled. Commands will be rejected."
+                        } else if (!serverRequiresE2ee && profile.isE2eeEnabled) {
+                            mismatch =
+                                "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled. Commands will be rejected."
+                        }
+                    }
+                    if (isAuth && profile.authToken.isBlank()) {
                         mismatch =
                             "Server requires an Auth Token, but none is configured in your app profile."
                     }
@@ -232,7 +236,8 @@ class PcCompanionClient(
             bodyString = "",
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -277,7 +282,8 @@ class PcCompanionClient(
             bodyString = "",
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -288,8 +294,8 @@ class PcCompanionClient(
                 }
                 val rawBody = response.body?.string()
                     ?: return@withContext Result.failure(Exception("Empty body"))
-                val decryptedBody = if (isE2eeEnabled && encryptionKey.isNotBlank()) {
-                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, encryptionKey)
+                val decryptedBody = if (!useHttps && isE2eeEnabled && encryptionKey.isNotBlank()) {
+                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, encryptionKey, useHttps)
                 } else {
                     rawBody
                 }
@@ -332,7 +338,7 @@ class PcCompanionClient(
         val path = "/audio/volume"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
         val rawJsonPayload = JSONObject().put("volume", clamped).toString()
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled, useHttps)
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -345,7 +351,8 @@ class PcCompanionClient(
             bodyString = finalBody,
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -385,7 +392,7 @@ class PcCompanionClient(
         val path = "/audio/mute"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
         val rawJsonPayload = JSONObject().put("muted", mute).toString()
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled, useHttps)
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -398,7 +405,8 @@ class PcCompanionClient(
             bodyString = finalBody,
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -450,7 +458,8 @@ class PcCompanionClient(
             bodyString = "",
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -461,8 +470,8 @@ class PcCompanionClient(
                 }
                 val rawBody = response.body?.string()
                     ?: return@withContext Result.failure(Exception("Empty body"))
-                val decryptedBody = if (isE2eeEnabled && encryptionKey.isNotBlank()) {
-                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, encryptionKey)
+                val decryptedBody = if (!useHttps && isE2eeEnabled && encryptionKey.isNotBlank()) {
+                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, encryptionKey, useHttps)
                 } else {
                     rawBody
                 }
@@ -535,7 +544,7 @@ class PcCompanionClient(
                 put("display", displayId)
             }
         }.toString()
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled, useHttps)
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -548,7 +557,8 @@ class PcCompanionClient(
             bodyString = finalBody,
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -607,7 +617,7 @@ class PcCompanionClient(
             json.put("delay", delaySeconds)
         }
         val rawJsonPayload = json.toString()
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled, useHttps)
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -620,7 +630,8 @@ class PcCompanionClient(
             bodyString = finalBody,
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -668,7 +679,7 @@ class PcCompanionClient(
         val path = "/power/cancel"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
         val rawJsonPayload = "{}"
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJsonPayload, encryptionKey, isE2eeEnabled, useHttps)
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -681,7 +692,8 @@ class PcCompanionClient(
             bodyString = finalBody,
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey
+            encryptionKey = encryptionKey,
+            useHttps = useHttps
         )
 
         try {
@@ -718,7 +730,8 @@ class PcCompanionClient(
         val finalBody = CryptoUtil.wrapJsonIfEncrypted(
             rawJsonPayload,
             profile.encryptionKey,
-            profile.isE2eeEnabled
+            profile.isE2eeEnabled,
+            profile.useHttps
         )
 
         val reqBuilder = Request.Builder()
@@ -732,7 +745,8 @@ class PcCompanionClient(
             bodyString = finalBody,
             authToken = profile.authToken,
             isE2eeEnabled = profile.isE2eeEnabled,
-            encryptionKey = profile.encryptionKey
+            encryptionKey = profile.encryptionKey,
+            useHttps = profile.useHttps
         )
 
         try {
@@ -824,7 +838,8 @@ class PcCompanionClient(
             isE2eeEnabled = profile.isE2eeEnabled,
             encryptionKey = profile.encryptionKey,
             deviceId = deviceId,
-            deviceName = deviceName
+            deviceName = deviceName,
+            useHttps = profile.useHttps
         )
 
         try {
@@ -833,8 +848,8 @@ class PcCompanionClient(
                     return@withContext Result.failure(Exception(extractErrorMessage(response)))
                 }
                 val rawBody = response.body?.string() ?: ""
-                val body = if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                val body = if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey, profile.useHttps)
                 } else {
                     rawBody
                 }
@@ -872,7 +887,7 @@ class PcCompanionClient(
         val rawJson = JSONObject().apply {
             put("device_id", targetDeviceId)
         }.toString()
-        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJson, profile.encryptionKey, profile.isE2eeEnabled)
+        val finalBody = CryptoUtil.wrapJsonIfEncrypted(rawJson, profile.encryptionKey, profile.isE2eeEnabled, profile.useHttps)
 
         val reqBuilder = Request.Builder()
             .url(url)
@@ -887,7 +902,8 @@ class PcCompanionClient(
             isE2eeEnabled = profile.isE2eeEnabled,
             encryptionKey = profile.encryptionKey,
             deviceId = deviceId,
-            deviceName = deviceName
+            deviceName = deviceName,
+            useHttps = profile.useHttps
         )
 
         try {
@@ -924,7 +940,8 @@ class PcCompanionClient(
             isE2eeEnabled = profile.isE2eeEnabled,
             encryptionKey = profile.encryptionKey,
             deviceId = deviceId,
-            deviceName = deviceName
+            deviceName = deviceName,
+            useHttps = profile.useHttps
         )
 
         val sseClient = client.newBuilder()
@@ -953,8 +970,8 @@ class PcCompanionClient(
                     if (rawData.isNotBlank()) {
                         val parsed = try {
                             val body =
-                                if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                                    CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey)
+                                if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                    CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey, profile.useHttps)
                                 } else {
                                     rawData
                                 }

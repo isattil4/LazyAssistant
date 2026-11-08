@@ -263,9 +263,9 @@ fun ConnectionStatusDialog(
                 )
 
                 // Service 3: Security & E2EE Status Card
-                val isE2ee = profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank()
-                val isAuth = profile?.authToken?.isNotBlank() == true
                 val isHttps = profile?.useHttps == true
+                val isE2ee = !isHttps && (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank())
+                val isAuth = !isE2ee && (profile?.authToken?.isNotBlank() == true)
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -274,6 +274,7 @@ fun ConnectionStatusDialog(
                     border = CardDefaults.outlinedCardBorder().copy(
                         brush = Brush.horizontalGradient(
                             if (isE2ee) listOf(PulseEmerald.copy(alpha = 0.5f), PulseBorder)
+                            else if (isHttps) listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder)
                             else listOf(PulseBorder, PulseBorder)
                         )
                     )
@@ -299,7 +300,7 @@ fun ConnectionStatusDialog(
                                         .size(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(
-                                            if (isE2ee || isAuth) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(
+                                            if (isE2ee || isAuth || isHttps) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(
                                                 alpha = 0.4f
                                             )
                                         ),
@@ -308,7 +309,7 @@ fun ConnectionStatusDialog(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = null,
-                                        tint = if (isE2ee || isAuth) PulseEmerald else TextMutedDark,
+                                        tint = if (isE2ee || isAuth || isHttps) PulseEmerald else TextMutedDark,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -328,6 +329,7 @@ fun ConnectionStatusDialog(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         when {
+                                            isHttps -> PulseCyan.copy(alpha = 0.2f)
                                             isE2ee -> PulseAmber.copy(alpha = 0.2f)
                                             isAuth -> PulseCyan.copy(alpha = 0.2f)
                                             else -> PulseEmerald.copy(alpha = 0.15f)
@@ -336,9 +338,9 @@ fun ConnectionStatusDialog(
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = if (isE2ee) "E2EE ACTIVE" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
+                                    text = if (isHttps) "HTTPS TLS" else if (isE2ee) "E2EE ACTIVE" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (isE2ee) PulseAmber else if (isAuth) PulseCyan else PulseEmerald,
+                                        color = if (isHttps) PulseCyan else if (isE2ee) PulseAmber else if (isAuth) PulseCyan else PulseEmerald,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp
                                     ),

@@ -60,6 +60,8 @@ data class QrConnectionPayload(
         } catch (_: Exception) {
             OsType.WINDOWS
         }
+        val effectiveE2ee = if (useHttps) false else (isE2eeEnabled || encryptionKey.isNotBlank())
+        val effectiveKey = if (useHttps) "" else encryptionKey
         return PcProfile(
             name = name,
             host = host,
@@ -67,8 +69,8 @@ data class QrConnectionPayload(
             vlcPort = vlcPort,
             useHttps = useHttps,
             authToken = token,
-            encryptionKey = if (useHttps) "" else encryptionKey,
-            isE2eeEnabled = if (useHttps) false else isE2eeEnabled,
+            encryptionKey = effectiveKey,
+            isE2eeEnabled = effectiveE2ee,
             vlcPassword = vlcPassword,
             macAddress = macAddress,
             isWolEnabled = macAddress.isNotBlank(),
@@ -79,6 +81,8 @@ data class QrConnectionPayload(
     companion object {
         fun fromProfile(profile: PcProfile, role: String, pin: String = ""): QrConnectionPayload {
             val isAdmin = role.equals("admin", ignoreCase = true)
+            val effectiveE2ee = if (profile.useHttps) false else (profile.isE2eeEnabled || profile.encryptionKey.isNotBlank())
+            val effectiveKey = if (profile.useHttps) "" else profile.encryptionKey
             return QrConnectionPayload(
                 name = profile.name,
                 host = profile.host,
@@ -89,8 +93,8 @@ data class QrConnectionPayload(
                 // Provide token for immediate authorized access; if no admin token, provide pin
                 token = profile.authToken,
                 pin = if (isAdmin) pin else (pin.ifBlank { "guest" }),
-                encryptionKey = if (profile.useHttps) "" else profile.encryptionKey,
-                isE2eeEnabled = if (profile.useHttps) false else profile.isE2eeEnabled,
+                encryptionKey = effectiveKey,
+                isE2eeEnabled = effectiveE2ee,
                 vlcPassword = profile.vlcPassword,
                 macAddress = profile.macAddress,
                 osType = profile.osType.name
@@ -104,17 +108,22 @@ data class QrConnectionPayload(
                     val json = JSONObject(trimmed)
                     val host = json.optString("host", "")
                     if (host.isBlank()) return null
+                    val useHttps = json.optBoolean("https", false)
+                    val e2eeKey = json.optString("e2ee_key", "")
+                    val e2eeFlag = json.optBoolean("e2ee", false)
+                    val effectiveE2ee = if (useHttps) false else (e2eeFlag || e2eeKey.isNotBlank())
+                    val effectiveKey = if (useHttps) "" else e2eeKey
                     QrConnectionPayload(
                         name = json.optString("name", "Remote PC"),
                         host = host,
                         port = json.optInt("port", 5000),
                         vlcPort = json.optInt("vlc_port", 8080),
-                        useHttps = json.optBoolean("https", false),
+                        useHttps = useHttps,
                         role = json.optString("role", "guest"),
                         token = json.optString("token", ""),
                         pin = json.optString("pin", ""),
-                        encryptionKey = json.optString("e2ee_key", ""),
-                        isE2eeEnabled = json.optBoolean("e2ee", false),
+                        encryptionKey = effectiveKey,
+                        isE2eeEnabled = effectiveE2ee,
                         vlcPassword = json.optString("vlc_pwd", ""),
                         macAddress = json.optString("mac", ""),
                         osType = json.optString("os", "WINDOWS")
@@ -125,17 +134,22 @@ data class QrConnectionPayload(
                     val port = uri.port.takeIf { it > 0 }
                         ?: uri.getQueryParameter("port")?.toIntOrNull()
                         ?: 5000
+                    val useHttps = uri.getQueryParameter("https")?.toBooleanStrictOrNull() ?: false
+                    val e2eeKey = uri.getQueryParameter("e2ee_key") ?: ""
+                    val e2eeFlag = uri.getQueryParameter("e2ee")?.toBooleanStrictOrNull() ?: false
+                    val effectiveE2ee = if (useHttps) false else (e2eeFlag || e2eeKey.isNotBlank())
+                    val effectiveKey = if (useHttps) "" else e2eeKey
                     QrConnectionPayload(
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
                         port = port,
                         vlcPort = uri.getQueryParameter("vlc_port")?.toIntOrNull() ?: 8080,
-                        useHttps = uri.getQueryParameter("https")?.toBooleanStrictOrNull() ?: false,
+                        useHttps = useHttps,
                         role = uri.getQueryParameter("role") ?: "guest",
                         token = uri.getQueryParameter("token") ?: "",
                         pin = uri.getQueryParameter("pin") ?: "",
-                        encryptionKey = uri.getQueryParameter("e2ee_key") ?: "",
-                        isE2eeEnabled = uri.getQueryParameter("e2ee")?.toBooleanStrictOrNull() ?: false,
+                        encryptionKey = effectiveKey,
+                        isE2eeEnabled = effectiveE2ee,
                         vlcPassword = uri.getQueryParameter("vlc_pwd") ?: "",
                         macAddress = uri.getQueryParameter("mac") ?: ""
                     )

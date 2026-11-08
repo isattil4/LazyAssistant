@@ -743,16 +743,54 @@ def set_system_brightness(percent, display_id=None):
 
     return False
 
+class DecryptionError(Exception):
+    """Raised when E2EE payload decryption fails due to mismatched keys or malformed payload."""
+    pass
+
+@app.errorhandler(DecryptionError)
+def handle_decryption_error(e):
+    return jsonify({
+        "error": f"Forbidden: {str(e)}"
+    }), 403
+
+@app.errorhandler(ValueError)
+def handle_value_error(e):
+    msg = str(e)
+    status_code = 403 if ("E2EE" in msg or "Decryption" in msg or "InvalidTag" in msg) else 400
+    return jsonify({"error": msg}), status_code
+
+@app.errorhandler(403)
+def handle_forbidden_error(e):
+    return jsonify({"error": getattr(e, "description", "Forbidden: Access denied.")}), 403
+
+@app.errorhandler(401)
+def handle_unauthorized_error(e):
+    return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or PIN required.")}), 401
+
+@app.errorhandler(500)
+def handle_internal_error(e):
+    return jsonify({"error": "Internal server error occurred on PC companion."}), 500
+
+def is_request_https():
+    if ACTIVE_USE_HTTPS:
+        return True
+    if has_request_context():
+        if request.is_secure or request.scheme == 'https' or request.environ.get('wsgi.url_scheme') == 'https':
+            return True
+    return False
+
 def decrypt_payload_if_needed(raw_data):
     if hasattr(request, '_decrypted_payload') and request._decrypted_payload is not None:
         return request._decrypted_payload
-    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
+    if is_request_https():
+        # Under HTTPS (TLS), application-layer E2EE is disabled
+        return raw_data if isinstance(raw_data, dict) else {}
     if not isinstance(raw_data, dict) or not raw_data.get('encrypted'):
         # Whitelisted onboarding endpoints like /pair allow initial plain PIN pairing even if server has E2EE enabled
-        if request.path in ["/pair", "/health"] or is_https:
+        if request.path in ["/pair", "/health"]:
             return raw_data if isinstance(raw_data, dict) else {}
         if HAS_CRYPTO and ENCRYPTION_KEY:
-            raise ValueError("Unencrypted payload rejected in E2EE mode")
+            raise DecryptionError("Unencrypted payload rejected in E2EE mode")
         return raw_data if isinstance(raw_data, dict) else {}
     if not HAS_CRYPTO or not aes_gcm_cipher:
         return raw_data
@@ -763,10 +801,10 @@ def decrypt_payload_if_needed(raw_data):
         return json.loads(decrypted_bytes.decode('utf-8'))
     except Exception as e:
         print(f"[Security] E2EE Decryption error: {e}")
-        raise ValueError(f"Decryption failed: {e}")
+        raise DecryptionError("Decryption failed. The encryption key configured on your app profile does not match this PC server.")
 
 def format_payload_str(data_dict, request_was_encrypted=False):
-    if request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
+    if not is_request_https() and request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
         try:
             plain_bytes = json.dumps(data_dict).encode('utf-8')
             iv = os.urandom(12)
@@ -781,8 +819,7 @@ def format_payload_str(data_dict, request_was_encrypted=False):
     return json.dumps(data_dict)
 
 def format_response(data_dict, request_was_encrypted=False):
-    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
-    if not is_https and request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
+    if not is_request_https() and request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
         try:
             plain_bytes = json.dumps(data_dict).encode('utf-8')
             iv = os.urandom(12)
@@ -818,7 +855,7 @@ def authenticate_request():
         print("  -> Stopping UDP broadcast beacon (device is now connected).")
 
     # Disable E2EE if HTTPS is enabled (TLS already encrypts all traffic)
-    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
+    is_https = is_request_https()
 
     # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches (HTTP only)
     is_client_encrypted = (
@@ -851,7 +888,7 @@ def authenticate_request():
                 except Exception as e:
                     print(f"[Security] E2EE Decryption failure in before_request: {e}")
                     return jsonify({
-                        "error": "Forbidden: Decryption failed. Encryption key mismatch between Android app and PC server."
+                        "error": "Forbidden: Decryption failed. The encryption key configured on your app profile does not match this PC server."
                     }), 403
     else:
         # Server is in Open LAN (unencrypted) mode
@@ -928,7 +965,8 @@ def authenticate_request():
 
 @app.route('/status', methods=['GET'])
 def status():
-    is_enc = (
+    is_https = is_request_https()
+    is_enc = not is_https and (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
@@ -940,9 +978,9 @@ def status():
         "os": OS_NAME,
         "platform": platform.platform(),
         "authenticated": bool(AUTH_TOKEN),
-        "e2ee_enabled": bool(HAS_CRYPTO and ENCRYPTION_KEY),
-        "only_e2ee": bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
-        "use_https": bool(ACTIVE_USE_HTTPS),
+        "e2ee_enabled": False if is_https else bool(HAS_CRYPTO and ENCRYPTION_KEY),
+        "only_e2ee": False if is_https else bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
+        "use_https": bool(is_https or ACTIVE_USE_HTTPS),
         "state_version": STATE_VERSION,
         "device_role": getattr(request, "_client_role", "admin"),
         "device_id": getattr(request, "_device_id", "default_device"),
@@ -1073,9 +1111,12 @@ def pair_device():
         "token": dev_token,
         "state_version": STATE_VERSION
     }
-    is_https = request.is_secure or (SSL_CERT is not None and SSL_KEY is not None)
+    is_https = is_request_https()
     if ENCRYPTION_KEY and not is_https:
         res_payload["e2ee_key"] = ENCRYPTION_KEY
+        res_payload["e2ee_enabled"] = True
+    else:
+        res_payload["e2ee_enabled"] = False
 
     return format_response(res_payload, is_enc)
 
@@ -1793,14 +1834,22 @@ if __name__ == '__main__':
     print("=" * 60)
     print(" Lazy Assistant Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
-    print(f" Transport Protocol: [{protocol_str.upper()} {'(Self-Signed TLS Enabled)' if use_https else '(Plain Unencrypted HTTP)'}]")
-    if HAS_CRYPTO and ENCRYPTION_KEY:
+    if ACTIVE_USE_HTTPS:
+        print(f" Transport Protocol: [HTTPS (Self-Signed TLS Enabled)]")
+        print(f" Security Mode: [TLS TRANSPORT ENCRYPTED (E2EE Bypassed)]")
+        print(f" Payload Encryption: [HTTPS/TLS Transport Layer]")
+    elif HAS_CRYPTO and ENCRYPTION_KEY:
+        print(f" Transport Protocol: [HTTP (Plain Unencrypted HTTP)]")
         print(" Security Mode: [STRICT E2EE ONLY - AES-256-GCM ENFORCED]")
+        print(" Payload Encryption: [AES-256-GCM AEAD ENABLED]")
     elif AUTH_TOKEN:
+        print(f" Transport Protocol: [HTTP (Plain Unencrypted HTTP)]")
         print(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
+        print(" Payload Encryption: [PLAINTEXT - None]")
     else:
+        print(f" Transport Protocol: [HTTP (Plain Unencrypted HTTP)]")
         print(" Security Mode: [NON-SECURE - Open LAN]")
-    print(f" Payload Encryption: {'[AES-256-GCM AEAD ENABLED]' if (HAS_CRYPTO and ENCRYPTION_KEY) else '[PLAINTEXT - None]'}")
+        print(" Payload Encryption: [PLAINTEXT - None]")
     print(f" Multi-Device Pairing: Active | 4-Digit Admin PIN: [ {ADMIN_PIN} ]")
     print(f" Multi-Client Sync: SSE Pub/Sub broker enabled at {protocol_str}://0.0.0.0:{server_port}/events")
     vlc_auth_str = "password configured" if (cli_args.vlc_password or DEFAULT_VLC_PASSWORD) else "no password"

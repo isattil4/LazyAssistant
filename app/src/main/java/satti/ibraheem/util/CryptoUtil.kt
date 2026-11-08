@@ -134,10 +134,15 @@ object CryptoUtil {
     }
 
     /**
-     * Wraps a JSON payload in an AES-256-GCM encrypted envelope if secretKey is provided.
+     * Wraps a JSON payload in an AES-256-GCM encrypted envelope if secretKey is provided and not HTTPS.
      */
-    fun wrapJsonIfEncrypted(plainJson: String, secretKey: String, isE2eeEnabled: Boolean): String {
-        if (!isE2eeEnabled || secretKey.isBlank()) {
+    fun wrapJsonIfEncrypted(
+        plainJson: String,
+        secretKey: String,
+        isE2eeEnabled: Boolean,
+        useHttps: Boolean = false
+    ): String {
+        if (useHttps || !isE2eeEnabled || secretKey.isBlank()) {
             return plainJson
         }
         val encrypted = encryptAesGcm(plainJson, secretKey)
@@ -145,10 +150,14 @@ object CryptoUtil {
     }
 
     /**
-     * Unwraps and decrypts an AES-256-GCM encrypted response envelope if present.
+     * Unwraps and decrypts an AES-256-GCM encrypted response envelope if present and not HTTPS.
      */
-    fun unwrapJsonIfEncrypted(rawBody: String, secretKey: String): String {
-        if (secretKey.isBlank()) return rawBody
+    fun unwrapJsonIfEncrypted(
+        rawBody: String,
+        secretKey: String,
+        useHttps: Boolean = false
+    ): String {
+        if (useHttps || secretKey.isBlank()) return rawBody
         val payload = EncryptedPayload.fromJsonString(rawBody) ?: return rawBody
         return try {
             decryptAesGcm(payload.iv, payload.ciphertext, secretKey)

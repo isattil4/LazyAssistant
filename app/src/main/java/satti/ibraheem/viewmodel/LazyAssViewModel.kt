@@ -486,8 +486,14 @@ class LazyAssViewModel(
             vlcPlaybackRepo.updateStatus(vlcRes)
 
             if (modeMismatch != null) {
-                triggerErrorHaptic()
-                showNotification("⚠️ Server Rejection: $modeMismatch", isError = true)
+                if (statusResult.isE2eeEnabled && !profile.useHttps && profile.encryptionKey.isNotBlank() && !profile.isE2eeEnabled) {
+                    val healed = profile.copy(isE2eeEnabled = true)
+                    dao.updateProfile(PcProfileEntity.fromDomain(healed))
+                    _uiState.update { it.copy(selectedProfile = healed, modeMismatchWarning = null) }
+                } else {
+                    triggerErrorHaptic()
+                    showNotification("⚠️ Server Rejection: $modeMismatch", isError = true)
+                }
             }
 
             if (online) {
@@ -1002,13 +1008,13 @@ class LazyAssViewModel(
                 if (pairRes.token.isNotBlank()) {
                     prefsRepo.setDeviceToken(pairRes.token)
                 }
-                if (!pairRes.e2eeKey.isNullOrBlank()) {
+                if (!pairRes.e2eeKey.isNullOrBlank() && !profile.useHttps) {
                     val updatedProfile = profile.copy(
                         encryptionKey = pairRes.e2eeKey,
                         isE2eeEnabled = true
                     )
                     dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
-                    _uiState.update { it.copy(selectedProfile = updatedProfile) }
+                    _uiState.update { it.copy(selectedProfile = updatedProfile, modeMismatchWarning = null) }
                 }
                 _uiState.update { it.copy(deviceRole = pairRes.role) }
                 showNotification("Paired with ${profile.name} as ${pairRes.role.uppercase()}")
@@ -1033,10 +1039,15 @@ class LazyAssViewModel(
             } else {
                 baseDomain.name
             }
+            val effectiveE2ee = !payload.useHttps && (payload.isE2eeEnabled || payload.encryptionKey.isNotBlank())
+            val effectiveKey = if (payload.useHttps) "" else payload.encryptionKey
             val profileToSave = baseDomain.copy(
                 id = 0L,
                 name = uniqueName,
-                isDefault = existingList.isEmpty()
+                isDefault = existingList.isEmpty(),
+                isE2eeEnabled = effectiveE2ee,
+                encryptionKey = effectiveKey,
+                useHttps = payload.useHttps
             )
             val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
             val finalProfile = profileToSave.copy(id = newId)
@@ -1045,7 +1056,8 @@ class LazyAssViewModel(
                 it.copy(
                     selectedProfile = finalProfile,
                     deviceRole = payload.role,
-                    isSimulatedMode = false
+                    isSimulatedMode = false,
+                    modeMismatchWarning = null
                 )
             }
             prefsRepo.setDeviceRole(payload.role)
@@ -1055,9 +1067,9 @@ class LazyAssViewModel(
 
             showNotification("Added & connected to ${finalProfile.name} as ${payload.role.uppercase()}")
 
-            // If token is missing, or a pin was provided, perform pairing to register with server and retrieve session token/key
-            if (payload.token.isBlank() || payload.pin.isNotBlank()) {
-                val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
+            // Always pair or sync if token is missing, pin was provided, or if E2EE key is missing on HTTP
+            val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
+            if (payload.token.isBlank() || payload.pin.isNotBlank() || (!payload.useHttps && finalProfile.encryptionKey.isBlank())) {
                 pairDevice(pairPin)
             } else {
                 refreshConnectionStatus(isManual = true)
