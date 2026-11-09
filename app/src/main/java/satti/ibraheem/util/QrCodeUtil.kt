@@ -30,7 +30,9 @@ data class QrConnectionPayload(
     val isE2eeEnabled: Boolean = false,
     val vlcPassword: String = "",
     val macAddress: String = "",
-    val osType: String = "WINDOWS"
+    val osType: String = "WINDOWS",
+    val ts: Long = 0L,
+    val sig: String = ""
 ) {
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
 
@@ -41,7 +43,7 @@ data class QrConnectionPayload(
             put("name", name)
             put("host", host)
             put("port", port)
-            put("vlc_port", vlcPort)
+            if (vlcPort > 0) put("vlc_port", vlcPort)
             put("https", useHttps)
             put("role", role)
             if (token.isNotBlank()) put("token", token)
@@ -51,6 +53,8 @@ data class QrConnectionPayload(
             if (vlcPassword.isNotBlank()) put("vlc_pwd", vlcPassword)
             if (macAddress.isNotBlank()) put("mac", macAddress)
             put("os", osType)
+            if (ts > 0L) put("ts", ts)
+            if (sig.isNotBlank()) put("sig", sig)
         }.toString()
     }
 
@@ -66,7 +70,7 @@ data class QrConnectionPayload(
             name = name,
             host = host,
             agentPort = port,
-            vlcPort = vlcPort,
+            vlcPort = if (vlcPort > 0) vlcPort else port,
             useHttps = useHttps,
             authToken = token,
             encryptionKey = effectiveKey,
@@ -79,25 +83,41 @@ data class QrConnectionPayload(
     }
 
     companion object {
+        fun computeQrSignature(host: String, port: Int, role: String, ts: Long, secret: String): String {
+            if (secret.isBlank()) return ""
+            val canonicalData = "v=1&host=$host&port=$port&role=${role.lowercase()}&ts=$ts"
+            return CryptoUtil.computeHmacSha256(canonicalData, secret)
+        }
+
         fun fromProfile(profile: PcProfile, role: String, pin: String = ""): QrConnectionPayload {
             val isAdmin = role.equals("admin", ignoreCase = true)
             val effectiveE2ee = if (profile.useHttps) false else (profile.isE2eeEnabled || profile.encryptionKey.isNotBlank())
             val effectiveKey = if (profile.useHttps) "" else profile.encryptionKey
+            val ts = System.currentTimeMillis()
+            val signingSecret = profile.authToken.ifBlank { profile.encryptionKey }.ifBlank { pin }
+            val calculatedSig = if (signingSecret.isNotBlank()) {
+                computeQrSignature(profile.host, profile.agentPort, if (isAdmin) "admin" else "guest", ts, signingSecret)
+            } else ""
+
             return QrConnectionPayload(
                 name = profile.name,
                 host = profile.host,
                 port = profile.agentPort,
-                vlcPort = profile.vlcPort,
+                // Strip VLC port and password for guest (Issue 2)
+                vlcPort = if (isAdmin) profile.vlcPort else 0,
                 useHttps = profile.useHttps,
                 role = if (isAdmin) "admin" else "guest",
-                // Provide token for immediate authorized access; if no admin token, provide pin
-                token = profile.authToken,
-                pin = if (isAdmin) pin else (pin.ifBlank { "guest" }),
+                // Provide token or pin only if admin (Option C)
+                token = if (isAdmin) profile.authToken else "",
+                pin = if (isAdmin) pin else "",
                 encryptionKey = effectiveKey,
                 isE2eeEnabled = effectiveE2ee,
-                vlcPassword = profile.vlcPassword,
-                macAddress = profile.macAddress,
-                osType = profile.osType.name
+                // Strip sensitive credentials for guest (Issue 2)
+                vlcPassword = if (isAdmin) profile.vlcPassword else "",
+                macAddress = if (isAdmin) profile.macAddress else "",
+                osType = profile.osType.name,
+                ts = ts,
+                sig = calculatedSig
             )
         }
 
@@ -117,7 +137,7 @@ data class QrConnectionPayload(
                         name = json.optString("name", "Remote PC"),
                         host = host,
                         port = json.optInt("port", 5000),
-                        vlcPort = json.optInt("vlc_port", 8080),
+                        vlcPort = json.optInt("vlc_port", 0),
                         useHttps = useHttps,
                         role = json.optString("role", "guest"),
                         token = json.optString("token", ""),
@@ -126,7 +146,9 @@ data class QrConnectionPayload(
                         isE2eeEnabled = effectiveE2ee,
                         vlcPassword = json.optString("vlc_pwd", ""),
                         macAddress = json.optString("mac", ""),
-                        osType = json.optString("os", "WINDOWS")
+                        osType = json.optString("os", "WINDOWS"),
+                        ts = json.optLong("ts", 0L),
+                        sig = json.optString("sig", "")
                     )
                 } else if (trimmed.startsWith("lazyass://") || trimmed.startsWith("deskpulse://")) {
                     val uri = Uri.parse(trimmed)
@@ -143,7 +165,7 @@ data class QrConnectionPayload(
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
                         port = port,
-                        vlcPort = uri.getQueryParameter("vlc_port")?.toIntOrNull() ?: 8080,
+                        vlcPort = uri.getQueryParameter("vlc_port")?.toIntOrNull() ?: 0,
                         useHttps = useHttps,
                         role = uri.getQueryParameter("role") ?: "guest",
                         token = uri.getQueryParameter("token") ?: "",
@@ -151,7 +173,9 @@ data class QrConnectionPayload(
                         encryptionKey = effectiveKey,
                         isE2eeEnabled = effectiveE2ee,
                         vlcPassword = uri.getQueryParameter("vlc_pwd") ?: "",
-                        macAddress = uri.getQueryParameter("mac") ?: ""
+                        macAddress = uri.getQueryParameter("mac") ?: "",
+                        ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,
+                        sig = uri.getQueryParameter("sig") ?: ""
                     )
                 } else {
                     null

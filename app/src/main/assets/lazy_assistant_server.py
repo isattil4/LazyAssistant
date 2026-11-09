@@ -1082,6 +1082,52 @@ def system_events_stream():
         'Connection': 'keep-alive'
     })
 
+def compute_qr_hmac(host, port, role, ts, secret):
+    if not secret:
+        return ""
+    data_str = f"v=1&host={host}&port={port}&role={role.lower()}&ts={ts}"
+    return hmac.new(secret.encode("utf-8"), data_str.encode("utf-8"), hashlib.sha256).hexdigest()
+
+def verify_qr_signature(role, ts, sig, host="", port=0):
+    if not sig or not ts:
+        return False
+    candidate_secrets = set()
+    if AUTH_TOKEN:
+        candidate_secrets.add(AUTH_TOKEN)
+    if ENCRYPTION_KEY:
+        candidate_secrets.add(ENCRYPTION_KEY)
+    if ADMIN_PIN:
+        candidate_secrets.add(ADMIN_PIN)
+
+    cdata = load_clients_data()
+    for dev in cdata.get("devices", {}).values():
+        if dev.get("role") == "admin" and dev.get("token"):
+            candidate_secrets.add(dev["token"])
+
+    candidate_ports = [port] if port else []
+    if PORT not in candidate_ports:
+        candidate_ports.append(PORT)
+
+    candidate_hosts = []
+    if host:
+        candidate_hosts.append(host)
+    if request and request.host:
+        h = request.host.split(":")[0]
+        if h and h not in candidate_hosts:
+            candidate_hosts.append(h)
+    for adapter in get_local_ip_adapters():
+        ip = adapter.get("ip")
+        if ip and ip not in candidate_hosts:
+            candidate_hosts.append(ip)
+
+    for secret in candidate_secrets:
+        for chost in candidate_hosts:
+            for cport in candidate_ports:
+                expected = compute_qr_hmac(chost, cport, role, ts, secret)
+                if hmac.compare_digest(expected, sig.lower()):
+                    return True
+    return False
+
 @app.route('/pair', methods=['POST'])
 def pair_device():
     raw_data = request.get_json(silent=True) or {}
@@ -1097,16 +1143,40 @@ def pair_device():
     req_pin = str(data.get("pin", "")).strip()
     dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
     dev_name = str(data.get("device_name", "")).strip() or getattr(request, "_device_name", request.remote_addr)
+    req_role = str(data.get("role", "")).strip().lower()
+    req_sig = str(data.get("sig", "")).strip()
+    try:
+        req_ts = int(data.get("ts", 0))
+    except (ValueError, TypeError):
+        req_ts = 0
+    req_host = str(data.get("host", "")).strip()
+    try:
+        req_port = int(data.get("port", PORT))
+    except (ValueError, TypeError):
+        req_port = PORT
 
     cdata = load_clients_data()
     devices = cdata.get("devices", {})
 
+    is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port)
+    is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port)
+
+    # Detect escalation: signature was issued for guest, but client requested admin
+    if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
+        return jsonify({
+            "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+        }), 403
+
     is_admin = False
     if req_pin and req_pin == ADMIN_PIN:
         is_admin = True
-    elif not devices and (not req_pin or req_pin == ADMIN_PIN):
+    elif is_valid_admin_sig:
         is_admin = True
-    elif req_pin in ("0000", "guest", ""):
+    elif req_role == "admin":
+        return jsonify({
+            "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+        }), 403
+    elif is_valid_guest_sig or req_role == "guest" or req_pin in ("0000", "guest", ""):
         is_admin = False
     else:
         return jsonify({

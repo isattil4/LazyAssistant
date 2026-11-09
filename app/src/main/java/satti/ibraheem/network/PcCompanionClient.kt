@@ -767,7 +767,10 @@ class PcCompanionClient(
         profile: PcProfile,
         pin: String,
         deviceId: String,
-        deviceName: String
+        deviceName: String,
+        role: String = "",
+        sig: String = "",
+        ts: Long = 0L
     ): Result<PairResult> = withContext(Dispatchers.IO) {
         val path = "/pair"
         val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
@@ -775,6 +778,11 @@ class PcCompanionClient(
             put("pin", pin)
             put("device_id", deviceId)
             put("device_name", deviceName)
+            if (role.isNotBlank()) put("role", role)
+            if (sig.isNotBlank()) put("sig", sig)
+            if (ts > 0L) put("ts", ts)
+            if (profile.host.isNotBlank()) put("host", profile.host)
+            put("port", profile.agentPort)
         }.toString()
         // The client sends the 4-digit PIN in plain JSON (or over TLS) to /pair
         val finalBody = rawJson

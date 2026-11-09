@@ -70,9 +70,12 @@ class PcSystemRepository(
         profile: PcProfile,
         pin: String,
         deviceId: String,
-        deviceName: String
+        deviceName: String,
+        role: String = "",
+        sig: String = "",
+        ts: Long = 0L
     ): Result<satti.ibraheem.model.PairResult> {
-        return client.pairDevice(profile, pin, deviceId, deviceName)
+        return client.pairDevice(profile, pin, deviceId, deviceName, role, sig, ts)
     }
 
     suspend fun getClients(

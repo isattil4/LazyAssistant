@@ -996,14 +996,14 @@ class LazyAssViewModel(
         }
     }
 
-    fun pairDevice(pin: String) {
+    fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) {
         val profile = _uiState.value.selectedProfile ?: return
         triggerClickHaptic()
         viewModelScope.launch {
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
             _uiState.update { it.copy(isExecutingAction = true) }
-            val res = systemRepo.pairDevice(profile, pin, devId, devName)
+            val res = systemRepo.pairDevice(profile, pin, devId, devName, requestedRole, sig, ts)
             _uiState.update { it.copy(isExecutingAction = false) }
             res.onSuccess { pairRes ->
                 triggerSuccessHaptic()
@@ -1081,10 +1081,10 @@ class LazyAssViewModel(
 
             showNotification("Added & connected to ${finalProfile.name} as ${payload.role.uppercase()}")
 
-            // Always pair or sync if token is missing, pin was provided, or if E2EE key is missing on HTTP
+            // Always pair or sync if token is missing, pin was provided, sig provided, or if E2EE key is missing on HTTP
             val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
-            if (payload.token.isBlank() || payload.pin.isNotBlank() || (!payload.useHttps && finalProfile.encryptionKey.isBlank())) {
-                pairDevice(pairPin)
+            if (payload.token.isBlank() || payload.pin.isNotBlank() || (!payload.useHttps && finalProfile.encryptionKey.isBlank()) || payload.sig.isNotBlank()) {
+                pairDevice(pairPin, requestedRole = payload.role, sig = payload.sig, ts = payload.ts)
             } else {
                 refreshConnectionStatus(isManual = true)
             }
