@@ -18,6 +18,7 @@ import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
@@ -516,8 +517,10 @@ class LazyAssViewModel(
                 startSystemEventStream(profile)
             }
 
-            if (online || vlcRes.isConnected) {
+            if (vlcRes.isConnected) {
                 startVlcEventStream(profile)
+            } else {
+                vlcPlaybackRepo.stopStream()
             }
 
             if (isManual) {
@@ -544,7 +547,7 @@ class LazyAssViewModel(
             },
             onError = { errMsg ->
                 _uiState.update { it.copy(isVlcOnline = false, vlcStatus = it.vlcStatus.copy(isConnected = false)) }
-                showNotification(errMsg, isError = true)
+                AppLogger.w("VlcStream", errMsg)
             }
         )
     }
@@ -1005,18 +1008,29 @@ class LazyAssViewModel(
             res.onSuccess { pairRes ->
                 triggerSuccessHaptic()
                 prefsRepo.setDeviceRole(pairRes.role)
+                val newAuthToken = pairRes.token.ifBlank { profile.authToken }
                 if (pairRes.token.isNotBlank()) {
                     prefsRepo.setDeviceToken(pairRes.token)
                 }
-                if (!pairRes.e2eeKey.isNullOrBlank() && !profile.useHttps) {
-                    val updatedProfile = profile.copy(
-                        encryptionKey = pairRes.e2eeKey,
-                        isE2eeEnabled = true
-                    )
-                    dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
-                    _uiState.update { it.copy(selectedProfile = updatedProfile, modeMismatchWarning = null) }
+                val updatedKey = if (!pairRes.e2eeKey.isNullOrBlank() && !profile.useHttps) {
+                    pairRes.e2eeKey
+                } else {
+                    profile.encryptionKey
                 }
-                _uiState.update { it.copy(deviceRole = pairRes.role) }
+                val effectiveE2ee = if (profile.useHttps) false else (profile.isE2eeEnabled || updatedKey.isNotBlank())
+                val updatedProfile = profile.copy(
+                    authToken = newAuthToken,
+                    encryptionKey = updatedKey,
+                    isE2eeEnabled = effectiveE2ee
+                )
+                dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+                _uiState.update {
+                    it.copy(
+                        selectedProfile = updatedProfile,
+                        deviceRole = pairRes.role,
+                        modeMismatchWarning = null
+                    )
+                }
                 showNotification("Paired with ${profile.name} as ${pairRes.role.uppercase()}")
                 refreshConnectedClients()
                 refreshConnectionStatus(isManual = false)

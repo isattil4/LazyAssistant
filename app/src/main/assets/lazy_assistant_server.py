@@ -62,6 +62,7 @@ import urllib.parse
 import ssl
 import queue
 import secrets
+import copy
 from flask import Flask, request, jsonify, Response, has_request_context, stream_with_context
 
 # Pre-configuration profile slots (injected when exported from Lazy Assistant app)
@@ -420,22 +421,38 @@ CLIENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clients
 clients_lock = threading.Lock()
 ACTIVE_CLIENTS = {}
 active_clients_lock = threading.Lock()
+CLIENTS_CACHE = None
+CLIENTS_CACHE_MTIME = 0.0
 
 def load_clients_data():
+    global CLIENTS_CACHE, CLIENTS_CACHE_MTIME
     with clients_lock:
         if os.path.exists(CLIENTS_FILE):
             try:
+                mtime = os.path.getmtime(CLIENTS_FILE)
+                if CLIENTS_CACHE is not None and mtime == CLIENTS_CACHE_MTIME:
+                    return copy.deepcopy(CLIENTS_CACHE)
                 with open(CLIENTS_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    CLIENTS_CACHE = json.load(f)
+                    CLIENTS_CACHE_MTIME = mtime
+                    return copy.deepcopy(CLIENTS_CACHE)
             except Exception as e:
                 print(f"[Clients Warning] Could not read clients.json: {e}")
+                if CLIENTS_CACHE is not None:
+                    return copy.deepcopy(CLIENTS_CACHE)
         return {"admin_pin": "", "devices": {}}
 
 def save_clients_data(data):
+    global CLIENTS_CACHE, CLIENTS_CACHE_MTIME
     with clients_lock:
         try:
             with open(CLIENTS_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
+            CLIENTS_CACHE = copy.deepcopy(data)
+            try:
+                CLIENTS_CACHE_MTIME = os.path.getmtime(CLIENTS_FILE)
+            except Exception:
+                CLIENTS_CACHE_MTIME = time.time()
         except Exception as e:
             print(f"[Clients Warning] Could not save clients.json: {e}")
 
@@ -481,6 +498,10 @@ def get_device_role(device_id, provided_token=""):
         dev = devs[device_id]
         if not provided_token or dev.get("token") == provided_token:
             return dev.get("role", "guest")
+    if provided_token:
+        for did, dev in devs.items():
+            if dev.get("token") == provided_token:
+                return dev.get("role", "guest")
     if not devs and not AUTH_TOKEN:
         return "admin"
     return "guest"
@@ -933,7 +954,18 @@ def authenticate_request():
 
     cdata = load_clients_data()
     known_devices = cdata.get("devices", {})
-    is_valid_device_token = bool(token and device_id in known_devices and known_devices[device_id].get("token") == token)
+    is_valid_device_token = False
+    if token:
+        if device_id in known_devices and known_devices[device_id].get("token") == token:
+            is_valid_device_token = True
+        else:
+            for did, dinfo in known_devices.items():
+                if dinfo.get("token") == token:
+                    is_valid_device_token = True
+                    if device_id and device_id != "default_device" and device_id != did:
+                        known_devices[device_id] = dinfo
+                        save_clients_data(cdata)
+                    break
 
     # 3. Enforce Auth Token and HMAC signature if configured
     if AUTH_TOKEN:
