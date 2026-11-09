@@ -1104,21 +1104,25 @@ def verify_qr_signature(role, ts, sig, host="", port=0):
         if dev.get("role") == "admin" and dev.get("token"):
             candidate_secrets.add(dev["token"])
 
+    server_port = getattr(cli_args, 'port', DEFAULT_PORT)
     candidate_ports = [port] if port else []
-    if PORT not in candidate_ports:
-        candidate_ports.append(PORT)
+    if server_port not in candidate_ports:
+        candidate_ports.append(server_port)
 
     candidate_hosts = []
     if host:
         candidate_hosts.append(host)
-    if request and request.host:
+    if has_request_context() and request and request.host:
         h = request.host.split(":")[0]
         if h and h not in candidate_hosts:
             candidate_hosts.append(h)
-    for adapter in get_local_ip_adapters():
-        ip = adapter.get("ip")
-        if ip and ip not in candidate_hosts:
-            candidate_hosts.append(ip)
+    try:
+        for adapter in detect_adapters():
+            ip = adapter.get("ip")
+            if ip and ip not in candidate_hosts:
+                candidate_hosts.append(ip)
+    except Exception:
+        pass
 
     for secret in candidate_secrets:
         for chost in candidate_hosts:
@@ -1149,11 +1153,12 @@ def pair_device():
         req_ts = int(data.get("ts", 0))
     except (ValueError, TypeError):
         req_ts = 0
+    server_port = getattr(cli_args, 'port', DEFAULT_PORT)
     req_host = str(data.get("host", "")).strip()
     try:
-        req_port = int(data.get("port", PORT))
+        req_port = int(data.get("port", server_port))
     except (ValueError, TypeError):
-        req_port = PORT
+        req_port = server_port
 
     cdata = load_clients_data()
     devices = cdata.get("devices", {})
