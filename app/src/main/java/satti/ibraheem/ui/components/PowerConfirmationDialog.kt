@@ -61,7 +61,13 @@ fun PowerConfirmationDialog(
     onDismiss: () -> Unit
 ) {
     var selectedDelayMinutes by remember { mutableIntStateOf(0) }
-    val isRestrictedPowerAction = action in listOf(PowerAction.SHUTDOWN, PowerAction.HIBERNATE, PowerAction.RESTART)
+    val isRestrictedPowerAction = action in listOf(
+        PowerAction.SHUTDOWN,
+        PowerAction.HIBERNATE,
+        PowerAction.RESTART,
+        PowerAction.SLEEP,
+        PowerAction.LOCK
+    )
     val isRestrictedByRole = isRestrictedPowerAction && !deviceRole.equals("admin", ignoreCase = true)
 
     val (actionColor, actionIcon) = when (action) {

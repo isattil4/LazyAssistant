@@ -502,9 +502,9 @@ def get_device_role(device_id, provided_token=""):
         for did, dev in devs.items():
             if dev.get("token") == provided_token:
                 return dev.get("role", "guest")
-    if not devs and not AUTH_TOKEN:
-        return "admin"
-    return "guest"
+    if AUTH_TOKEN:
+        return "guest"
+    return "admin"
 
 # Windows audio initialization (Pycaw)
 HAS_PYCAW = False
@@ -1182,14 +1182,15 @@ def list_clients():
     }, is_enc)
 
 @app.route('/clients/revoke', methods=['POST'])
-def revoke_client():
+@app.route('/clients/<path:target_dev_id>/revoke', methods=['POST', 'DELETE'])
+def revoke_client(target_dev_id=None):
     raw_data = request.get_json(silent=True) or {}
     is_enc = raw_data.get('encrypted', False) or (
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
     data = decrypt_payload_if_needed(raw_data)
-    target_id = str(data.get("device_id", "")).strip()
+    target_id = str(target_dev_id or data.get("device_id", "") or request.args.get("device_id", "")).strip()
 
     if getattr(request, "_client_role", "guest") != "admin":
         return jsonify({
@@ -1198,20 +1199,40 @@ def revoke_client():
 
     cdata = load_clients_data()
     devices = cdata.get("devices", {})
+
+    found_key = None
     if target_id in devices:
-        removed = devices.pop(target_id)
+        found_key = target_id
+    else:
+        for did, dinfo in devices.items():
+            if did.lower() == target_id.lower() or dinfo.get("name", "").lower() == target_id.lower():
+                found_key = did
+                break
+
+    device_name = target_id
+    if found_key:
+        removed = devices.pop(found_key)
+        device_name = removed.get("name", found_key)
         cdata["devices"] = devices
         save_clients_data(cdata)
-        with active_clients_lock:
-            ACTIVE_CLIENTS.pop(target_id, None)
 
+    with active_clients_lock:
+        if found_key in ACTIVE_CLIENTS:
+            act = ACTIVE_CLIENTS.pop(found_key)
+            device_name = act.get("name", device_name)
+        elif target_id in ACTIVE_CLIENTS:
+            act = ACTIVE_CLIENTS.pop(target_id)
+            device_name = act.get("name", device_name)
+            found_key = target_id
+
+    if found_key:
         broadcast_system_event("client_revoked", {
-            "device_id": target_id,
-            "name": removed.get("name", target_id)
+            "device_id": found_key,
+            "name": device_name
         }, source_device_id=getattr(request, "_device_id", None))
 
-        print(f"[Pairing] Revoked access for device '{removed.get('name')}' ({target_id}).")
-        return format_response({"status": "revoked", "device_id": target_id}, is_enc)
+        print(f"[Pairing] Revoked access for device '{device_name}' ({found_key}).")
+        return format_response({"status": "revoked", "device_id": found_key}, is_enc)
 
     return jsonify({"error": "Device not found"}), 404
 
@@ -1665,6 +1686,12 @@ def sleep():
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
+
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Power actions (Sleep) are restricted to Admin devices. Your device is connected as Guest."
+        }), 403
+
     if 'windows' in OS_NAME:
         _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
     elif 'darwin' in OS_NAME:
@@ -1681,6 +1708,12 @@ def lock():
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
+
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Power actions (Lock) are restricted to Admin devices. Your device is connected as Guest."
+        }), 403
+
     if 'windows' in OS_NAME:
         subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
     elif 'darwin' in OS_NAME:
@@ -1697,6 +1730,12 @@ def cancel_shutdown():
         request.headers.get("X-LazyAssistant-Encrypted") == "true" or
         request.headers.get("X-LazyAss-Encrypted") == "true"
     )
+
+    if getattr(request, "_client_role", "guest") != "admin":
+        return jsonify({
+            "error": "Forbidden: Power actions (Cancel) are restricted to Admin devices. Your device is connected as Guest."
+        }), 403
+
     if 'windows' in OS_NAME:
         subprocess.run("shutdown /a", shell=True)
 
@@ -1831,6 +1870,29 @@ def start_discovery_beacon(adapter=None):
     print(f"[Discovery] UDP auto-discovery beacon running on port {DISCOVERY_PORT} [{target_desc}]")
 
 if __name__ == '__main__':
+    # ==========================================================================
+    # ADD THIS BLOCK HERE (Right after the __main__ check)
+    # ==========================================================================
+    import threading
+    try:
+        import comtypes
+
+        _original_bootstrap = threading.Thread._bootstrap
+
+        def _patched_bootstrap(self):
+            # Dynamically fires right inside the background worker thread
+            comtypes.CoInitialize()
+            try:
+                _original_bootstrap(self)
+            finally:
+                # Safely unloads COM when the thread terminates
+                comtypes.CoUninitialize()
+
+        # Apply the patch globally to all future background threads
+        threading.Thread._bootstrap = _patched_bootstrap
+    except ImportError:
+        pass
+    # ==========================================================================
     selected_adapter = select_network_adapter()
     server_port = cli_args.port
 
