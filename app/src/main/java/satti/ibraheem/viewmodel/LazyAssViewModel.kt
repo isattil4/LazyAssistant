@@ -402,7 +402,10 @@ class LazyAssViewModel(
 
     fun selectProfile(profile: PcProfile) {
         triggerClickHaptic()
-        _uiState.update { it.copy(selectedProfile = profile) }
+        _uiState.update { it.copy(selectedProfile = profile, deviceRole = profile.role) }
+        viewModelScope.launch {
+            prefsRepo.setDeviceRole(profile.role)
+        }
         vlcPlaybackRepo.setActiveProfile(profile, _uiState.value.isSimulatedMode)
         refreshConnectionStatus(isManual = true)
         startVlcEventStream(profile)
@@ -485,6 +488,11 @@ class LazyAssViewModel(
             }
 
             vlcPlaybackRepo.updateStatus(vlcRes)
+            if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != profile.role) {
+                val updatedProfile = profile.copy(role = statusResult.deviceRole)
+                dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+                _uiState.update { it.copy(selectedProfile = updatedProfile) }
+            }
 
             if (modeMismatch != null) {
                 if (statusResult.isE2eeEnabled && !profile.useHttps && profile.encryptionKey.isNotBlank() && !profile.isE2eeEnabled) {
@@ -1021,7 +1029,8 @@ class LazyAssViewModel(
                 val updatedProfile = profile.copy(
                     authToken = newAuthToken,
                     encryptionKey = updatedKey,
-                    isE2eeEnabled = effectiveE2ee
+                    isE2eeEnabled = effectiveE2ee,
+                    role = pairRes.role
                 )
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                 _uiState.update {
@@ -1061,7 +1070,8 @@ class LazyAssViewModel(
                 isDefault = existingList.isEmpty(),
                 isE2eeEnabled = effectiveE2ee,
                 encryptionKey = effectiveKey,
-                useHttps = payload.useHttps
+                useHttps = payload.useHttps,
+                role = payload.role
             )
             val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
             val finalProfile = profileToSave.copy(id = newId)

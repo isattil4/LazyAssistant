@@ -70,6 +70,13 @@ fun QrShareDialog(
     profile: PcProfile,
     onDismiss: () -> Unit
 ) {
+    if (profile.isGuest) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            onDismiss()
+        }
+        return
+    }
+
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 

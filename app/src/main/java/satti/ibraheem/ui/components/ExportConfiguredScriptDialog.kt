@@ -73,6 +73,13 @@ fun ExportConfiguredScriptDialog(
     profile: PcProfile,
     onDismiss: () -> Unit
 ) {
+    if (profile.isGuest) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            onDismiss()
+        }
+        return
+    }
+
     val context = LocalContext.current
     var copiedLabel by remember { mutableStateOf<String?>(null) }
     val tailoredScript = remember(profile) {

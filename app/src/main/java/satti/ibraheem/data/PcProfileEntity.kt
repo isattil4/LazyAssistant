@@ -21,7 +21,8 @@ data class PcProfileEntity(
     val authToken: String = "",
     val isE2eeEnabled: Boolean = false,
     val encryptionKey: String = "",
-    val useHttps: Boolean = false
+    val useHttps: Boolean = false,
+    val role: String = "admin"
 ) {
     fun toDomain(): PcProfile {
         val parsedOs = try {
@@ -43,7 +44,8 @@ data class PcProfileEntity(
             authToken = authToken,
             isE2eeEnabled = isE2eeEnabled,
             encryptionKey = encryptionKey,
-            useHttps = useHttps
+            useHttps = useHttps,
+            role = role
         )
     }
 
@@ -63,7 +65,8 @@ data class PcProfileEntity(
                 authToken = domain.authToken,
                 isE2eeEnabled = domain.isE2eeEnabled,
                 encryptionKey = domain.encryptionKey,
-                useHttps = domain.useHttps
+                useHttps = domain.useHttps,
+                role = domain.role
             )
         }
     }

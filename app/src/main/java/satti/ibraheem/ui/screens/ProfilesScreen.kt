@@ -68,6 +68,7 @@ import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
@@ -311,21 +312,29 @@ fun ProfilesScreen(
             ) {
                 items(state.profiles, key = { it.id }) { profile ->
                     val isSelected = state.selectedProfile?.id == profile.id
+                    val isGuestProfile = profile.isGuest || (isSelected && state.deviceRole.equals("guest", ignoreCase = true))
 
                     PcProfileItemCard(
                         profile = profile,
                         isSelected = isSelected,
+                        isGuest = isGuestProfile,
                         onSelect = { onSelectProfile(profile) },
                         onEdit = {
-                            editingProfile = profile
-                            autoScanOnOpen = false
-                            showEditDialog = true
+                            if (!isGuestProfile) {
+                                editingProfile = profile
+                                autoScanOnOpen = false
+                                showEditDialog = true
+                            }
                         },
                         onExport = {
-                            exportingProfile = profile
+                            if (!isGuestProfile) {
+                                exportingProfile = profile
+                            }
                         },
                         onShareQr = {
-                            qrShareProfile = profile
+                            if (!isGuestProfile) {
+                                qrShareProfile = profile
+                            }
                         },
                         onDelete = { onDeleteProfile(profile) },
                         onSetDefault = { onSetDefaultProfile(profile) }
@@ -386,6 +395,7 @@ fun ProfilesScreen(
 private fun PcProfileItemCard(
     profile: PcProfile,
     isSelected: Boolean,
+    isGuest: Boolean = false,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
     onExport: () -> Unit,
@@ -659,36 +669,63 @@ private fun PcProfileItemCard(
                             )
                         }
                     }
+
+                    if (isGuest) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(PulseAmber.copy(alpha = 0.2f))
+                                .border(
+                                    0.8.dp,
+                                    PulseAmber.copy(alpha = 0.45f),
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "GUEST",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseAmber,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
 
                 // Action Buttons: Export Script, Default, Edit, Delete
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = onExport,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("export_script_button_${profile.id}")
-                    ) {
-                        Icon(
-                            Icons.Default.Terminal,
-                            contentDescription = "Export Server Script",
-                            tint = PulseEmerald,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    if (!isGuest) {
+                        IconButton(
+                            onClick = onExport,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("export_script_button_${profile.id}")
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = "Export Server Script",
+                                tint = PulseEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
 
-                    IconButton(
-                        onClick = onShareQr,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("share_qr_button_${profile.id}")
-                    ) {
-                        Icon(
-                            Icons.Default.QrCode2,
-                            contentDescription = "Share via QR Code",
-                            tint = PulseCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        IconButton(
+                            onClick = onShareQr,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("share_qr_button_${profile.id}")
+                        ) {
+                            Icon(
+                                Icons.Default.QrCode2,
+                                contentDescription = "Share via QR Code",
+                                tint = PulseCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     if (!profile.isDefault) {
@@ -705,16 +742,18 @@ private fun PcProfileItemCard(
                         }
                     }
 
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "Edit Profile",
-                            tint = PulseCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (!isGuest) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Edit Profile",
+                                tint = PulseCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     IconButton(

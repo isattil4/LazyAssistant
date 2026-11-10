@@ -98,6 +98,13 @@ fun ProfileEditDialog(
     onSave: (PcProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (initialProfile?.isGuest == true) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            onDismiss()
+        }
+        return
+    }
+
     var name by remember { mutableStateOf(initialProfile?.name ?: "Desktop PC") }
     var host by remember { mutableStateOf(initialProfile?.host ?: "192.168.1.100") }
     var agentPort by remember { mutableStateOf((initialProfile?.agentPort ?: 5000).toString()) }

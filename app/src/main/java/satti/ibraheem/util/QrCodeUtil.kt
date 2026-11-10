@@ -78,7 +78,8 @@ data class QrConnectionPayload(
             vlcPassword = vlcPassword,
             macAddress = macAddress,
             isWolEnabled = macAddress.isNotBlank(),
-            osType = detectedOs
+            osType = detectedOs,
+            role = role
         )
     }
 

@@ -1202,29 +1202,32 @@ fun SettingsDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
-                                    onClick = { showQrShareDialog = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_share_qr_button"),
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PulseCyan.copy(alpha = 0.2f),
-                                        contentColor = PulseCyan
-                                    ),
-                                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.QrCode2,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = PulseCyan
-                                    )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(
-                                        "Invite via QR",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                                    )
+                                val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.selectedProfile?.isGuest != true
+                                if (isDeviceAdmin) {
+                                    Button(
+                                        onClick = { showQrShareDialog = true },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("settings_share_qr_button"),
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PulseCyan.copy(alpha = 0.2f),
+                                            contentColor = PulseCyan
+                                        ),
+                                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.QrCode2,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = PulseCyan
+                                        )
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                        Text(
+                                            "Invite via QR",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
                                 }
 
                                 Button(
@@ -1723,7 +1726,7 @@ fun SettingsDialog(
     }
 
     // QR Share Invitation Dialog (Guest vs Admin selection)
-    if (showQrShareDialog && state.selectedProfile != null) {
+    if (showQrShareDialog && state.selectedProfile != null && !state.selectedProfile.isGuest && !state.deviceRole.equals("guest", ignoreCase = true)) {
         QrShareDialog(
             profile = state.selectedProfile,
             onDismiss = { showQrShareDialog = false }
