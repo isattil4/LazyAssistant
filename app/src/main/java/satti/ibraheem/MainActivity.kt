@@ -296,7 +296,8 @@ class MainActivity : ComponentActivity() {
                                 onSaveProfile = { viewModel.saveProfile(it) },
                                 onDeleteProfile = { viewModel.deleteProfile(it) },
                                 onSetDefaultProfile = { viewModel.setDefaultProfile(it) },
-                                onImportProfiles = { imported, replace -> viewModel.importProfiles(imported, replace) }
+                                onImportProfiles = { imported, replace -> viewModel.importProfiles(imported, replace) },
+                                onScanQr = { viewModel.connectFromQrPayload(it) }
                             )
 
                             LazyAssNavTab.GUIDE -> GuideScreen()
@@ -347,6 +348,14 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         onToggleSimulator = { viewModel.toggleSimulatedMode() },
+                        onPairWithPin = { viewModel.pairDevice(it) },
+                        onRevokeClient = { viewModel.revokeClient(it) },
+                        onUpdateDeviceName = { viewModel.updateDeviceName(it) },
+                        onRefreshClients = { viewModel.refreshConnectedClients() },
+                        onScanQr = { viewModel.connectFromQrPayload(it) },
+                        onToggleDebugMode = { viewModel.setDebugMode(it) },
+                        onSetLogLevel = { viewModel.setLogLevel(it) },
+                        onClearLogs = { viewModel.clearLogs() },
                         onDismiss = { showSettingsDialog = false }
                     )
                 }

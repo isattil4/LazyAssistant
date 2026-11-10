@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,10 +56,19 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 fun PowerConfirmationDialog(
     action: PowerAction,
     pcName: String,
+    deviceRole: String = "guest",
     onConfirm: (delayMinutes: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedDelayMinutes by remember { mutableIntStateOf(0) }
+    val isRestrictedPowerAction = action in listOf(
+        PowerAction.SHUTDOWN,
+        PowerAction.HIBERNATE,
+        PowerAction.RESTART,
+        PowerAction.SLEEP,
+        PowerAction.LOCK
+    )
+    val isRestrictedByRole = isRestrictedPowerAction && !deviceRole.equals("admin", ignoreCase = true)
 
     val (actionColor, actionIcon) = when (action) {
         PowerAction.SHUTDOWN -> Pair(PulseRose, Icons.Default.PowerSettingsNew)
@@ -111,6 +123,48 @@ fun PowerConfirmationDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (isRestrictedByRole) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = PulseRose.copy(alpha = 0.12f)
+                        ),
+                        border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = PulseRose,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Admin Authorization Required",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = PulseRose
+                                    )
+                                )
+                                Text(
+                                    text = "This device is connected as Guest. Power operations (${action.title}) are restricted to Admin devices. Enter the PC's 4-digit PIN in App Settings to pair as Admin.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = TextSecondaryDark,
+                                        lineHeight = 16.sp
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Text(
                     text = when (action) {
                         PowerAction.SHUTDOWN -> "Are you sure you want to shut down this computer? Any unsaved files may be lost."
@@ -126,7 +180,7 @@ fun PowerConfirmationDialog(
                     )
                 )
 
-                if (action.supportsTimer) {
+                if (action.supportsTimer && !isRestrictedByRole) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "SCHEDULE TIMER",
@@ -178,18 +232,23 @@ fun PowerConfirmationDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(selectedDelayMinutes)
-                    onDismiss()
+                    if (!isRestrictedByRole) {
+                        onConfirm(selectedDelayMinutes)
+                        onDismiss()
+                    }
                 },
+                enabled = !isRestrictedByRole,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = actionColor,
-                    contentColor = Color.White
+                    contentColor = Color.White,
+                    disabledContainerColor = Color(0xFF334155),
+                    disabledContentColor = Color(0xFF94A3B8)
                 ),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.testTag("confirm_power_action_button")
             ) {
                 Text(
-                    text = if (selectedDelayMinutes > 0) "Schedule ${action.title}" else "Execute ${action.title}",
+                    text = if (isRestrictedByRole) "Admin Privileges Required" else if (selectedDelayMinutes > 0) "Schedule ${action.title}" else "Execute ${action.title}",
                     fontWeight = FontWeight.Bold
                 )
             }

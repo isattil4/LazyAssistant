@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,10 +22,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +37,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
@@ -46,9 +50,43 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 
 @Composable
 fun PowerControlGrid(
+    isGuest: Boolean = false,
     onActionSelected: (PowerAction) -> Unit
 ) {
+    val enabled = !isGuest
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (isGuest) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("power_restricted_guest_banner"),
+                shape = RoundedCornerShape(10.dp),
+                color = PulseRose.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = PulseRose,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Power Controls Disabled (Admin access required)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = PulseRose
+                        )
+                    )
+                }
+            }
+        }
+
         // Big primary actions: Shutdown & Hibernate
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -56,24 +94,26 @@ fun PowerControlGrid(
         ) {
             PowerActionButton(
                 title = "Shutdown",
-                subtitle = "Turn off PC safely",
+                subtitle = if (enabled) "Turn off PC safely" else "Admin only",
                 icon = Icons.Default.PowerSettingsNew,
                 accentColor = PulseRose,
+                enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("power_shutdown_button"),
-                onClick = { onActionSelected(PowerAction.SHUTDOWN) }
+                onClick = { if (enabled) onActionSelected(PowerAction.SHUTDOWN) }
             )
 
             PowerActionButton(
                 title = "Hibernate",
-                subtitle = "Save session to disk",
+                subtitle = if (enabled) "Save session to disk" else "Admin only",
                 icon = ImageVector.vectorResource(R.drawable.ic_qs_hibernate),
                 accentColor = PulseAmber,
+                enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("power_hibernate_button"),
-                onClick = { onActionSelected(PowerAction.HIBERNATE) }
+                onClick = { if (enabled) onActionSelected(PowerAction.HIBERNATE) }
             )
         }
 
@@ -86,30 +126,33 @@ fun PowerControlGrid(
                 title = "Sleep",
                 icon = Icons.Default.NightlightRound,
                 accentColor = Color(0xFF818CF8),
+                enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("power_sleep_button"),
-                onClick = { onActionSelected(PowerAction.SLEEP) }
+                onClick = { if (enabled) onActionSelected(PowerAction.SLEEP) }
             )
 
             CompactPowerButton(
                 title = "Restart",
                 icon = Icons.Default.RestartAlt,
                 accentColor = PulseCyan,
+                enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("power_restart_button"),
-                onClick = { onActionSelected(PowerAction.RESTART) }
+                onClick = { if (enabled) onActionSelected(PowerAction.RESTART) }
             )
 
             CompactPowerButton(
                 title = "Lock PC",
                 icon = Icons.Default.Lock,
                 accentColor = Color(0xFF94A3B8),
+                enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("power_lock_button"),
-                onClick = { onActionSelected(PowerAction.LOCK) }
+                onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
             )
         }
     }
@@ -121,22 +164,36 @@ private fun PowerActionButton(
     subtitle: String,
     icon: ImageVector,
     accentColor: Color,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val cardAlpha = if (enabled) 1.0f else 0.4f
+    val effectiveAccent = if (enabled) accentColor else Color(0xFF64748B)
+
     Card(
         modifier = modifier
+            .alpha(cardAlpha)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
         border = CardDefaults.outlinedCardBorder().copy(
-            brush = Brush.verticalGradient(
-                listOf(
-                    accentColor.copy(alpha = 0.5f),
-                    PulseBorder
+            brush = if (enabled) {
+                Brush.verticalGradient(
+                    listOf(
+                        accentColor.copy(alpha = 0.5f),
+                        PulseBorder
+                    )
                 )
-            )
+            } else {
+                Brush.verticalGradient(
+                    listOf(
+                        PulseBorder.copy(alpha = 0.3f),
+                        PulseBorder.copy(alpha = 0.3f)
+                    )
+                )
+            }
         )
     ) {
         Column(
@@ -144,26 +201,40 @@ private fun PowerActionButton(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accentColor.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = accentColor,
-                    modifier = Modifier.size(24.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(effectiveAccent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = effectiveAccent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                if (!enabled) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked",
+                        tint = TextSecondaryDark,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimaryDark
+                    color = if (enabled) TextPrimaryDark else TextSecondaryDark
                 )
             )
             Text(
@@ -181,17 +252,28 @@ private fun CompactPowerButton(
     title: String,
     icon: ImageVector,
     accentColor: Color,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val cardAlpha = if (enabled) 1.0f else 0.4f
+    val effectiveAccent = if (enabled) accentColor else Color(0xFF64748B)
+
     Card(
         modifier = modifier
+            .alpha(cardAlpha)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+        border = CardDefaults.outlinedCardBorder().copy(
+            brush = Brush.verticalGradient(
+                listOf(
+                    PulseBorder.copy(alpha = if (enabled) 1f else 0.3f),
+                    PulseBorder.copy(alpha = if (enabled) 1f else 0.3f)
+                )
+            )
+        )
     ) {
         Column(
             modifier = Modifier
@@ -200,9 +282,9 @@ private fun CompactPowerButton(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = if (enabled) icon else Icons.Default.Lock,
                 contentDescription = title,
-                tint = accentColor,
+                tint = effectiveAccent,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -210,7 +292,7 @@ private fun CompactPowerButton(
                 text = title,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.SemiBold,
-                    color = TextPrimaryDark
+                    color = if (enabled) TextPrimaryDark else TextSecondaryDark
                 ),
                 maxLines = 1
             )

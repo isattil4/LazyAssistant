@@ -33,6 +33,7 @@ object ProfileBackupUtil {
             item.put("isE2eeEnabled", p.isE2eeEnabled)
             item.put("encryptionKey", p.encryptionKey)
             item.put("useHttps", p.useHttps)
+            item.put("role", p.role)
             array.put(item)
         }
         root.put("profiles", array)
@@ -95,7 +96,8 @@ object ProfileBackupUtil {
                         authToken = item.optString("authToken", ""),
                         isE2eeEnabled = item.optBoolean("isE2eeEnabled", false),
                         encryptionKey = item.optString("encryptionKey", ""),
-                        useHttps = item.optBoolean("useHttps", true)
+                        useHttps = item.optBoolean("useHttps", true),
+                        role = item.optString("role", "admin")
                     )
                 )
             }

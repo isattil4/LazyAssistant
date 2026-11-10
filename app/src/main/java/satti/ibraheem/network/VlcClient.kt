@@ -53,7 +53,7 @@ class VlcClient(
             builder.header("X-DeskPulse-Signature", signature)
         }
 
-        if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+        if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
             builder.header("X-LazyAss-Encrypted", "true")
             builder.header("X-LazyAssistant-Encrypted", "true")
             builder.header("X-DeskPulse-Encrypted", "true")
@@ -106,8 +106,8 @@ class VlcClient(
                     val rawBody = response.body?.string()
                     if (!rawBody.isNullOrBlank()) {
                         val body =
-                            if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                                CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                            if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey, profile.useHttps)
                             } else {
                                 rawBody
                             }
@@ -161,8 +161,8 @@ class VlcClient(
                     val rawBody = response.body?.string()
                     if (!rawBody.isNullOrBlank()) {
                         val body =
-                            if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                                CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                            if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey, profile.useHttps)
                             } else {
                                 rawBody
                             }
@@ -199,8 +199,8 @@ class VlcClient(
                         val rawBody = response.body?.string()
                         if (!rawBody.isNullOrBlank()) {
                             val body =
-                                if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey)
+                                if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                    CryptoUtil.unwrapJsonIfEncrypted(rawBody, profile.encryptionKey, profile.useHttps)
                                 } else {
                                     rawBody
                                 }
@@ -272,8 +272,8 @@ class VlcClient(
                     if (rawData.isNotBlank()) {
                         val parsed = try {
                             val body =
-                                if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
-                                    CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey)
+                                if (!profile.useHttps && profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                                    CryptoUtil.unwrapJsonIfEncrypted(rawData, profile.encryptionKey, profile.useHttps)
                                 } else {
                                     rawData
                                 }

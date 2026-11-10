@@ -110,15 +110,18 @@ fun DashboardScreen(
 
         // 3. Remote Power Management Section (Fixed Exception: completely static & locked, NOT draggable/reorderable)
         item(key = "power_control_section") {
+            val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
             SectionHeader(
                 title = "POWER CONTROL",
-                subtitle = "Remote shutdown, hibernate, and session management",
+                subtitle = if (isGuest) "Remote power actions (Disabled for Guest devices)" else "Remote shutdown, hibernate, and session management",
                 isLocked = true,
                 dragHandle = null
             )
             Spacer(modifier = Modifier.height(10.dp))
             PowerControlGrid(
+                isGuest = isGuest,
                 onActionSelected = { action ->
+                    if (isGuest) return@PowerControlGrid
                     if (action.confirmationRequired) {
                         pendingPowerAction = action
                     } else {
@@ -304,6 +307,7 @@ fun DashboardScreen(
         PowerConfirmationDialog(
             action = action,
             pcName = state.selectedProfile?.name ?: "Target PC",
+            deviceRole = state.deviceRole,
             onConfirm = { delayMinutes ->
                 onExecutePowerAction(action, delayMinutes)
                 pendingPowerAction = null

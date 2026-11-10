@@ -22,5 +22,9 @@ data class PcProfile(
     val authToken: String = "",
     val isE2eeEnabled: Boolean = false,
     val encryptionKey: String = "",
-    val useHttps: Boolean = true
-)
+    val useHttps: Boolean = true,
+    val role: String = "admin"
+) {
+    val isGuest: Boolean get() = role.equals("guest", ignoreCase = true)
+    val isAdmin: Boolean get() = !isGuest
+}

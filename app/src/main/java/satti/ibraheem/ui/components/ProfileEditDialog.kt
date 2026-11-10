@@ -98,6 +98,13 @@ fun ProfileEditDialog(
     onSave: (PcProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (initialProfile?.isGuest == true) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            onDismiss()
+        }
+        return
+    }
+
     var name by remember { mutableStateOf(initialProfile?.name ?: "Desktop PC") }
     var host by remember { mutableStateOf(initialProfile?.host ?: "192.168.1.100") }
     var agentPort by remember { mutableStateOf((initialProfile?.agentPort ?: 5000).toString()) }
@@ -1002,6 +1009,7 @@ fun ProfileEditDialog(
 
                                                 SecurityConnectionMode.E2EE -> {
                                                     isE2eeEnabled = true
+                                                    useHttps = false
                                                     if (authToken.isBlank()) {
                                                         authToken = CryptoUtil.generateRandomToken()
                                                     }
@@ -1255,7 +1263,13 @@ fun ProfileEditDialog(
                                 }
                                 Switch(
                                     checked = useHttps,
-                                    onCheckedChange = { useHttps = it },
+                                    onCheckedChange = { isChecked ->
+                                        useHttps = isChecked
+                                        if (isChecked && securityMode == SecurityConnectionMode.E2EE) {
+                                            securityMode = SecurityConnectionMode.TOKEN_AUTH
+                                            isE2eeEnabled = false
+                                        }
+                                    },
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.Black,
                                         checkedTrackColor = PulseCyan
@@ -1453,12 +1467,12 @@ fun ProfileEditDialog(
                     val validVlcPort = vlcPort.toIntOrNull() ?: 8080
                     val finalAuthToken =
                         if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
-                    val finalIsE2ee =
-                        securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank()
-                    val finalEncryptionKey =
-                        if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
                     val finalHttps =
                         if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
+                    val finalIsE2ee =
+                        if (finalHttps) false else (securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank())
+                    val finalEncryptionKey =
+                        if (finalHttps || securityMode != SecurityConnectionMode.E2EE) "" else encryptionKey
 
                     val profile = PcProfile(
                         id = initialProfile?.id ?: 0L,
@@ -1503,12 +1517,10 @@ fun ProfileEditDialog(
     if (showExportDialog) {
         val validAgentPort = agentPort.toIntOrNull() ?: 5000
         val validVlcPort = vlcPort.toIntOrNull() ?: 8080
-        val finalAuthToken =
-            if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
-        val finalIsE2ee = securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank()
-        val finalEncryptionKey =
-            if (securityMode == SecurityConnectionMode.E2EE) encryptionKey else ""
+        val finalAuthToken = if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
         val finalHttps = if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
+        val finalIsE2ee = if (finalHttps) false else (securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank())
+        val finalEncryptionKey = if (finalHttps || securityMode != SecurityConnectionMode.E2EE) "" else encryptionKey
 
         val previewProfile = PcProfile(
             id = initialProfile?.id ?: 0L,

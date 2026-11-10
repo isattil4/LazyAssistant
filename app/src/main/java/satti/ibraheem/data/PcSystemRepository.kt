@@ -11,8 +11,12 @@ import satti.ibraheem.network.WakeOnLanUtil
 class PcSystemRepository(
     private val client: PcCompanionClient = PcCompanionClient()
 ) {
-    suspend fun checkStatus(profile: PcProfile): CompanionStatusResult {
-        return client.checkStatus(profile)
+    suspend fun checkStatus(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): CompanionStatusResult {
+        return client.checkStatus(profile, deviceId, deviceName)
     }
 
     suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> {
@@ -60,5 +64,42 @@ class PcSystemRepository(
 
     suspend fun sendWakeOnLan(macAddress: String): Result<String> {
         return WakeOnLanUtil.sendWakeOnLan(macAddress)
+    }
+
+    suspend fun pairDevice(
+        profile: PcProfile,
+        pin: String,
+        deviceId: String,
+        deviceName: String,
+        role: String = "",
+        sig: String = "",
+        ts: Long = 0L
+    ): Result<satti.ibraheem.model.PairResult> {
+        return client.pairDevice(profile, pin, deviceId, deviceName, role, sig, ts)
+    }
+
+    suspend fun getClients(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<List<satti.ibraheem.model.ConnectedClient>> {
+        return client.getClients(profile, deviceId, deviceName)
+    }
+
+    suspend fun revokeClient(
+        profile: PcProfile,
+        targetDeviceId: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Boolean> {
+        return client.revokeClient(profile, targetDeviceId, deviceId, deviceName)
+    }
+
+    fun streamSystemEvents(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): kotlinx.coroutines.flow.Flow<satti.ibraheem.model.SystemBroadcastEvent> {
+        return client.streamSystemEvents(profile, deviceId, deviceName)
     }
 }
