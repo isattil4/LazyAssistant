@@ -21,7 +21,7 @@ data class PcProfileEntity(
     val authToken: String = "",
     val isE2eeEnabled: Boolean = false,
     val encryptionKey: String = "",
-    val useHttps: Boolean = false,
+    val useHttps: Boolean = true,
     val role: String = "admin"
 ) {
     fun toDomain(): PcProfile {

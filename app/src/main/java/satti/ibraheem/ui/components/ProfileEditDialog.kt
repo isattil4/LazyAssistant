@@ -85,12 +85,6 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.CryptoUtil
 
-enum class SecurityConnectionMode(val title: String, val subtitle: String) {
-    NON_SECURE("Non-Secure (Open LAN)", "Plain HTTP, zero configuration"),
-    TOKEN_AUTH("Token Authenticated", "Bearer Token & HMAC-SHA256"),
-    E2EE("End-to-End Encrypted", "AES-256-GCM AEAD encryption")
-}
-
 @Composable
 fun ProfileEditDialog(
     initialProfile: PcProfile? = null,
@@ -115,22 +109,8 @@ fun ProfileEditDialog(
     var osType by remember { mutableStateOf(initialProfile?.osType ?: OsType.WINDOWS) }
     var isDefault by remember { mutableStateOf(initialProfile?.isDefault ?: false) }
 
-    // Security Connection Mode State
-    val initialSecurityMode = remember(initialProfile) {
-        when {
-            initialProfile?.isE2eeEnabled == true && initialProfile.encryptionKey.isNotBlank() -> SecurityConnectionMode.E2EE
-            initialProfile?.authToken?.isNotBlank() == true -> SecurityConnectionMode.TOKEN_AUTH
-            else -> SecurityConnectionMode.NON_SECURE
-        }
-    }
-    var securityMode by remember { mutableStateOf(initialSecurityMode) }
-
     var authToken by remember { mutableStateOf(initialProfile?.authToken ?: "") }
-    var isE2eeEnabled by remember { mutableStateOf(initialProfile?.isE2eeEnabled ?: false) }
-    var encryptionKey by remember { mutableStateOf(initialProfile?.encryptionKey ?: "") }
-    var useHttps by remember { mutableStateOf(initialProfile?.useHttps ?: false) }
     var showAuthToken by remember { mutableStateOf(false) }
-    var showEncryptionKey by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
 
     var hostError by remember { mutableStateOf(false) }
@@ -397,11 +377,6 @@ fun ProfileEditDialog(
                                                 host = pc.ip
                                                 agentPort = pc.port.toString()
                                                 osType = pc.osType
-                                                if (pc.isE2eeEnabled) {
-                                                    securityMode = SecurityConnectionMode.E2EE
-                                                } else if (pc.isAuthenticated) {
-                                                    securityMode = SecurityConnectionMode.TOKEN_AUTH
-                                                }
                                                 autoConfiguredBanner = "${pc.hostname} (${pc.ip})"
                                                 hostError = false
                                             }
@@ -618,12 +593,6 @@ fun ProfileEditDialog(
                                                     host = pc.ip
                                                     agentPort = pc.port.toString()
                                                     osType = pc.osType
-                                                    if (pc.isE2eeEnabled) {
-                                                        securityMode = SecurityConnectionMode.E2EE
-                                                    } else if (pc.isAuthenticated) {
-                                                        securityMode =
-                                                            SecurityConnectionMode.TOKEN_AUTH
-                                                    }
                                                     autoConfiguredBanner =
                                                         "${pc.hostname} (${pc.ip})"
                                                     hostError = false
@@ -885,7 +854,7 @@ fun ProfileEditDialog(
                     }
                 }
 
-                // ==================== SECURITY & ENCRYPTION MODE SELECTOR ====================
+                // ==================== SECURITY & AUTHENTICATION ====================
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -910,11 +879,7 @@ fun ProfileEditDialog(
                                 Icon(
                                     imageVector = Icons.Default.Security,
                                     contentDescription = null,
-                                    tint = when (securityMode) {
-                                        SecurityConnectionMode.NON_SECURE -> PulseEmerald
-                                        SecurityConnectionMode.TOKEN_AUTH -> PulseCyan
-                                        SecurityConnectionMode.E2EE -> PulseAmber
-                                    },
+                                    tint = PulseCyan,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -930,30 +895,21 @@ fun ProfileEditDialog(
                             }
 
                             // Quick status badge
-                            val badgeColor = when (securityMode) {
-                                SecurityConnectionMode.NON_SECURE -> PulseEmerald
-                                SecurityConnectionMode.TOKEN_AUTH -> PulseCyan
-                                SecurityConnectionMode.E2EE -> PulseAmber
-                            }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(badgeColor.copy(alpha = 0.18f))
+                                    .background(PulseCyan.copy(alpha = 0.18f))
                                     .border(
                                         0.8.dp,
-                                        badgeColor.copy(alpha = 0.4f),
+                                        PulseCyan.copy(alpha = 0.4f),
                                         RoundedCornerShape(6.dp)
                                     )
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = when (securityMode) {
-                                        SecurityConnectionMode.NON_SECURE -> "OPEN LAN"
-                                        SecurityConnectionMode.TOKEN_AUTH -> "TOKEN"
-                                        SecurityConnectionMode.E2EE -> "E2EE"
-                                    },
+                                    text = "HTTPS + HMAC",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = badgeColor,
+                                        color = PulseCyan,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp
                                     ),
@@ -963,319 +919,78 @@ fun ProfileEditDialog(
                             }
                         }
 
-                        // 3-Option Segmented Selector
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SecurityConnectionMode.values().forEach { mode ->
-                                val isSelected = securityMode == mode
-                                val activeColor = when (mode) {
-                                    SecurityConnectionMode.NON_SECURE -> PulseEmerald
-                                    SecurityConnectionMode.TOKEN_AUTH -> PulseCyan
-                                    SecurityConnectionMode.E2EE -> PulseAmber
-                                }
+                        Text(
+                            text = "All connections use TLS (HTTPS) by default with HMAC-SHA256 timestamped request authentication.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextSecondaryDark,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        )
 
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (isSelected) activeColor.copy(alpha = 0.22f) else Color(
-                                                0xFF0F1420
-                                            )
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isSelected) activeColor else PulseBorder,
-                                            RoundedCornerShape(8.dp)
-                                        )
-                                        .clickable {
-                                            securityMode = mode
-                                            when (mode) {
-                                                SecurityConnectionMode.NON_SECURE -> {
-                                                    authToken = ""
-                                                    isE2eeEnabled = false
-                                                    encryptionKey = ""
-                                                    useHttps = false
-                                                }
-
-                                                SecurityConnectionMode.TOKEN_AUTH -> {
-                                                    isE2eeEnabled = false
-                                                    if (authToken.isBlank()) {
-                                                        authToken = CryptoUtil.generateRandomToken()
-                                                    }
-                                                }
-
-                                                SecurityConnectionMode.E2EE -> {
-                                                    isE2eeEnabled = true
-                                                    useHttps = false
-                                                    if (authToken.isBlank()) {
-                                                        authToken = CryptoUtil.generateRandomToken()
-                                                    }
-                                                    if (encryptionKey.isBlank()) {
-                                                        encryptionKey =
-                                                            CryptoUtil.generateStrongEncryptionKey()
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        .padding(vertical = 8.dp, horizontal = 4.dp)
-                                        .testTag("security_mode_${mode.name.lowercase()}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = when (mode) {
-                                                SecurityConnectionMode.NON_SECURE -> "Non-Secure"
-                                                SecurityConnectionMode.TOKEN_AUTH -> "Token Auth"
-                                                SecurityConnectionMode.E2EE -> "E2EE AES"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = if (isSelected) activeColor else TextSecondaryDark,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 11.sp
-                                            )
-                                        )
-                                        Text(
-                                            text = when (mode) {
-                                                SecurityConnectionMode.NON_SECURE -> "Open LAN"
-                                                SecurityConnectionMode.TOKEN_AUTH -> "HMAC"
-                                                SecurityConnectionMode.E2EE -> "256-Bit"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = if (isSelected) activeColor.copy(alpha = 0.8f) else TextMutedDark,
-                                                fontSize = 9.sp
-                                            )
+                        // API Auth Token Field
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = authToken,
+                                onValueChange = { authToken = it.trim() },
+                                label = { Text("API Auth Token (Bearer / HMAC)") },
+                                placeholder = { Text("Enter token or tap Generate") },
+                                singleLine = true,
+                                visualTransformation = if (showAuthToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showAuthToken = !showAuthToken }) {
+                                        Icon(
+                                            imageVector = if (showAuthToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (showAuthToken) "Hide token" else "Show token",
+                                            tint = TextMutedDark
                                         )
                                     }
-                                }
-                            }
-                        }
-
-                        // MODE 1: NON-SECURE (OPEN LAN) INFO BOX
-                        if (securityMode == SecurityConnectionMode.NON_SECURE) {
-                            Box(
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(PulseEmerald.copy(alpha = 0.10f))
-                                    .border(
-                                        1.dp,
-                                        PulseEmerald.copy(alpha = 0.3f),
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .padding(10.dp)
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = null,
-                                            tint = PulseEmerald,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Non-Secure Connection (Open LAN)",
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                color = PulseEmerald,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        )
-                                    }
-                                    Text(
-                                        text = "• Zero authentication tokens or encryption headers are sent over the wire.\n• Ideal for trusted private home Wi-Fi networks.\n• Works out-of-the-box with standard 'python lazy_assistant_server.py'.\n• Lowest latency and fastest execution.",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = TextSecondaryDark,
-                                            fontSize = 11.sp,
-                                            lineHeight = 16.sp
-                                        )
-                                    )
-                                }
-                            }
-                        }
+                                    .testTag("pc_auth_token_input"),
+                                colors = textFieldColors()
+                            )
 
-                        // MODE 2 & 3: TOKEN AUTHENTICATION FIELD
-                        if (securityMode == SecurityConnectionMode.TOKEN_AUTH || securityMode == SecurityConnectionMode.E2EE) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(
-                                    value = authToken,
-                                    onValueChange = { authToken = it.trim() },
-                                    label = { Text("API Auth Token (Bearer / HMAC)") },
-                                    placeholder = { Text("Enter token or tap Generate") },
-                                    singleLine = true,
-                                    visualTransformation = if (showAuthToken) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        IconButton(onClick = { showAuthToken = !showAuthToken }) {
-                                            Icon(
-                                                imageVector = if (showAuthToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                contentDescription = if (showAuthToken) "Hide token" else "Show token",
-                                                tint = TextMutedDark
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("pc_auth_token_input"),
-                                    colors = textFieldColors()
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "HMAC-SHA256 signatures verified",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = TextMutedDark,
-                                            fontSize = 10.sp
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 6.dp)
-                                    )
-                                    OutlinedButton(
-                                        onClick = { authToken = CryptoUtil.generateRandomToken() },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(
-                                            horizontal = 10.dp,
-                                            vertical = 4.dp
-                                        ),
-                                        modifier = Modifier.testTag("generate_auth_token_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.AutoFixHigh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(13.dp),
-                                            tint = PulseCyan
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            "Generate",
-                                            fontSize = 11.sp,
-                                            color = PulseCyan,
-                                            fontWeight = FontWeight.Bold,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // MODE 3: E2EE AES-256 ENCRYPTION KEY FIELD
-                        if (securityMode == SecurityConnectionMode.E2EE) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(
-                                    value = encryptionKey,
-                                    onValueChange = { encryptionKey = it.trim() },
-                                    label = { Text("AES-256 Shared Secret / Key") },
-                                    placeholder = { Text("Enter secret key or passphrase") },
-                                    singleLine = true,
-                                    visualTransformation = if (showEncryptionKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                    trailingIcon = {
-                                        IconButton(onClick = {
-                                            showEncryptionKey = !showEncryptionKey
-                                        }) {
-                                            Icon(
-                                                imageVector = if (showEncryptionKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                contentDescription = if (showEncryptionKey) "Hide key" else "Show key",
-                                                tint = TextMutedDark
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("pc_encryption_key_input"),
-                                    colors = textFieldColors()
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "AES-256-GCM AEAD encryption",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = TextMutedDark,
-                                            fontSize = 10.sp
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 6.dp)
-                                    )
-                                    OutlinedButton(
-                                        onClick = {
-                                            encryptionKey = CryptoUtil.generateStrongEncryptionKey()
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(
-                                            horizontal = 10.dp,
-                                            vertical = 4.dp
-                                        ),
-                                        modifier = Modifier.testTag("generate_encryption_key_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Key,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(13.dp),
-                                            tint = PulseAmber
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            "Generate",
-                                            fontSize = 11.sp,
-                                            color = PulseAmber,
-                                            fontWeight = FontWeight.Bold,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // HTTPS transport toggle (applicable when server uses reverse proxy)
-                        if (securityMode != SecurityConnectionMode.NON_SECURE) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Use HTTPS Protocol",
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            color = TextPrimaryDark,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                Text(
+                                    text = "HMAC-SHA256 signatures verified",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = TextMutedDark,
+                                        fontSize = 10.sp
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 6.dp)
+                                )
+                                OutlinedButton(
+                                    onClick = { authToken = CryptoUtil.generateRandomToken() },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(
+                                        horizontal = 10.dp,
+                                        vertical = 4.dp
+                                    ),
+                                    modifier = Modifier.testTag("generate_auth_token_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.AutoFixHigh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = PulseCyan
                                     )
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "For PC servers behind TLS / reverse proxy (Caddy/Nginx)",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                                        "Generate",
+                                        fontSize = 11.sp,
+                                        color = PulseCyan,
+                                        fontWeight = FontWeight.Bold,
+                                        softWrap = false
                                     )
                                 }
-                                Switch(
-                                    checked = useHttps,
-                                    onCheckedChange = { isChecked ->
-                                        useHttps = isChecked
-                                        if (isChecked && securityMode == SecurityConnectionMode.E2EE) {
-                                            securityMode = SecurityConnectionMode.TOKEN_AUTH
-                                            isE2eeEnabled = false
-                                        }
-                                    },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.Black,
-                                        checkedTrackColor = PulseCyan
-                                    ),
-                                    modifier = Modifier.testTag("https_switch")
-                                )
                             }
                         }
                     }
@@ -1350,46 +1065,18 @@ fun ProfileEditDialog(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        when (securityMode) {
-                                            SecurityConnectionMode.E2EE -> PulseEmerald.copy(alpha = 0.2f)
-                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(
-                                                alpha = 0.2f
-                                            )
-
-                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(
-                                                alpha = 0.12f
-                                            )
-                                        }
-                                    )
+                                    .background(PulseCyan.copy(alpha = 0.2f))
                                     .border(
                                         0.8.dp,
-                                        when (securityMode) {
-                                            SecurityConnectionMode.E2EE -> PulseEmerald.copy(alpha = 0.5f)
-                                            SecurityConnectionMode.TOKEN_AUTH -> PulseCyan.copy(
-                                                alpha = 0.5f
-                                            )
-
-                                            SecurityConnectionMode.NON_SECURE -> PulseEmerald.copy(
-                                                alpha = 0.3f
-                                            )
-                                        },
+                                        PulseCyan.copy(alpha = 0.5f),
                                         RoundedCornerShape(6.dp)
                                     )
                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = when (securityMode) {
-                                        SecurityConnectionMode.E2EE -> "E2EE PRE-CONFIGURED"
-                                        SecurityConnectionMode.TOKEN_AUTH -> "TOKEN PRE-CONFIGURED"
-                                        SecurityConnectionMode.NON_SECURE -> "OPEN LAN"
-                                    },
+                                    text = "HTTPS + HMAC AUTH",
                                     fontSize = 9.sp,
-                                    color = when (securityMode) {
-                                        SecurityConnectionMode.E2EE -> PulseEmerald
-                                        SecurityConnectionMode.TOKEN_AUTH -> PulseCyan
-                                        SecurityConnectionMode.NON_SECURE -> PulseEmerald
-                                    },
+                                    color = PulseCyan,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
@@ -1398,7 +1085,7 @@ fun ProfileEditDialog(
                         }
 
                         Text(
-                            text = "Export or copy lazy_assistant_server.py pre-loaded with agent port $agentPort${if (securityMode == SecurityConnectionMode.E2EE) ", your AES-256 key" else if (securityMode == SecurityConnectionMode.TOKEN_AUTH) ", your Auth Token" else ""} to run directly on your PC without command line flags.",
+                            text = "Export or copy lazy_assistant_server.py pre-loaded with agent port $agentPort and your Auth Token to run directly on your PC.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextSecondaryDark,
                                 fontSize = 11.sp,
@@ -1465,14 +1152,6 @@ fun ProfileEditDialog(
                     }
                     val validAgentPort = agentPort.toIntOrNull() ?: 5000
                     val validVlcPort = vlcPort.toIntOrNull() ?: 8080
-                    val finalAuthToken =
-                        if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
-                    val finalHttps =
-                        if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
-                    val finalIsE2ee =
-                        if (finalHttps) false else (securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank())
-                    val finalEncryptionKey =
-                        if (finalHttps || securityMode != SecurityConnectionMode.E2EE) "" else encryptionKey
 
                     val profile = PcProfile(
                         id = initialProfile?.id ?: 0L,
@@ -1485,10 +1164,10 @@ fun ProfileEditDialog(
                         isWolEnabled = isWolEnabled,
                         osType = osType,
                         isDefault = isDefault,
-                        authToken = finalAuthToken,
-                        isE2eeEnabled = finalIsE2ee,
-                        encryptionKey = finalEncryptionKey,
-                        useHttps = finalHttps
+                        authToken = authToken.trim(),
+                        isE2eeEnabled = false,
+                        encryptionKey = "",
+                        useHttps = true
                     )
                     onSave(profile)
                     onDismiss()
@@ -1517,10 +1196,6 @@ fun ProfileEditDialog(
     if (showExportDialog) {
         val validAgentPort = agentPort.toIntOrNull() ?: 5000
         val validVlcPort = vlcPort.toIntOrNull() ?: 8080
-        val finalAuthToken = if (securityMode == SecurityConnectionMode.NON_SECURE) "" else authToken
-        val finalHttps = if (securityMode == SecurityConnectionMode.NON_SECURE) false else useHttps
-        val finalIsE2ee = if (finalHttps) false else (securityMode == SecurityConnectionMode.E2EE && encryptionKey.isNotBlank())
-        val finalEncryptionKey = if (finalHttps || securityMode != SecurityConnectionMode.E2EE) "" else encryptionKey
 
         val previewProfile = PcProfile(
             id = initialProfile?.id ?: 0L,
@@ -1533,10 +1208,10 @@ fun ProfileEditDialog(
             isWolEnabled = isWolEnabled,
             osType = osType,
             isDefault = isDefault,
-            authToken = finalAuthToken,
-            isE2eeEnabled = finalIsE2ee,
-            encryptionKey = finalEncryptionKey,
-            useHttps = finalHttps
+            authToken = authToken.trim(),
+            isE2eeEnabled = false,
+            encryptionKey = "",
+            useHttps = true
         )
         ExportConfiguredScriptDialog(
             profile = previewProfile,

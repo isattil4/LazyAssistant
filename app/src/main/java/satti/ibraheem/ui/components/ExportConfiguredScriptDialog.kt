@@ -85,9 +85,7 @@ fun ExportConfiguredScriptDialog(
     val tailoredScript = remember(profile) {
         CompanionScriptConstants.generateConfiguredScript(profile)
     }
-
-    val isStrictE2ee = profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()
-    val isTokenAuth = !isStrictE2ee && profile.authToken.isNotBlank()
+    val isTokenAuth = profile.authToken.isNotBlank()
 
     fun copyText(label: String, text: String, toastMsg: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -178,7 +176,26 @@ fun ExportConfiguredScriptDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isStrictE2ee) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PulseCyan.copy(alpha = 0.2f))
+                            .border(
+                                0.8.dp,
+                                PulseCyan.copy(alpha = 0.5f),
+                                RoundedCornerShape(6.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "HTTPS (TLS)",
+                            fontSize = 10.sp,
+                            color = PulseCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (isTokenAuth) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -195,45 +212,15 @@ fun ExportConfiguredScriptDialog(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Lock,
+                                    Icons.Default.Key,
                                     contentDescription = null,
                                     tint = PulseEmerald,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = "E2EE PRE-LOADED",
-                                    fontSize = 10.sp,
-                                    color = PulseEmerald,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    } else if (isTokenAuth) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(PulseCyan.copy(alpha = 0.2f))
-                                .border(
-                                    0.8.dp,
-                                    PulseCyan.copy(alpha = 0.5f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Key,
-                                    contentDescription = null,
-                                    tint = PulseCyan,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
                                     text = "TOKEN PRE-LOADED",
                                     fontSize = 10.sp,
-                                    color = PulseCyan,
+                                    color = PulseEmerald,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -242,31 +229,20 @@ fun ExportConfiguredScriptDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(PulseEmerald.copy(alpha = 0.15f))
+                                .background(PulseAmber.copy(alpha = 0.15f))
                                 .border(
                                     0.8.dp,
-                                    PulseEmerald.copy(alpha = 0.4f),
+                                    PulseAmber.copy(alpha = 0.4f),
                                     RoundedCornerShape(6.dp)
                                 )
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.LockOpen,
-                                    contentDescription = null,
-                                    tint = PulseEmerald,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "OPEN LAN PRE-CONFIGURED",
-                                    fontSize = 10.sp,
-                                    color = PulseEmerald,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Text(
+                                text = "PAIRING PIN REQUIRED",
+                                fontSize = 10.sp,
+                                color = PulseAmber,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
@@ -338,7 +314,7 @@ fun ExportConfiguredScriptDialog(
                 }
 
                 Text(
-                    text = "This tailored script comes ready to run with your chosen port, VLC port (${profile.vlcPort}), auth tokens, encryption keys, and VLC credentials embedded. You won't need to pass command line arguments on your PC.",
+                    text = "This tailored script comes ready to run with your chosen port, VLC port (${profile.vlcPort}), HTTPS enabled, auth tokens, and VLC credentials embedded. You won't need to pass command line arguments on your PC.",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = TextSecondaryDark,
                         lineHeight = 17.sp

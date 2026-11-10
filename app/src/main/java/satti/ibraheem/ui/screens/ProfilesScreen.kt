@@ -561,7 +561,30 @@ private fun PcProfileItemCard(
                         )
                     }
 
-                    if (profile.isE2eeEnabled && profile.encryptionKey.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PulseCyan.copy(alpha = 0.2f))
+                            .border(
+                                0.8.dp,
+                                PulseCyan.copy(alpha = 0.4f),
+                                RoundedCornerShape(6.dp)
+                            )
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "HTTPS",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = PulseCyan,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    if (profile.authToken.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -574,53 +597,7 @@ private fun PcProfileItemCard(
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "E2EE AES-256",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PulseEmerald,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    } else if (profile.authToken.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(PulseCyan.copy(alpha = 0.2f))
-                                .border(
-                                    0.8.dp,
-                                    PulseCyan.copy(alpha = 0.4f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "AUTH",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PulseCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(PulseEmerald.copy(alpha = 0.12f))
-                                .border(
-                                    0.8.dp,
-                                    PulseEmerald.copy(alpha = 0.3f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "OPEN LAN",
+                                text = "HMAC AUTH",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseEmerald,
                                     fontWeight = FontWeight.Bold,
@@ -631,6 +608,7 @@ private fun PcProfileItemCard(
                             )
                         }
                     }
+
 
                     if (profile.isWolEnabled && profile.macAddress.isNotBlank()) {
                         Box(

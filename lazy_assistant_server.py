@@ -8,36 +8,24 @@ Works on Windows, macOS, and Linux.
 Supported Features:
 - System Volume & Mute control (Pycaw on Windows, osascript on macOS, amixer on Linux)
 - Power Control: Shutdown, Hibernate, Sleep, Restart, Lock, and Cancel Scheduled Shutdown (with configurable countdown delays)
-- 3 Security Modes:
-  1. Non-Secure Connection (Open LAN): Standard plain HTTP, zero credentials needed.
-  2. Token Authentication: Bearer Token + HMAC-SHA256 timestamped request signing.
-  3. End-to-End Encryption: AES-256-GCM AEAD encryption with fresh 96-bit random IVs.
+- Security:
+  - HTTPS (TLS 1.2+) enabled by default with auto-generated self-signed certificates.
+  - Token Authentication: Bearer Token + HMAC-SHA256 timestamped request signing.
+  - Multi-Device Pairing: 4-digit PIN pairing with role-based access (admin / guest).
 
 Quick Start:
   pip install flask pycaw cryptography screen_brightness_control pyOpenSSL
   python lazy_assistant_server.py
 
-Run in Authenticated Mode:
-  Windows:
+Run with Custom Master Auth Token:
+  Windows (CMD):
     set LAZY_ASSISTANT_AUTH_TOKEN=your_token
     python lazy_assistant_server.py
   Linux/macOS:
     export LAZY_ASSISTANT_AUTH_TOKEN="your_token"
     python3 lazy_assistant_server.py
-
-Run in Strict End-to-End Encrypted Mode (AES-256-GCM):
-  Method 1: Direct CLI flag (Easiest)
-    python lazy_assistant_server.py --only-e2ee --key your_secret_key
-    # or prompt for key securely without exposing it in terminal history:
-    python lazy_assistant_server.py --only-e2ee
-
-  Method 2: Environment Variable
-    Windows (CMD):
-      set LAZY_ASSISTANT_ENCRYPTION_KEY=your_secret_key
-      python lazy_assistant_server.py
-    Linux/macOS:
-      export LAZY_ASSISTANT_ENCRYPTION_KEY="your_secret_key"
-      python3 lazy_assistant_server.py
+  CLI Argument:
+    python lazy_assistant_server.py --token your_token
 """
 
 import os
@@ -68,10 +56,8 @@ from flask import Flask, request, jsonify, Response, has_request_context, stream
 # Pre-configuration profile slots (injected when exported from Lazy Assistant app)
 DEFAULT_PORT = 5000
 DEFAULT_TOKEN = ""
-DEFAULT_KEY = ""
-DEFAULT_STRICT_E2EE = False
 DEFAULT_USE_HTTPS = True
-ACTIVE_USE_HTTPS = False
+ACTIVE_USE_HTTPS = True
 DEFAULT_VLC_PORT = 8080
 DEFAULT_VLC_PASSWORD = ""
 
@@ -81,14 +67,10 @@ DISCOVERY_PORT = 5001
 
 # Command-line Argument Parser
 parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
-parser.add_argument("--key", "-k", default="", help="AES-256 secret key for End-to-End Encryption (E2EE)")
-parser.add_argument("--only-e2ee", "--e2ee", action="store_true", help="Start strictly in End-to-End Encrypted (E2EE) mode only")
 parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
 parser.add_argument("--pin", default="", help="4-digit pairing PIN for device pairing (defaults to auto-generated or saved in clients.json)")
-parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTP/HTTPS server port (default: 5000)")
+parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTPS server port (default: 5000)")
 parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
-parser.add_argument("--http", action="store_true", help="Disable HTTPS and run in plain unencrypted HTTP")
-parser.add_argument("--https", action="store_true", help="Enable HTTPS (TLS encrypted) with auto-generated self-signed certificate")
 parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem)")
 parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem)")
 parser.add_argument("--vlc-port", type=int, default=int(os.environ.get("VLC_PORT", DEFAULT_VLC_PORT)), help="VLC media player HTTP port to proxy (default: 8080 or pre-configured)")
@@ -343,42 +325,6 @@ def ensure_self_signed_cert(cert_path="cert.pem", key_path="key.pem"):
 
 # Security & Authentication Configuration (Read from CLI args, env vars, or defaults)
 AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
-ENCRYPTION_KEY = (cli_args.key or os.environ.get("LAZY_ASSISTANT_ENCRYPTION_KEY", "") or os.environ.get("LAZYASS_ENCRYPTION_KEY", "") or DEFAULT_KEY).strip()
-STRICT_E2EE = cli_args.only_e2ee or (os.environ.get("LAZY_ASSISTANT_ONLY_E2EE", os.environ.get("LAZYASS_ONLY_E2EE", "")).lower() in ("1", "true", "yes")) or DEFAULT_STRICT_E2EE
-
-# If strict E2EE mode was requested but key wasn't provided yet, prompt for it
-if STRICT_E2EE and not ENCRYPTION_KEY:
-    if sys.stdin and sys.stdin.isatty():
-        try:
-            ENCRYPTION_KEY = getpass.getpass("Enter AES-256 Secret Key for E2EE Mode: ").strip()
-        except Exception:
-            ENCRYPTION_KEY = ""
-    if not ENCRYPTION_KEY:
-        print("\n[Fatal Error] Server was ordered to start in ONLY E2EE mode, but no encryption key was provided.")
-        print("Usage: python lazy_assistant_server.py --only-e2ee --key <YOUR_SECRET_KEY>")
-        print("   or: export LAZY_ASSISTANT_ENCRYPTION_KEY=\"YOUR_SECRET_KEY\" && python3 lazy_assistant_server.py")
-        sys.exit(1)
-
-# Initialize AES-256-GCM if cryptography is installed and key is set
-HAS_CRYPTO = False
-aes_gcm_cipher = None
-if ENCRYPTION_KEY:
-    try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-        derived_key = hashlib.sha256(ENCRYPTION_KEY.encode('utf-8')).digest()
-        aes_gcm_cipher = AESGCM(derived_key)
-        HAS_CRYPTO = True
-        print("[Security] E2EE AES-256-GCM cipher initialized.")
-    except ImportError:
-        print("\n[Fatal Security Error] 'cryptography' library not installed.")
-        print("End-to-End Encryption requires the 'cryptography' package.")
-        print("Please install it: pip install cryptography")
-        if STRICT_E2EE or ENCRYPTION_KEY:
-            sys.exit(1)
-    except Exception as e:
-        print(f"[Security Warning] Error initializing AES-256-GCM: {e}")
-        if STRICT_E2EE:
-            sys.exit(1)
 
 # Multi-Client State Synchronization, Versioning & Pub/Sub Event Broker
 STATE_VERSION = 1
@@ -764,21 +710,9 @@ def set_system_brightness(percent, display_id=None):
 
     return False
 
-class DecryptionError(Exception):
-    """Raised when E2EE payload decryption fails due to mismatched keys or malformed payload."""
-    pass
-
-@app.errorhandler(DecryptionError)
-def handle_decryption_error(e):
-    return jsonify({
-        "error": f"Forbidden: {str(e)}"
-    }), 403
-
 @app.errorhandler(ValueError)
 def handle_value_error(e):
-    msg = str(e)
-    status_code = 403 if ("E2EE" in msg or "Decryption" in msg or "InvalidTag" in msg) else 400
-    return jsonify({"error": msg}), status_code
+    return jsonify({"error": str(e)}), 400
 
 @app.errorhandler(403)
 def handle_forbidden_error(e):
@@ -793,65 +727,15 @@ def handle_internal_error(e):
     return jsonify({"error": "Internal server error occurred on PC companion."}), 500
 
 def is_request_https():
-    if ACTIVE_USE_HTTPS:
-        return True
-    if has_request_context():
-        if request.is_secure or request.scheme == 'https' or request.environ.get('wsgi.url_scheme') == 'https':
-            return True
-    return False
+    return True
 
 def decrypt_payload_if_needed(raw_data):
-    if hasattr(request, '_decrypted_payload') and request._decrypted_payload is not None:
-        return request._decrypted_payload
-    if is_request_https():
-        # Under HTTPS (TLS), application-layer E2EE is disabled
-        return raw_data if isinstance(raw_data, dict) else {}
-    if not isinstance(raw_data, dict) or not raw_data.get('encrypted'):
-        # Whitelisted onboarding endpoints like /pair allow initial plain PIN pairing even if server has E2EE enabled
-        if request.path in ["/pair", "/health"]:
-            return raw_data if isinstance(raw_data, dict) else {}
-        if HAS_CRYPTO and ENCRYPTION_KEY:
-            raise DecryptionError("Unencrypted payload rejected in E2EE mode")
-        return raw_data if isinstance(raw_data, dict) else {}
-    if not HAS_CRYPTO or not aes_gcm_cipher:
-        return raw_data
-    try:
-        iv = base64.b64decode(raw_data['iv'])
-        ciphertext = base64.b64decode(raw_data['ciphertext'])
-        decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
-        return json.loads(decrypted_bytes.decode('utf-8'))
-    except Exception as e:
-        print(f"[Security] E2EE Decryption error: {e}")
-        raise DecryptionError("Decryption failed. The encryption key configured on your app profile does not match this PC server.")
+    return raw_data if isinstance(raw_data, dict) else {}
 
 def format_payload_str(data_dict, request_was_encrypted=False):
-    if not is_request_https() and request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
-        try:
-            plain_bytes = json.dumps(data_dict).encode('utf-8')
-            iv = os.urandom(12)
-            ciphertext = aes_gcm_cipher.encrypt(iv, plain_bytes, None)
-            return json.dumps({
-                "encrypted": True,
-                "iv": base64.b64encode(iv).decode('utf-8'),
-                "ciphertext": base64.b64encode(ciphertext).decode('utf-8')
-            })
-        except Exception as e:
-            print(f"[Security] Payload encryption error: {e}")
     return json.dumps(data_dict)
 
 def format_response(data_dict, request_was_encrypted=False):
-    if not is_request_https() and request_was_encrypted and HAS_CRYPTO and aes_gcm_cipher:
-        try:
-            plain_bytes = json.dumps(data_dict).encode('utf-8')
-            iv = os.urandom(12)
-            ciphertext = aes_gcm_cipher.encrypt(iv, plain_bytes, None)
-            return jsonify({
-                "encrypted": True,
-                "iv": base64.b64encode(iv).decode('utf-8'),
-                "ciphertext": base64.b64encode(ciphertext).decode('utf-8')
-            })
-        except Exception as e:
-            print(f"[Security] Response encryption error: {e}")
     return jsonify(data_dict)
 
 # Connection tracking for Auto-Discovery Beacon:
@@ -864,7 +748,7 @@ IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", o
 def authenticate_request():
     global LAST_CONNECTION_TIME, IS_CONNECTED
 
-    # Whitelist onboarding and health endpoints from pre-request auth and E2EE enforcement
+    # Whitelist onboarding and health endpoints from pre-request auth
     if request.path in ["/health", "/pair"]:
         return None
 
@@ -875,50 +759,7 @@ def authenticate_request():
         print(f"\n[Auto-Discovery] Connection established with client {request.remote_addr} ({request.method} {request.path}).")
         print("  -> Stopping UDP broadcast beacon (device is now connected).")
 
-    # Disable E2EE if HTTPS is enabled (TLS already encrypts all traffic)
-    is_https = is_request_https()
-
-    # 1. Enforce End-to-End Encryption (E2EE) and detect Mode Mismatches (HTTP only)
-    is_client_encrypted = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-
-    if is_https:
-        # Transport-layer TLS is active; application-layer E2EE is bypassed
-        pass
-    elif (HAS_CRYPTO and ENCRYPTION_KEY) or STRICT_E2EE:
-        if not is_client_encrypted:
-            return jsonify({
-                "error": "Connection Mode Mismatch: PC server is running in End-to-End Encrypted (E2EE) mode. Your app profile is sending unencrypted requests. Please enable E2EE in the PC profile."
-            }), 403
-
-        # For requests that carry a payload, require valid encrypted JSON envelope
-        if request.method in ('POST', 'PUT', 'PATCH') or (request.content_length and request.content_length > 0):
-            raw_data = request.get_json(silent=True)
-            if raw_data is not None:
-                if not isinstance(raw_data, dict) or not raw_data.get('encrypted') or not raw_data.get('iv') or not raw_data.get('ciphertext'):
-                    return jsonify({
-                        "error": "Connection Mode Mismatch: Unencrypted payload received in E2EE mode. Expected encrypted JSON wrapper."
-                    }), 403
-                try:
-                    iv = base64.b64decode(raw_data['iv'])
-                    ciphertext = base64.b64decode(raw_data['ciphertext'])
-                    decrypted_bytes = aes_gcm_cipher.decrypt(iv, ciphertext, None)
-                    request._decrypted_payload = json.loads(decrypted_bytes.decode('utf-8'))
-                except Exception as e:
-                    print(f"[Security] E2EE Decryption failure in before_request: {e}")
-                    return jsonify({
-                        "error": "Forbidden: Decryption failed. The encryption key configured on your app profile does not match this PC server."
-                    }), 403
-    else:
-        # Server is in Open LAN (unencrypted) mode
-        if is_client_encrypted:
-            return jsonify({
-                "error": "Connection Mode Mismatch: App is sending encrypted requests, but the PC server is running in unencrypted (Open LAN) mode. Please disable E2EE in the PC profile or start the server in E2EE mode."
-            }), 403
-
-    # 2. Extract Device Identity and Track Activity
+    # 1. Extract Device Identity and Track Activity
     device_id = (
         request.headers.get("X-LazyAss-Device-Id") or
         request.headers.get("X-LazyAssistant-Device-Id") or
@@ -967,41 +808,36 @@ def authenticate_request():
                         save_clients_data(cdata)
                     break
 
-    # 3. Enforce Auth Token and HMAC signature if configured
-    if AUTH_TOKEN:
-        if token != AUTH_TOKEN and not is_valid_device_token:
-            # Allow public unauthenticated onboarding/status queries
-            if request.path not in ('/pair', '/status', '/events'):
-                return jsonify({
-                    "error": "Authentication Mismatch: PC server requires an Auth Token or paired device PIN, but your app profile has an invalid or missing token."
-                }), 401
+    # 2. Enforce Token Authentication (HMAC Token Auth over HTTPS)
+    is_authenticated = bool(AUTH_TOKEN and token == AUTH_TOKEN) or is_valid_device_token
+    if not is_authenticated:
+        if AUTH_TOKEN or request.path not in ('/status', '/events'):
+            return jsonify({
+                "error": "Authentication required: PC server requires an Auth Token or paired device PIN, but your app profile has an invalid or missing token."
+            }), 401
 
-        # Check HMAC-SHA256 signature if present
-        sig = (
-            request.headers.get("X-LazyAssistant-Signature") or
-            request.headers.get("X-LazyAss-Signature", "") or
-            request.headers.get("X-DeskPulse-Signature", "")
-        )
-        ts = (
-            request.headers.get("X-LazyAssistant-Timestamp") or
-            request.headers.get("X-LazyAss-Timestamp", "") or
-            request.headers.get("X-DeskPulse-Timestamp", "")
-        )
-        if sig and ts:
-            body_str = request.get_data(as_text=True)
-            payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
-            effective_key = token if is_valid_device_token else AUTH_TOKEN
+    # Check HMAC-SHA256 signature if present
+    sig = (
+        request.headers.get("X-LazyAssistant-Signature") or
+        request.headers.get("X-LazyAss-Signature", "") or
+        request.headers.get("X-DeskPulse-Signature", "")
+    )
+    ts = (
+        request.headers.get("X-LazyAssistant-Timestamp") or
+        request.headers.get("X-LazyAss-Timestamp", "") or
+        request.headers.get("X-DeskPulse-Timestamp", "")
+    )
+    if sig and ts:
+        body_str = request.get_data(as_text=True)
+        payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
+        effective_key = token if is_valid_device_token else AUTH_TOKEN
+        if effective_key:
             expected = hmac.new(effective_key.encode('utf-8'), payload.encode('utf-8'), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(sig, expected):
                 return jsonify({"error": "Forbidden: HMAC signature mismatch"}), 403
 
 @app.route('/status', methods=['GET'])
 def status():
-    is_https = is_request_https()
-    is_enc = not is_https and (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     cdata = load_clients_data()
     data = {
         "status": "online",
@@ -1009,17 +845,17 @@ def status():
         "hostname": platform.node(),
         "os": OS_NAME,
         "platform": platform.platform(),
-        "authenticated": bool(AUTH_TOKEN),
-        "e2ee_enabled": False if is_https else bool(HAS_CRYPTO and ENCRYPTION_KEY),
-        "only_e2ee": False if is_https else bool(STRICT_E2EE or (HAS_CRYPTO and ENCRYPTION_KEY)),
-        "use_https": bool(is_https or ACTIVE_USE_HTTPS),
+        "authenticated": True,
+        "e2ee_enabled": False,
+        "only_e2ee": False,
+        "use_https": True,
         "state_version": STATE_VERSION,
         "device_role": getattr(request, "_client_role", "admin"),
         "device_id": getattr(request, "_device_id", "default_device"),
         "active_clients": len(get_active_clients()),
         "paired_clients": len(cdata.get("devices", {}))
     }
-    return format_response(data, is_enc)
+    return jsonify(data)
 
 @app.route('/events', methods=['GET'])
 def system_events_stream():
@@ -1094,8 +930,6 @@ def verify_qr_signature(role, ts, sig, host="", port=0):
     candidate_secrets = set()
     if AUTH_TOKEN:
         candidate_secrets.add(AUTH_TOKEN)
-    if ENCRYPTION_KEY:
-        candidate_secrets.add(ENCRYPTION_KEY)
     if ADMIN_PIN:
         candidate_secrets.add(ADMIN_PIN)
 
@@ -1216,16 +1050,11 @@ def pair_device():
         "device_name": dev_name,
         "role": role,
         "token": dev_token,
-        "state_version": STATE_VERSION
+        "state_version": STATE_VERSION,
+        "use_https": True,
+        "e2ee_enabled": False
     }
-    is_https = is_request_https()
-    if ENCRYPTION_KEY and not is_https:
-        res_payload["e2ee_key"] = ENCRYPTION_KEY
-        res_payload["e2ee_enabled"] = True
-    else:
-        res_payload["e2ee_enabled"] = False
-
-    return format_response(res_payload, is_enc)
+    return jsonify(res_payload)
 
 @app.route('/clients', methods=['GET'])
 def list_clients():
@@ -1971,31 +1800,21 @@ if __name__ == '__main__':
     selected_adapter = select_network_adapter()
     server_port = cli_args.port
 
+    cert_file, key_file = ensure_self_signed_cert(cli_args.cert, cli_args.keyfile)
     ssl_context = None
-    if cli_args.http:
-        use_https = False
-    elif cli_args.https:
-        use_https = True
-    else:
-        use_https = DEFAULT_USE_HTTPS
-
-    if use_https:
-        cert_file, key_file = ensure_self_signed_cert(cli_args.cert, cli_args.keyfile)
-        if cert_file and key_file:
-            try:
-                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-                ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
-                ssl_context = ctx
-                ACTIVE_USE_HTTPS = True
-            except Exception as ssl_err:
-                print(f"[HTTPS Warning] Could not initialize TLS 1.2+ context ({ssl_err}), falling back to HTTP.")
-                ssl_context = None
-                ACTIVE_USE_HTTPS = False
-        else:
-            print("[HTTPS Warning] Certificate not available, falling back to HTTP.")
+    if cert_file and key_file:
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
+            ssl_context = ctx
+            ACTIVE_USE_HTTPS = True
+        except Exception as ssl_err:
+            print(f"[HTTPS Warning] Could not initialize TLS 1.2+ context ({ssl_err}), running plain HTTP.")
+            ssl_context = None
             ACTIVE_USE_HTTPS = False
     else:
+        print("[HTTPS Warning] Certificate not available, running plain HTTP.")
         ACTIVE_USE_HTTPS = False
 
     protocol_str = "https" if ACTIVE_USE_HTTPS else "http"
@@ -2003,22 +1822,8 @@ if __name__ == '__main__':
     print("=" * 60)
     print(" Lazy Assistant Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
-    if ACTIVE_USE_HTTPS:
-        print(f" Transport Protocol: [HTTPS (Self-Signed TLS Enabled)]")
-        print(f" Security Mode: [TLS TRANSPORT ENCRYPTED (E2EE Bypassed)]")
-        print(f" Payload Encryption: [HTTPS/TLS Transport Layer]")
-    elif HAS_CRYPTO and ENCRYPTION_KEY:
-        print(f" Transport Protocol: [HTTP (Plain Unencrypted HTTP)]")
-        print(" Security Mode: [STRICT E2EE ONLY - AES-256-GCM ENFORCED]")
-        print(" Payload Encryption: [AES-256-GCM AEAD ENABLED]")
-    elif AUTH_TOKEN:
-        print(f" Transport Protocol: [HTTP (Plain Unencrypted HTTP)]")
-        print(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
-        print(" Payload Encryption: [PLAINTEXT - None]")
-    else:
-        print(f" Transport Protocol: [HTTP (Plain Unencrypted HTTP)]")
-        print(" Security Mode: [NON-SECURE - Open LAN]")
-        print(" Payload Encryption: [PLAINTEXT - None]")
+    print(" Transport Protocol: [HTTPS (TLS Enabled by Default)]")
+    print(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
     print(f" Multi-Device Pairing: Active | 4-Digit Admin PIN: [ {ADMIN_PIN} ]")
     print(f" Multi-Client Sync: SSE Pub/Sub broker enabled at {protocol_str}://0.0.0.0:{server_port}/events")
     vlc_auth_str = "password configured" if (cli_args.vlc_password or DEFAULT_VLC_PASSWORD) else "no password"

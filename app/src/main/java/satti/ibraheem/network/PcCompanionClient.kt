@@ -65,7 +65,7 @@ class PcCompanionClient(
         }
     }
 
-    private fun buildBaseUrl(host: String, port: Int, useHttps: Boolean): String {
+    private fun buildBaseUrl(host: String, port: Int, useHttps: Boolean = true): String {
         val scheme = if (useHttps) "https" else "http"
         return "$scheme://$host:$port"
     }
@@ -80,7 +80,7 @@ class PcCompanionClient(
         encryptionKey: String,
         deviceId: String = "",
         deviceName: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ) {
         val timestamp = System.currentTimeMillis()
         builder.header("X-LazyAss-Timestamp", timestamp.toString())
@@ -177,18 +177,7 @@ class PcCompanionClient(
                     val activeClients = json.optInt("active_clients", 1)
                     val pairedClients = json.optInt("paired_clients", 1)
 
-                    // Proactively detect connection mode mismatches before user triggers actions (HTTP only)
                     var mismatch: String? = null
-                    if (!profile.useHttps) {
-                        val serverRequiresE2ee = isE2ee || onlyE2ee
-                        if (serverRequiresE2ee && !profile.isE2eeEnabled) {
-                            mismatch =
-                                "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled. Commands will be rejected."
-                        } else if (!serverRequiresE2ee && profile.isE2eeEnabled) {
-                            mismatch =
-                                "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled. Commands will be rejected."
-                        }
-                    }
                     if (isAuth && profile.authToken.isBlank()) {
                         mismatch =
                             "Server requires an Auth Token, but none is configured in your app profile."
@@ -223,7 +212,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
         val path = "/status"
@@ -270,7 +259,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<SystemAudioStatus> = withContext(Dispatchers.IO) {
         val path = "/audio/status"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
@@ -332,7 +321,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<Int> = withContext(Dispatchers.IO) {
         val clamped = volume.coerceIn(0, 100)
         val path = "/audio/volume"
@@ -387,7 +376,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         val path = "/audio/mute"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
@@ -446,7 +435,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<DisplayBrightnessState> = withContext(Dispatchers.IO) {
         val path = "/display/brightness"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
@@ -533,7 +522,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<Int> = withContext(Dispatchers.IO) {
         val clamped = brightness.coerceIn(0, 100)
         val path = "/display/brightness"
@@ -599,7 +588,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
         val endpoint = when (action) {
             PowerAction.SHUTDOWN -> "shutdown"
@@ -674,7 +663,7 @@ class PcCompanionClient(
         authToken: String = "",
         isE2eeEnabled: Boolean = false,
         encryptionKey: String = "",
-        useHttps: Boolean = false
+        useHttps: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
         val path = "/power/cancel"
         val url = "${buildBaseUrl(host, port, useHttps)}$path"
