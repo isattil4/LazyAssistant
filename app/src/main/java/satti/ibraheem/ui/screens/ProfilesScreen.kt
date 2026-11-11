@@ -561,53 +561,6 @@ private fun PcProfileItemCard(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(PulseCyan.copy(alpha = 0.2f))
-                            .border(
-                                0.8.dp,
-                                PulseCyan.copy(alpha = 0.4f),
-                                RoundedCornerShape(6.dp)
-                            )
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "HTTPS",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = PulseCyan,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
-                            ),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    if (profile.authToken.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(PulseEmerald.copy(alpha = 0.2f))
-                                .border(
-                                    0.8.dp,
-                                    PulseEmerald.copy(alpha = 0.4f),
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "HMAC AUTH",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PulseEmerald,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
 
 
                     if (profile.isWolEnabled && profile.macAddress.isNotBlank()) {

@@ -67,6 +67,7 @@ DISCOVERY_PORT = 5001
 
 # Command-line Argument Parser
 parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
+parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard in default browser on launch")
 parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
 parser.add_argument("--pin", default="", help="4-digit pairing PIN for device pairing (defaults to auto-generated or saved in clients.json)")
 parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTPS server port (default: 5000)")
@@ -415,6 +416,127 @@ if not ADMIN_PIN:
     _clients_init["admin_pin"] = ADMIN_PIN
     save_clients_data(_clients_init)
 
+# -----------------------------------------------------------------------------
+# Persistent Settings & Host Management (settings.json)
+# -----------------------------------------------------------------------------
+SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+settings_lock = threading.Lock()
+
+def load_settings():
+    with settings_lock:
+        if os.path.exists(SETTINGS_FILE):
+            try:
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                print(f"[Settings Warning] Could not read settings.json: {e}")
+        return {
+            "selected_adapter_ip": "",
+            "vlc_skipped": False,
+            "vlc_port": DEFAULT_VLC_PORT,
+            "vlc_password": DEFAULT_VLC_PASSWORD,
+            "master_token": ""
+        }
+
+def save_settings(data):
+    with settings_lock:
+        try:
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception as e:
+            print(f"[Settings Warning] Could not save settings.json: {e}")
+
+_initial_settings = load_settings()
+
+# Sync Master Auth Token with persistent settings if not explicitly provided
+if not (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "")) and _initial_settings.get("master_token"):
+    AUTH_TOKEN = _initial_settings.get("master_token", "").strip()
+
+# -----------------------------------------------------------------------------
+# Web-Driven VLC Dependency & Setup Verification
+# -----------------------------------------------------------------------------
+def check_vlc_installed():
+    os_t = platform.system().lower()
+    if 'windows' in os_t:
+        for p in [
+            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+            r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"
+        ]:
+            if os.path.exists(p):
+                return True
+        if shutil.which("vlc"):
+            return True
+    elif 'darwin' in os_t:
+        if os.path.exists("/Applications/VLC.app"):
+            return True
+        if shutil.which("vlc"):
+            return True
+    else:
+        if shutil.which("vlc"):
+            return True
+    return False
+
+def check_vlc_http_running(port=8080):
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.6)
+        res = s.connect_ex(('127.0.0.1', int(port)))
+        s.close()
+        return res == 0
+    except Exception:
+        return False
+
+# -----------------------------------------------------------------------------
+# Dynamic Network Monitoring & Real-time IP Shift Detection
+# -----------------------------------------------------------------------------
+CURRENT_ACTIVE_IP = ""
+CURRENT_ADAPTER_NAME = ""
+IP_CHANGED = False
+NEW_DETECTED_IP = ""
+network_monitor_lock = threading.Lock()
+
+def start_network_monitoring():
+    def monitor_worker():
+        global CURRENT_ACTIVE_IP, CURRENT_ADAPTER_NAME, IP_CHANGED, NEW_DETECTED_IP
+        while True:
+            time.sleep(3.0)
+            try:
+                adapters = detect_adapters()
+                st = load_settings()
+                sel_ip = st.get("selected_adapter_ip", "")
+                found = None
+                if sel_ip:
+                    for ad in adapters:
+                        if ad['ip'] == sel_ip:
+                            found = ad
+                            break
+                if not found and adapters:
+                    for ad in adapters:
+                        if CURRENT_ADAPTER_NAME and ad['name'] == CURRENT_ADAPTER_NAME:
+                            found = ad
+                            break
+                    if not found:
+                        found = adapters[0]
+                if found:
+                    new_ip = found['ip']
+                    with network_monitor_lock:
+                        if CURRENT_ACTIVE_IP and new_ip != CURRENT_ACTIVE_IP:
+                            IP_CHANGED = True
+                            NEW_DETECTED_IP = new_ip
+                            print(f"\n[Network Shift] Detected IP change: {CURRENT_ACTIVE_IP} -> {new_ip}")
+                            CURRENT_ACTIVE_IP = new_ip
+                            CURRENT_ADAPTER_NAME = found['name']
+                            st["selected_adapter_ip"] = new_ip
+                            save_settings(st)
+                        elif not CURRENT_ACTIVE_IP:
+                            CURRENT_ACTIVE_IP = new_ip
+                            CURRENT_ADAPTER_NAME = found['name']
+            except Exception:
+                pass
+    t = threading.Thread(target=monitor_worker, daemon=True)
+    t.start()
+
+
 def record_client_activity(device_id, device_name, ip):
     now = time.time()
     with active_clients_lock:
@@ -744,12 +866,40 @@ LAST_CONNECTION_TIME = 0.0
 IS_CONNECTED = False
 IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600)))
 
+
+def is_localhost_ip(remote_ip):
+    if not remote_ip:
+        return False
+    return remote_ip in ('127.0.0.1', '::1', 'localhost') or str(remote_ip).startswith('127.')
+
+@app.before_request
+def guard_web_dashboard():
+    if request.path == '/' or request.path.startswith('/api/web/'):
+        if not is_localhost_ip(request.remote_addr):
+            html = (
+                "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                "<title>403 Forbidden - Localhost Only</title>"
+                "<style>body { background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }"
+                ".card { background: #151f32; border: 1px solid #ef4444; border-radius: 16px; padding: 36px; max-width: 500px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }"
+                "h1 { color: #ef4444; margin-top: 0; font-size: 24px; font-weight: 700; }"
+                "p { color: #94a3b8; font-size: 14px; line-height: 1.6; margin: 12px 0; }"
+                ".ip { font-family: monospace; background: #0b1120; padding: 4px 8px; border-radius: 6px; color: #f59e0b; border: 1px solid #2e3d56; }"
+                "</style></head><body>"
+                "<div class='card'>"
+                "<h1>Access Denied (403)</h1>"
+                "<p>The Lazy Assistant Web Management Dashboard is strictly restricted to local administration on the host PC (<span class='ip'>localhost</span>) for security.</p>"
+                "<p>Detected Remote IP: <span class='ip'>" + str(request.remote_addr) + "</span></p>"
+                "<p>Mobile devices should connect using the Lazy Assistant Android application.</p>"
+                "</div></body></html>"
+            )
+            return Response(html, status=403, mimetype='text/html')
+
 @app.before_request
 def authenticate_request():
     global LAST_CONNECTION_TIME, IS_CONNECTED
 
     # Whitelist onboarding and health endpoints from pre-request auth
-    if request.path in ["/health", "/pair"]:
+    if request.path == "/" or request.path.startswith("/api/web/") or request.path in ["/health", "/pair"]:
         return None
 
     now = time.time()
@@ -1646,51 +1796,779 @@ def cancel_shutdown():
     ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=getattr(request, "_device_id", None))
     return format_response({"result": "cancelled", "state_version": ver}, is_enc)
 
+
+# =============================================================================
+# Embedded Web Management Dashboard & Localhost Administration APIs
+# =============================================================================
+
+DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lazy Assistant - PC Companion Dashboard</title>
+<style>
+:root {
+  --bg: #0b1120;
+  --card: #151f32;
+  --card-elevated: #1e293b;
+  --border: #2e3d56;
+  --border-focus: #06b6d4;
+  --text-main: #f8fafc;
+  --text-sub: #94a3b8;
+  --text-muted: #64748b;
+  --primary: #06b6d4;
+  --primary-hover: #0891b2;
+  --emerald: #10b981;
+  --amber: #f59e0b;
+  --rose: #ef4444;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background-color: var(--bg);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  padding: 24px;
+}
+.container { max-width: 1100px; margin: 0 auto; }
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.header-left { display: flex; align-items: center; gap: 14px; }
+.logo-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 900; font-size: 20px; color: #fff; box-shadow: 0 4px 12px rgba(6,182,212,0.3);
+}
+h1 { font-size: 20px; font-weight: 700; color: #fff; margin: 0; }
+.subtitle { font-size: 13px; color: var(--text-sub); }
+.header-badges { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399; padding: 6px 14px; border-radius: 9999px; font-size: 12px; font-weight: 600;
+}
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
+.localhost-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(6, 182, 212, 0.12); border: 1px solid rgba(6, 182, 212, 0.3);
+  color: var(--primary); padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+}
+
+.banner {
+  border-radius: 12px; padding: 14px 18px; margin-bottom: 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 14px; flex-wrap: wrap;
+}
+.banner-amber { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; }
+.banner-rose { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; }
+.banner-actions { display: flex; gap: 10px; align-items: center; }
+
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+  padding: 20px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3);
+}
+.card-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.card-title { font-size: 16px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 8px; }
+.card-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+.qr-container {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #fff; padding: 14px; border-radius: 14px; margin: 14px auto;
+  width: fit-content; box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+}
+.qr-tab-bar {
+  display: flex; background: var(--card-elevated); border-radius: 10px;
+  padding: 4px; gap: 4px; margin-bottom: 12px; width: 100%;
+}
+.qr-tab {
+  flex: 1; padding: 8px 12px; border-radius: 8px; text-align: center;
+  font-size: 13px; font-weight: 600; cursor: pointer; border: none; background: transparent; color: var(--text-sub);
+  transition: all 0.2s;
+}
+.qr-tab.active { background: var(--primary); color: #000; }
+
+.info-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; }
+.chip {
+  background: var(--card-elevated); border: 1px solid var(--border);
+  padding: 4px 10px; border-radius: 6px; font-size: 12px; font-family: monospace; color: var(--text-sub);
+}
+.chip strong { color: #fff; }
+
+.form-group { margin-bottom: 14px; }
+label { display: block; font-size: 12px; font-weight: 600; color: var(--text-sub); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+select, input[type="text"], input[type="password"], input[type="number"] {
+  width: 100%; background: var(--card-elevated); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 14px; color: #fff; font-size: 14px;
+  outline: none; transition: border-color 0.2s;
+}
+select:focus, input:focus { border-color: var(--border-focus); }
+.input-with-button { display: flex; gap: 8px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+  cursor: pointer; border: none; transition: background-color 0.15s, opacity 0.15s;
+}
+.btn-primary { background: var(--primary); color: #000; }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-secondary { background: var(--card-elevated); color: var(--text-main); border: 1px solid var(--border); }
+.btn-secondary:hover { background: #27354a; }
+.btn-danger { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+.btn-danger:hover { background: rgba(239, 68, 68, 0.3); }
+.btn-sm { padding: 6px 10px; font-size: 12px; }
+
+table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+th { text-align: left; padding: 10px 12px; color: var(--text-muted); font-size: 11px; text-transform: uppercase; border-bottom: 1px solid var(--border); }
+td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(--text-main); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.badge-admin { background: rgba(6,182,212,0.18); color: #38bdf8; border: 1px solid rgba(6,182,212,0.4); }
+.badge-guest { background: rgba(148,163,184,0.18); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.4); }
+.text-success { color: #34d399; }
+.text-muted { color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="header-left">
+      <div class="logo-icon">&#x26A1;</div>
+      <div>
+        <h1>Lazy Assistant PC Companion</h1>
+        <div class="subtitle" id="headerSubtitle">Decoupled Server Core &bull; Initializing...</div>
+      </div>
+    </div>
+    <div class="header-badges">
+      <div class="status-pill"><span class="status-dot"></span> Active &amp; Listening</div>
+      <div class="localhost-badge">&#x1F512; Localhost Only</div>
+      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">&#x23FB; Shut Down</button>
+    </div>
+  </header>
+
+  <!-- Real-time Dynamic IP Shift Alert Banner -->
+  <div id="ipAlertBanner" class="banner banner-amber" style="display:none;">
+    <div>
+      <strong>&#x26A0;&#xFE0F; Network IP Shift Detected:</strong>
+      <span id="ipAlertText">Your host IP address changed. The pairing QR code and configuration have automatically updated.</span>
+    </div>
+    <div class="banner-actions">
+      <button class="btn btn-secondary btn-sm" onclick="dismissIpAlert()">Dismiss</button>
+    </div>
+  </div>
+
+  <!-- Missing VLC Alert Banner -->
+  <div id="vlcAlertBanner" class="banner banner-rose" style="display:none;">
+    <div>
+      <strong>&#x26A0;&#xFE0F; VLC Media Player Not Detected:</strong>
+      <span>VLC is required for remote media playback control. Download VLC or proceed without it.</span>
+    </div>
+    <div class="banner-actions">
+      <a href="https://www.videolan.org/vlc/" target="_blank" class="btn btn-primary btn-sm">&#x2B07;&#xFE0F; Download VLC</a>
+      <button class="btn btn-secondary btn-sm" onclick="skipVlcSetup()">Skip VLC Setup</button>
+      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">Shut Down Server</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- LEFT COLUMN: QR PAIRING & NETWORK ADAPTER -->
+    <div style="display: flex; flex-direction: column; gap: 20px;">
+      <!-- Scan & Go QR Pairing Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">&#x1F4F1; Scan &amp; Go Pairing QR</div>
+            <div class="card-subtitle">Auto-configures IP, Port, HTTPS, Tokens &amp; Security</div>
+          </div>
+        </div>
+
+        <div class="qr-tab-bar">
+          <button class="qr-tab active" id="tabAdmin" onclick="setQrRole('admin')">&#x1F6E1;&#xFE0F; Admin (Full Access)</button>
+          <button class="qr-tab" id="tabGuest" onclick="setQrRole('guest')">&#x1F465; Guest (Media Only)</button>
+        </div>
+
+        <div class="qr-container">
+          <div id="qrcode"></div>
+        </div>
+
+        <div class="info-chips">
+          <div class="chip">Host: <strong id="chipHost">-</strong></div>
+          <div class="chip">Port: <strong id="chipPort">-</strong></div>
+          <div class="chip">Transport: <strong>HTTPS</strong></div>
+          <div class="chip">Auth: <strong>HMAC-SHA256</strong></div>
+        </div>
+
+        <div style="text-align: center; margin-top: 14px; font-size: 13px; color: var(--text-sub);">
+          Open the Lazy Assistant mobile app and tap <strong>Scan QR</strong> to import this profile instantly.
+        </div>
+      </div>
+
+      <!-- Network Interface Selection Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">&#x1F310; Network Adapter Selection</div>
+            <div class="card-subtitle">Choose active interface for UDP beacon and mobile connections</div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Active Host Interface / IP</label>
+          <div class="input-with-button">
+            <select id="adapterSelect"></select>
+            <button class="btn btn-primary" onclick="applyAdapter()">Apply</button>
+          </div>
+        </div>
+
+        <div style="font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
+          <span style="color: var(--emerald);">&#x25CF;</span> Real-time Dynamic IP Monitor is actively polling for network shifts.
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT COLUMN: SECURITY, VLC & PAIRED CLIENTS -->
+    <div style="display: flex; flex-direction: column; gap: 20px;">
+      <!-- Security & Access Controls Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">&#x1F510; Security &amp; Access Controls</div>
+            <div class="card-subtitle">HMAC token rotation and pairing PIN management</div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>4-Digit Admin Pairing PIN</label>
+          <div class="input-with-button">
+            <input type="password" id="pinInput" readonly>
+            <button class="btn btn-secondary btn-sm" onclick="togglePinVisibility()">Reveal</button>
+            <button class="btn btn-secondary btn-sm" onclick="randomizePin()">Randomize</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Master Authentication Token</label>
+          <div class="input-with-button">
+            <input type="password" id="tokenInput" readonly>
+            <button class="btn btn-secondary btn-sm" onclick="toggleTokenVisibility()">Reveal</button>
+            <button class="btn btn-primary btn-sm" onclick="rotateToken()">Rotate Token</button>
+          </div>
+        </div>
+
+        <div style="font-size: 12px; color: var(--text-muted);">
+          All mobile client requests require valid tokens and HMAC-SHA256 timestamped signatures.
+        </div>
+      </div>
+
+      <!-- VLC Remote Setup & Management Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">&#x1F3AC; VLC Remote Connection Setup</div>
+            <div class="card-subtitle" id="vlcStatusSubtitle">Detecting VLC status...</div>
+          </div>
+        </div>
+
+        <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label>VLC HTTP Port</label>
+            <input type="number" id="vlcPortInput" value="8080">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label>VLC HTTP Password</label>
+            <input type="password" id="vlcPasswordInput" placeholder="Password from VLC prefs">
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 10px;">
+          <button class="btn btn-primary btn-sm" onclick="saveVlcConfig()">Save VLC Settings</button>
+        </div>
+
+        <details style="font-size: 12px; color: var(--text-sub); border-top: 1px solid var(--border); padding-top: 8px;">
+          <summary style="cursor: pointer; color: var(--primary); font-weight: 600;">How to enable VLC HTTP Web Interface</summary>
+          <ol style="margin-left: 20px; margin-top: 6px; line-height: 1.6;">
+            <li>In VLC, go to <strong>Tools &gt; Preferences</strong> (Ctrl+P).</li>
+            <li>At bottom-left, select <strong>All</strong> under "Show settings".</li>
+            <li>Navigate to <strong>Interface &gt; Main interfaces</strong> and check <strong>Web</strong>.</li>
+            <li>Click <strong>Main interfaces &gt; Lua</strong>, and set a password in <strong>Lua HTTP</strong>.</li>
+            <li>Click <strong>Save</strong> and restart VLC.</li>
+          </ol>
+        </details>
+      </div>
+
+      <!-- Paired & Active Devices Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">&#x1F4BB; Paired Devices</div>
+            <div class="card-subtitle"><span id="activeDeviceCount">0</span> active client(s) currently connected</div>
+          </div>
+        </div>
+
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>Role</th>
+                <th>IP Address</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTableBody">
+              <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this.parsedData=[];for(var b=[],d=0,e=this.data.length;e>d;d++){var f=this.data.charCodeAt(d);f>65536?(b[0]=240|(1835008&f)>>>18,b[1]=128|(258048&f)>>>12,b[2]=128|(4032&f)>>>6,b[3]=128|63&f):f>2048?(b[0]=224|(61440&f)>>>12,b[1]=128|(4032&f)>>>6,b[2]=128|63&f):f>128?(b[0]=192|(1984&f)>>>6,b[1]=128|63&f):b[0]=f,this.parsedData=this.parsedData.concat(b)}this.parsedData.length!=this.data.length&&(this.parsedData.unshift(191),this.parsedData.unshift(187),this.parsedData.unshift(239))}function b(a,b){this.typeNumber=a,this.errorCorrectLevel=b,this.modules=null,this.moduleCount=0,this.dataCache=null,this.dataList=[]}function i(a,b){if(void 0==a.length)throw new Error(a.length+"/"+b);for(var c=0;c<a.length&&0==a[c];)c++;this.num=new Array(a.length-c+b);for(var d=0;d<a.length-c;d++)this.num[d]=a[d+c]}function j(a,b){this.totalCount=a,this.dataCount=b}function k(){this.buffer=[],this.length=0}function m(){return"undefined"!=typeof CanvasRenderingContext2D}function n(){var a=!1,b=navigator.userAgent;return/android/i.test(b)&&(a=!0,aMat=b.toString().match(/android ([0-9]\.[0-9])/i),aMat&&aMat[1]&&(a=parseFloat(aMat[1]))),a}function r(a,b){for(var c=1,e=s(a),f=0,g=l.length;g>=f;f++){var h=0;switch(b){case d.L:h=l[f][0];break;case d.M:h=l[f][1];break;case d.Q:h=l[f][2];break;case d.H:h=l[f][3]}if(h>=e)break;c++}if(c>l.length)throw new Error("Too long data");return c}function s(a){var b=encodeURI(a).toString().replace(/\%[0-9a-fA-F]{2}/g,"a");return b.length+(b.length!=a?3:0)}a.prototype={getLength:function(){return this.parsedData.length},write:function(a){for(var b=0,c=this.parsedData.length;c>b;b++)a.put(this.parsedData[b],8)}},b.prototype={addData:function(b){var c=new a(b);this.dataList.push(c),this.dataCache=null},isDark:function(a,b){if(0>a||this.moduleCount<=a||0>b||this.moduleCount<=b)throw new Error(a+","+b);return this.modules[a][b]},getModuleCount:function(){return this.moduleCount},make:function(){this.makeImpl(!1,this.getBestMaskPattern())},makeImpl:function(a,c){this.moduleCount=4*this.typeNumber+17,this.modules=new Array(this.moduleCount);for(var d=0;d<this.moduleCount;d++){this.modules[d]=new Array(this.moduleCount);for(var e=0;e<this.moduleCount;e++)this.modules[d][e]=null}this.setupPositionProbePattern(0,0),this.setupPositionProbePattern(this.moduleCount-7,0),this.setupPositionProbePattern(0,this.moduleCount-7),this.setupPositionAdjustPattern(),this.setupTimingPattern(),this.setupTypeInfo(a,c),this.typeNumber>=7&&this.setupTypeNumber(a),null==this.dataCache&&(this.dataCache=b.createData(this.typeNumber,this.errorCorrectLevel,this.dataList)),this.mapData(this.dataCache,c)},setupPositionProbePattern:function(a,b){for(var c=-1;7>=c;c++)if(!(-1>=a+c||this.moduleCount<=a+c))for(var d=-1;7>=d;d++)-1>=b+d||this.moduleCount<=b+d||(this.modules[a+c][b+d]=c>=0&&6>=c&&(0==d||6==d)||d>=0&&6>=d&&(0==c||6==c)||c>=2&&4>=c&&d>=2&&4>=d?!0:!1)},getBestMaskPattern:function(){for(var a=0,b=0,c=0;8>c;c++){this.makeImpl(!0,c);var d=f.getLostPoint(this);(0==c||a>d)&&(a=d,b=c)}return b},createMovieClip:function(a,b,c){var d=a.createEmptyMovieClip(b,c),e=1;this.make();for(var f=0;f<this.modules.length;f++)for(var g=f*e,h=0;h<this.modules[f].length;h++){var i=h*e,j=this.modules[f][h];j&&(d.beginFill(0,100),d.moveTo(i,g),d.lineTo(i+e,g),d.lineTo(i+e,g+e),d.lineTo(i,g+e),d.endFill())}return d},setupTimingPattern:function(){for(var a=8;a<this.moduleCount-8;a++)null==this.modules[a][6]&&(this.modules[a][6]=0==a%2);for(var b=8;b<this.moduleCount-8;b++)null==this.modules[6][b]&&(this.modules[6][b]=0==b%2)},setupPositionAdjustPattern:function(){for(var a=f.getPatternPosition(this.typeNumber),b=0;b<a.length;b++)for(var c=0;c<a.length;c++){var d=a[b],e=a[c];if(null==this.modules[d][e])for(var g=-2;2>=g;g++)for(var h=-2;2>=h;h++)this.modules[d+g][e+h]=-2==g||2==g||-2==h||2==h||0==g&&0==h?!0:!1}},setupTypeNumber:function(a){for(var b=f.getBCHTypeNumber(this.typeNumber),c=0;18>c;c++){var d=!a&&1==(1&b>>c);this.modules[Math.floor(c/3)][c%3+this.moduleCount-8-3]=d}for(var c=0;18>c;c++){var d=!a&&1==(1&b>>c);this.modules[c%3+this.moduleCount-8-3][Math.floor(c/3)]=d}},setupTypeInfo:function(a,b){for(var c=this.errorCorrectLevel<<3|b,d=f.getBCHTypeInfo(c),e=0;15>e;e++){var g=!a&&1==(1&d>>e);6>e?this.modules[e][8]=g:8>e?this.modules[e+1][8]=g:this.modules[this.moduleCount-15+e][8]=g}for(var e=0;15>e;e++){var g=!a&&1==(1&d>>e);8>e?this.modules[8][this.moduleCount-e-1]=g:9>e?this.modules[8][15-e-1+1]=g:this.modules[8][15-e-1]=g}this.modules[this.moduleCount-8][8]=!a},mapData:function(a,b){for(var c=-1,d=this.moduleCount-1,e=7,g=0,h=this.moduleCount-1;h>0;h-=2)for(6==h&&h--;;){for(var i=0;2>i;i++)if(null==this.modules[d][h-i]){var j=!1;g<a.length&&(j=1==(1&a[g]>>>e));var k=f.getMask(b,d,h-i);k&&(j=!j),this.modules[d][h-i]=j,e--,-1==e&&(g++,e=7)}if(d+=c,0>d||this.moduleCount<=d){d-=c,c=-c;break}}}},b.PAD0=236,b.PAD1=17,b.createData=function(a,c,d){for(var e=j.getRSBlocks(a,c),g=new k,h=0;h<d.length;h++){var i=d[h];g.put(i.mode,4),g.put(i.getLength(),f.getLengthInBits(i.mode,a)),i.write(g)}for(var l=0,h=0;h<e.length;h++)l+=e[h].dataCount;if(g.getLengthInBits()>8*l)throw new Error("code length overflow. ("+g.getLengthInBits()+">"+8*l+")");for(g.getLengthInBits()+4<=8*l&&g.put(0,4);0!=g.getLengthInBits()%8;)g.putBit(!1);for(;;){if(g.getLengthInBits()>=8*l)break;if(g.put(b.PAD0,8),g.getLengthInBits()>=8*l)break;g.put(b.PAD1,8)}return b.createBytes(g,e)},b.createBytes=function(a,b){for(var c=0,d=0,e=0,g=new Array(b.length),h=new Array(b.length),j=0;j<b.length;j++){var k=b[j].dataCount,l=b[j].totalCount-k;d=Math.max(d,k),e=Math.max(e,l),g[j]=new Array(k);for(var m=0;m<g[j].length;m++)g[j][m]=255&a.buffer[m+c];c+=k;var n=f.getErrorCorrectPolynomial(l),o=new i(g[j],n.getLength()-1),p=o.mod(n);h[j]=new Array(n.getLength()-1);for(var m=0;m<h[j].length;m++){var q=m+p.getLength()-h[j].length;h[j][m]=q>=0?p.get(q):0}}for(var r=0,m=0;m<b.length;m++)r+=b[m].totalCount;for(var s=new Array(r),t=0,m=0;d>m;m++)for(var j=0;j<b.length;j++)m<g[j].length&&(s[t++]=g[j][m]);for(var m=0;e>m;m++)for(var j=0;j<b.length;j++)m<h[j].length&&(s[t++]=h[j][m]);return s};for(var c={MODE_NUMBER:1,MODE_ALPHA_NUM:2,MODE_8BIT_BYTE:4,MODE_KANJI:8},d={L:1,M:0,Q:3,H:2},e={PATTERN000:0,PATTERN001:1,PATTERN010:2,PATTERN011:3,PATTERN100:4,PATTERN101:5,PATTERN110:6,PATTERN111:7},f={PATTERN_POSITION_TABLE:[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]],G15:1335,G18:7973,G15_MASK:21522,getBCHTypeInfo:function(a){for(var b=a<<10;f.getBCHDigit(b)-f.getBCHDigit(f.G15)>=0;)b^=f.G15<<f.getBCHDigit(b)-f.getBCHDigit(f.G15);return(a<<10|b)^f.G15_MASK},getBCHTypeNumber:function(a){for(var b=a<<12;f.getBCHDigit(b)-f.getBCHDigit(f.G18)>=0;)b^=f.G18<<f.getBCHDigit(b)-f.getBCHDigit(f.G18);return a<<12|b},getBCHDigit:function(a){for(var b=0;0!=a;)b++,a>>>=1;return b},getPatternPosition:function(a){return f.PATTERN_POSITION_TABLE[a-1]},getMask:function(a,b,c){switch(a){case e.PATTERN000:return 0==(b+c)%2;case e.PATTERN001:return 0==b%2;case e.PATTERN010:return 0==c%3;case e.PATTERN011:return 0==(b+c)%3;case e.PATTERN100:return 0==(Math.floor(b/2)+Math.floor(c/3))%2;case e.PATTERN101:return 0==b*c%2+b*c%3;case e.PATTERN110:return 0==(b*c%2+b*c%3)%2;case e.PATTERN111:return 0==(b*c%3+(b+c)%2)%2;default:throw new Error("bad maskPattern:"+a)}},getErrorCorrectPolynomial:function(a){for(var b=new i([1],0),c=0;a>c;c++)b=b.multiply(new i([1,g.gexp(c)],0));return b},getLengthInBits:function(a,b){if(b>=1&&10>b)switch(a){case c.MODE_NUMBER:return 10;case c.MODE_ALPHA_NUM:return 9;case c.MODE_8BIT_BYTE:return 8;case c.MODE_KANJI:return 8;default:throw new Error("mode:"+a)}else if(27>b)switch(a){case c.MODE_NUMBER:return 12;case c.MODE_ALPHA_NUM:return 11;case c.MODE_8BIT_BYTE:return 16;case c.MODE_KANJI:return 10;default:throw new Error("mode:"+a)}else{if(!(41>b))throw new Error("type:"+b);switch(a){case c.MODE_NUMBER:return 14;case c.MODE_ALPHA_NUM:return 13;case c.MODE_8BIT_BYTE:return 16;case c.MODE_KANJI:return 12;default:throw new Error("mode:"+a)}}},getLostPoint:function(a){for(var b=a.getModuleCount(),c=0,d=0;b>d;d++)for(var e=0;b>e;e++){for(var f=0,g=a.isDark(d,e),h=-1;1>=h;h++)if(!(0>d+h||d+h>=b))for(var i=-1;1>=i;i++)0>e+i||e+i>=b||(0!=h||0!=i)&&g==a.isDark(d+h,e+i)&&f++;f>5&&(c+=3+f-5)}for(var d=0;b-1>d;d++)for(var e=0;b-1>e;e++){var j=0;a.isDark(d,e)&&j++,a.isDark(d+1,e)&&j++,a.isDark(d,e+1)&&j++,a.isDark(d+1,e+1)&&j++,(0==j||4==j)&&(c+=3)}for(var d=0;b>d;d++)for(var e=0;b-6>e;e++)a.isDark(d,e)&&!a.isDark(d,e+1)&&a.isDark(d,e+2)&&a.isDark(d,e+3)&&a.isDark(d,e+4)&&!a.isDark(d,e+5)&&a.isDark(d,e+6)&&(c+=40);for(var e=0;b>e;e++)for(var d=0;b-6>d;d++)a.isDark(d,e)&&!a.isDark(d+1,e)&&a.isDark(d+2,e)&&a.isDark(d+3,e)&&a.isDark(d+4,e)&&!a.isDark(d+5,e)&&a.isDark(d+6,e)&&(c+=40);for(var k=0,e=0;b>e;e++)for(var d=0;b>d;d++)a.isDark(d,e)&&k++;var l=Math.abs(100*k/b/b-50)/5;return c+=10*l}},g={glog:function(a){if(1>a)throw new Error("glog("+a+")");return g.LOG_TABLE[a]},gexp:function(a){for(;0>a;)a+=255;for(;a>=256;)a-=255;return g.EXP_TABLE[a]},EXP_TABLE:new Array(256),LOG_TABLE:new Array(256)},h=0;8>h;h++)g.EXP_TABLE[h]=1<<h;for(var h=8;256>h;h++)g.EXP_TABLE[h]=g.EXP_TABLE[h-4]^g.EXP_TABLE[h-5]^g.EXP_TABLE[h-6]^g.EXP_TABLE[h-8];for(var h=0;255>h;h++)g.LOG_TABLE[g.EXP_TABLE[h]]=h;i.prototype={get:function(a){return this.num[a]},getLength:function(){return this.num.length},multiply:function(a){for(var b=new Array(this.getLength()+a.getLength()-1),c=0;c<this.getLength();c++)for(var d=0;d<a.getLength();d++)b[c+d]^=g.gexp(g.glog(this.get(c))+g.glog(a.get(d)));return new i(b,0)},mod:function(a){if(this.getLength()-a.getLength()<0)return this;for(var b=g.glog(this.get(0))-g.glog(a.get(0)),c=new Array(this.getLength()),d=0;d<this.getLength();d++)c[d]=this.get(d);for(var d=0;d<a.getLength();d++)c[d]^=g.gexp(g.glog(a.get(d))+b);return new i(c,0).mod(a)}},j.RS_BLOCK_TABLE=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]],j.getRSBlocks=function(a,b){var c=j.getRsBlockTable(a,b);if(void 0==c)throw new Error("bad rs block @ typeNumber:"+a+"/errorCorrectLevel:"+b);for(var d=c.length/3,e=[],f=0;d>f;f++)for(var g=c[3*f+0],h=c[3*f+1],i=c[3*f+2],k=0;g>k;k++)e.push(new j(h,i));return e},j.getRsBlockTable=function(a,b){switch(b){case d.L:return j.RS_BLOCK_TABLE[4*(a-1)+0];case d.M:return j.RS_BLOCK_TABLE[4*(a-1)+1];case d.Q:return j.RS_BLOCK_TABLE[4*(a-1)+2];case d.H:return j.RS_BLOCK_TABLE[4*(a-1)+3];default:return void 0}},k.prototype={get:function(a){var b=Math.floor(a/8);return 1==(1&this.buffer[b]>>>7-a%8)},put:function(a,b){for(var c=0;b>c;c++)this.putBit(1==(1&a>>>b-c-1))},getLengthInBits:function(){return this.length},putBit:function(a){var b=Math.floor(this.length/8);this.buffer.length<=b&&this.buffer.push(0),a&&(this.buffer[b]|=128>>>this.length%8),this.length++}};var l=[[17,14,11,7],[32,26,20,14],[53,42,32,24],[78,62,46,34],[106,84,60,44],[134,106,74,58],[154,122,86,64],[192,152,108,84],[230,180,130,98],[271,213,151,119],[321,251,177,137],[367,287,203,155],[425,331,241,177],[458,362,258,194],[520,412,292,220],[586,450,322,250],[644,504,364,280],[718,560,394,310],[792,624,442,338],[858,666,482,382],[929,711,509,403],[1003,779,565,439],[1091,857,611,461],[1171,911,661,511],[1273,997,715,535],[1367,1059,751,593],[1465,1125,805,625],[1528,1190,868,658],[1628,1264,908,698],[1732,1370,982,742],[1840,1452,1030,790],[1952,1538,1112,842],[2068,1628,1168,898],[2188,1722,1228,958],[2303,1809,1283,983],[2431,1911,1351,1051],[2563,1989,1423,1093],[2699,2099,1499,1139],[2809,2213,1579,1219],[2953,2331,1663,1273]],o=function(){var a=function(a,b){this._el=a,this._htOption=b};return a.prototype.draw=function(a){function g(a,b){var c=document.createElementNS("http://www.w3.org/2000/svg",a);for(var d in b)b.hasOwnProperty(d)&&c.setAttribute(d,b[d]);return c}var b=this._htOption,c=this._el,d=a.getModuleCount();Math.floor(b.width/d),Math.floor(b.height/d),this.clear();var h=g("svg",{viewBox:"0 0 "+String(d)+" "+String(d),width:"100%",height:"100%",fill:b.colorLight});h.setAttributeNS("http://www.w3.org/2000/xmlns/","xmlns:xlink","http://www.w3.org/1999/xlink"),c.appendChild(h),h.appendChild(g("rect",{fill:b.colorDark,width:"1",height:"1",id:"template"}));for(var i=0;d>i;i++)for(var j=0;d>j;j++)if(a.isDark(i,j)){var k=g("use",{x:String(i),y:String(j)});k.setAttributeNS("http://www.w3.org/1999/xlink","href","#template"),h.appendChild(k)}},a.prototype.clear=function(){for(;this._el.hasChildNodes();)this._el.removeChild(this._el.lastChild)},a}(),p="svg"===document.documentElement.tagName.toLowerCase(),q=p?o:m()?function(){function a(){this._elImage.src=this._elCanvas.toDataURL("image/png"),this._elImage.style.display="block",this._elCanvas.style.display="none"}function d(a,b){var c=this;if(c._fFail=b,c._fSuccess=a,null===c._bSupportDataURI){var d=document.createElement("img"),e=function(){c._bSupportDataURI=!1,c._fFail&&_fFail.call(c)},f=function(){c._bSupportDataURI=!0,c._fSuccess&&c._fSuccess.call(c)};return d.onabort=e,d.onerror=e,d.onload=f,d.src="data:image/gif;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==",void 0}c._bSupportDataURI===!0&&c._fSuccess?c._fSuccess.call(c):c._bSupportDataURI===!1&&c._fFail&&c._fFail.call(c)}if(this._android&&this._android<=2.1){var b=1/window.devicePixelRatio,c=CanvasRenderingContext2D.prototype.drawImage;CanvasRenderingContext2D.prototype.drawImage=function(a,d,e,f,g,h,i,j){if("nodeName"in a&&/img/i.test(a.nodeName))for(var l=arguments.length-1;l>=1;l--)arguments[l]=arguments[l]*b;else"undefined"==typeof j&&(arguments[1]*=b,arguments[2]*=b,arguments[3]*=b,arguments[4]*=b);c.apply(this,arguments)}}var e=function(a,b){this._bIsPainted=!1,this._android=n(),this._htOption=b,this._elCanvas=document.createElement("canvas"),this._elCanvas.width=b.width,this._elCanvas.height=b.height,a.appendChild(this._elCanvas),this._el=a,this._oContext=this._elCanvas.getContext("2d"),this._bIsPainted=!1,this._elImage=document.createElement("img"),this._elImage.style.display="none",this._el.appendChild(this._elImage),this._bSupportDataURI=null};return e.prototype.draw=function(a){var b=this._elImage,c=this._oContext,d=this._htOption,e=a.getModuleCount(),f=d.width/e,g=d.height/e,h=Math.round(f),i=Math.round(g);b.style.display="none",this.clear();for(var j=0;e>j;j++)for(var k=0;e>k;k++){var l=a.isDark(j,k),m=k*f,n=j*g;c.strokeStyle=l?d.colorDark:d.colorLight,c.lineWidth=1,c.fillStyle=l?d.colorDark:d.colorLight,c.fillRect(m,n,f,g),c.strokeRect(Math.floor(m)+.5,Math.floor(n)+.5,h,i),c.strokeRect(Math.ceil(m)-.5,Math.ceil(n)-.5,h,i)}this._bIsPainted=!0},e.prototype.makeImage=function(){this._bIsPainted&&d.call(this,a)},e.prototype.isPainted=function(){return this._bIsPainted},e.prototype.clear=function(){this._oContext.clearRect(0,0,this._elCanvas.width,this._elCanvas.height),this._bIsPainted=!1},e.prototype.round=function(a){return a?Math.floor(1e3*a)/1e3:a},e}():function(){var a=function(a,b){this._el=a,this._htOption=b};return a.prototype.draw=function(a){for(var b=this._htOption,c=this._el,d=a.getModuleCount(),e=Math.floor(b.width/d),f=Math.floor(b.height/d),g=['<table style="border:0;border-collapse:collapse;">'],h=0;d>h;h++){g.push("<tr>");for(var i=0;d>i;i++)g.push('<td style="border:0;border-collapse:collapse;padding:0;margin:0;width:'+e+"px;height:"+f+"px;background-color:"+(a.isDark(h,i)?b.colorDark:b.colorLight)+';"></td>');g.push("</tr>")}g.push("</table>"),c.innerHTML=g.join("");var j=c.childNodes[0],k=(b.width-j.offsetWidth)/2,l=(b.height-j.offsetHeight)/2;k>0&&l>0&&(j.style.margin=l+"px "+k+"px")},a.prototype.clear=function(){this._el.innerHTML=""},a}();QRCode=function(a,b){if(this._htOption={width:256,height:256,typeNumber:4,colorDark:"#000000",colorLight:"#ffffff",correctLevel:d.H},"string"==typeof b&&(b={text:b}),b)for(var c in b)this._htOption[c]=b[c];"string"==typeof a&&(a=document.getElementById(a)),this._android=n(),this._el=a,this._oQRCode=null,this._oDrawing=new q(this._el,this._htOption),this._htOption.text&&this.makeCode(this._htOption.text)},QRCode.prototype.makeCode=function(a){this._oQRCode=new b(r(a,this._htOption.correctLevel),this._htOption.correctLevel),this._oQRCode.addData(a),this._oQRCode.make(),this._el.title=a,this._oDrawing.draw(this._oQRCode),this.makeImage()},QRCode.prototype.makeImage=function(){"function"==typeof this._oDrawing.makeImage&&(!this._android||this._android>=3)&&this._oDrawing.makeImage()},QRCode.prototype.clear=function(){this._oDrawing.clear()},QRCode.CorrectLevel=d}();
+</script>
+
+<script>
+let currentRole = 'admin';
+let currentState = null;
+let qrInstance = null;
+let pinRevealed = false;
+let tokenRevealed = false;
+
+function setQrRole(role) {
+  currentRole = role;
+  document.getElementById('tabAdmin').className = 'qr-tab' + (role === 'admin' ? ' active' : '');
+  document.getElementById('tabGuest').className = 'qr-tab' + (role === 'guest' ? ' active' : '');
+  renderQrCode();
+}
+
+function renderQrCode() {
+  if (!currentState) return;
+  const payloadStr = currentRole === 'admin' ? currentState.admin_qr : currentState.guest_qr;
+  const qrDiv = document.getElementById('qrcode');
+  qrDiv.innerHTML = '';
+  try {
+    qrInstance = new QRCode(qrDiv, {
+      text: payloadStr,
+      width: 200,
+      height: 200,
+      correctLevel: QRCode.CorrectLevel.M
+    });
+  } catch (e) {
+    console.error("QR render error:", e);
+  }
+}
+
+async function fetchState() {
+  try {
+    const res = await fetch('/api/web/state');
+    if (!res.ok) return;
+    const data = await res.json();
+    const prevIp = currentState ? currentState.active_ip : null;
+    const prevToken = currentState ? currentState.auth_token : null;
+    currentState = data;
+
+    document.getElementById('headerSubtitle').textContent = `${data.hostname} (${data.os.toUpperCase()}) • Port ${data.port}`;
+    document.getElementById('chipHost').textContent = data.active_ip || '0.0.0.0';
+    document.getElementById('chipPort').textContent = data.port;
+    document.getElementById('activeDeviceCount').textContent = data.active_clients_count || 0;
+
+    // PIN & Token
+    if (!pinRevealed) {
+      document.getElementById('pinInput').value = data.admin_pin || '';
+    }
+    if (!tokenRevealed) {
+      document.getElementById('tokenInput').value = data.auth_token || '';
+    }
+
+    // IP Shift Banner
+    const ipBanner = document.getElementById('ipAlertBanner');
+    if (data.ip_changed) {
+      document.getElementById('ipAlertText').textContent = `Host IP shifted to ${data.new_ip}. Dynamic configuration updated.`;
+      ipBanner.style.display = 'flex';
+    } else {
+      ipBanner.style.display = 'none';
+    }
+
+    // VLC Banner & Status
+    const vlcBanner = document.getElementById('vlcAlertBanner');
+    const vlcSubtitle = document.getElementById('vlcStatusSubtitle');
+    if (!data.vlc.installed && !data.vlc.skipped) {
+      vlcBanner.style.display = 'flex';
+      vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
+      vlcSubtitle.style.color = 'var(--rose)';
+    } else {
+      vlcBanner.style.display = 'none';
+      if (data.vlc.running) {
+        vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${data.vlc.port}`;
+        vlcSubtitle.style.color = 'var(--emerald)';
+      } else if (data.vlc.installed) {
+        vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${data.vlc.port}`;
+        vlcSubtitle.style.color = 'var(--amber)';
+      } else {
+        vlcSubtitle.textContent = 'VLC Setup Skipped';
+        vlcSubtitle.style.color = 'var(--text-muted)';
+      }
+    }
+
+    document.getElementById('vlcPortInput').value = data.vlc.port;
+
+    // Adapters dropdown
+    const select = document.getElementById('adapterSelect');
+    if (select.children.length === 0 || select.dataset.loadedCount !== String(data.adapters.length)) {
+      select.innerHTML = '';
+      data.adapters.forEach(ad => {
+        const opt = document.createElement('option');
+        opt.value = ad.ip;
+        opt.textContent = `${ad.name} (${ad.ip})`;
+        if (ad.ip === data.active_ip) opt.selected = true;
+        select.appendChild(opt);
+      });
+      select.dataset.loadedCount = String(data.adapters.length);
+    }
+
+    // Render or update QR code if IP or token shifted
+    if (!qrInstance || prevIp !== data.active_ip || prevToken !== data.auth_token) {
+      renderQrCode();
+    }
+
+    // Paired clients table
+    renderClients(data.clients);
+  } catch (err) {
+    console.error("State polling error:", err);
+  }
+}
+
+function renderClients(clients) {
+  const tbody = document.getElementById('devicesTableBody');
+  if (!clients || clients.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>';
+    return;
+  }
+  let html = '';
+  clients.forEach(c => {
+    const roleBadge = c.role === 'admin' ? '<span class="badge badge-admin">Admin</span>' : '<span class="badge badge-guest">Guest</span>';
+    const statusText = c.is_active ? '<span class="text-success">&#x25CF; Active</span>' : '<span class="text-muted">Idle</span>';
+    html += `<tr>
+      <td><strong>${c.name}</strong></td>
+      <td>${roleBadge}</td>
+      <td><span style="font-family:monospace;">${c.last_ip || '-'}</span></td>
+      <td>${statusText}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="revokeClient('${c.device_id}')">Revoke</button></td>
+    </tr>`;
+  });
+  tbody.innerHTML = html;
+}
+
+function togglePinVisibility() {
+  const inp = document.getElementById('pinInput');
+  pinRevealed = !pinRevealed;
+  inp.type = pinRevealed ? 'text' : 'password';
+}
+
+function toggleTokenVisibility() {
+  const inp = document.getElementById('tokenInput');
+  tokenRevealed = !tokenRevealed;
+  inp.type = tokenRevealed ? 'text' : 'password';
+}
+
+async function rotateToken() {
+  if (!confirm('Rotate Master Auth Token? Mobile clients will need to scan the new QR code.')) return;
+  const res = await fetch('/api/web/token/rotate', { method: 'POST' });
+  if (res.ok) {
+    fetchState();
+  }
+}
+
+async function randomizePin() {
+  const res = await fetch('/api/web/pin/randomize', { method: 'POST' });
+  if (res.ok) {
+    fetchState();
+  }
+}
+
+async function applyAdapter() {
+  const ip = document.getElementById('adapterSelect').value;
+  const res = await fetch('/api/web/adapter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ip })
+  });
+  if (res.ok) {
+    fetchState();
+  }
+}
+
+async function saveVlcConfig() {
+  const port = parseInt(document.getElementById('vlcPortInput').value) || 8080;
+  const pwd = document.getElementById('vlcPasswordInput').value;
+  const res = await fetch('/api/web/vlc/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ port, password: pwd })
+  });
+  if (res.ok) {
+    alert('VLC settings saved.');
+    fetchState();
+  }
+}
+
+async function skipVlcSetup() {
+  const res = await fetch('/api/web/vlc/skip', { method: 'POST' });
+  if (res.ok) {
+    document.getElementById('vlcAlertBanner').style.display = 'none';
+    fetchState();
+  }
+}
+
+async function dismissIpAlert() {
+  const res = await fetch('/api/web/dismiss-ip-alert', { method: 'POST' });
+  if (res.ok) {
+    document.getElementById('ipAlertBanner').style.display = 'none';
+  }
+}
+
+async function shutdownServer() {
+  if (!confirm('Are you sure you want to shut down the Lazy Assistant PC server?')) return;
+  await fetch('/api/web/shutdown', { method: 'POST' });
+  document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#0b1120;color:#f8fafc;font-family:sans-serif;"><h2>Server has been shut down safely. You may close this tab.</h2></div>';
+}
+
+async function revokeClient(devId) {
+  if (!confirm('Revoke access for this device?')) return;
+  const res = await fetch('/clients/revoke', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (currentState?.auth_token || '') },
+    body: JSON.stringify({ device_id: devId })
+  });
+  if (res.ok) {
+    fetchState();
+  }
+}
+
+// Initialize and poll every 3 seconds
+fetchState();
+setInterval(fetchState, 3000);
+</script>
+</body>
+</html>
+"""
+
+@app.route('/', methods=['GET'])
+def web_dashboard_index():
+    return Response(DASHBOARD_HTML_TEMPLATE, mimetype='text/html')
+
+@app.route('/api/web/state', methods=['GET'])
+def api_web_state():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    adapters = detect_adapters()
+    st = load_settings()
+    vlc_inst = check_vlc_installed()
+    vlc_run = check_vlc_http_running(cli_args.vlc_port)
+    cdata = load_clients_data()
+    devices = cdata.get("devices", {})
+    now = time.time()
+
+    active_ip = CURRENT_ACTIVE_IP
+    if not active_ip and adapters:
+        active_ip = adapters[0]['ip']
+
+    ts_now = int(time.time() * 1000)
+    admin_sig = compute_qr_hmac(active_ip, cli_args.port, "admin", ts_now, AUTH_TOKEN or ADMIN_PIN)
+    guest_sig = compute_qr_hmac(active_ip, cli_args.port, "guest", ts_now, AUTH_TOKEN or ADMIN_PIN)
+
+    admin_payload = {
+        "type": "lazyass_connection",
+        "v": 1,
+        "name": platform.node() or "PC",
+        "host": active_ip,
+        "port": cli_args.port,
+        "vlc_port": cli_args.vlc_port,
+        "https": True,
+        "role": "admin",
+        "token": AUTH_TOKEN,
+        "pin": ADMIN_PIN,
+        "vlc_pwd": cli_args.vlc_password,
+        "os": OS_NAME.upper(),
+        "ts": ts_now,
+        "sig": admin_sig
+    }
+
+    guest_payload = {
+        "type": "lazyass_connection",
+        "v": 1,
+        "name": platform.node() or "PC",
+        "host": active_ip,
+        "port": cli_args.port,
+        "https": True,
+        "role": "guest",
+        "os": OS_NAME.upper(),
+        "ts": ts_now,
+        "sig": guest_sig
+    }
+
+    client_list = []
+    for did, dinfo in devices.items():
+        client_list.append({
+            "device_id": did,
+            "name": dinfo.get("name", did),
+            "role": dinfo.get("role", "guest"),
+            "paired_at": dinfo.get("paired_at", 0),
+            "last_seen": dinfo.get("last_seen", 0),
+            "last_ip": dinfo.get("last_ip", ""),
+            "is_active": (now - dinfo.get("last_seen", 0)) < 120.0
+        })
+
+    return jsonify({
+        "hostname": platform.node(),
+        "os": OS_NAME,
+        "port": cli_args.port,
+        "active_ip": active_ip,
+        "active_adapter": CURRENT_ADAPTER_NAME,
+        "adapters": adapters,
+        "ip_changed": IP_CHANGED,
+        "new_ip": NEW_DETECTED_IP,
+        "vlc": {
+            "installed": vlc_inst,
+            "running": vlc_run,
+            "skipped": st.get("vlc_skipped", False),
+            "port": cli_args.vlc_port,
+            "has_password": bool(cli_args.vlc_password)
+        },
+        "admin_pin": ADMIN_PIN,
+        "auth_token": AUTH_TOKEN,
+        "admin_qr": json.dumps(admin_payload),
+        "guest_qr": json.dumps(guest_payload),
+        "clients": client_list,
+        "active_clients_count": len(get_active_clients())
+    })
+
+@app.route('/api/web/adapter', methods=['POST'])
+def api_web_adapter():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    data = request.get_json(silent=True) or {}
+    chosen_ip = str(data.get("ip", "")).strip()
+    adapters = detect_adapters()
+    global CURRENT_ACTIVE_IP, CURRENT_ADAPTER_NAME, selected_adapter
+    matched = None
+    for ad in adapters:
+        if ad['ip'] == chosen_ip:
+            matched = ad
+            break
+    if matched:
+        CURRENT_ACTIVE_IP = matched['ip']
+        CURRENT_ADAPTER_NAME = matched['name']
+        selected_adapter = matched
+        st = load_settings()
+        st["selected_adapter_ip"] = matched['ip']
+        save_settings(st)
+        return jsonify({"status": "ok", "adapter": matched})
+    return jsonify({"error": "Adapter not found"}), 400
+
+@app.route('/api/web/token/rotate', methods=['POST'])
+def api_web_rotate_token():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    global AUTH_TOKEN
+    new_token = secrets.token_hex(24)
+    AUTH_TOKEN = new_token
+    st = load_settings()
+    st["master_token"] = new_token
+    save_settings(st)
+    broadcast_system_event("token_rotated", {"timestamp": time.time()})
+    print(f"\n[Security] Master Auth Token rotated via Web Dashboard.")
+    return jsonify({"status": "ok", "token": new_token})
+
+@app.route('/api/web/pin/randomize', methods=['POST'])
+def api_web_randomize_pin():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    global ADMIN_PIN
+    new_pin = f"{secrets.randbelow(9000) + 1000}"
+    ADMIN_PIN = new_pin
+    cdata = load_clients_data()
+    cdata["admin_pin"] = new_pin
+    save_clients_data(cdata)
+    print(f"\n[Security] Admin PIN randomized to [{new_pin}] via Web Dashboard.")
+    return jsonify({"status": "ok", "pin": new_pin})
+
+@app.route('/api/web/vlc/skip', methods=['POST'])
+def api_web_vlc_skip():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    st = load_settings()
+    st["vlc_skipped"] = True
+    save_settings(st)
+    return jsonify({"status": "ok", "vlc_skipped": True})
+
+@app.route('/api/web/vlc/config', methods=['POST'])
+def api_web_vlc_config():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    data = request.get_json(silent=True) or {}
+    v_port = int(data.get("port", cli_args.vlc_port))
+    v_pwd = str(data.get("password", cli_args.vlc_password)).strip()
+    cli_args.vlc_port = v_port
+    cli_args.vlc_password = v_pwd
+    st = load_settings()
+    st["vlc_port"] = v_port
+    st["vlc_password"] = v_pwd
+    st["vlc_skipped"] = False
+    save_settings(st)
+    return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
+
+@app.route('/api/web/dismiss-ip-alert', methods=['POST'])
+def api_web_dismiss_ip():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    global IP_CHANGED
+    IP_CHANGED = False
+    return jsonify({"status": "ok"})
+
+@app.route('/api/web/shutdown', methods=['POST'])
+def api_web_shutdown():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    def do_exit():
+        time.sleep(0.5)
+        print("\n[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
+        os._exit(0)
+    threading.Thread(target=do_exit, daemon=True).start()
+    return jsonify({"status": "shutting_down", "message": "Server is shutting down safely."})
+
 def select_network_adapter():
     adapters = detect_adapters()
-
-    print("\n" + "=" * 60)
-    print(" Network Adapter Selection for UDP Auto-Discovery Beacon")
-    print("=" * 60)
-    print("  [0] All Network Interfaces (Global Broadcast: 255.255.255.255) [Default]")
-    for idx, ad in enumerate(adapters, 1):
-        print(f"  [{idx}] {ad['name']} -> IP: {ad['ip']} (Broadcast: {ad['broadcast']})")
-    print("=" * 60)
-
-    env_choice = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))).strip()
-    if env_choice:
-        if env_choice.isdigit():
-            c = int(env_choice)
-            if 1 <= c <= len(adapters):
-                chosen = adapters[c - 1]
-                print(f"[Selection] Selected via adapter setting: [{c}] {chosen['name']} ({chosen['ip']})\n")
-                return chosen
-        elif env_choice.lower() in ("0", "all"):
-            print("[Selection] Selected All Interfaces\n")
-            return None
+    st = load_settings()
+    saved_ip = st.get("selected_adapter_ip", "")
+    if saved_ip:
         for ad in adapters:
-            if env_choice.lower() in ad['name'].lower() or env_choice == ad['ip']:
-                print(f"[Selection] Selected adapter: {ad['name']} ({ad['ip']})\n")
+            if ad['ip'] == saved_ip:
                 return ad
-
-    if not sys.stdin or not sys.stdin.isatty():
-        print("[Selection] Non-interactive shell detected: Defaulting to [0] All Network Interfaces\n")
-        return None
-
-    try:
-        user_input = input("Enter adapter number to broadcast on (or press Enter for [0] All): ").strip()
-        if user_input.isdigit():
-            c = int(user_input)
-            if 1 <= c <= len(adapters):
-                chosen = adapters[c - 1]
-                print(f"[Selection] Active Broadcaster: [{c}] {chosen['name']} -> IP: {chosen['ip']} (Broadcast: {chosen['broadcast']})\n")
-                return chosen
-    except (EOFError, KeyboardInterrupt):
-        print("\n[Selection] Defaulting to [0] All Network Interfaces\n")
-    except Exception:
-        pass
-
-    print("[Selection] Active Broadcaster: [0] All Network Interfaces (255.255.255.255)\n")
+    cli_ad = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))).strip()
+    if cli_ad:
+        for ad in adapters:
+            if cli_ad.lower() in ad['name'].lower() or cli_ad == ad['ip']:
+                return ad
+    if adapters:
+        return adapters[0]
     return None
 
 def start_discovery_beacon(adapter=None):
@@ -1837,8 +2715,69 @@ if __name__ == '__main__':
     print(f" Listening on {protocol_str}://0.0.0.0:{server_port}")
     print("=" * 60)
 
+
+def auto_open_browser(port):
+    if getattr(cli_args, 'no_browser', False):
+        return
+    def opener():
+        time.sleep(1.2)
+        try:
+            import webbrowser
+            url = f"http://localhost:{port}"
+            print(f"[Dashboard] Auto-opening Web Management Dashboard at {url}...")
+            webbrowser.open(url)
+        except Exception as e:
+            print(f"[Dashboard] Could not auto-open browser: {e}")
+    t = threading.Thread(target=opener, daemon=True)
+    t.start()
+
+def run_dual_server(flask_app, host, port, ssl_ctx=None):
+    try:
+        from werkzeug.serving import make_server, WSGIRequestHandler
+
+        class CustomWSGIRequestHandler(WSGIRequestHandler):
+            def get_environ(self):
+                env = super().get_environ()
+                if isinstance(self.connection, ssl.SSLSocket):
+                    env['wsgi.url_scheme'] = 'https'
+                return env
+
+        server = make_server(host, port, flask_app, request_handler=CustomWSGIRequestHandler)
+        if ssl_ctx:
+            orig_get_request = server.get_request
+            def dual_get_request():
+                conn, addr = orig_get_request()
+                try:
+                    peek = conn.recv(1, socket.MSG_PEEK)
+                    if peek == b'\x16':
+                        conn = ssl_ctx.wrap_socket(conn, server_side=True)
+                except Exception:
+                    pass
+                return conn, addr
+            server.get_request = dual_get_request
+        server.serve_forever()
+    except Exception as e:
+        print(f"[Server Warning] Could not start custom dual WSGI server ({e}), falling back to standard Flask runner.")
+        if ssl_ctx:
+            flask_app.run(host=host, port=port, ssl_context=ssl_ctx)
+        else:
+            flask_app.run(host=host, port=port)
+
+    global CURRENT_ACTIVE_IP, CURRENT_ADAPTER_NAME
+    if selected_adapter:
+        CURRENT_ACTIVE_IP = selected_adapter['ip']
+        CURRENT_ADAPTER_NAME = selected_adapter['name']
+    elif detect_adapters():
+        all_ad = detect_adapters()
+        CURRENT_ACTIVE_IP = all_ad[0]['ip']
+        CURRENT_ADAPTER_NAME = all_ad[0]['name']
+
+    start_network_monitoring()
     start_discovery_beacon(selected_adapter)
-    if ssl_context:
-        app.run(host='0.0.0.0', port=server_port, ssl_context=ssl_context)
-    else:
-        app.run(host='0.0.0.0', port=server_port)
+    auto_open_browser(server_port)
+
+    print(f" Web Dashboard: Running at http://localhost:{server_port} (Localhost Only)")
+    print(f" Mobile API Gateway: Listening on {protocol_str}://0.0.0.0:{server_port}")
+    print("=" * 60)
+
+    run_dual_server(app, '0.0.0.0', server_port, ssl_context)
