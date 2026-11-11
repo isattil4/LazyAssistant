@@ -548,6 +548,87 @@ fun GuideScreen() {
                     }
                 }
 
+                // Section: Standalone EXE & Website Distribution
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("standalone_exe_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    PulseCyan.copy(alpha = 0.4f),
+                                    PulseBorder
+                                )
+                            )
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Bolt,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Completely Decoupled & EXE Ready",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimaryDark
+                                        )
+                                    )
+                                    Text(
+                                        text = "Distributable as a standalone Windows .exe from a website",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = PulseCyan)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = """
+• Zero App Configuration Required: The companion server is 100% decoupled from the mobile app. It runs standalone and serves its own management dashboard at http://localhost:5000.
+• One-Click Windows EXE: To build a standalone single-file Windows executable (.exe) for website distribution, install PyInstaller and run the build command below.
+• Automatic Path Resolution: When run as an .exe, settings.json, clients.json, and TLS certificates automatically persist in the application executable directory across reboots.
+                                """.trimIndent(),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    lineHeight = 19.sp
+                                )
+                            )
+
+                            CodeSnippetBox(
+                                title = "# Build Single-File Windows .exe with PyInstaller:",
+                                code = "pip install pyinstaller\npyinstaller --onefile --noconsole --name \"LazyAssistantServer\" lazy_assistant_server.py",
+                                onCopy = {
+                                    copyToClipboard(
+                                        "pyinstaller_cmd",
+                                        "pip install pyinstaller && pyinstaller --onefile --noconsole --name \"LazyAssistantServer\" lazy_assistant_server.py"
+                                    )
+                                },
+                                isCopied = copiedItem == "pyinstaller_cmd"
+                            )
+                        }
+                    }
+                }
+
                 // Section: Network Interface Selection & Dynamic IP Detection
                 item {
                     Card(

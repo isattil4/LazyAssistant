@@ -54,6 +54,12 @@ import copy
 from flask import Flask, request, jsonify, Response, has_request_context, stream_with_context
 
 # Pre-configuration profile slots (injected when exported from Lazy Assistant app)
+# Frozen application (PyInstaller / EXE) base directory resolution
+if getattr(sys, 'frozen', False):
+    BASE_DIR = os.path.dirname(sys.executable)
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 DEFAULT_PORT = 5000
 DEFAULT_TOKEN = ""
 DEFAULT_USE_HTTPS = True
@@ -199,9 +205,32 @@ def detect_adapters():
         if ad['ip'] not in seen_ips:
             seen_ips.add(ad['ip'])
             deduped.append(ad)
+
+    def adapter_rank(ad):
+        name = ad['name'].lower()
+        ip = ad['ip']
+        score = 100
+        # Penalize virtual, WSL, and hyper-v adapters so physical Wi-Fi/Ethernet ranks first
+        if any(v in name for v in ['vethernet', 'hyper-v', 'virtual', 'vmware', 'vbox', 'wsl', 'loopback', 'pseudo', 'teredo', 'isatap', 'docker']):
+            score -= 80
+        if 'wi-fi' in name or 'wireless' in name or 'wlan' in name:
+            score += 25
+        elif 'ethernet' in name or 'lan' in name:
+            score += 15
+        if ip.startswith('192.168.'):
+            score += 15
+        elif ip.startswith('10.'):
+            score += 5
+        return -score
+
+    deduped.sort(key=adapter_rank)
     return deduped
 
-def ensure_self_signed_cert(cert_path="cert.pem", key_path="key.pem"):
+def ensure_self_signed_cert(cert_path=None, key_path=None):
+    if not cert_path or cert_path == "cert.pem":
+        cert_path = os.path.join(BASE_DIR, "cert.pem")
+    if not key_path or key_path == "key.pem":
+        key_path = os.path.join(BASE_DIR, "key.pem")
     """Automatically generates a self-signed TLS/SSL certificate if one does not already exist."""
     if os.path.exists(cert_path) and os.path.exists(key_path):
         return cert_path, key_path
@@ -364,7 +393,7 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
     return version
 
 # Multi-Client Token Management, Pairing & Active Client Table
-CLIENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clients.json")
+CLIENTS_FILE = os.path.join(BASE_DIR, "clients.json")
 clients_lock = threading.Lock()
 ACTIVE_CLIENTS = {}
 active_clients_lock = threading.Lock()
@@ -419,7 +448,7 @@ if not ADMIN_PIN:
 # -----------------------------------------------------------------------------
 # Persistent Settings & Host Management (settings.json)
 # -----------------------------------------------------------------------------
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
 settings_lock = threading.Lock()
 
 def load_settings():
@@ -2594,18 +2623,19 @@ def start_discovery_beacon(adapter=None):
         sock.settimeout(1.0)
         last_broadcast_time = 0
 
-        if adapter and adapter.get('broadcast'):
-            broadcast_targets = [adapter['broadcast']]
-            if adapter['broadcast'] != '255.255.255.255':
-                broadcast_targets.append('255.255.255.255')
-            adapter_ip = adapter.get('ip', '')
-        else:
-            broadcast_targets = ['255.255.255.255', '<broadcast>']
-            all_ad = detect_adapters()
-            adapter_ip = all_ad[0]['ip'] if all_ad else ''
-
         while True:
             now = time.time()
+
+            # Dynamic adapter IP resolution
+            ad = selected_adapter
+            if ad and ad.get('broadcast'):
+                broadcast_targets = [ad['broadcast']]
+                if ad['broadcast'] != '255.255.255.255':
+                    broadcast_targets.append('255.255.255.255')
+                adapter_ip = ad.get('ip', '')
+            else:
+                broadcast_targets = ['255.255.255.255', '<broadcast>']
+                adapter_ip = CURRENT_ACTIVE_IP or (detect_adapters()[0]['ip'] if detect_adapters() else '')
 
             if IS_CONNECTED and LAST_CONNECTION_TIME > 0:
                 idle_duration = now - LAST_CONNECTION_TIME
@@ -2615,7 +2645,6 @@ def start_discovery_beacon(adapter=None):
                     print(f"\n[Auto-Discovery] No connection activity for {hours_idle:.1f} hours (> 3h threshold).")
                     print("  -> Restarting UDP auto-discovery beacon.")
 
-            # UDP broadcast packet only broadcasts IP and port for privacy and security (no sensitive info)
             payload_dict = {
                 "service": "lazyass",
                 "port": cli_args.port
@@ -2651,30 +2680,73 @@ def start_discovery_beacon(adapter=None):
     target_desc = f"{adapter['name']} ({adapter['ip']}) -> {adapter['broadcast']}" if adapter else "All Interfaces (255.255.255.255)"
     print(f"[Discovery] UDP auto-discovery beacon running on port {DISCOVERY_PORT} [{target_desc}]")
 
+def auto_open_browser(port):
+    if getattr(cli_args, 'no_browser', False):
+        return
+    def opener():
+        time.sleep(1.2)
+        try:
+            import webbrowser
+            url = f"http://localhost:{port}"
+            print(f"[Dashboard] Opening Web Management Dashboard in default browser: {url}")
+            webbrowser.open(url)
+        except Exception as e:
+            print(f"[Dashboard] Could not auto-open browser: {e}")
+    t = threading.Thread(target=opener, daemon=True)
+    t.start()
+
+def run_dual_server(flask_app, host, port, ssl_ctx=None):
+    try:
+        from werkzeug.serving import make_server, WSGIRequestHandler
+
+        class CustomWSGIRequestHandler(WSGIRequestHandler):
+            def get_environ(self):
+                env = super().get_environ()
+                if isinstance(self.connection, ssl.SSLSocket):
+                    env['wsgi.url_scheme'] = 'https'
+                return env
+
+        server = make_server(host, port, flask_app, threaded=True, request_handler=CustomWSGIRequestHandler)
+        if ssl_ctx:
+            orig_get_request = server.get_request
+            def dual_get_request():
+                conn, addr = orig_get_request()
+                try:
+                    peek = conn.recv(1, socket.MSG_PEEK)
+                    if peek == b'\x16':
+                        conn = ssl_ctx.wrap_socket(conn, server_side=True)
+                except Exception:
+                    pass
+                return conn, addr
+            server.get_request = dual_get_request
+
+        print(f"[Server] Companion server active. Serving on {host}:{port} (PID: {os.getpid()}). Press Ctrl+C to stop.")
+        server.serve_forever()
+    except Exception as e:
+        print(f"[Server Warning] Custom dual WSGI runner encountered ({e}), launching standard runner.")
+        if ssl_ctx:
+            flask_app.run(host=host, port=port, ssl_context=ssl_ctx, threaded=True)
+        else:
+            flask_app.run(host=host, port=port, threaded=True)
+
 if __name__ == '__main__':
-    # ==========================================================================
-    # ADD THIS BLOCK HERE (Right after the __main__ check)
-    # ==========================================================================
-    import threading
+    # Windows COM bootstrap patch for background audio control threads
     try:
         import comtypes
 
         _original_bootstrap = threading.Thread._bootstrap
 
         def _patched_bootstrap(self):
-            # Dynamically fires right inside the background worker thread
             comtypes.CoInitialize()
             try:
                 _original_bootstrap(self)
             finally:
-                # Safely unloads COM when the thread terminates
                 comtypes.CoUninitialize()
 
-        # Apply the patch globally to all future background threads
         threading.Thread._bootstrap = _patched_bootstrap
     except ImportError:
         pass
-    # ==========================================================================
+
     selected_adapter = select_network_adapter()
     server_port = cli_args.port
 
@@ -2697,6 +2769,14 @@ if __name__ == '__main__':
 
     protocol_str = "https" if ACTIVE_USE_HTTPS else "http"
 
+    if selected_adapter:
+        CURRENT_ACTIVE_IP = selected_adapter['ip']
+        CURRENT_ADAPTER_NAME = selected_adapter['name']
+    elif detect_adapters():
+        all_ad = detect_adapters()
+        CURRENT_ACTIVE_IP = all_ad[0]['ip']
+        CURRENT_ADAPTER_NAME = all_ad[0]['name']
+
     print("=" * 60)
     print(" Lazy Assistant Universal PC Companion Server")
     print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
@@ -2712,72 +2792,13 @@ if __name__ == '__main__':
         print(f" Selected Adapter: {selected_adapter['name']} ({selected_adapter['ip']}) -> {selected_adapter['broadcast']}")
     else:
         print(" Selected Adapter: All Network Interfaces (Global Broadcast)")
-    print(f" Listening on {protocol_str}://0.0.0.0:{server_port}")
+    print(f" Web Dashboard: Running at http://localhost:{server_port} (Localhost Only)")
+    print(f" Mobile API Gateway: Listening on {protocol_str}://0.0.0.0:{server_port}")
     print("=" * 60)
-
-
-def auto_open_browser(port):
-    if getattr(cli_args, 'no_browser', False):
-        return
-    def opener():
-        time.sleep(1.2)
-        try:
-            import webbrowser
-            url = f"http://localhost:{port}"
-            print(f"[Dashboard] Auto-opening Web Management Dashboard at {url}...")
-            webbrowser.open(url)
-        except Exception as e:
-            print(f"[Dashboard] Could not auto-open browser: {e}")
-    t = threading.Thread(target=opener, daemon=True)
-    t.start()
-
-def run_dual_server(flask_app, host, port, ssl_ctx=None):
-    try:
-        from werkzeug.serving import make_server, WSGIRequestHandler
-
-        class CustomWSGIRequestHandler(WSGIRequestHandler):
-            def get_environ(self):
-                env = super().get_environ()
-                if isinstance(self.connection, ssl.SSLSocket):
-                    env['wsgi.url_scheme'] = 'https'
-                return env
-
-        server = make_server(host, port, flask_app, request_handler=CustomWSGIRequestHandler)
-        if ssl_ctx:
-            orig_get_request = server.get_request
-            def dual_get_request():
-                conn, addr = orig_get_request()
-                try:
-                    peek = conn.recv(1, socket.MSG_PEEK)
-                    if peek == b'\x16':
-                        conn = ssl_ctx.wrap_socket(conn, server_side=True)
-                except Exception:
-                    pass
-                return conn, addr
-            server.get_request = dual_get_request
-        server.serve_forever()
-    except Exception as e:
-        print(f"[Server Warning] Could not start custom dual WSGI server ({e}), falling back to standard Flask runner.")
-        if ssl_ctx:
-            flask_app.run(host=host, port=port, ssl_context=ssl_ctx)
-        else:
-            flask_app.run(host=host, port=port)
-
-    global CURRENT_ACTIVE_IP, CURRENT_ADAPTER_NAME
-    if selected_adapter:
-        CURRENT_ACTIVE_IP = selected_adapter['ip']
-        CURRENT_ADAPTER_NAME = selected_adapter['name']
-    elif detect_adapters():
-        all_ad = detect_adapters()
-        CURRENT_ACTIVE_IP = all_ad[0]['ip']
-        CURRENT_ADAPTER_NAME = all_ad[0]['name']
 
     start_network_monitoring()
     start_discovery_beacon(selected_adapter)
     auto_open_browser(server_port)
 
-    print(f" Web Dashboard: Running at http://localhost:{server_port} (Localhost Only)")
-    print(f" Mobile API Gateway: Listening on {protocol_str}://0.0.0.0:{server_port}")
-    print("=" * 60)
-
+    # Starts server and blocks indefinitely (never exits prematurely)
     run_dual_server(app, '0.0.0.0', server_port, ssl_context)
