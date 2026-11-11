@@ -141,13 +141,21 @@ data class QrConnectionPayload(
                         ts = json.optLong("ts", 0L),
                         sig = json.optString("sig", "")
                     )
-                } else if (trimmed.startsWith("lazyass://") || trimmed.startsWith("deskpulse://")) {
+                } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
                     val uri = Uri.parse(trimmed)
-                    val host = uri.host ?: uri.getQueryParameter("host") ?: return null
-                    val port = uri.port.takeIf { it > 0 }
-                        ?: uri.getQueryParameter("port")?.toIntOrNull()
+                    val queryHost = uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }
+                    val host = queryHost
+                        ?: uri.host?.takeIf { it.isNotBlank() && it != "connect" && it != "pair" }
+                        ?: return null
+                    val port = uri.getQueryParameter("port")?.toIntOrNull()
+                        ?: uri.port.takeIf { it > 0 }
                         ?: 5000
-                    val useHttps = uri.getQueryParameter("https")?.toBooleanStrictOrNull() ?: true
+                    val httpsParam = uri.getQueryParameter("https")
+                    val useHttps = if (httpsParam != null) {
+                        httpsParam == "1" || httpsParam.equals("true", ignoreCase = true)
+                    } else {
+                        uri.scheme?.equals("https", ignoreCase = true) ?: true
+                    }
                     QrConnectionPayload(
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
@@ -161,6 +169,7 @@ data class QrConnectionPayload(
                         isE2eeEnabled = false,
                         vlcPassword = uri.getQueryParameter("vlc_pwd") ?: "",
                         macAddress = uri.getQueryParameter("mac") ?: "",
+                        osType = uri.getQueryParameter("os") ?: "WINDOWS",
                         ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,
                         sig = uri.getQueryParameter("sig") ?: ""
                     )

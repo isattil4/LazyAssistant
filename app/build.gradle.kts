@@ -156,21 +156,3 @@ dependencies {
     "ksp"(libs.moshi.kotlin.codegen)
 }
 
-tasks.register("syncCompanionScript") {
-    val serverScript = rootProject.file("lazy_assistant_server.py")
-    val assetsDir = file("src/main/assets")
-    val assetTarget = file("src/main/assets/lazy_assistant_server.py")
-    inputs.file(serverScript)
-    outputs.file(assetTarget)
-    doLast {
-        if (!assetsDir.exists()) assetsDir.mkdirs()
-        if (serverScript.exists()) {
-            serverScript.copyTo(assetTarget, overwrite = true)
-        }
-    }
-}
-
-tasks.named("preBuild") {
-    dependsOn("syncCompanionScript")
-}
-

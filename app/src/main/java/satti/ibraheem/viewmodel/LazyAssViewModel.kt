@@ -29,7 +29,6 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.service.VlcMediaNotificationManager
-import satti.ibraheem.util.CompanionScriptConstants
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
 
@@ -1188,10 +1187,5 @@ class LazyAssViewModel(
         heartbeatJob?.cancel()
         volumeJob?.cancel()
         brightnessJob?.cancel()
-    }
-
-    companion object {
-        val PYTHON_COMPANION_SCRIPT =
-            CompanionScriptConstants.PYTHON_COMPANION_SCRIPT
     }
 }

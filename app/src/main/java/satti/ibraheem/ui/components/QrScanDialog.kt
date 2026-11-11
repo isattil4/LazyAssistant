@@ -68,10 +68,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.atomic.AtomicBoolean
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
@@ -143,6 +146,13 @@ fun QrScanDialog(
             } catch (e: Exception) {
                 scanErrorMessage = "Failed to load image: ${e.message}"
             }
+        }
+    }
+
+    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) {
+        onDispose {
+            cameraExecutor.shutdown()
         }
     }
 
@@ -227,8 +237,15 @@ fun QrScanDialog(
                         AndroidView(
                             factory = { ctx ->
                                 val previewView = PreviewView(ctx)
-                                val cameraExecutor = Executors.newSingleThreadExecutor()
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                                val hasDispatchedScan = AtomicBoolean(false)
+
+                                val hints = mapOf<DecodeHintType, Any>(
+                                    DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                                    DecodeHintType.TRY_HARDER to true,
+                                    DecodeHintType.CHARACTER_SET to "UTF-8"
+                                )
+                                val reader = MultiFormatReader().apply { setHints(hints) }
 
                                 cameraProviderFuture.addListener({
                                     val cameraProvider = cameraProviderFuture.get()
@@ -240,28 +257,89 @@ fun QrScanDialog(
                                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                         .build()
 
-                                    val reader = MultiFormatReader()
-
                                     imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                                         try {
-                                            val buffer = imageProxy.planes[0].buffer
-                                            val bytes = ByteArray(buffer.remaining())
-                                            buffer.get(bytes)
+                                            if (hasDispatchedScan.get()) return@setAnalyzer
+
+                                            val yPlane = imageProxy.planes[0]
+                                            val buffer = yPlane.buffer
+                                            val rowStride = yPlane.rowStride
+                                            val width = imageProxy.width
+                                            val height = imageProxy.height
+
+                                            val yBytes = ByteArray(width * height)
+                                            if (rowStride == width) {
+                                                buffer.get(yBytes)
+                                            } else {
+                                                for (row in 0 until height) {
+                                                    buffer.position(row * rowStride)
+                                                    buffer.get(yBytes, row * width, width)
+                                                }
+                                            }
+
+                                            val rotation = imageProxy.imageInfo.rotationDegrees
+                                            val (finalBytes, finalWidth, finalHeight) = when (rotation) {
+                                                90 -> {
+                                                    val rot = ByteArray(width * height)
+                                                    var i = 0
+                                                    for (x in 0 until width) {
+                                                        for (y in height - 1 downTo 0) {
+                                                            rot[i++] = yBytes[y * width + x]
+                                                        }
+                                                    }
+                                                    Triple(rot, height, width)
+                                                }
+                                                180 -> {
+                                                    val rot = ByteArray(width * height)
+                                                    var i = 0
+                                                    for (idx in (width * height - 1) downTo 0) {
+                                                        rot[i++] = yBytes[idx]
+                                                    }
+                                                    Triple(rot, width, height)
+                                                }
+                                                270 -> {
+                                                    val rot = ByteArray(width * height)
+                                                    var i = 0
+                                                    for (x in width - 1 downTo 0) {
+                                                        for (y in 0 until height) {
+                                                            rot[i++] = yBytes[y * width + x]
+                                                        }
+                                                    }
+                                                    Triple(rot, height, width)
+                                                }
+                                                else -> Triple(yBytes, width, height)
+                                            }
+
                                             val source = PlanarYUVLuminanceSource(
-                                                bytes,
-                                                imageProxy.width,
-                                                imageProxy.height,
+                                                finalBytes,
+                                                finalWidth,
+                                                finalHeight,
                                                 0, 0,
-                                                imageProxy.width,
-                                                imageProxy.height,
+                                                finalWidth,
+                                                finalHeight,
                                                 false
                                             )
-                                            val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
-                                            val result = reader.decode(binaryBitmap)
-                                            val text = result.text
-                                            if (text.isNotBlank()) {
-                                                val payload = QrConnectionPayload.fromString(text)
-                                                if (payload != null) {
+
+                                            var decodedText: String? = null
+                                            try {
+                                                decodedText = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+                                            } catch (_: Exception) {
+                                            } finally {
+                                                reader.reset()
+                                            }
+
+                                            if (decodedText.isNullOrBlank()) {
+                                                try {
+                                                    decodedText = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))).text
+                                                } catch (_: Exception) {
+                                                } finally {
+                                                    reader.reset()
+                                                }
+                                            }
+
+                                            if (!decodedText.isNullOrBlank() && !hasDispatchedScan.get()) {
+                                                val payload = QrConnectionPayload.fromString(decodedText)
+                                                if (payload != null && hasDispatchedScan.compareAndSet(false, true)) {
                                                     previewView.post {
                                                         onQrScanned(payload)
                                                         onDismiss()
@@ -269,7 +347,7 @@ fun QrScanDialog(
                                                 }
                                             }
                                         } catch (_: Exception) {
-                                            // Frame didn't contain QR, continue analyzing
+                                            // Frame analysis skipped
                                         } finally {
                                             imageProxy.close()
                                         }

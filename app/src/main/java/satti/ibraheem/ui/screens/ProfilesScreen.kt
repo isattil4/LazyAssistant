@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import satti.ibraheem.model.PcProfile
-import satti.ibraheem.ui.components.ExportConfiguredScriptDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.ProfileExportImportDialog
 import satti.ibraheem.ui.components.QrScanDialog
@@ -94,7 +93,6 @@ fun ProfilesScreen(
     var qrShareProfile by remember { mutableStateOf<PcProfile?>(null) }
     var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
     var autoScanOnOpen by remember { mutableStateOf(false) }
-    var exportingProfile by remember { mutableStateOf<PcProfile?>(null) }
 
     Column(
         modifier = Modifier
@@ -326,11 +324,6 @@ fun ProfilesScreen(
                                 showEditDialog = true
                             }
                         },
-                        onExport = {
-                            if (!isGuestProfile) {
-                                exportingProfile = profile
-                            }
-                        },
                         onShareQr = {
                             if (!isGuestProfile) {
                                 qrShareProfile = profile
@@ -353,13 +346,6 @@ fun ProfilesScreen(
                 showEditDialog = false
             },
             onDismiss = { showEditDialog = false }
-        )
-    }
-
-    if (exportingProfile != null) {
-        ExportConfiguredScriptDialog(
-            profile = exportingProfile!!,
-            onDismiss = { exportingProfile = null }
         )
     }
 
@@ -398,7 +384,6 @@ private fun PcProfileItemCard(
     isGuest: Boolean = false,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
-    onExport: () -> Unit,
     onShareQr: () -> Unit,
     onDelete: () -> Unit,
     onSetDefault: () -> Unit
@@ -627,23 +612,9 @@ private fun PcProfileItemCard(
                     }
                 }
 
-                // Action Buttons: Export Script, Default, Edit, Delete
+                // Action Buttons: Share QR, Default, Edit, Delete
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!isGuest) {
-                        IconButton(
-                            onClick = onExport,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("export_script_button_${profile.id}")
-                        ) {
-                            Icon(
-                                Icons.Default.Terminal,
-                                contentDescription = "Export Server Script",
-                                tint = PulseEmerald,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
                         IconButton(
                             onClick = onShareQr,
                             modifier = Modifier

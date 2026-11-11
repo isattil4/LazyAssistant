@@ -61,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -72,9 +71,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.LazyAssViewModel
 import androidx.compose.material.icons.filled.AutoAwesome
-import java.io.File
 
 enum class GuideTab(val title: String, val icon: ImageVector) {
     SECURITY("Security", Icons.Default.Security),
@@ -94,34 +91,6 @@ fun GuideScreen() {
         val clip = ClipData.newPlainText(label, text)
         clipboard.setPrimaryClip(clip)
         copiedItem = label
-    }
-
-    fun shareScriptFile() {
-        try {
-            val scriptFile = File(context.cacheDir, "lazy_assistant_server.py")
-            scriptFile.writeText(LazyAssViewModel.PYTHON_COMPANION_SCRIPT)
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                scriptFile
-            )
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/x-python"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(
-                    Intent.EXTRA_SUBJECT,
-                    "Lazy Assistant PC Companion Server (lazy_assistant_server.py)"
-                )
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "Here is the PC companion server script for Lazy Assistant. Run it on your PC with:\npython lazy_assistant_server.py"
-                )
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(shareIntent, "Share Python Server Script"))
-        } catch (_: Exception) {
-            copyToClipboard("server_py", LazyAssViewModel.PYTHON_COMPANION_SCRIPT)
-        }
     }
 
     LazyColumn(
@@ -757,29 +726,69 @@ fun GuideScreen() {
                     }
                 }
 
-                // Share Script File Action
+                // Decoupled Companion Server Card
                 item {
-                    Button(
-                        onClick = { shareScriptFile() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PulseCyan,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(10.dp),
+                    Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("share_server_script_button")
+                            .testTag("decoupled_server_card"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.horizontalGradient(
+                                listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder)
+                            )
+                        )
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Share Python Script as File (.py)",
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(PulseCyan.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Terminal,
+                                        contentDescription = null,
+                                        tint = PulseCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Standalone Decoupled Server",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            color = TextPrimaryDark,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = "Served as independent executable from website",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            fontSize = 11.sp
+                                        )
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Run the companion server on your PC (LazyAssistantServer.exe). It automatically opens the central web dashboard at http://localhost:5000 in your browser, where you can configure VLC with 1-click and display the QR code for instant mobile onboarding.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextSecondaryDark,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            )
+                        }
                     }
                 }
             }

@@ -111,7 +111,6 @@ fun ProfileEditDialog(
 
     var authToken by remember { mutableStateOf(initialProfile?.authToken ?: "") }
     var showAuthToken by remember { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
 
     var hostError by remember { mutableStateOf(false) }
 
@@ -996,130 +995,6 @@ fun ProfileEditDialog(
                     }
                 }
 
-                // Export Configured Server Script Card
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("export_configured_script_card"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                PulseEmerald.copy(alpha = 0.5f),
-                                PulseBorder
-                            )
-                        )
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(PulseEmerald.copy(alpha = 0.2f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Terminal,
-                                        contentDescription = null,
-                                        tint = PulseEmerald,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "COMPANION SCRIPT EXPORT",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = PulseEmerald,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp
-                                        )
-                                    )
-                                    Text(
-                                        text = "Pre-loaded with this PC's configuration",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = TextMutedDark,
-                                            fontSize = 10.sp
-                                        )
-                                    )
-                                }
-                            }
-
-                            // Persistent mode badge
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(PulseCyan.copy(alpha = 0.2f))
-                                    .border(
-                                        0.8.dp,
-                                        PulseCyan.copy(alpha = 0.5f),
-                                        RoundedCornerShape(6.dp)
-                                    )
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "HTTPS + HMAC AUTH",
-                                    fontSize = 9.sp,
-                                    color = PulseCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "Export or copy lazy_assistant_server.py pre-loaded with agent port $agentPort and your Auth Token to run directly on your PC.",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = TextSecondaryDark,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        )
-
-                        Button(
-                            onClick = { showExportDialog = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PulseEmerald,
-                                contentColor = Color.Black
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("export_configured_script_from_dialog_button")
-                        ) {
-                            Icon(
-                                Icons.Default.Terminal,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "Export Configured Server Script (.py)",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-
                 // Default Checkbox
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1192,32 +1067,6 @@ fun ProfileEditDialog(
             }
         }
     )
-
-    if (showExportDialog) {
-        val validAgentPort = agentPort.toIntOrNull() ?: 5000
-        val validVlcPort = vlcPort.toIntOrNull() ?: 8080
-
-        val previewProfile = PcProfile(
-            id = initialProfile?.id ?: 0L,
-            name = name.ifBlank { "My PC" },
-            host = host.ifBlank { "127.0.0.1" },
-            agentPort = validAgentPort,
-            vlcPort = validVlcPort,
-            vlcPassword = vlcPassword,
-            macAddress = macAddress,
-            isWolEnabled = isWolEnabled,
-            osType = osType,
-            isDefault = isDefault,
-            authToken = authToken.trim(),
-            isE2eeEnabled = false,
-            encryptionKey = "",
-            useHttps = true
-        )
-        ExportConfiguredScriptDialog(
-            profile = previewProfile,
-            onDismiss = { showExportDialog = false }
-        )
-    }
 }
 
 @Composable
