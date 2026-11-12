@@ -515,6 +515,87 @@ def check_vlc_http_running(port=8080):
     except Exception:
         return False
 
+def get_vlcrc_path():
+    system = platform.system().lower()
+    if 'windows' in system:
+        appdata = os.environ.get('APPDATA')
+        if appdata:
+            return os.path.join(appdata, 'vlc', 'vlcrc')
+        home = os.path.expanduser('~')
+        return os.path.join(home, 'AppData', 'Roaming', 'vlc', 'vlcrc')
+    elif 'darwin' in system:
+        return os.path.expanduser('~/Library/Preferences/org.videolan.vlc/vlcrc')
+    else:
+        return os.path.expanduser('~/.config/vlc/vlcrc')
+
+def is_vlc_process_running():
+    try:
+        system = platform.system().lower()
+        if 'windows' in system:
+            out = subprocess.check_output(['tasklist', '/FI', 'IMAGENAME eq vlc.exe'], text=True, stderr=subprocess.DEVNULL)
+            return 'vlc.exe' in out.lower()
+        else:
+            out = subprocess.check_output(['pgrep', '-x', 'vlc'], text=True, stderr=subprocess.DEVNULL)
+            return bool(out.strip())
+    except Exception:
+        return False
+
+def autoconfig_vlc_lua_http(custom_password=None, port=8080):
+    password = custom_password or secrets.token_hex(6)
+    vlcrc_path = get_vlcrc_path()
+    os.makedirs(os.path.dirname(vlcrc_path), exist_ok=True)
+
+    lines = []
+    if os.path.exists(vlcrc_path):
+        try:
+            with open(vlcrc_path, 'r', encoding='utf-8', errors='ignore') as f:
+                lines = f.readlines()
+        except Exception:
+            lines = []
+
+    has_extraintf = False
+    has_password = False
+    has_port = False
+
+    new_lines = []
+    for line in lines:
+        stripped = line.strip()
+        if re.match(r'^#?\s*extraintf\s*=', stripped, re.IGNORECASE):
+            new_lines.append("extraintf=http\n")
+            has_extraintf = True
+        elif re.match(r'^#?\s*http-password\s*=', stripped, re.IGNORECASE):
+            new_lines.append(f"http-password={password}\n")
+            has_password = True
+        elif re.match(r'^#?\s*http-port\s*=', stripped, re.IGNORECASE):
+            new_lines.append(f"http-port={port}\n")
+            has_port = True
+        else:
+            new_lines.append(line)
+
+    if not has_extraintf or not has_password or not has_port:
+        new_lines.append("\n# --- Added automatically by Lazy Assistant Universal Server ---\n")
+        if not has_extraintf:
+            new_lines.append("extraintf=http\n")
+        if not has_password:
+            new_lines.append(f"http-password={password}\n")
+        if not has_port:
+            new_lines.append(f"http-port={port}\n")
+
+    with open(vlcrc_path, 'w', encoding='utf-8') as f:
+        f.writelines(new_lines)
+
+    # Update active server arguments and persistent settings
+    cli_args.vlc_password = password
+    cli_args.vlc_port = port
+    st = load_settings()
+    st["vlc_password"] = password
+    st["vlc_port"] = port
+    st["vlc_skipped"] = False
+    save_settings(st)
+
+    running = is_vlc_process_running()
+    return password, port, vlcrc_path, running
+
 # -----------------------------------------------------------------------------
 # Dynamic Network Monitoring & Real-time IP Shift Detection
 # -----------------------------------------------------------------------------
@@ -2112,23 +2193,41 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
           </div>
         </div>
 
-        <div class="grid" style="grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+        <!-- 1-Click Auto Config Banner & Action -->
+        <div style="background: rgba(6, 182, 212, 0.1); border: 1px solid rgba(6, 182, 212, 0.3); border-radius: 10px; padding: 12px; margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <div>
+              <div style="font-weight: 700; color: var(--primary); font-size: 13px;">⚡ Automatic 1-Click VLC Setup</div>
+              <div style="font-size: 12px; color: var(--text-sub); margin-top: 2px;">
+                Generates a secure one-time password and configures VLC automatically.
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">⚡ Auto-Configure VLC (1-Click)</button>
+          </div>
+          <div id="vlcAutoconfigAlert" style="display: none; margin-top: 10px; font-size: 12px; padding: 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.15); border: 1px solid var(--emerald); color: var(--emerald);"></div>
+        </div>
+
+        <div class="grid" style="grid-template-columns: 1fr 2fr; gap: 10px; margin-bottom: 12px;">
           <div class="form-group" style="margin-bottom: 0;">
             <label>VLC HTTP Port</label>
             <input type="number" id="vlcPortInput" value="8080">
           </div>
           <div class="form-group" style="margin-bottom: 0;">
             <label>VLC HTTP Password</label>
-            <input type="password" id="vlcPasswordInput" placeholder="Password from VLC prefs">
+            <div class="input-with-button">
+              <input type="password" id="vlcPasswordInput" placeholder="Password from VLC / Auto-config">
+              <button class="btn btn-secondary btn-sm" onclick="toggleVlcPasswordVisibility()">Reveal</button>
+              <button class="btn btn-secondary btn-sm" onclick="copyVlcPassword()">Copy</button>
+            </div>
           </div>
         </div>
 
-        <div style="display: flex; justify-content: flex-end; margin-bottom: 10px;">
-          <button class="btn btn-primary btn-sm" onclick="saveVlcConfig()">Save VLC Settings</button>
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 10px; gap: 8px;">
+          <button class="btn btn-secondary btn-sm" onclick="saveVlcConfig()">Save Custom Settings</button>
         </div>
 
         <details style="font-size: 12px; color: var(--text-sub); border-top: 1px solid var(--border); padding-top: 8px;">
-          <summary style="cursor: pointer; color: var(--primary); font-weight: 600;">How to enable VLC HTTP Web Interface</summary>
+          <summary style="cursor: pointer; color: var(--primary); font-weight: 600;">Manual setup instructions (if not using 1-Click)</summary>
           <ol style="margin-left: 20px; margin-top: 6px; line-height: 1.6;">
             <li>In VLC, go to <strong>Tools &gt; Preferences</strong> (Ctrl+P).</li>
             <li>At bottom-left, select <strong>All</strong> under "Show settings".</li>
@@ -2195,8 +2294,8 @@ function renderQrCode() {
   try {
     qrInstance = new QRCode(qrDiv, {
       text: payloadStr,
-      width: 200,
-      height: 200,
+      width: 260,
+      height: 260,
       correctLevel: QRCode.CorrectLevel.M
     });
   } catch (e) {
@@ -2224,6 +2323,9 @@ async function fetchState() {
     }
     if (!tokenRevealed) {
       document.getElementById('tokenInput').value = data.auth_token || '';
+    }
+    if (!vlcPasswordRevealed && data.vlc && data.vlc.password) {
+      document.getElementById('vlcPasswordInput').value = data.vlc.password;
     }
 
     // IP Shift Banner
@@ -2344,6 +2446,64 @@ async function applyAdapter() {
   }
 }
 
+let vlcPasswordRevealed = false;
+
+function toggleVlcPasswordVisibility() {
+  const inp = document.getElementById('vlcPasswordInput');
+  vlcPasswordRevealed = !vlcPasswordRevealed;
+  inp.type = vlcPasswordRevealed ? 'text' : 'password';
+}
+
+function copyVlcPassword() {
+  const inp = document.getElementById('vlcPasswordInput');
+  if (!inp.value) {
+    alert('No VLC password configured yet.');
+    return;
+  }
+  navigator.clipboard.writeText(inp.value).then(() => {
+    alert('VLC password copied to clipboard!');
+  }).catch(() => {
+    const prevType = inp.type;
+    inp.type = 'text';
+    inp.select();
+    document.execCommand('copy');
+    inp.type = prevType;
+    alert('VLC password copied to clipboard!');
+  });
+}
+
+async function autoconfigVlc() {
+  const btn = document.getElementById('btnAutoconfigVlc');
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Configuring VLC...';
+  try {
+    const port = parseInt(document.getElementById('vlcPortInput').value) || 8080;
+    const res = await fetch('/api/web/vlc/autoconfig', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ port })
+    });
+    const result = await res.json();
+    if (res.ok) {
+      const alertDiv = document.getElementById('vlcAutoconfigAlert');
+      alertDiv.style.display = 'block';
+      alertDiv.textContent = result.message || 'VLC successfully configured!';
+      document.getElementById('vlcPasswordInput').value = result.password;
+      document.getElementById('vlcPasswordInput').type = 'text';
+      vlcPasswordRevealed = true;
+      fetchState();
+    } else {
+      alert(result.error || 'Failed to auto-configure VLC.');
+    }
+  } catch (e) {
+    alert('Request failed: ' + e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalText;
+  }
+}
+
 async function saveVlcConfig() {
   const port = parseInt(document.getElementById('vlcPortInput').value) || 8080;
   const pwd = document.getElementById('vlcPasswordInput').value;
@@ -2433,8 +2593,6 @@ def api_web_state():
         "https": True,
         "role": "admin",
         "token": AUTH_TOKEN,
-        "pin": ADMIN_PIN,
-        "vlc_pwd": cli_args.vlc_password,
         "os": OS_NAME.upper(),
         "ts": ts_now,
         "sig": admin_sig
@@ -2479,12 +2637,13 @@ def api_web_state():
             "running": vlc_run,
             "skipped": st.get("vlc_skipped", False),
             "port": cli_args.vlc_port,
-            "has_password": bool(cli_args.vlc_password)
+            "has_password": bool(cli_args.vlc_password),
+            "password": cli_args.vlc_password
         },
         "admin_pin": ADMIN_PIN,
         "auth_token": AUTH_TOKEN,
-        "admin_qr": json.dumps(admin_payload),
-        "guest_qr": json.dumps(guest_payload),
+        "admin_qr": json.dumps(admin_payload, separators=(',', ':')),
+        "guest_qr": json.dumps(guest_payload, separators=(',', ':')),
         "clients": client_list,
         "active_clients_count": len(get_active_clients())
     })
@@ -2563,6 +2722,29 @@ def api_web_vlc_config():
     st["vlc_skipped"] = False
     save_settings(st)
     return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
+
+@app.route('/api/web/vlc/autoconfig', methods=['POST'])
+def api_web_vlc_autoconfig():
+    if not is_localhost_ip(request.remote_addr):
+        return jsonify({"error": "Forbidden"}), 403
+    try:
+        data = request.get_json(silent=True) or {}
+        port = int(data.get("port", cli_args.vlc_port or 8080))
+        pwd, v_port, v_path, v_running = autoconfig_vlc_lua_http(port=port)
+        msg = f"VLC Lua HTTP successfully configured with password [{pwd}]."
+        if v_running:
+            msg += " Note: VLC is currently running. Please restart VLC for new settings to take effect."
+        print(f"\n[VLC Autoconfig] {msg}")
+        return jsonify({
+            "status": "ok",
+            "password": pwd,
+            "port": v_port,
+            "vlcrc_path": v_path,
+            "vlc_running": v_running,
+            "message": msg
+        })
+    except Exception as e:
+        return jsonify({"error": f"Failed to configure VLC: {str(e)}"}), 500
 
 @app.route('/api/web/dismiss-ip-alert', methods=['POST'])
 def api_web_dismiss_ip():
