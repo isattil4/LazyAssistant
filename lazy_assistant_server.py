@@ -2150,6 +2150,7 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
             <div class="card-title">&#x1F4F1; Scan &amp; Go Pairing QR</div>
             <div class="card-subtitle">Auto-configures IP, Port, HTTPS, Tokens &amp; Security</div>
           </div>
+          <button class="btn btn-secondary btn-sm" onclick="refreshQrCode()" title="Generate a fresh QR signature now">&#x21BB; Refresh QR</button>
         </div>
 
         <div class="qr-tab-bar">
@@ -2347,19 +2348,27 @@ function renderQrCode() {
     let svgTag = qr.createSvgTag({ cellSize: 8, margin: 4, scalable: true });
     svgTag = svgTag.replace('<svg ', '<svg shape-rendering="crispEdges" ');
     qrDiv.innerHTML = svgTag;
+    qrInstance = qr;
   } catch (e) {
     console.error("QR render error:", e);
     qrDiv.innerHTML = '<div style="color:var(--rose);font-size:12px;padding:20px;text-align:center;">Failed to generate QR code</div>';
   }
 }
 
-async function fetchState() {
+function refreshQrCode() {
+  fetchState(true);
+}
+
+async function fetchState(forceQr = false) {
   try {
-    const res = await fetch('/api/web/state');
+    const url = forceQr ? '/api/web/state?refresh_qr=1' : '/api/web/state';
+    const res = await fetch(url);
     if (!res.ok) return;
     const data = await res.json();
     const prevIp = currentState ? currentState.active_ip : null;
     const prevToken = currentState ? currentState.auth_token : null;
+    const prevVlcPort = (currentState && currentState.vlc) ? currentState.vlc.port : null;
+    const currentVlcPort = data.vlc ? data.vlc.port : null;
     currentState = data;
 
     document.getElementById('headerSubtitle').textContent = `${data.hostname} (${data.os.toUpperCase()}) • Port ${data.port}`;
@@ -2424,8 +2433,8 @@ async function fetchState() {
       select.dataset.loadedCount = String(data.adapters.length);
     }
 
-    // Render or update QR code if IP or token shifted
-    if (!qrInstance || prevIp !== data.active_ip || prevToken !== data.auth_token) {
+    // Render or update QR code only on initial load, IP/token/port change, or explicit user refresh
+    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevToken !== data.auth_token || prevVlcPort !== currentVlcPort) {
       renderQrCode();
     }
 
@@ -2613,6 +2622,8 @@ setInterval(fetchState, 3000);
 def web_dashboard_index():
     return Response(DASHBOARD_HTML_TEMPLATE, mimetype='text/html')
 
+_QR_CACHE = {"key": None, "ts": 0}
+
 @app.route('/api/web/state', methods=['GET'])
 def api_web_state():
     if not is_localhost_ip(request.remote_addr):
@@ -2629,7 +2640,13 @@ def api_web_state():
     if not active_ip and adapters:
         active_ip = adapters[0]['ip']
 
-    ts_now = int(time.time() * 1000)
+    force_qr = request.args.get("refresh_qr") == "1"
+    qr_state_key = (active_ip, cli_args.port, cli_args.vlc_port, AUTH_TOKEN, ADMIN_PIN)
+    if force_qr or _QR_CACHE["key"] != qr_state_key or not _QR_CACHE["ts"]:
+        _QR_CACHE["key"] = qr_state_key
+        _QR_CACHE["ts"] = int(time.time() * 1000)
+    ts_now = _QR_CACHE["ts"]
+
     admin_sig = compute_qr_hmac(active_ip, cli_args.port, "admin", ts_now, AUTH_TOKEN or ADMIN_PIN)
     guest_sig = compute_qr_hmac(active_ip, cli_args.port, "guest", ts_now, AUTH_TOKEN or ADMIN_PIN)
 

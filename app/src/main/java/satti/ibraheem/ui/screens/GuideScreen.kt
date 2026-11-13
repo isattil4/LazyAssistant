@@ -319,9 +319,10 @@ fun GuideScreen() {
 
                             Text(
                                 text = """
-• Embedded QR Generator: When the server starts, it renders a live visual QR code on the embedded web dashboard at http://localhost:5000 using offline vector rendering.
-• Automated Import: Scanning the QR code in Lazy Assistant imports host IP, port, HTTPS parameters, security tokens, and pairing signatures without typing.
-• Dynamic Regeneration: Whenever your host IP changes or you select a different network adapter, the on-screen QR code auto-regenerates instantly.
+• Embedded Vector QR Generator: When the server starts, it renders a large, crisp vector QR code on the embedded dashboard at http://localhost:5000 (Admin & Guest tabs).
+• Automated Import: Scanning the QR code in Lazy Assistant imports host IP, port, HTTPS parameters, HMAC security tokens, and pairing signatures without typing.
+• Smart QR Updates: The QR code stays steady while scanning and updates automatically on IP or network adapter shifts, token rotation, or when you click 'Refresh QR'.
+• Guest vs Admin Roles: Scan the Guest QR for media-only remote control. Guest profiles cannot edit connection settings or share QR codes from the mobile app.
 """.trimIndent(),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
@@ -332,12 +333,12 @@ fun GuideScreen() {
                             GuideStepItem(
                                 number = "1",
                                 title = "Launch Server on PC",
-                                description = "Run 'python lazy_assistant_server.py'. The dashboard automatically opens in your default browser at http://localhost:5000."
+                                description = "Open LazyAssistantServer.exe (or run 'python lazy_assistant_server.py'). Your browser opens http://localhost:5000 automatically."
                             )
                             GuideStepItem(
                                 number = "2",
                                 title = "Scan QR from Mobile App",
-                                description = "In Lazy Assistant > Target PCs > tap 'Scan QR' and point your camera at the on-screen pairing QR code. Your PC profile connects immediately!"
+                                description = "In Lazy Assistant > Computers > tap 'Scan QR' and point your camera at the on-screen pairing QR code. Your PC profile connects immediately!"
                             )
                         }
                     }
@@ -482,7 +483,7 @@ fun GuideScreen() {
                             }
 
                             Text(
-                                text = "The companion server runs as an independent headless background process. Upon launch, it automatically initializes an embedded web management dashboard at http://localhost:5000 and opens it in your default browser for zero-friction setup.",
+                                text = "The companion server runs completely decoupled from the mobile app as a standalone executable (LazyAssistantServer.exe) or Python service. On launch, it starts a headless background server and opens http://localhost:5000 in your default browser. If an instance is already running, launching it again opens the dashboard and exits cleanly.",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
                                     lineHeight = 20.sp
@@ -656,7 +657,7 @@ fun GuideScreen() {
                                 text = """
 • Web Interface Dropdown: The web dashboard lists all host network adapters with their IPv4 addresses. Switch active adapters in 1 click.
 • Persistent Settings: Selected adapter choices and preferences are saved to settings.json across PC reboots.
-• Real-Time Dynamic IP Monitoring: Background daemon polls network state every 3 seconds. If your PC changes IP (e.g. Wi-Fi reconnection or DHCP lease renewal), the server displays an on-screen alert banner and auto-updates the live QR code.
+• Real-Time Dynamic IP Monitoring: Background daemon polls network state every 3 seconds. If your PC changes IP (e.g. Wi-Fi reconnection or DHCP lease renewal), the server displays an alert banner and updates the QR code automatically (or whenever you click 'Refresh QR').
 """.trimIndent(),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
@@ -892,7 +893,48 @@ fun GuideScreen() {
                                 }
                             }
 
+                            // 1-Click Automatic VLC Setup Highlight
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PulseCyan.copy(alpha = 0.08f))
+                                    .border(1.dp, PulseCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Recommended: 1-Click Automatic VLC Setup",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = PulseCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = """
+1. Open the server dashboard at http://localhost:5000.
+2. In the 'VLC Remote Connection Setup' card, click 'Auto-Configure VLC (1-Click)'.
+3. The server generates a secure random one-time password, automatically updates VLC's configuration (vlcrc), and enables the Lua HTTP web interface. Use 'Reveal' or 'Copy' if you want to inspect the password.
+4. Restart VLC once if it was already open.
+""".trimIndent(),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp
+                                        )
+                                    )
+                                }
+                            }
+
                             Spacer(modifier = Modifier.height(4.dp))
+
+                            Text(
+                                text = "Manual VLC Setup (Optional Fallback):",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = PulseAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
 
                             GuideStepItem(
                                 number = "1",
@@ -912,12 +954,12 @@ fun GuideScreen() {
                             GuideStepItem(
                                 number = "4",
                                 title = "Set Lua HTTP Password",
-                                description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password (e.g. 'admin') and click Save. Restart VLC!"
+                                description = "Expand Main interfaces > click Lua. In the 'Lua HTTP' section, enter a password and click Save. Restart VLC!"
                             )
                             GuideStepItem(
                                 number = "5",
-                                title = "Configure in Web Dashboard",
-                                description = "Open http://localhost:5000 in your browser, enter your Lua HTTP password under 'VLC Remote Connection Setup', and click 'Save VLC Settings'."
+                                title = "Save Custom Settings in Dashboard",
+                                description = "Open http://localhost:5000, enter your Lua HTTP password under 'VLC Remote Connection Setup', and click 'Save Custom Settings'."
                             )
                         }
                     }
@@ -1076,7 +1118,7 @@ fun GuideScreen() {
                             }
 
                             Text(
-                                text = "Never re-enter IP addresses, MAC addresses, or encryption keys manually when switching phones or reinstalling the app:",
+                                text = "Never re-enter IP addresses, MAC addresses, or authentication tokens manually when switching phones or reinstalling the app (note: Guest profiles cannot be edited, exported, or shared):",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
                                     lineHeight = 19.sp
