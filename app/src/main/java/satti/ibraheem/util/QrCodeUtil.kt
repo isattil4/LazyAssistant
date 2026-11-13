@@ -218,9 +218,34 @@ object QrCodeUtil {
             val pixels = IntArray(width * height)
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
             val source = RGBLuminanceSource(width, height, pixels)
-            val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
-            val reader = MultiFormatReader()
-            reader.decode(binaryBitmap).text
+            val hints = mapOf<com.google.zxing.DecodeHintType, Any>(
+                com.google.zxing.DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                com.google.zxing.DecodeHintType.TRY_HARDER to true,
+                com.google.zxing.DecodeHintType.CHARACTER_SET to "UTF-8"
+            )
+            val reader = MultiFormatReader().apply { setHints(hints) }
+
+            // 1. Standard HybridBinarizer
+            try {
+                return reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            // 2. GlobalHistogramBinarizer (superior for computer monitor scanning and screen glare)
+            try {
+                return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            // 3. Inverted HybridBinarizer
+            try {
+                return reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            // 4. Inverted GlobalHistogramBinarizer
+            try {
+                return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source.invert()))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            null
         } catch (_: Exception) {
             null
         }

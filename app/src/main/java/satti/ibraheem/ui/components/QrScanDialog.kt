@@ -320,21 +320,44 @@ fun QrScanDialog(
                                                 false
                                             )
 
-                                            var decodedText: String? = null
-                                            try {
-                                                decodedText = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
-                                            } catch (_: Exception) {
-                                            } finally {
-                                                reader.reset()
+                                            fun tryDecode(lumSource: com.google.zxing.LuminanceSource): String? {
+                                                // 1. HybridBinarizer
+                                                try {
+                                                    return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource))).text
+                                                } catch (_: Exception) {} finally { reader.reset() }
+
+                                                // 2. GlobalHistogramBinarizer (high tolerance for monitor glare & reflections)
+                                                try {
+                                                    return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(lumSource))).text
+                                                } catch (_: Exception) {} finally { reader.reset() }
+
+                                                // 3. Inverted HybridBinarizer
+                                                try {
+                                                    return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource.invert()))).text
+                                                } catch (_: Exception) {} finally { reader.reset() }
+
+                                                // 4. Inverted GlobalHistogramBinarizer
+                                                try {
+                                                    return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(lumSource.invert()))).text
+                                                } catch (_: Exception) {} finally { reader.reset() }
+
+                                                return null
                                             }
 
-                                            if (decodedText.isNullOrBlank()) {
-                                                try {
-                                                    decodedText = reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))).text
-                                                } catch (_: Exception) {
-                                                } finally {
-                                                    reader.reset()
-                                                }
+                                            var decodedText = tryDecode(source)
+
+                                            // If rotated source failed, also attempt unrotated frame
+                                            if (decodedText.isNullOrBlank() && rotation != 0) {
+                                                val unrotatedSource = PlanarYUVLuminanceSource(
+                                                    yBytes,
+                                                    width,
+                                                    height,
+                                                    0, 0,
+                                                    width,
+                                                    height,
+                                                    false
+                                                )
+                                                decodedText = tryDecode(unrotatedSource)
                                             }
 
                                             if (!decodedText.isNullOrBlank() && !hasDispatchedScan.get()) {
