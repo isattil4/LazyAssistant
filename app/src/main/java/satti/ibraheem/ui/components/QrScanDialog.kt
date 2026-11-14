@@ -2,15 +2,15 @@ package satti.ibraheem.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -71,21 +72,23 @@ import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
-import java.util.concurrent.atomic.AtomicBoolean
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
-import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.QrCodeUtil
 import satti.ibraheem.util.QrConnectionPayload
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val FRAME_ANALYSIS_INTERVAL_MS = 150L
 
 @Composable
 fun QrScanDialog(
@@ -115,15 +118,15 @@ fun QrScanDialog(
     var manualPayloadText by remember { mutableStateOf("") }
     var scanErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Pick image from gallery fallback
+    // Zero-permission Android Photo Picker (Google Play policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             try {
                 val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val source = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
-                    android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                    val source = ImageDecoder.createSource(context.contentResolver, uri)
+                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
                         decoder.isMutableRequired = true
                     }
                 } else {
@@ -247,6 +250,55 @@ fun QrScanDialog(
                                 )
                                 val reader = MultiFormatReader().apply { setHints(hints) }
 
+                                // Single-thread analyzer owns these reusable buffers cleanly
+                                var lastAnalyzedAtMs = 0L
+                                var reusableYBytes = ByteArray(0)
+                                var reusableRotBytes = ByteArray(0)
+
+                                fun tryDecode(lumSource: LuminanceSource): String? {
+                                    try {
+                                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource))).text
+                                    } catch (_: Exception) {
+                                    } finally {
+                                        reader.reset()
+                                    }
+                                    try {
+                                        return reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(lumSource))).text
+                                    } catch (_: Exception) {
+                                    } finally {
+                                        reader.reset()
+                                    }
+                                    try {
+                                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource.invert()))).text
+                                    } catch (_: Exception) {
+                                    } finally {
+                                        reader.reset()
+                                    }
+                                    return null
+                                }
+
+                                fun decodeWithRoiFallback(
+                                    bytes: ByteArray,
+                                    w: Int,
+                                    h: Int
+                                ): String? {
+                                    // 1. Fast path: center 75% ROI matching the reticle
+                                    val cropW = (w * 3) / 4
+                                    val cropH = (h * 3) / 4
+                                    val left = (w - cropW) / 2
+                                    val top = (h - cropH) / 2
+                                    val roiSource = PlanarYUVLuminanceSource(
+                                        bytes, w, h, left, top, cropW, cropH, false
+                                    )
+                                    tryDecode(roiSource)?.let { return it }
+
+                                    // 2. Fallback: full frame
+                                    val fullSource = PlanarYUVLuminanceSource(
+                                        bytes, w, h, 0, 0, w, h, false
+                                    )
+                                    return tryDecode(fullSource)
+                                }
+
                                 cameraProviderFuture.addListener({
                                     val cameraProvider = cameraProviderFuture.get()
                                     val preview = Preview.Builder().build().also {
@@ -260,16 +312,25 @@ fun QrScanDialog(
                                     imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                                         try {
                                             if (hasDispatchedScan.get()) return@setAnalyzer
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastAnalyzedAtMs < FRAME_ANALYSIS_INTERVAL_MS) {
+                                                return@setAnalyzer
+                                            }
+                                            lastAnalyzedAtMs = now
 
                                             val yPlane = imageProxy.planes[0]
                                             val buffer = yPlane.buffer
                                             val rowStride = yPlane.rowStride
                                             val width = imageProxy.width
                                             val height = imageProxy.height
+                                            val pixelCount = width * height
 
-                                            val yBytes = ByteArray(width * height)
+                                            if (reusableYBytes.size < pixelCount) {
+                                                reusableYBytes = ByteArray(pixelCount)
+                                            }
+                                            val yBytes = reusableYBytes
                                             if (rowStride == width) {
-                                                buffer.get(yBytes)
+                                                buffer.get(yBytes, 0, pixelCount)
                                             } else {
                                                 for (row in 0 until height) {
                                                     buffer.position(row * rowStride)
@@ -278,86 +339,53 @@ fun QrScanDialog(
                                             }
 
                                             val rotation = imageProxy.imageInfo.rotationDegrees
-                                            val (finalBytes, finalWidth, finalHeight) = when (rotation) {
-                                                90 -> {
-                                                    val rot = ByteArray(width * height)
-                                                    var i = 0
-                                                    for (x in 0 until width) {
-                                                        for (y in height - 1 downTo 0) {
-                                                            rot[i++] = yBytes[y * width + x]
+                                            var finalBytes = yBytes
+                                            var finalWidth = width
+                                            var finalHeight = height
+
+                                            if (rotation != 0) {
+                                                if (reusableRotBytes.size < pixelCount) {
+                                                    reusableRotBytes = ByteArray(pixelCount)
+                                                }
+                                                val rot = reusableRotBytes
+                                                when (rotation) {
+                                                    90 -> {
+                                                        var i = 0
+                                                        for (x in 0 until width) {
+                                                            for (y in height - 1 downTo 0) {
+                                                                rot[i++] = yBytes[y * width + x]
+                                                            }
                                                         }
+                                                        finalBytes = rot
+                                                        finalWidth = height
+                                                        finalHeight = width
                                                     }
-                                                    Triple(rot, height, width)
-                                                }
-                                                180 -> {
-                                                    val rot = ByteArray(width * height)
-                                                    var i = 0
-                                                    for (idx in (width * height - 1) downTo 0) {
-                                                        rot[i++] = yBytes[idx]
-                                                    }
-                                                    Triple(rot, width, height)
-                                                }
-                                                270 -> {
-                                                    val rot = ByteArray(width * height)
-                                                    var i = 0
-                                                    for (x in width - 1 downTo 0) {
-                                                        for (y in 0 until height) {
-                                                            rot[i++] = yBytes[y * width + x]
+                                                    180 -> {
+                                                        var i = 0
+                                                        for (idx in (pixelCount - 1) downTo 0) {
+                                                            rot[i++] = yBytes[idx]
                                                         }
+                                                        finalBytes = rot
                                                     }
-                                                    Triple(rot, height, width)
+                                                    270 -> {
+                                                        var i = 0
+                                                        for (x in width - 1 downTo 0) {
+                                                            for (y in 0 until height) {
+                                                                rot[i++] = yBytes[y * width + x]
+                                                            }
+                                                        }
+                                                        finalBytes = rot
+                                                        finalWidth = height
+                                                        finalHeight = width
+                                                    }
                                                 }
-                                                else -> Triple(yBytes, width, height)
                                             }
 
-                                            val source = PlanarYUVLuminanceSource(
-                                                finalBytes,
-                                                finalWidth,
-                                                finalHeight,
-                                                0, 0,
-                                                finalWidth,
-                                                finalHeight,
-                                                false
+                                            var decodedText = decodeWithRoiFallback(
+                                                finalBytes, finalWidth, finalHeight
                                             )
-
-                                            fun tryDecode(lumSource: com.google.zxing.LuminanceSource): String? {
-                                                // 1. HybridBinarizer
-                                                try {
-                                                    return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource))).text
-                                                } catch (_: Exception) {} finally { reader.reset() }
-
-                                                // 2. GlobalHistogramBinarizer (high tolerance for monitor glare & reflections)
-                                                try {
-                                                    return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(lumSource))).text
-                                                } catch (_: Exception) {} finally { reader.reset() }
-
-                                                // 3. Inverted HybridBinarizer
-                                                try {
-                                                    return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource.invert()))).text
-                                                } catch (_: Exception) {} finally { reader.reset() }
-
-                                                // 4. Inverted GlobalHistogramBinarizer
-                                                try {
-                                                    return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(lumSource.invert()))).text
-                                                } catch (_: Exception) {} finally { reader.reset() }
-
-                                                return null
-                                            }
-
-                                            var decodedText = tryDecode(source)
-
-                                            // If rotated source failed, also attempt unrotated frame
                                             if (decodedText.isNullOrBlank() && rotation != 0) {
-                                                val unrotatedSource = PlanarYUVLuminanceSource(
-                                                    yBytes,
-                                                    width,
-                                                    height,
-                                                    0, 0,
-                                                    width,
-                                                    height,
-                                                    false
-                                                )
-                                                decodedText = tryDecode(unrotatedSource)
+                                                decodedText = decodeWithRoiFallback(yBytes, width, height)
                                             }
 
                                             if (!decodedText.isNullOrBlank() && !hasDispatchedScan.get()) {
@@ -414,7 +442,6 @@ fun QrScanDialog(
                                 .size(190.dp)
                                 .border(2.dp, PulseCyan.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
                         ) {
-                            // Animated Laser Line
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -425,7 +452,6 @@ fun QrScanDialog(
                         }
                     }
                 } else if (!hasCameraPermission && !showManualPasteInput) {
-                    // Camera Permission Required Box
                     Box(
                         modifier = Modifier
                             .size(260.dp)
@@ -458,7 +484,7 @@ fun QrScanDialog(
                                     color = TextSecondaryDark,
                                     fontSize = 11.sp
                                 ),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                textAlign = TextAlign.Center
                             )
                             Button(
                                 onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
@@ -470,7 +496,6 @@ fun QrScanDialog(
                         }
                     }
                 } else {
-                    // Manual Payload Input Box
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -533,13 +558,17 @@ fun QrScanDialog(
                     }
                 }
 
-                // Alternative Actions Row: Pick Image from Gallery & Toggle Manual Input
+                // Alternative Actions Row: Android Photo Picker & Toggle Manual Input
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { photoPickerLauncher.launch("image/*") },
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
                         modifier = Modifier.weight(1f).testTag("pick_qr_from_gallery_button"),
                         shape = RoundedCornerShape(8.dp)
                     ) {

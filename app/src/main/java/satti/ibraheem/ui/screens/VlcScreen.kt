@@ -41,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
 import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
 import satti.ibraheem.ui.screens.vlc.VlcTimelineScrubber
@@ -76,32 +76,9 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 fun VlcScreen(
     state: LazyAssUiState,
-    onTogglePlayPause: () -> Unit,
-    onStop: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onSeekDelta: (Int) -> Unit,
-    onSeekPosition: (Float) -> Unit,
-    onSetVlcVolume: (Int) -> Unit,
-    onToggleFullscreen: () -> Unit,
-    onSetPlaybackRate: (Float) -> Unit = {},
-    onOpenConnectionDetails: () -> Unit = {},
-    onFetchPlaylist: () -> Unit,
-    onPlayPlaylistItem: (String) -> Unit,
-    onSetAudioTrack: (Int) -> Unit,
-    onSetSubtitleTrack: (Int) -> Unit,
-    onRefreshConnection: () -> Unit,
-    onVlcScreenActive: (Boolean) -> Unit = {},
-    onSetSeekSeconds: ((Int) -> Unit)? = null,
+    actions: VlcActions,
     modifier: Modifier = Modifier
 ) {
-    DisposableEffect(Unit) {
-        onVlcScreenActive(true)
-        onDispose {
-            onVlcScreenActive(false)
-        }
-    }
-
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
 
@@ -131,8 +108,8 @@ fun VlcScreen(
         item {
             VlcTargetHeader(
                 state = state,
-                onOpenDetails = onOpenConnectionDetails,
-                onRefresh = onRefreshConnection
+                onOpenDetails = actions.onOpenConnectionDetails,
+                onRefresh = actions.onRefreshConnection
             )
         }
 
@@ -141,7 +118,7 @@ fun VlcScreen(
             item {
                 VlcReconnectionBanner(
                     reconnectionState = state.reconnectionState,
-                    onRefresh = onRefreshConnection
+                    onRefresh = actions.onRefreshConnection
                 )
             }
         }
@@ -237,7 +214,7 @@ fun VlcScreen(
 
                         FilledTonalButton(
                             onClick = {
-                                onFetchPlaylist()
+                                actions.onFetchPlaylist()
                                 showPlaylistSheet = true
                             },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -264,7 +241,7 @@ fun VlcScreen(
         item {
             VlcTimelineScrubber(
                 vlc = vlc,
-                onSeekPosition = onSeekPosition
+                onSeekPosition = actions.onSeekPosition
             )
         }
 
@@ -273,15 +250,15 @@ fun VlcScreen(
             VlcPlayerControls(
                 vlc = vlc,
                 vlcSeekSeconds = state.vlcSeekSeconds,
-                onTogglePlayPause = onTogglePlayPause,
-                onStop = onStop,
-                onNext = onNext,
-                onPrevious = onPrevious,
-                onSeekDelta = onSeekDelta,
-                onSetVlcVolume = onSetVlcVolume,
-                onToggleFullscreen = onToggleFullscreen,
-                onSetPlaybackRate = onSetPlaybackRate,
-                onSetSeekSeconds = onSetSeekSeconds
+                onTogglePlayPause = actions.onTogglePlayPause,
+                onStop = actions.onStop,
+                onNext = actions.onNext,
+                onPrevious = actions.onPrevious,
+                onSeekDelta = actions.onSeekDelta,
+                onSetVlcVolume = actions.onSetVlcVolume,
+                onToggleFullscreen = actions.onToggleFullscreen,
+                onSetPlaybackRate = actions.onSetPlaybackRate,
+                onSetSeekSeconds = actions.onSetSeekSeconds
             )
         }
     }
@@ -292,8 +269,8 @@ fun VlcScreen(
         playlist = state.vlcPlaylist,
         isLoading = state.isLoadingPlaylist,
         onDismiss = { showPlaylistSheet = false },
-        onRefresh = onFetchPlaylist,
-        onPlayItem = onPlayPlaylistItem
+        onRefresh = actions.onFetchPlaylist,
+        onPlayItem = actions.onPlayPlaylistItem
     )
 
     // Tracks & Subtitles Bottom Sheet
@@ -301,8 +278,8 @@ fun VlcScreen(
         show = showTracksSheet,
         vlc = vlc,
         onDismiss = { showTracksSheet = false },
-        onSetAudioTrack = onSetAudioTrack,
-        onSetSubtitleTrack = onSetSubtitleTrack
+        onSetAudioTrack = actions.onSetAudioTrack,
+        onSetSubtitleTrack = actions.onSetSubtitleTrack
     )
 }
 

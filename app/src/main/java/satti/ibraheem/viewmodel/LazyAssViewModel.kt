@@ -3,14 +3,19 @@ package satti.ibraheem.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -18,19 +23,25 @@ import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
-import satti.ibraheem.util.AppLogger
-import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.model.DisplayBrightnessState
+import satti.ibraheem.model.DisplayMonitor
+import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.network.NetworkClientProvider
+import satti.ibraheem.network.TofuCertStore
 import satti.ibraheem.service.VlcMediaNotificationManager
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
+import satti.ibraheem.util.ProfileBackupUtil
+import satti.ibraheem.util.QrConnectionPayload
 
 class LazyAssViewModel(
     application: Application,
@@ -55,7 +66,7 @@ class LazyAssViewModel(
     private val _uiState = MutableStateFlow(LazyAssUiState())
     val uiState: StateFlow<LazyAssUiState> = _uiState.asStateFlow()
 
-    private val _isVlcScreenActive = MutableStateFlow(false)
+    private val _isAppInForeground = MutableStateFlow(true)
 
     private var pingJob: Job? = null
     private var timerJob: Job? = null
@@ -63,9 +74,14 @@ class LazyAssViewModel(
     private var volumeJob: Job? = null
     private var brightnessJob: Job? = null
     private var sseEventsJob: Job? = null
+    private var clientsJob: Job? = null
+
+    private var activeSseProfileKey: String? = null
+    private var activeVlcStreamProfileKey: String? = null
     private var lastKnownStateVersion: Long = 0L
 
     init {
+        NetworkClientProvider.init(application)
         observeSettings()
         observeProfiles()
         observePlaybackState()
@@ -74,9 +90,30 @@ class LazyAssViewModel(
         startHeartbeat()
     }
 
+    private fun profileStreamKey(profile: PcProfile): String =
+        "${profile.id}|${profile.host}|${profile.agentPort}|${profile.vlcPort}|${profile.useHttps}|${profile.authToken}"
+
+    fun setForegroundState(inForeground: Boolean) {
+        if (_isAppInForeground.value == inForeground) return
+        _isAppInForeground.value = inForeground
+        if (inForeground) {
+            AppLogger.d("Lifecycle", "App entered foreground - resuming monitoring")
+            startHeartbeat()
+            if (!_uiState.value.isSimulatedMode && _uiState.value.selectedProfile != null) {
+                refreshConnectionStatus(isManual = false)
+            }
+        } else {
+            AppLogger.d("Lifecycle", "App entered background - pausing heartbeat and SSE listeners")
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+            stopSystemEventStream()
+            stopVlcEventStream()
+        }
+    }
+
     private fun observeLogs() {
         viewModelScope.launch {
-            satti.ibraheem.util.AppLogger.logs.collectLatest { logs ->
+            AppLogger.logs.collectLatest { logs ->
                 _uiState.update { it.copy(appLogs = logs) }
             }
         }
@@ -88,15 +125,15 @@ class LazyAssViewModel(
             val name = prefsRepo.getDeviceName()
             val settings = prefsRepo.getSettings()
             _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
-            satti.ibraheem.util.AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
+            AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
         }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
             prefsRepo.settingsFlow.collectLatest { settings ->
-                satti.ibraheem.util.AppLogger.setDebugMode(settings.isDebugMode)
-                satti.ibraheem.util.AppLogger.setMinLogLevel(settings.logLevel)
+                AppLogger.setDebugMode(settings.isDebugMode)
+                AppLogger.setMinLogLevel(settings.logLevel)
                 _uiState.update { current ->
                     current.copy(
                         hapticEnabled = settings.hapticEnabled,
@@ -143,7 +180,6 @@ class LazyAssViewModel(
                     dao.insertProfile(defaultProfile)
                     prefsRepo.markProfilesInitialized()
                 } else if (entities.isEmpty()) {
-                    // User has deleted all profiles: state must reflect no profiles
                     _uiState.update {
                         it.copy(
                             profiles = emptyList(),
@@ -151,7 +187,8 @@ class LazyAssViewModel(
                         )
                     }
                     vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
-                    sseEventsJob?.cancel()
+                    stopSystemEventStream()
+                    stopVlcEventStream()
                 } else {
                     val domainProfiles = entities.map { it.toDomain() }
                     val currentSelected = _uiState.value.selectedProfile
@@ -166,7 +203,7 @@ class LazyAssViewModel(
                         currentSelected.vlcPort != selected?.vlcPort ||
                         currentSelected.agentPort != selected?.agentPort ||
                         currentSelected.vlcPassword != selected?.vlcPassword ||
-                        currentSelected.encryptionKey != selected?.encryptionKey ||
+                        currentSelected.useHttps != selected?.useHttps ||
                         currentSelected.authToken != selected?.authToken
 
                     _uiState.update {
@@ -178,9 +215,13 @@ class LazyAssViewModel(
                     }
 
                     if (profileChanged) {
+                        lastKnownStateVersion = 0L
+                        stopSystemEventStream()
+                        stopVlcEventStream()
                         vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
-                        refreshConnectionStatus(isManual = false)
-                        startVlcEventStream(selected)
+                        if (_isAppInForeground.value) {
+                            refreshConnectionStatus(isManual = false)
+                        }
                     }
                 }
             }
@@ -289,7 +330,7 @@ class LazyAssViewModel(
     fun setAutoHeartbeatEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoHeartbeatEnabled(enabled) }
         triggerClickHaptic()
-        if (enabled) {
+        if (enabled && _isAppInForeground.value) {
             refreshConnectionStatus(isManual = false)
         }
     }
@@ -298,7 +339,9 @@ class LazyAssViewModel(
         val clamped = seconds.coerceIn(1, 120)
         viewModelScope.launch { prefsRepo.setHeartbeatIntervalSeconds(clamped) }
         triggerClickHaptic()
-        startHeartbeat()
+        if (_isAppInForeground.value) {
+            startHeartbeat()
+        }
     }
 
     fun setVlcSeekSeconds(seconds: Int) {
@@ -310,8 +353,12 @@ class LazyAssViewModel(
     fun setDemoModeEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setDemoModeExplicit(enabled) }
         triggerClickHaptic()
+        if (enabled) {
+            stopSystemEventStream()
+            stopVlcEventStream()
+        }
         vlcPlaybackRepo.setActiveProfile(_uiState.value.selectedProfile, enabled)
-        if (!enabled) {
+        if (!enabled && _isAppInForeground.value) {
             refreshConnectionStatus(isManual = false)
         }
     }
@@ -324,11 +371,6 @@ class LazyAssViewModel(
     fun setAmoledDark(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAmoledDark(enabled) }
         triggerClickHaptic()
-    }
-
-    fun toggleThemeMode(isCurrentlyDark: Boolean) {
-        val nextMode = if (isCurrentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK
-        setThemeMode(nextMode)
     }
 
     fun setPortraitLocked(locked: Boolean) {
@@ -388,11 +430,15 @@ class LazyAssViewModel(
 
     private fun startHeartbeat() {
         heartbeatJob?.cancel()
+        if (!_isAppInForeground.value) return
         heartbeatJob = viewModelScope.launch {
             while (isActive) {
                 val interval = _uiState.value.heartbeatIntervalSeconds.coerceAtLeast(1)
                 delay(interval * 1000L)
-                if (_uiState.value.autoHeartbeatEnabled && !_uiState.value.isSimulatedMode) {
+                if (_isAppInForeground.value &&
+                    _uiState.value.autoHeartbeatEnabled &&
+                    !_uiState.value.isSimulatedMode
+                ) {
                     refreshConnectionStatus(isManual = false)
                 }
             }
@@ -401,19 +447,27 @@ class LazyAssViewModel(
 
     fun selectProfile(profile: PcProfile) {
         triggerClickHaptic()
+        lastKnownStateVersion = 0L
+        stopSystemEventStream()
+        stopVlcEventStream()
         _uiState.update { it.copy(selectedProfile = profile, deviceRole = profile.role) }
         viewModelScope.launch {
             prefsRepo.setDeviceRole(profile.role)
         }
         vlcPlaybackRepo.setActiveProfile(profile, _uiState.value.isSimulatedMode)
         refreshConnectionStatus(isManual = true)
-        startVlcEventStream(profile)
     }
 
     fun toggleSimulatedMode() {
         triggerClickHaptic()
         val next = !_uiState.value.isSimulatedMode
         setDemoModeEnabled(next)
+    }
+
+    fun retrustCurrentHostCert() {
+        val profile = _uiState.value.selectedProfile ?: return
+        TofuCertStore.clearPin(profile.host)
+        refreshConnectionStatus(isManual = true)
     }
 
     fun refreshConnectionStatus(isManual: Boolean = false) {
@@ -438,13 +492,13 @@ class LazyAssViewModel(
                         isCheckingConnection = false,
                         lastCheckedTimestamp = System.currentTimeMillis(),
                         connectionError = null,
-                        displayBrightnessState = satti.ibraheem.model.DisplayBrightnessState(
+                        displayBrightnessState = DisplayBrightnessState(
                             isSupported = true,
                             currentBrightness = 80,
                             selectedMonitorId = null,
                             monitors = listOf(
-                                satti.ibraheem.model.DisplayMonitor("0", "LG UltraWide 34\"", 80),
-                                satti.ibraheem.model.DisplayMonitor("1", "Dell 27\" 4K", 65)
+                                DisplayMonitor("0", "LG UltraWide 34\"", 80),
+                                DisplayMonitor("1", "Dell 27\" 4K", 65)
                             )
                         )
                     )
@@ -458,15 +512,26 @@ class LazyAssViewModel(
 
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
-            val statusResult = systemRepo.checkStatus(profile, devId, devName)
+
+            // Probe companion /status and /vlc/status concurrently
+            val (statusResult, vlcRes) = coroutineScope {
+                val statusDeferred = async { systemRepo.checkStatus(profile, devId, devName) }
+                val vlcDeferred = async { vlcMediaRepo.getStatus(profile) }
+                statusDeferred.await() to vlcDeferred.await()
+            }
+
             val online = statusResult.isOnline
             val latency = statusResult.latencyMs
             val modeMismatch = statusResult.modeMismatchWarning
-            val vlcRes = vlcMediaRepo.getStatus(profile)
 
             if (statusResult.stateVersion > lastKnownStateVersion) {
                 lastKnownStateVersion = statusResult.stateVersion
             }
+
+            val profileKey = profileStreamKey(profile)
+            val sseAlreadyActive = _uiState.value.isSseConnected &&
+                sseEventsJob?.isActive == true &&
+                activeSseProfileKey == profileKey
 
             _uiState.update {
                 it.copy(
@@ -478,15 +543,19 @@ class LazyAssViewModel(
                     isCheckingConnection = false,
                     lastCheckedTimestamp = System.currentTimeMillis(),
                     modeMismatchWarning = modeMismatch,
-                    deviceRole = statusResult.deviceRole,
+                    deviceRole = if (online) statusResult.deviceRole else it.deviceRole,
                     stateVersion = statusResult.stateVersion,
+                    isSseConnected = if (online) it.isSseConnected else false,
                     connectionError = if (!online && !vlcRes.isConnected) {
                         modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
-                    } else modeMismatch
+                    } else {
+                        modeMismatch
+                    }
                 )
             }
 
             vlcPlaybackRepo.updateStatus(vlcRes)
+
             if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != profile.role) {
                 val updatedProfile = profile.copy(role = statusResult.deviceRole)
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
@@ -494,40 +563,57 @@ class LazyAssViewModel(
             }
 
             if (modeMismatch != null) {
-                if (statusResult.isE2eeEnabled && !profile.useHttps && profile.encryptionKey.isNotBlank() && !profile.isE2eeEnabled) {
-                    val healed = profile.copy(isE2eeEnabled = true)
-                    dao.updateProfile(PcProfileEntity.fromDomain(healed))
-                    _uiState.update { it.copy(selectedProfile = healed, modeMismatchWarning = null) }
-                } else {
-                    triggerErrorHaptic()
+                triggerErrorHaptic()
+                if (isManual) {
                     showNotification("⚠️ Server Rejection: $modeMismatch", isError = true)
                 }
             }
 
             if (online) {
-                systemRepo.getSystemAudio(profile).onSuccess { audio ->
-                    _uiState.update { it.copy(systemAudio = audio) }
-                }.onFailure { err ->
-                    handleRejectionError(err.message)
-                }
-                systemRepo.getDisplayBrightnessStatus(profile).onSuccess { brightnessState ->
-                    _uiState.update {
-                        it.copy(
-                            displayBrightnessState = brightnessState,
-                            displayBrightness = brightnessState.effectiveBrightness
-                        )
+                // Only poll audio, brightness, and clients concurrently on manual refresh or before SSE is live
+                if (isManual || !sseAlreadyActive) {
+                    coroutineScope {
+                        val audioDeferred = async { systemRepo.getSystemAudio(profile) }
+                        val brightnessDeferred = async { systemRepo.getDisplayBrightnessStatus(profile) }
+                        val clientsDeferred = async { systemRepo.getClients(profile, devId, devName) }
+
+                        audioDeferred.await().onSuccess { audio ->
+                            _uiState.update { it.copy(systemAudio = audio) }
+                        }.onFailure { err ->
+                            handleRejectionError(err.message)
+                        }
+
+                        brightnessDeferred.await().onSuccess { brightnessState ->
+                            _uiState.update {
+                                it.copy(
+                                    displayBrightnessState = brightnessState,
+                                    displayBrightness = brightnessState.effectiveBrightness
+                                )
+                            }
+                        }.onFailure { err ->
+                            handleRejectionError(err.message)
+                        }
+
+                        clientsDeferred.await().onSuccess { clients ->
+                            _uiState.update { it.copy(connectedClients = clients) }
+                        }
                     }
-                }.onFailure { err ->
-                    handleRejectionError(err.message)
                 }
-                refreshConnectedClients()
-                startSystemEventStream(profile)
+
+                // Start SSE only if not already actively connected for this profile (or user manually refreshed)
+                if (!sseAlreadyActive || isManual) {
+                    startSystemEventStream(profile, forceRestart = isManual)
+                }
+            } else {
+                stopSystemEventStream()
             }
 
             if (vlcRes.isConnected) {
-                startVlcEventStream(profile)
+                if (activeVlcStreamProfileKey != profileKey || isManual) {
+                    startVlcEventStream(profile)
+                }
             } else {
-                vlcPlaybackRepo.stopStream()
+                stopVlcEventStream()
             }
 
             if (isManual) {
@@ -547,16 +633,31 @@ class LazyAssViewModel(
 
     private fun startVlcEventStream(profile: PcProfile?) {
         if (profile == null) return
+        val key = profileStreamKey(profile)
+        activeVlcStreamProfileKey = key
         vlcPlaybackRepo.startStream(
             profile = profile,
             onStatus = { status ->
                 _uiState.update { it.copy(isVlcOnline = true, vlcStatus = status) }
             },
             onError = { errMsg ->
-                _uiState.update { it.copy(isVlcOnline = false, vlcStatus = it.vlcStatus.copy(isConnected = false)) }
+                if (activeVlcStreamProfileKey == key) {
+                    activeVlcStreamProfileKey = null
+                }
+                _uiState.update {
+                    it.copy(
+                        isVlcOnline = false,
+                        vlcStatus = it.vlcStatus.copy(isConnected = false)
+                    )
+                }
                 AppLogger.w("VlcStream", errMsg)
             }
         )
+    }
+
+    private fun stopVlcEventStream() {
+        activeVlcStreamProfileKey = null
+        vlcPlaybackRepo.stopStream()
     }
 
     // --- SYSTEM CONTROLS (VOLUME, BRIGHTNESS, POWER, WOL) ---
@@ -592,7 +693,10 @@ class LazyAssViewModel(
             }.onFailure { err ->
                 triggerErrorHaptic()
                 handleRejectionError(err.message)
-                showNotification("${action.title} failed: ${err.message ?: "Could not reach PC companion"}", isError = true)
+                showNotification(
+                    "${action.title} failed: ${err.message ?: "Could not reach PC companion"}",
+                    isError = true
+                )
             }
         }
     }
@@ -737,7 +841,7 @@ class LazyAssViewModel(
     }
 
     fun exportProfilesJson(): String {
-        return satti.ibraheem.util.ProfileBackupUtil.exportToJson(_uiState.value.profiles)
+        return ProfileBackupUtil.exportToJson(_uiState.value.profiles)
     }
 
     fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) {
@@ -825,10 +929,6 @@ class LazyAssViewModel(
     }
 
     // --- VLC PLAYER DELEGATES ---
-
-    fun setVlcScreenActive(active: Boolean) {
-        _isVlcScreenActive.value = active
-    }
 
     fun syncVlcNotification() {
         vlcPlaybackRepo.syncNotification()
@@ -952,8 +1052,7 @@ class LazyAssViewModel(
         if (msg.contains("Mismatch", ignoreCase = true) ||
             msg.contains("Forbidden", ignoreCase = true) ||
             msg.contains("Unauthorized", ignoreCase = true) ||
-            msg.contains("Decryption failed", ignoreCase = true) ||
-            msg.contains("E2EE", ignoreCase = true)
+            msg.contains("TLS certificate changed", ignoreCase = true)
         ) {
             _uiState.update { it.copy(modeMismatchWarning = msg) }
             triggerErrorHaptic()
@@ -965,41 +1064,68 @@ class LazyAssViewModel(
         _uiState.update { it.copy(modeMismatchWarning = null) }
     }
 
-    fun startSystemEventStream(profile: PcProfile?) {
-        if (profile == null || _uiState.value.isSimulatedMode) return
+    private fun stopSystemEventStream() {
         sseEventsJob?.cancel()
+        sseEventsJob = null
+        activeSseProfileKey = null
+        if (_uiState.value.isSseConnected) {
+            _uiState.update { it.copy(isSseConnected = false) }
+        }
+    }
+
+    fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) {
+        if (profile == null || _uiState.value.isSimulatedMode || !_isAppInForeground.value) return
+        val key = profileStreamKey(profile)
+        if (!forceRestart && sseEventsJob?.isActive == true && activeSseProfileKey == key) {
+            return
+        }
+
+        sseEventsJob?.cancel()
+        activeSseProfileKey = key
         sseEventsJob = viewModelScope.launch {
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
-            systemRepo.streamSystemEvents(profile, devId, devName).collect { event ->
-                if (event.version >= lastKnownStateVersion) {
-                    lastKnownStateVersion = event.version
-                    _uiState.update { current ->
-                        var updatedAudio = current.systemAudio
-                        if (event.volume != null) {
-                            updatedAudio = updatedAudio.copy(volume = event.volume, isMuted = event.muted ?: false)
-                        } else if (event.muted != null) {
-                            updatedAudio = updatedAudio.copy(isMuted = event.muted)
-                        }
-                        var updatedBrightness = current.displayBrightness
-                        var updatedBrightnessState = current.displayBrightnessState
-                        if (event.brightness != null) {
-                            updatedBrightness = event.brightness
-                            updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
-                        }
-                        current.copy(
-                            systemAudio = updatedAudio,
-                            displayBrightness = updatedBrightness,
-                            displayBrightnessState = updatedBrightnessState,
-                            stateVersion = event.version,
-                            isSseConnected = true
-                        )
-                    }
-                    if (event.event == "client_paired" || event.event == "client_revoked") {
-                        refreshConnectedClients()
+            systemRepo.streamSystemEvents(profile, devId, devName)
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    AppLogger.w("SSE", "System event stream error: ${e.message}")
+                }
+                .onCompletion {
+                    if (activeSseProfileKey == key) {
+                        activeSseProfileKey = null
+                        _uiState.update { it.copy(isSseConnected = false) }
                     }
                 }
-            }
+                .collect { event ->
+                    _uiState.update { it.copy(isSseConnected = true) }
+                    if (event.version >= lastKnownStateVersion) {
+                        lastKnownStateVersion = event.version
+                        _uiState.update { current ->
+                            var updatedAudio = current.systemAudio
+                            if (event.volume != null) {
+                                updatedAudio = updatedAudio.copy(volume = event.volume, isMuted = event.muted ?: false)
+                            } else if (event.muted != null) {
+                                updatedAudio = updatedAudio.copy(isMuted = event.muted)
+                            }
+                            var updatedBrightness = current.displayBrightness
+                            var updatedBrightnessState = current.displayBrightnessState
+                            if (event.brightness != null) {
+                                updatedBrightness = event.brightness
+                                updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
+                            }
+                            current.copy(
+                                systemAudio = updatedAudio,
+                                displayBrightness = updatedBrightness,
+                                displayBrightnessState = updatedBrightnessState,
+                                stateVersion = event.version,
+                                isSseConnected = true
+                            )
+                        }
+                        if (event.event == "client_paired" || event.event == "client_revoked") {
+                            refreshConnectedClients()
+                        }
+                    }
+                }
         }
     }
 
@@ -1019,16 +1145,10 @@ class LazyAssViewModel(
                 if (pairRes.token.isNotBlank()) {
                     prefsRepo.setDeviceToken(pairRes.token)
                 }
-                val updatedKey = if (!pairRes.e2eeKey.isNullOrBlank() && !profile.useHttps) {
-                    pairRes.e2eeKey
-                } else {
-                    profile.encryptionKey
-                }
-                val effectiveE2ee = if (profile.useHttps) false else (profile.isE2eeEnabled || updatedKey.isNotBlank())
                 val updatedProfile = profile.copy(
                     authToken = newAuthToken,
-                    encryptionKey = updatedKey,
-                    isE2eeEnabled = effectiveE2ee,
+                    isE2eeEnabled = false,
+                    encryptionKey = "",
                     role = pairRes.role
                 )
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
@@ -1052,28 +1172,32 @@ class LazyAssViewModel(
     fun connectFromQrPayload(payload: QrConnectionPayload) {
         viewModelScope.launch {
             triggerSuccessHaptic()
+            // Clear any stale TOFU TLS cert pin for this host when onboarding via a freshly scanned QR code
+            TofuCertStore.clearPin(payload.host)
+
             val existingList = dao.getAllProfiles().first()
             val baseDomain = payload.toDomainProfile()
-            // Always create a new profile when scanning QR. If a profile with the same name exists, append role/counter
             val nameCount = existingList.count { it.name.startsWith(baseDomain.name) }
             val uniqueName = if (nameCount > 0) {
                 "${baseDomain.name} (${payload.role.replaceFirstChar { it.uppercase() }}${if (nameCount > 1) " $nameCount" else ""})"
             } else {
                 baseDomain.name
             }
-            val effectiveE2ee = !payload.useHttps && (payload.isE2eeEnabled || payload.encryptionKey.isNotBlank())
-            val effectiveKey = if (payload.useHttps) "" else payload.encryptionKey
             val profileToSave = baseDomain.copy(
                 id = 0L,
                 name = uniqueName,
                 isDefault = existingList.isEmpty(),
-                isE2eeEnabled = effectiveE2ee,
-                encryptionKey = effectiveKey,
+                isE2eeEnabled = false,
+                encryptionKey = "",
                 useHttps = payload.useHttps,
                 role = payload.role
             )
             val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
             val finalProfile = profileToSave.copy(id = newId)
+
+            lastKnownStateVersion = 0L
+            stopSystemEventStream()
+            stopVlcEventStream()
 
             _uiState.update {
                 it.copy(
@@ -1090,9 +1214,8 @@ class LazyAssViewModel(
 
             showNotification("Added & connected to ${finalProfile.name} as ${payload.role.uppercase()}")
 
-            // Always pair or sync if token is missing, pin was provided, sig provided, or if E2EE key is missing on HTTP
             val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
-            if (payload.token.isBlank() || payload.pin.isNotBlank() || (!payload.useHttps && finalProfile.encryptionKey.isBlank()) || payload.sig.isNotBlank()) {
+            if (payload.token.isBlank() || payload.pin.isNotBlank() || payload.sig.isNotBlank()) {
                 pairDevice(pairPin, requestedRole = payload.role, sig = payload.sig, ts = payload.ts)
             } else {
                 refreshConnectionStatus(isManual = true)
@@ -1132,7 +1255,8 @@ class LazyAssViewModel(
     fun refreshConnectedClients() {
         val profile = _uiState.value.selectedProfile ?: return
         if (_uiState.value.isSimulatedMode) return
-        viewModelScope.launch {
+        clientsJob?.cancel()
+        clientsJob = viewModelScope.launch {
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
             systemRepo.getClients(profile, devId, devName).onSuccess { clients ->
@@ -1147,9 +1271,9 @@ class LazyAssViewModel(
 
     private fun showNotification(message: String, isError: Boolean = false) {
         if (isError) {
-            satti.ibraheem.util.AppLogger.e("Notification", message)
+            AppLogger.e("Notification", message)
         } else {
-            satti.ibraheem.util.AppLogger.i("Notification", message)
+            AppLogger.i("Notification", message)
         }
         _uiState.update {
             it.copy(lastNotification = UiNotification(message = message, isError = isError))
@@ -1159,21 +1283,21 @@ class LazyAssViewModel(
     fun setDebugMode(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setDebugMode(enabled)
-            satti.ibraheem.util.AppLogger.setDebugMode(enabled)
-            satti.ibraheem.util.AppLogger.i("Settings", "Debug mode set to $enabled")
+            AppLogger.setDebugMode(enabled)
+            AppLogger.i("Settings", "Debug mode set to $enabled")
         }
     }
 
-    fun setLogLevel(level: satti.ibraheem.model.LogLevel) {
+    fun setLogLevel(level: LogLevel) {
         viewModelScope.launch {
             prefsRepo.setLogLevel(level)
-            satti.ibraheem.util.AppLogger.setMinLogLevel(level)
-            satti.ibraheem.util.AppLogger.i("Settings", "Log level set to ${level.label}")
+            AppLogger.setMinLogLevel(level)
+            AppLogger.i("Settings", "Log level set to ${level.label}")
         }
     }
 
     fun clearLogs() {
-        satti.ibraheem.util.AppLogger.clear()
+        AppLogger.clear()
         showNotification("Application logs cleared")
     }
 
@@ -1187,5 +1311,6 @@ class LazyAssViewModel(
         heartbeatJob?.cancel()
         volumeJob?.cancel()
         brightnessJob?.cancel()
+        clientsJob?.cancel()
     }
 }

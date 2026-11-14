@@ -1,6 +1,5 @@
 package satti.ibraheem.service
 
-import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -8,70 +7,111 @@ import android.service.quicksettings.TileService
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import satti.ibraheem.R
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
+import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.network.PcCompanionClient
 
 /**
- * Checks if device unlock is required by user settings when accessing Quick Tiles.
- * If locked and unlock is required, prompts user to unlock and runs block on success.
+ * Shared base class for all Quick Settings tiles:
+ * - Lifecycle-bound [CoroutineScope] cancelled in [onDestroy].
+ * - Initializes [NetworkClientProvider] so TOFU TLS pinning works even when the app UI is closed.
+ * - Caches tile preferences asynchronously to avoid blocking the main thread via `runBlocking`.
  */
-internal fun TileService.runWithLockProtection(block: () -> Unit) {
-    val prefsRepo = LazyAssPreferencesRepository.getInstance(applicationContext)
-    val requireUnlock = runBlocking { prefsRepo.getSettings().quickTilesRequireUnlock }
-    if (requireUnlock && isLocked) {
-        Toast.makeText(applicationContext, "🔒 Unlock device to control PC", Toast.LENGTH_SHORT)
-            .show()
-        unlockAndRun {
+abstract class BasePcTileService : TileService() {
+
+    protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    protected val pcClient = PcCompanionClient()
+
+    @Volatile
+    private var cachedRequireUnlock: Boolean = false
+
+    @Volatile
+    protected var cachedShutdownDelaySeconds: Int = 0
+        private set
+
+    @Volatile
+    protected var cachedRestartDelaySeconds: Int = 0
+        private set
+
+    protected abstract val tileIconRes: Int
+    protected abstract val tileLabel: String
+
+    override fun onCreate() {
+        super.onCreate()
+        NetworkClientProvider.init(applicationContext)
+        val prefsRepo = LazyAssPreferencesRepository.getInstance(applicationContext)
+        scope.launch {
+            prefsRepo.settingsFlow.collectLatest { settings ->
+                cachedRequireUnlock = settings.quickTilesRequireUnlock
+                cachedShutdownDelaySeconds = settings.quickTilesShutdownDelaySeconds
+                cachedRestartDelaySeconds = settings.quickTilesRestartDelaySeconds
+            }
+        }
+    }
+
+    override fun onStartListening() {
+        super.onStartListening()
+        scope.launch {
+            val settings = LazyAssPreferencesRepository.getInstance(applicationContext).getSettings()
+            cachedRequireUnlock = settings.quickTilesRequireUnlock
+            cachedShutdownDelaySeconds = settings.quickTilesShutdownDelaySeconds
+            cachedRestartDelaySeconds = settings.quickTilesRestartDelaySeconds
+            refreshTileUi()
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    protected open fun formatSubtitle(profile: PcProfile?): String {
+        return profile?.name ?: "No PC configured"
+    }
+
+    protected suspend fun refreshTileUi() {
+        val tile = qsTile ?: return
+        val profile = AppDatabase.getInstance(applicationContext).pcProfileDao().getDefaultProfile()?.toDomain()
+        withContext(Dispatchers.Main) {
+            tile.icon = Icon.createWithResource(this@BasePcTileService, tileIconRes)
+            tile.label = tileLabel
+            tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tile.subtitle = formatSubtitle(profile)
+            }
+            tile.updateTile()
+        }
+    }
+
+    protected fun runWithLockProtection(block: () -> Unit) {
+        if (cachedRequireUnlock && isLocked) {
+            Toast.makeText(applicationContext, "Unlock device to control PC", Toast.LENGTH_SHORT).show()
+            unlockAndRun { block() }
+        } else {
             block()
         }
-    } else {
-        block()
-    }
-}
-
-/**
- * Quick Settings Tile: Stateless 1-Tap Sleep single-action trigger for the default computer.
- */
-class LazyAssTileService : TileService() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val pcClient = PcCompanionClient()
-
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTileState()
     }
 
-    private fun updateTileState() {
-        val tile = qsTile ?: return
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            withContext(Dispatchers.Main) {
-                tile.icon =
-                    Icon.createWithResource(this@LazyAssTileService, R.drawable.ic_qs_sleep)
-                tile.label = "Sleep PC"
-                tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = profile?.name ?: "No PC configured"
-                }
-                tile.updateTile()
-            }
-        }
-    }
-
-    override fun onClick() {
-        super.onClick()
+    protected fun dispatchTileAction(
+        actionBlock: suspend (PcProfile) -> Result<String>
+    ) {
         val tile = qsTile ?: return
         runWithLockProtection {
             scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
+                val profile = AppDatabase.getInstance(applicationContext)
+                    .pcProfileDao()
+                    .getDefaultProfile()
+                    ?.toDomain()
+
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(
@@ -88,22 +128,13 @@ class LazyAssTileService : TileService() {
                     tile.updateTile()
                 }
 
-                val result = pcClient.executePowerAction(profile, PowerAction.SLEEP, 0)
+                val result = actionBlock(profile)
                 withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        Toast.makeText(
-                            applicationContext,
-                            "💤 Sleep command sent to ${profile.name}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(
-                            applicationContext,
-                            "⚠️ Sleep failed: $err",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    val toastMsg = result.fold(
+                        onSuccess = { it },
+                        onFailure = { err -> "$tileLabel failed: ${err.message ?: "Failed"}" }
+                    )
+                    Toast.makeText(applicationContext, toastMsg, Toast.LENGTH_SHORT).show()
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
                 }
@@ -113,405 +144,117 @@ class LazyAssTileService : TileService() {
 }
 
 /**
- * Quick Settings Tile: Stateless 1-Tap Mute / Unmute single-action trigger for the default computer.
+ * Quick Settings Tile: Stateless 1-Tap Sleep trigger for the default computer.
  */
-class LazyAssMuteTileService : TileService() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val pcClient = PcCompanionClient()
+class LazyAssTileService : BasePcTileService() {
+    override val tileIconRes = R.drawable.ic_qs_sleep
+    override val tileLabel = "Sleep PC"
 
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTileState()
+    override fun onClick() {
+        super.onClick()
+        dispatchTileAction { profile ->
+            pcClient.executePowerAction(profile, PowerAction.SLEEP, 0)
+                .map { "Sleep command sent to ${profile.name}" }
+        }
     }
+}
 
-    private fun updateTileState() {
-        val tile = qsTile ?: return
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            withContext(Dispatchers.Main) {
-                tile.icon =
-                    Icon.createWithResource(this@LazyAssMuteTileService, R.drawable.ic_qs_mute)
-                tile.label = "Mute / Unmute"
-                tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = profile?.name ?: "No PC configured"
-                }
-                tile.updateTile()
+/**
+ * Quick Settings Tile: Stateless 1-Tap Mute / Unmute trigger for the default computer.
+ */
+class LazyAssMuteTileService : BasePcTileService() {
+    override val tileIconRes = R.drawable.ic_qs_mute
+    override val tileLabel = "Mute / Unmute"
+
+    override fun onClick() {
+        super.onClick()
+        dispatchTileAction { profile ->
+            val currentAudio = pcClient.getSystemAudio(profile).getOrNull()
+            val targetMute = !(currentAudio?.isMuted ?: false)
+            pcClient.toggleMute(profile, targetMute).map {
+                if (targetMute) "PC Muted (${profile.name})" else "PC Unmuted (${profile.name})"
             }
         }
+    }
+}
+
+/**
+ * Quick Settings Tile: Stateless 1-Tap Hibernate trigger for the default computer.
+ */
+class LazyAssHibernateTileService : BasePcTileService() {
+    override val tileIconRes = R.drawable.ic_qs_hibernate
+    override val tileLabel = "Hibernate PC"
+
+    override fun onClick() {
+        super.onClick()
+        dispatchTileAction { profile ->
+            pcClient.executePowerAction(profile, PowerAction.HIBERNATE, 0)
+                .map { "Hibernate command sent to ${profile.name}" }
+        }
+    }
+}
+
+/**
+ * Quick Settings Tile: Stateless 1-Tap Lock PC trigger for the default computer.
+ */
+class LazyAssLockTileService : BasePcTileService() {
+    override val tileIconRes = R.drawable.ic_qs_lock
+    override val tileLabel = "Lock PC"
+
+    override fun onClick() {
+        super.onClick()
+        dispatchTileAction { profile ->
+            pcClient.executePowerAction(profile, PowerAction.LOCK, 0)
+                .map { "PC Locked (${profile.name})" }
+        }
+    }
+}
+
+/**
+ * Quick Settings Tile: Stateless 1-Tap Shutdown trigger for the default computer with configurable delay.
+ */
+class LazyAssShutdownTileService : BasePcTileService() {
+    override val tileIconRes = R.drawable.ic_qs_shutdown
+    override val tileLabel = "Shutdown PC"
+
+    override fun formatSubtitle(profile: PcProfile?): String {
+        if (profile == null) return "No PC configured"
+        val delay = cachedShutdownDelaySeconds
+        return if (delay > 0) "${profile.name} (${delay}s)" else profile.name
     }
 
     override fun onClick() {
         super.onClick()
-        val tile = qsTile ?: return
-        runWithLockProtection {
-            scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-                if (profile == null) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            applicationContext,
-                            "No default PC profile configured in Lazy Assistant",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    return@launch
-                }
-
-                withContext(Dispatchers.Main) {
-                    tile.state = Tile.STATE_ACTIVE
-                    tile.updateTile()
-                }
-
-                val currentAudio = pcClient.getSystemAudio(profile).getOrNull()
-                val targetMute = !(currentAudio?.isMuted ?: false)
-                val result = pcClient.toggleMute(profile, targetMute)
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        Toast.makeText(
-                            applicationContext,
-                            if (targetMute) "🔇 PC Muted (${profile.name})" else "🔊 PC Unmuted (${profile.name})",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(
-                            applicationContext,
-                            "⚠️ Mute toggle failed: $err",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    tile.state = Tile.STATE_INACTIVE
-                    tile.updateTile()
-                }
-            }
-        }
-    }
-}
-
-/**
- * Quick Settings Tile: Stateless 1-Tap Hibernate single-action trigger for the default computer.
- */
-class LazyAssHibernateTileService : TileService() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val pcClient = PcCompanionClient()
-
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTileState()
-    }
-
-    private fun updateTileState() {
-        val tile = qsTile ?: return
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(
-                    this@LazyAssHibernateTileService,
-                    R.drawable.ic_qs_hibernate
-                )
-                tile.label = "Hibernate PC"
-                tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = profile?.name ?: "No PC configured"
-                }
-                tile.updateTile()
-            }
-        }
-    }
-
-    override fun onClick() {
-        super.onClick()
-        val tile = qsTile ?: return
-        runWithLockProtection {
-            scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-                if (profile == null) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            applicationContext,
-                            "No default PC profile configured in Lazy Assistant",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    return@launch
-                }
-
-                withContext(Dispatchers.Main) {
-                    tile.state = Tile.STATE_ACTIVE
-                    tile.updateTile()
-                }
-
-                val result = pcClient.executePowerAction(profile, PowerAction.HIBERNATE, 0)
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        Toast.makeText(
-                            applicationContext,
-                            "❄️ Hibernate command sent to ${profile.name}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(
-                            applicationContext,
-                            "⚠️ Hibernate failed: $err",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    tile.state = Tile.STATE_INACTIVE
-                    tile.updateTile()
-                }
-            }
-        }
-    }
-}
-
-/**
- * Quick Settings Tile: Stateless 1-Tap Lock PC single-action trigger for the default computer.
- */
-class LazyAssLockTileService : TileService() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val pcClient = PcCompanionClient()
-
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTileState()
-    }
-
-    private fun updateTileState() {
-        val tile = qsTile ?: return
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            withContext(Dispatchers.Main) {
-                tile.icon =
-                    Icon.createWithResource(this@LazyAssLockTileService, R.drawable.ic_qs_lock)
-                tile.label = "Lock PC"
-                tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = profile?.name ?: "No PC configured"
-                }
-                tile.updateTile()
-            }
-        }
-    }
-
-    override fun onClick() {
-        super.onClick()
-        val tile = qsTile ?: return
-        runWithLockProtection {
-            scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-                if (profile == null) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            applicationContext,
-                            "No default PC profile configured in Lazy Assistant",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    return@launch
-                }
-
-                withContext(Dispatchers.Main) {
-                    tile.state = Tile.STATE_ACTIVE
-                    tile.updateTile()
-                }
-
-                val result = pcClient.executePowerAction(profile, PowerAction.LOCK, 0)
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        Toast.makeText(
-                            applicationContext,
-                            "🔒 PC Locked (${profile.name})",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(
-                            applicationContext,
-                            "⚠️ Lock failed: $err",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    tile.state = Tile.STATE_INACTIVE
-                    tile.updateTile()
-                }
-            }
-        }
-    }
-}
-
-/**
- * Quick Settings Tile: Stateless 1-Tap Shutdown single-action trigger for the default computer with configurable delay.
- */
-class LazyAssShutdownTileService : TileService() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val pcClient = PcCompanionClient()
-
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTileState()
-    }
-
-    private fun updateTileState() {
-        val tile = qsTile ?: return
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
+        dispatchTileAction { profile ->
             val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
                 .getSettings().quickTilesShutdownDelaySeconds
-            withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(
-                    this@LazyAssShutdownTileService,
-                    R.drawable.ic_qs_shutdown
-                )
-                tile.label = "Shutdown PC"
-                tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = if (profile != null) {
-                        if (delay > 0) "${profile.name} (${delay}s)" else profile.name
-                    } else {
-                        "No PC configured"
-                    }
-                }
-                tile.updateTile()
-            }
-        }
-    }
-
-    override fun onClick() {
-        super.onClick()
-        val tile = qsTile ?: return
-        runWithLockProtection {
-            scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-                if (profile == null) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            applicationContext,
-                            "No default PC profile configured in Lazy Assistant",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    return@launch
-                }
-
-                withContext(Dispatchers.Main) {
-                    tile.state = Tile.STATE_ACTIVE
-                    tile.updateTile()
-                }
-
-                val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
-                    .getSettings().quickTilesShutdownDelaySeconds
-                val result = pcClient.executePowerAction(profile, PowerAction.SHUTDOWN, delay)
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        val msg =
-                            if (delay > 0) "⚡ Shutdown in ${delay}s on ${profile.name}" else "⚡ Shutdown initiated on ${profile.name}"
-                        Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(
-                            applicationContext,
-                            "⚠️ Shutdown failed: $err",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    tile.state = Tile.STATE_INACTIVE
-                    tile.updateTile()
-                }
+            pcClient.executePowerAction(profile, PowerAction.SHUTDOWN, delay).map {
+                if (delay > 0) "Shutdown in ${delay}s on ${profile.name}" else "Shutdown initiated on ${profile.name}"
             }
         }
     }
 }
 
 /**
- * Quick Settings Tile: Stateless 1-Tap Restart single-action trigger for the default computer with configurable delay.
+ * Quick Settings Tile: Stateless 1-Tap Restart trigger for the default computer with configurable delay.
  */
-class LazyAssRestartTileService : TileService() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val pcClient = PcCompanionClient()
+class LazyAssRestartTileService : BasePcTileService() {
+    override val tileIconRes = R.drawable.ic_qs_restart
+    override val tileLabel = "Restart PC"
 
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTileState()
-    }
-
-    private fun updateTileState() {
-        val tile = qsTile ?: return
-        scope.launch {
-            val db = AppDatabase.getInstance(applicationContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
-                .getSettings().quickTilesRestartDelaySeconds
-            withContext(Dispatchers.Main) {
-                tile.icon = Icon.createWithResource(
-                    this@LazyAssRestartTileService,
-                    R.drawable.ic_qs_restart
-                )
-                tile.label = "Restart PC"
-                tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = if (profile != null) {
-                        if (delay > 0) "${profile.name} (${delay}s)" else profile.name
-                    } else {
-                        "No PC configured"
-                    }
-                }
-                tile.updateTile()
-            }
-        }
+    override fun formatSubtitle(profile: PcProfile?): String {
+        if (profile == null) return "No PC configured"
+        val delay = cachedRestartDelaySeconds
+        return if (delay > 0) "${profile.name} (${delay}s)" else profile.name
     }
 
     override fun onClick() {
         super.onClick()
-        val tile = qsTile ?: return
-        runWithLockProtection {
-            scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-                if (profile == null) {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            applicationContext,
-                            "No default PC profile configured in Lazy Assistant",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    return@launch
-                }
-
-                withContext(Dispatchers.Main) {
-                    tile.state = Tile.STATE_ACTIVE
-                    tile.updateTile()
-                }
-
-                val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
-                    .getSettings().quickTilesRestartDelaySeconds
-                val result = pcClient.executePowerAction(profile, PowerAction.RESTART, delay)
-                withContext(Dispatchers.Main) {
-                    if (result.isSuccess) {
-                        val msg =
-                            if (delay > 0) "🔄 Restart in ${delay}s on ${profile.name}" else "🔄 Restart initiated on ${profile.name}"
-                        Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Failed"
-                        Toast.makeText(
-                            applicationContext,
-                            "⚠️ Restart failed: $err",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    tile.state = Tile.STATE_INACTIVE
-                    tile.updateTile()
-                }
+        dispatchTileAction { profile ->
+            val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
+                .getSettings().quickTilesRestartDelaySeconds
+            pcClient.executePowerAction(profile, PowerAction.RESTART, delay).map {
+                if (delay > 0) "Restart in ${delay}s on ${profile.name}" else "Restart initiated on ${profile.name}"
             }
         }
     }

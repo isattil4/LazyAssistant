@@ -59,11 +59,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.ui.actions.ProfileActions
 import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.ProfileExportImportDialog
 import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
-import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -80,12 +80,8 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 fun ProfilesScreen(
     state: LazyAssUiState,
-    onSelectProfile: (PcProfile) -> Unit,
-    onSaveProfile: (PcProfile) -> Unit,
-    onDeleteProfile: (PcProfile) -> Unit,
-    onSetDefaultProfile: (PcProfile) -> Unit,
-    onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> },
-    onScanQr: (QrConnectionPayload) -> Unit = {}
+    actions: ProfileActions,
+    modifier: Modifier = Modifier
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
     var showBackupRestoreDialog by remember { mutableStateOf(false) }
@@ -95,7 +91,7 @@ fun ProfilesScreen(
     var autoScanOnOpen by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
@@ -316,7 +312,7 @@ fun ProfilesScreen(
                         profile = profile,
                         isSelected = isSelected,
                         isGuest = isGuestProfile,
-                        onSelect = { onSelectProfile(profile) },
+                        onSelect = { actions.onSelectProfile(profile) },
                         onEdit = {
                             if (!isGuestProfile) {
                                 editingProfile = profile
@@ -329,8 +325,8 @@ fun ProfilesScreen(
                                 qrShareProfile = profile
                             }
                         },
-                        onDelete = { onDeleteProfile(profile) },
-                        onSetDefault = { onSetDefaultProfile(profile) }
+                        onDelete = { actions.onDeleteProfile(profile) },
+                        onSetDefault = { actions.onSetDefaultProfile(profile) }
                     )
                 }
             }
@@ -342,7 +338,7 @@ fun ProfilesScreen(
             initialProfile = editingProfile,
             autoStartScan = autoScanOnOpen,
             onSave = { savedProfile ->
-                onSaveProfile(savedProfile)
+                actions.onSaveProfile(savedProfile)
                 showEditDialog = false
             },
             onDismiss = { showEditDialog = false }
@@ -353,7 +349,7 @@ fun ProfilesScreen(
         ProfileExportImportDialog(
             profiles = state.profiles,
             onImportProfiles = { imported, replace ->
-                onImportProfiles(imported, replace)
+                actions.onImportProfiles(imported, replace)
             },
             onDismiss = { showBackupRestoreDialog = false }
         )
@@ -362,7 +358,7 @@ fun ProfilesScreen(
     if (showQrScanDialog) {
         QrScanDialog(
             onQrScanned = { payload ->
-                onScanQr(payload)
+                actions.onScanQr(payload)
                 showQrScanDialog = false
             },
             onDismiss = { showQrScanDialog = false }
@@ -701,10 +697,12 @@ fun ProfilesScreenPreview() {
                     isDefault = true
                 )
             ),
-            onSelectProfile = {},
-            onSaveProfile = {},
-            onDeleteProfile = {},
-            onSetDefaultProfile = {}
+            actions = ProfileActions(
+                onSelectProfile = {},
+                onSaveProfile = {},
+                onDeleteProfile = {},
+                onSetDefaultProfile = {}
+            )
         )
     }
 }

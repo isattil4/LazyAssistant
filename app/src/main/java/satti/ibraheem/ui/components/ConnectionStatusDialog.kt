@@ -67,6 +67,7 @@ fun ConnectionStatusDialog(
     state: LazyAssUiState,
     onRefresh: () -> Unit,
     onOpenGuide: () -> Unit,
+    onRetrustCert: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val profile = state.selectedProfile
@@ -226,7 +227,7 @@ fun ConnectionStatusDialog(
                                 tint = PulseRose,
                                 modifier = Modifier.size(22.dp)
                             )
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = "SECURITY REJECTION / MODE MISMATCH",
                                     style = MaterialTheme.typography.labelSmall.copy(
@@ -239,6 +240,20 @@ fun ConnectionStatusDialog(
                                     text = state.modeMismatchWarning,
                                     style = MaterialTheme.typography.bodySmall.copy(color = TextPrimaryDark)
                                 )
+                                if (state.modeMismatchWarning.contains("TLS certificate changed", ignoreCase = true)) {
+                                    OutlinedButton(
+                                        onClick = onRetrustCert,
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseAmber),
+                                        modifier = Modifier.testTag("retrust_tls_cert_button")
+                                    ) {
+                                        Text(
+                                            text = "Re-trust PC Certificate",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

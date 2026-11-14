@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.PowerAction
-import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.dashboard.ConnectionStatusCard
 import satti.ibraheem.ui.components.dashboard.DisplayBrightnessCard
@@ -50,28 +50,8 @@ import kotlin.math.roundToInt
 @Composable
 fun DashboardScreen(
     state: LazyAssUiState,
-    onExecutePowerAction: (PowerAction, Int) -> Unit,
-    onCancelShutdown: () -> Unit,
-    onSetVolume: (Int) -> Unit,
-    onStepVolume: (Int) -> Unit,
-    onToggleMute: () -> Unit,
-    onSetBrightness: (Int) -> Unit,
-    onStepBrightness: (Int) -> Unit,
-    onSelectBrightnessMonitor: (String?) -> Unit = {},
-    onVlcTogglePlayPause: () -> Unit,
-    onVlcStop: () -> Unit,
-    onVlcNext: () -> Unit,
-    onVlcPrevious: () -> Unit,
-    onVlcSeekDelta: (Int) -> Unit,
-    onSystemMediaAction: (SystemMediaAction) -> Unit = {},
-    onSendWakeOnLan: () -> Unit,
-    onRefreshConnection: () -> Unit,
-    onOpenConnectionDetails: () -> Unit,
-    onNavigateToVlc: () -> Unit,
-    onNavigateToProfiles: () -> Unit,
-    onReorderControls: (Int, Int) -> Unit = { _, _ -> },
-    onMoveControl: (DashboardControlElement, Int) -> Unit = { _, _ -> },
-    onResetControlOrder: () -> Unit = {}
+    actions: DashboardActions,
+    modifier: Modifier = Modifier
 ) {
     var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
     var draggedElement by remember { mutableStateOf<DashboardControlElement?>(null) }
@@ -81,7 +61,7 @@ fun DashboardScreen(
     val density = LocalDensity.current
 
     LazyColumn(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
@@ -91,10 +71,10 @@ fun DashboardScreen(
         item(key = "connection_status_card_section") {
             ConnectionStatusCard(
                 state = state,
-                onRefresh = onRefreshConnection,
-                onWakeOnLan = onSendWakeOnLan,
-                onChangeTarget = onNavigateToProfiles,
-                onOpenDetails = onOpenConnectionDetails
+                onRefresh = actions.onRefreshConnection,
+                onWakeOnLan = actions.onSendWakeOnLan,
+                onChangeTarget = actions.onNavigateToProfiles,
+                onOpenDetails = actions.onOpenConnectionDetails
             )
         }
 
@@ -103,7 +83,7 @@ fun DashboardScreen(
             item(key = "shutdown_timer_banner") {
                 ShutdownTimerBanner(
                     secondsRemaining = state.scheduledShutdownSecondsRemaining,
-                    onCancel = onCancelShutdown
+                    onCancel = actions.onCancelShutdown
                 )
             }
         }
@@ -125,7 +105,7 @@ fun DashboardScreen(
                     if (action.confirmationRequired) {
                         pendingPowerAction = action
                     } else {
-                        onExecutePowerAction(action, 0)
+                        actions.onExecutePowerAction(action, 0)
                     }
                 }
             )
@@ -233,7 +213,7 @@ fun DashboardScreen(
                                 onEndDrag = {
                                     val currentDragIdx = controlList.indexOf(draggedElement)
                                     if (targetDropIndex != -1 && currentDragIdx != -1 && targetDropIndex != currentDragIdx) {
-                                        onReorderControls(currentDragIdx, targetDropIndex)
+                                        actions.onReorderControls(currentDragIdx, targetDropIndex)
                                     }
                                     draggedElement = null
                                     dragOffsetY = 0f
@@ -244,9 +224,9 @@ fun DashboardScreen(
                                     dragOffsetY = 0f
                                     targetDropIndex = -1
                                 },
-                                onMoveUp = { onMoveControl(element, -1) },
-                                onMoveDown = { onMoveControl(element, 1) },
-                                onResetOrder = onResetControlOrder
+                                onMoveUp = { actions.onMoveControl(element, -1) },
+                                onMoveDown = { actions.onMoveControl(element, 1) },
+                                onResetOrder = actions.onResetControlOrder
                             )
                         }
                     )
@@ -258,34 +238,34 @@ fun DashboardScreen(
                             SystemVolumeCard(
                                 volume = state.systemAudio.volume,
                                 isMuted = state.systemAudio.isMuted,
-                                onVolumeChange = onSetVolume,
-                                onStepVolume = onStepVolume,
-                                onToggleMute = onToggleMute
+                                onVolumeChange = actions.onSetVolume,
+                                onStepVolume = actions.onStepVolume,
+                                onToggleMute = actions.onToggleMute
                             )
                         }
 
                         DashboardControlElement.UNIVERSAL_MEDIA -> {
-                            SystemMediaCard(onAction = onSystemMediaAction)
+                            SystemMediaCard(onAction = actions.onSystemMediaAction)
                         }
 
                         DashboardControlElement.DISPLAY_BRIGHTNESS -> {
                             DisplayBrightnessCard(
                                 brightnessState = state.displayBrightnessState,
-                                onBrightnessChange = onSetBrightness,
-                                onStepBrightness = onStepBrightness,
-                                onSelectMonitor = onSelectBrightnessMonitor
+                                onBrightnessChange = actions.onSetBrightness,
+                                onStepBrightness = actions.onStepBrightness,
+                                onSelectMonitor = actions.onSelectBrightnessMonitor
                             )
                         }
 
                         DashboardControlElement.VLC_PLAYER -> {
                             VlcQuickPlayerCard(
                                 state = state,
-                                onTogglePlayPause = onVlcTogglePlayPause,
-                                onStop = onVlcStop,
-                                onNext = onVlcNext,
-                                onPrevious = onVlcPrevious,
-                                onSeekDelta = onVlcSeekDelta,
-                                onOpenFullVlc = onNavigateToVlc
+                                onTogglePlayPause = actions.onVlcTogglePlayPause,
+                                onStop = actions.onVlcStop,
+                                onNext = actions.onVlcNext,
+                                onPrevious = actions.onVlcPrevious,
+                                onSeekDelta = actions.onVlcSeekDelta,
+                                onOpenFullVlc = actions.onNavigateToVlc
                             )
                         }
                     }
@@ -309,7 +289,7 @@ fun DashboardScreen(
             pcName = state.selectedProfile?.name ?: "Target PC",
             deviceRole = state.deviceRole,
             onConfirm = { delayMinutes ->
-                onExecutePowerAction(action, delayMinutes)
+                actions.onExecutePowerAction(action, delayMinutes)
                 pendingPowerAction = null
             },
             onDismiss = { pendingPowerAction = null }

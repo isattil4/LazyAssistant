@@ -128,15 +128,16 @@ class NetworkDiscoveryManager(private val context: Context) {
         foundPcs.values.toList()
     }
 
-    private fun parseDiscoveredPc(payload: String, senderIp: String): DiscoveredPc? {
+    internal fun parseDiscoveredPc(payload: String, senderIp: String): DiscoveredPc? {
         try {
             val json = JSONObject(payload)
-            val service = json.optString("service", "")
+            val service = json.optString("service", "").lowercase()
             val app = json.optString("app", "")
-            if (service == "lazyass" || service == "deskpulse" || app.contains("Lazy") || json.has("os") || json.has(
-                    "port"
-                )
-            ) {
+            val isRecognizedService = service == "lazyass" ||
+                service == "lazyassistant" ||
+                service == "deskpulse" ||
+                app.contains("Lazy Assistant", ignoreCase = true)
+            if (isRecognizedService) {
                 val explicitIp = json.optString("ip", "").trim()
                 val targetIp =
                     if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp

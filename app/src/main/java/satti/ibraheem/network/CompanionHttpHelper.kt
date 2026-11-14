@@ -1,0 +1,249 @@
+package satti.ibraheem.network
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.util.CryptoUtil
+import javax.net.ssl.SSLPeerUnverifiedException
+
+internal object CompanionHttpHelper {
+
+    val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    fun buildBaseUrl(host: String, port: Int, useHttps: Boolean = true): String {
+        val scheme = if (useHttps) "https" else "http"
+        return "$scheme://$host:$port"
+    }
+
+    fun buildUrlWithQuery(
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        queryParams: Map<String, String> = emptyMap()
+    ): HttpUrl? {
+        val base = buildBaseUrl(host, port, useHttps) + path
+        val parsed = base.toHttpUrlOrNull() ?: return null
+        if (queryParams.isEmpty()) return parsed
+        return parsed.newBuilder().apply {
+            queryParams.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+    }
+
+    fun applySecurityHeaders(
+        builder: Request.Builder,
+        method: String,
+        path: String,
+        bodyString: String = "",
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        vlcPort: Int? = null,
+        vlcPassword: String = ""
+    ) {
+        val timestamp = System.currentTimeMillis()
+        builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
+
+        if (deviceId.isNotBlank()) {
+            builder.header("X-Device-Id", deviceId)
+        }
+        if (deviceName.isNotBlank()) {
+            builder.header("X-Device-Name", deviceName)
+        }
+
+        if (vlcPort != null) {
+            builder.header("X-VLC-Port", vlcPort.toString())
+        }
+        if (vlcPassword.isNotEmpty()) {
+            builder.header("X-VLC-Password", vlcPassword)
+        }
+
+        if (authToken.isNotBlank()) {
+            builder.header("Authorization", "Bearer $authToken")
+            builder.header("X-LazyAssistant-Token", authToken)
+            val signaturePayload =
+                CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
+            val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
+            builder.header("X-LazyAssistant-Signature", signature)
+        }
+    }
+
+    fun applyProfileHeaders(
+        builder: Request.Builder,
+        profile: PcProfile,
+        method: String,
+        path: String,
+        bodyString: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        includeVlcHeaders: Boolean = false
+    ) {
+        applySecurityHeaders(
+            builder = builder,
+            method = method,
+            path = path,
+            bodyString = bodyString,
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            vlcPort = if (includeVlcHeaders) profile.vlcPort else null,
+            vlcPassword = if (includeVlcHeaders) profile.vlcPassword else ""
+        )
+    }
+
+    fun extractErrorMessage(
+        response: Response,
+        badGatewayMessage: String = "Upstream service unavailable"
+    ): String {
+        val rawBody = try {
+            response.body?.string()
+        } catch (_: Exception) {
+            null
+        }
+        if (!rawBody.isNullOrBlank()) {
+            try {
+                val json = JSONObject(rawBody)
+                val err = json.optString("error", "")
+                if (err.isNotBlank()) return err
+                val msg = json.optString("message", "")
+                if (msg.isNotBlank()) return msg
+            } catch (_: Exception) {
+                return rawBody.take(150)
+            }
+        }
+        return when (response.code) {
+            401 -> "Unauthorized: Server requires a valid authentication token or device PIN"
+            403 -> "Forbidden: Server rejected request (invalid signature or Admin role required)"
+            502 -> badGatewayMessage
+            else -> "HTTP ${response.code}"
+        }
+    }
+
+    fun formatConnectionException(e: Exception, host: String): String {
+        return if (e is SSLPeerUnverifiedException) {
+            "TLS certificate changed for $host. Re-scan the PC QR code to verify & re-trust."
+        } else {
+            e.localizedMessage ?: "Connection error"
+        }
+    }
+
+    inline fun <T> executePost(
+        client: OkHttpClient,
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        jsonBody: String,
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        onSuccess: (Response) -> T
+    ): Result<T> {
+        val url = "${buildBaseUrl(host, port, useHttps)}$path"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "POST",
+            path = path,
+            bodyString = jsonBody,
+            authToken = authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (response.isSuccessful) {
+                    Result.success(onSuccess(response))
+                } else {
+                    Result.failure(Exception(extractErrorMessage(response)))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception(formatConnectionException(e, host), e))
+        }
+    }
+
+    fun <T> streamSse(
+        sseClient: OkHttpClient,
+        profile: PcProfile,
+        path: String,
+        deviceId: String = "",
+        deviceName: String = "",
+        includeVlcHeaders: Boolean = false,
+        parseData: (String) -> T?,
+        onFailure: ((String) -> T?)? = null
+    ): Flow<T> = flow {
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Accept", "text/event-stream")
+
+        applyProfileHeaders(
+            builder = reqBuilder,
+            profile = profile,
+            method = "GET",
+            path = path,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            includeVlcHeaders = includeVlcHeaders
+        )
+
+        val response = try {
+            sseClient.newCall(reqBuilder.build()).execute()
+        } catch (e: Exception) {
+            onFailure?.invoke(formatConnectionException(e, profile.host))?.let { emit(it) }
+            return@flow
+        }
+
+        try {
+            if (!response.isSuccessful) {
+                val err = extractErrorMessage(response, "VLC Player is not running on PC")
+                onFailure?.invoke(err)?.let { emit(it) }
+                return@flow
+            }
+            val source = response.body?.source() ?: return@flow
+            while (currentCoroutineContext().isActive) {
+                val line = try {
+                    if (source.exhausted()) break
+                    source.readUtf8Line() ?: break
+                } catch (_: Exception) {
+                    break
+                }
+                if (line.startsWith("data:")) {
+                    val rawData = line.removePrefix("data:").trim()
+                    if (rawData.isNotBlank()) {
+                        val parsed = try {
+                            parseData(rawData)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (parsed != null) {
+                            emit(parsed)
+                        }
+                    }
+                }
+            }
+        } finally {
+            try {
+                response.close()
+            } catch (_: Exception) {
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+}

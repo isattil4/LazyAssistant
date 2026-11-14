@@ -1,11 +1,17 @@
 package satti.ibraheem
 
+import android.Manifest
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,13 +19,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +54,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -51,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,12 +75,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.NetworkClientProvider
+import satti.ibraheem.ui.actions.DashboardActions
+import satti.ibraheem.ui.actions.ProfileActions
+import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.components.ConnectionStatusDialog
 import satti.ibraheem.ui.components.SettingsDialog
 import satti.ibraheem.ui.screens.DashboardScreen
@@ -83,6 +108,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.LazyAssViewModel
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
@@ -106,7 +132,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LazyAssViewModel by viewModels()
     private val pendingNavigateToVlc = mutableStateOf(false)
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("navigate_to_vlc", false)) {
@@ -118,6 +144,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NetworkClientProvider.init(applicationContext)
 
         if (intent?.getBooleanExtra("navigate_to_vlc", false) == true) {
             pendingNavigateToVlc.value = true
@@ -132,6 +159,22 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
 
+            // Pause heartbeat and SSE streams while app is backgrounded
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, viewModel) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> viewModel.setForegroundState(true)
+                        Lifecycle.Event.ON_STOP -> viewModel.setForegroundState(false)
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
+
             LazyAssTheme(darkTheme = isDarkTheme, amoledDark = state.isAmoledDark) {
                 var currentTab by remember { mutableStateOf(LazyAssNavTab.DASHBOARD) }
                 val snackbarHostState = remember { SnackbarHostState() }
@@ -139,21 +182,118 @@ class MainActivity : ComponentActivity() {
                 var showConnectionDialog by remember { mutableStateOf(false) }
                 var showSettingsDialog by remember { mutableStateOf(false) }
 
+                // Memoized UI action groups to avoid cascading lambda allocations across tabs
+                val dashboardActions = remember(viewModel) {
+                    DashboardActions(
+                        onExecutePowerAction = { action, delayMins ->
+                            viewModel.executePowerAction(action, delayMins)
+                        },
+                        onCancelShutdown = { viewModel.cancelScheduledShutdown() },
+                        onSetVolume = { viewModel.setSystemVolume(it) },
+                        onStepVolume = { viewModel.stepSystemVolume(it) },
+                        onToggleMute = { viewModel.toggleSystemMute() },
+                        onSetBrightness = { viewModel.setDisplayBrightness(it) },
+                        onStepBrightness = { viewModel.stepDisplayBrightness(it) },
+                        onSelectBrightnessMonitor = { viewModel.selectBrightnessMonitor(it) },
+                        onVlcTogglePlayPause = { viewModel.vlcTogglePlayPause() },
+                        onVlcStop = { viewModel.vlcStop() },
+                        onVlcNext = { viewModel.vlcNext() },
+                        onVlcPrevious = { viewModel.vlcPrevious() },
+                        onVlcSeekDelta = { viewModel.vlcSeekDelta(it) },
+                        onSystemMediaAction = { viewModel.executeSystemMediaAction(it) },
+                        onSendWakeOnLan = { viewModel.sendWakeOnLan() },
+                        onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
+                        onOpenConnectionDetails = { showConnectionDialog = true },
+                        onNavigateToVlc = { currentTab = LazyAssNavTab.VLC },
+                        onNavigateToProfiles = { currentTab = LazyAssNavTab.PROFILES },
+                        onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
+                        onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
+                        onResetControlOrder = { viewModel.resetControlOrder() }
+                    )
+                }
+
+                val vlcActions = remember(viewModel) {
+                    VlcActions(
+                        onTogglePlayPause = { viewModel.vlcTogglePlayPause() },
+                        onStop = { viewModel.vlcStop() },
+                        onNext = { viewModel.vlcNext() },
+                        onPrevious = { viewModel.vlcPrevious() },
+                        onSeekDelta = { viewModel.vlcSeekDelta(it) },
+                        onSeekPosition = { viewModel.vlcSeekPosition(it) },
+                        onSetVlcVolume = { viewModel.vlcSetVolume(it) },
+                        onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
+                        onSetPlaybackRate = { viewModel.vlcSetPlaybackRate(it) },
+                        onOpenConnectionDetails = { showConnectionDialog = true },
+                        onFetchPlaylist = { viewModel.fetchVlcPlaylist() },
+                        onPlayPlaylistItem = { viewModel.playVlcPlaylistItem(it) },
+                        onSetAudioTrack = { viewModel.setVlcAudioTrack(it) },
+                        onSetSubtitleTrack = { viewModel.setVlcSubtitleTrack(it) },
+                        onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
+                        onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) }
+                    )
+                }
+
+                val profileActions = remember(viewModel) {
+                    ProfileActions(
+                        onSelectProfile = { viewModel.selectProfile(it) },
+                        onSaveProfile = { viewModel.saveProfile(it) },
+                        onDeleteProfile = { viewModel.deleteProfile(it) },
+                        onSetDefaultProfile = { viewModel.setDefaultProfile(it) },
+                        onImportProfiles = { imported, replace ->
+                            viewModel.importProfiles(imported, replace)
+                        },
+                        onScanQr = { viewModel.connectFromQrPayload(it) }
+                    )
+                }
+
+                val settingsActions = remember(viewModel) {
+                    SettingsActions(
+                        onSetThemeMode = { viewModel.setThemeMode(it) },
+                        onSetAmoledDark = { viewModel.setAmoledDark(it) },
+                        onSetPortraitLocked = { viewModel.setPortraitLocked(it) },
+                        onSetHapticEnabled = { viewModel.setHapticEnabled(it) },
+                        onSetHapticIntensity = { viewModel.setHapticIntensity(it) },
+                        onSetHapticOnButtons = { viewModel.setHapticOnButtons(it) },
+                        onSetHapticOnSliders = { viewModel.setHapticOnSliders(it) },
+                        onSetHapticOnPowerActions = { viewModel.setHapticOnPowerActions(it) },
+                        onTestHaptic = { viewModel.testHapticFeedback(it) },
+                        onSetAutoHeartbeat = { viewModel.setAutoHeartbeatEnabled(it) },
+                        onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
+                        onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
+                        onSetQuickTilesRequireUnlock = { viewModel.setQuickTilesRequireUnlock(it) },
+                        onSetQuickTilesShutdownDelay = {
+                            viewModel.setQuickTilesShutdownDelaySeconds(it)
+                        },
+                        onSetQuickTilesRestartDelay = {
+                            viewModel.setQuickTilesRestartDelaySeconds(it)
+                        },
+                        onToggleSimulator = { viewModel.toggleSimulatedMode() },
+                        onPairWithPin = { viewModel.pairDevice(it) },
+                        onRevokeClient = { viewModel.revokeClient(it) },
+                        onUpdateDeviceName = { viewModel.updateDeviceName(it) },
+                        onRefreshClients = { viewModel.refreshConnectedClients() },
+                        onScanQr = { viewModel.connectFromQrPayload(it) },
+                        onToggleDebugMode = { viewModel.setDebugMode(it) },
+                        onSetLogLevel = { viewModel.setLogLevel(it) },
+                        onClearLogs = { viewModel.clearLogs() }
+                    )
+                }
+
                 // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
-                val context = androidx.compose.ui.platform.LocalContext.current
+                val context = LocalContext.current
                 val notificationPermissionLauncher =
-                    androidx.activity.compose.rememberLauncherForActivityResult(
-                        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                    rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission()
                     ) { /* Result handled */ }
 
                 LaunchedEffect(Unit) {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        if (ContextCompat.checkSelfPermission(
                                 context,
-                                android.Manifest.permission.POST_NOTIFICATIONS
-                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
                         ) {
-                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
                 }
@@ -188,119 +328,92 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    topBar = {
-                        LazyAssTopBar(
-                            state = state,
-                            onSelectProfile = { viewModel.selectProfile(it) },
-                            onToggleSimulator = { viewModel.toggleSimulatedMode() },
-                            onOpenConnectionStatus = {
-                                viewModel.triggerClickHaptic()
-                                showConnectionDialog = true
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavRail = maxWidth >= 600.dp
+
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useNavRail) {
+                            LazyAssNavRail(
+                                currentTab = currentTab,
+                                isDarkTheme = isDarkTheme,
+                                onSelectTab = {
+                                    viewModel.triggerClickHaptic()
+                                    currentTab = it
+                                }
+                            )
+                        }
+
+                        Scaffold(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            topBar = {
+                                LazyAssTopBar(
+                                    state = state,
+                                    onSelectProfile = { viewModel.selectProfile(it) },
+                                    onOpenConnectionStatus = {
+                                        viewModel.triggerClickHaptic()
+                                        showConnectionDialog = true
+                                    },
+                                    onOpenSettings = {
+                                        viewModel.triggerClickHaptic()
+                                        showSettingsDialog = true
+                                    },
+                                    onOpenProfiles = {
+                                        viewModel.triggerClickHaptic()
+                                        currentTab = LazyAssNavTab.PROFILES
+                                    }
+                                )
                             },
-                            onOpenSettings = {
-                                viewModel.triggerClickHaptic()
-                                showSettingsDialog = true
+                            bottomBar = {
+                                if (!useNavRail) {
+                                    LazyAssBottomNav(
+                                        currentTab = currentTab,
+                                        isDarkTheme = isDarkTheme,
+                                        onSelectTab = {
+                                            viewModel.triggerClickHaptic()
+                                            currentTab = it
+                                        }
+                                    )
+                                }
                             },
-                            onOpenProfiles = {
-                                viewModel.triggerClickHaptic()
-                                currentTab = LazyAssNavTab.PROFILES
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            containerColor = MaterialTheme.colorScheme.background
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                val contentModifier = Modifier
+                                    .widthIn(max = 840.dp)
+                                    .fillMaxSize()
+
+                                when (currentTab) {
+                                    LazyAssNavTab.DASHBOARD -> DashboardScreen(
+                                        state = state,
+                                        actions = dashboardActions,
+                                        modifier = contentModifier
+                                    )
+
+                                    LazyAssNavTab.VLC -> VlcScreen(
+                                        state = state,
+                                        actions = vlcActions,
+                                        modifier = contentModifier
+                                    )
+
+                                    LazyAssNavTab.PROFILES -> ProfilesScreen(
+                                        state = state,
+                                        actions = profileActions,
+                                        modifier = contentModifier
+                                    )
+
+                                    LazyAssNavTab.GUIDE -> Box(modifier = contentModifier) {
+                                        GuideScreen()
+                                    }
+                                }
                             }
-                        )
-                    },
-                    bottomBar = {
-                        LazyAssBottomNav(
-                            currentTab = currentTab,
-                            isDarkTheme = isDarkTheme,
-                            onSelectTab = {
-                                viewModel.triggerClickHaptic()
-                                currentTab = it
-                            }
-                        )
-                    },
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    containerColor = MaterialTheme.colorScheme.background
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        when (currentTab) {
-                            LazyAssNavTab.DASHBOARD -> DashboardScreen(
-                                state = state,
-                                onExecutePowerAction = { action, delayMins ->
-                                    viewModel.executePowerAction(
-                                        action,
-                                        delayMins
-                                    )
-                                },
-                                onCancelShutdown = { viewModel.cancelScheduledShutdown() },
-                                onSetVolume = { viewModel.setSystemVolume(it) },
-                                onStepVolume = { viewModel.stepSystemVolume(it) },
-                                onToggleMute = { viewModel.toggleSystemMute() },
-                                onSetBrightness = { viewModel.setDisplayBrightness(it) },
-                                onStepBrightness = { viewModel.stepDisplayBrightness(it) },
-                                onSelectBrightnessMonitor = { viewModel.selectBrightnessMonitor(it) },
-                                onVlcTogglePlayPause = { viewModel.vlcTogglePlayPause() },
-                                onVlcStop = { viewModel.vlcStop() },
-                                onVlcNext = { viewModel.vlcNext() },
-                                onVlcPrevious = { viewModel.vlcPrevious() },
-                                onVlcSeekDelta = { viewModel.vlcSeekDelta(it) },
-                                onSystemMediaAction = { viewModel.executeSystemMediaAction(it) },
-                                onSendWakeOnLan = { viewModel.sendWakeOnLan() },
-                                onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
-                                onOpenConnectionDetails = { showConnectionDialog = true },
-                                onNavigateToVlc = { currentTab = LazyAssNavTab.VLC },
-                                onNavigateToProfiles = { currentTab = LazyAssNavTab.PROFILES },
-                                onReorderControls = { from, to ->
-                                    viewModel.reorderControls(
-                                        from,
-                                        to
-                                    )
-                                },
-                                onMoveControl = { element, direction ->
-                                    viewModel.moveControl(
-                                        element,
-                                        direction
-                                    )
-                                },
-                                onResetControlOrder = { viewModel.resetControlOrder() }
-                            )
-
-                            LazyAssNavTab.VLC -> VlcScreen(
-                                state = state,
-                                onTogglePlayPause = { viewModel.vlcTogglePlayPause() },
-                                onStop = { viewModel.vlcStop() },
-                                onNext = { viewModel.vlcNext() },
-                                onPrevious = { viewModel.vlcPrevious() },
-                                onSeekDelta = { viewModel.vlcSeekDelta(it) },
-                                onSeekPosition = { viewModel.vlcSeekPosition(it) },
-                                onSetVlcVolume = { viewModel.vlcSetVolume(it) },
-                                onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
-                                onSetPlaybackRate = { viewModel.vlcSetPlaybackRate(it) },
-                                onOpenConnectionDetails = { showConnectionDialog = true },
-                                onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
-                                onFetchPlaylist = { viewModel.fetchVlcPlaylist() },
-                                onPlayPlaylistItem = { viewModel.playVlcPlaylistItem(it) },
-                                onSetAudioTrack = { viewModel.setVlcAudioTrack(it) },
-                                onSetSubtitleTrack = { viewModel.setVlcSubtitleTrack(it) },
-                                onVlcScreenActive = { viewModel.setVlcScreenActive(it) },
-                                onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) }
-                            )
-
-                            LazyAssNavTab.PROFILES -> ProfilesScreen(
-                                state = state,
-                                onSelectProfile = { viewModel.selectProfile(it) },
-                                onSaveProfile = { viewModel.saveProfile(it) },
-                                onDeleteProfile = { viewModel.deleteProfile(it) },
-                                onSetDefaultProfile = { viewModel.setDefaultProfile(it) },
-                                onImportProfiles = { imported, replace -> viewModel.importProfiles(imported, replace) },
-                                onScanQr = { viewModel.connectFromQrPayload(it) }
-                            )
-
-                            LazyAssNavTab.GUIDE -> GuideScreen()
                         }
                     }
                 }
@@ -314,6 +427,7 @@ class MainActivity : ComponentActivity() {
                             currentTab = LazyAssNavTab.GUIDE
                             showConnectionDialog = false
                         },
+                        onRetrustCert = { viewModel.retrustCurrentHostCert() },
                         onDismiss = { showConnectionDialog = false }
                     )
                 }
@@ -322,40 +436,8 @@ class MainActivity : ComponentActivity() {
                 if (showSettingsDialog) {
                     SettingsDialog(
                         state = state,
-                        isSystemInDark = systemInDark,
                         isDarkTheme = isDarkTheme,
-                        onSetThemeMode = { viewModel.setThemeMode(it) },
-                        onSetAmoledDark = { viewModel.setAmoledDark(it) },
-                        onSetPortraitLocked = { viewModel.setPortraitLocked(it) },
-                        onSetHapticEnabled = { viewModel.setHapticEnabled(it) },
-                        onSetHapticIntensity = { viewModel.setHapticIntensity(it) },
-                        onSetHapticOnButtons = { viewModel.setHapticOnButtons(it) },
-                        onSetHapticOnSliders = { viewModel.setHapticOnSliders(it) },
-                        onSetHapticOnPowerActions = { viewModel.setHapticOnPowerActions(it) },
-                        onTestHaptic = { viewModel.testHapticFeedback(it) },
-                        onSetAutoHeartbeat = { viewModel.setAutoHeartbeatEnabled(it) },
-                        onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
-                        onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
-                        onSetQuickTilesRequireUnlock = { viewModel.setQuickTilesRequireUnlock(it) },
-                        onSetQuickTilesShutdownDelay = {
-                            viewModel.setQuickTilesShutdownDelaySeconds(
-                                it
-                            )
-                        },
-                        onSetQuickTilesRestartDelay = {
-                            viewModel.setQuickTilesRestartDelaySeconds(
-                                it
-                            )
-                        },
-                        onToggleSimulator = { viewModel.toggleSimulatedMode() },
-                        onPairWithPin = { viewModel.pairDevice(it) },
-                        onRevokeClient = { viewModel.revokeClient(it) },
-                        onUpdateDeviceName = { viewModel.updateDeviceName(it) },
-                        onRefreshClients = { viewModel.refreshConnectedClients() },
-                        onScanQr = { viewModel.connectFromQrPayload(it) },
-                        onToggleDebugMode = { viewModel.setDebugMode(it) },
-                        onSetLogLevel = { viewModel.setLogLevel(it) },
-                        onClearLogs = { viewModel.clearLogs() },
+                        actions = settingsActions,
                         onDismiss = { showSettingsDialog = false }
                     )
                 }
@@ -367,9 +449,8 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LazyAssTopBar(
-    state: satti.ibraheem.viewmodel.LazyAssUiState,
-    onSelectProfile: (satti.ibraheem.model.PcProfile) -> Unit,
-    onToggleSimulator: () -> Unit,
+    state: LazyAssUiState,
+    onSelectProfile: (PcProfile) -> Unit,
     onOpenConnectionStatus: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProfiles: () -> Unit
@@ -382,7 +463,6 @@ private fun LazyAssTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Glowing Pulse Ring Logo
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -407,7 +487,6 @@ private fun LazyAssTopBar(
                             letterSpacing = 0.5.sp
                         )
                     )
-                    // Quick target PC selector chip
                     Box(modifier = Modifier.clickable { expandedDropdown = true }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -471,14 +550,12 @@ private fun LazyAssTopBar(
             }
         },
         actions = {
-            // Live Connection Status Pill (Tappable to see details)
             val (statusColor, statusText) = when (state.overallStatus) {
                 OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, "Demo")
                 OverallConnectionStatus.ONLINE -> Pair(
                     PulseEmerald,
                     "${state.primaryLatencyMs ?: 8}ms"
                 )
-
                 OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, "Partial")
                 OverallConnectionStatus.OFFLINE -> Pair(PulseRose, "Offline")
             }
@@ -516,7 +593,6 @@ private fun LazyAssTopBar(
                 }
             }
 
-            // Settings Button
             IconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("top_bar_settings_button")
@@ -537,6 +613,53 @@ private fun LazyAssTopBar(
 }
 
 @Composable
+private fun LazyAssNavRail(
+    currentTab: LazyAssNavTab,
+    isDarkTheme: Boolean,
+    onSelectTab: (LazyAssNavTab) -> Unit
+) {
+    NavigationRail(
+        containerColor = PulseCardBg,
+        contentColor = TextPrimaryDark,
+        modifier = Modifier
+            .fillMaxHeight()
+            .testTag("lazyass_navigation_rail")
+    ) {
+        Spacer(modifier = Modifier.weight(1f))
+        LazyAssNavTab.entries.forEach { tab ->
+            val isSelected = currentTab == tab
+            NavigationRailItem(
+                selected = isSelected,
+                onClick = { onSelectTab(tab) },
+                icon = {
+                    Icon(
+                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                        contentDescription = tab.title,
+                        modifier = Modifier.size(22.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = tab.title,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 11.sp
+                    )
+                },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = if (isDarkTheme) Color.Black else Color.White,
+                    selectedTextColor = PulseCyan,
+                    indicatorColor = PulseCyan,
+                    unselectedIconColor = TextSecondaryDark,
+                    unselectedTextColor = TextMutedDark
+                ),
+                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun LazyAssBottomNav(
     currentTab: LazyAssNavTab,
     isDarkTheme: Boolean,
@@ -550,7 +673,7 @@ private fun LazyAssBottomNav(
             .windowInsetsPadding(WindowInsets.navigationBars)
             .testTag("lazyass_bottom_navigation")
     ) {
-        LazyAssNavTab.values().forEach { tab ->
+        LazyAssNavTab.entries.forEach { tab ->
             val isSelected = currentTab == tab
 
             NavigationBarItem(
