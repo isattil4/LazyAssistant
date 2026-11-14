@@ -493,11 +493,11 @@ fun GuideScreen() {
                             // Quick Install Box
                             CodeSnippetBox(
                                 title = "# Step 1: Install PC companion dependencies (grouped):",
-                                code = "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL",
+                                code = "pip install flask pycaw cryptography screen_brightness_control",
                                 onCopy = {
                                     copyToClipboard(
                                         "pip_req",
-                                        "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL"
+                                        "pip install flask pycaw cryptography screen_brightness_control"
                                     )
                                 },
                                 isCopied = copiedItem == "pip_req"
@@ -1042,7 +1042,7 @@ fun GuideScreen() {
                                         )
                                     )
                                     Text(
-                                        text = "pip install flask pycaw cryptography screen_brightness_control pyOpenSSL",
+                                        text = "pip install flask pycaw cryptography screen_brightness_control",
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = FontFamily.Monospace,
                                             color = TextPrimaryDark,

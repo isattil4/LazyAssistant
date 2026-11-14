@@ -6,15 +6,17 @@ Lightweight cross-platform companion server for the Lazy Assistant Android App.
 Works on Windows, macOS, and Linux.
 
 Supported Features:
-- System Volume & Mute control (Pycaw on Windows, osascript on macOS, amixer on Linux)
-- Power Control: Shutdown, Hibernate, Sleep, Restart, Lock, and Cancel Scheduled Shutdown (with configurable countdown delays)
+- System Volume & Mute control (Pycaw on Windows, osascript on macOS, amixer/pactl on Linux)
+- Display Brightness control (screen_brightness_control + OS native fallbacks)
+- Power Control: Shutdown, Hibernate, Sleep, Restart, Lock, and Cancel Scheduled Shutdown
 - Security:
-  - HTTPS (TLS 1.2+) enabled by default with auto-generated self-signed certificates.
-  - Token Authentication: Bearer Token + HMAC-SHA256 timestamped request signing.
-  - Multi-Device Pairing: 4-digit PIN pairing with role-based access (admin / guest).
+  - HTTPS (TLS 1.2+) enabled by default with auto-generated self-signed SAN certificates.
+  - Token Authentication: Bearer Token + HMAC-SHA256 timestamped request signing with replay protection.
+  - Multi-Device Pairing: 4-digit PIN & QR pairing with role-based access (admin / guest).
+  - Localhost-only Web Management Dashboard with per-session CSRF & Origin protection.
 
 Quick Start:
-  pip install flask pycaw cryptography screen_brightness_control pyOpenSSL
+  pip install flask pycaw cryptography screen_brightness_control
   python lazy_assistant_server.py
 
 Run with Custom Master Auth Token:
@@ -28,72 +30,104 @@ Run with Custom Master Auth Token:
     python lazy_assistant_server.py --token your_token
 """
 
-import os
-import sys
-import platform
-import subprocess
-import shutil
+import argparse
 import base64
+import copy
+import datetime
 import hashlib
 import hmac
-import time
-import socket
-import json
-import threading
-import re
+import html
+import http.client
 import ipaddress
-import argparse
-import getpass
-import datetime
-import urllib.request
-import urllib.parse
-import ssl
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+import platform
 import queue
+import re
 import secrets
-import copy
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+from functools import wraps
 
-def check_already_running_early():
-    """Detect if an instance of Lazy Assistant Server is already running on the configured port.
-    If already running, open http://localhost:<port> in the default browser and exit cleanly with code 0."""
-    port = 5000
+
+# =============================================================================
+# Pre-Flask Single-Instance Launcher
+# =============================================================================
+
+def parse_port_from_argv(default_port=5000):
+    port = default_port
     try:
         for idx, arg in enumerate(sys.argv):
-            if arg in ('--port', '-p') and idx + 1 < len(sys.argv):
+            if arg in ("--port", "-p") and idx + 1 < len(sys.argv):
                 port = int(sys.argv[idx + 1])
                 break
-            elif arg.startswith('--port='):
-                port = int(arg.split('=', 1)[1])
+            if arg.startswith("--port="):
+                port = int(arg.split("=", 1)[1])
                 break
         else:
-            port = int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", "5000")))
+            port = int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", str(default_port))))
     except Exception:
-        port = 5000
+        port = default_port
+    return max(1, min(65535, port))
 
+
+def open_dashboard_and_exit(port, reason=None, no_browser=None):
+    if no_browser is None:
+        no_browser = "--no-browser" in sys.argv
+    msg = reason or f"Lazy Assistant Companion Server is already active on port {port}."
+    if sys.stdout is not None:
+        try:
+            print("=" * 60)
+            print(f" [Launcher] {msg}")
+            print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
+            print("=" * 60)
+        except Exception:
+            pass
+    if not no_browser:
+        try:
+            import webbrowser
+            webbrowser.open(f"http://localhost:{port}")
+        except Exception:
+            pass
+    sys.exit(0)
+
+
+def check_already_running_early():
+    """Detect before heavy imports if an instance is already listening on the configured port."""
+    port = parse_port_from_argv(5000)
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.settimeout(0.5)
-            if s.connect_ex(('127.0.0.1', port)) == 0:
-                print("=" * 60)
-                print(f" [Launcher] Lazy Assistant Companion Server is already active on port {port}.")
-                print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
-                print("=" * 60)
-                if '--no-browser' not in sys.argv:
-                    try:
-                        import webbrowser
-                        webbrowser.open(f"http://localhost:{port}")
-                    except Exception as be:
-                        print(f" [Launcher] Note: Could not auto-open browser: {be}")
-                sys.exit(0)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                open_dashboard_and_exit(
+                    port,
+                    reason=f"Lazy Assistant Companion Server is already active on port {port}.",
+                )
+    except SystemExit:
+        raise
     except Exception:
         pass
 
+
 check_already_running_early()
 
-from flask import Flask, request, jsonify, Response, has_request_context, stream_with_context
+from flask import Flask, Response, has_request_context, jsonify, request, stream_with_context
 
-# Pre-configuration profile slots (injected when exported from Lazy Assistant app)
-# Frozen application (PyInstaller / EXE) base directory resolution
-if getattr(sys, 'frozen', False):
+
+# =============================================================================
+# Paths, Constants, Logging & CLI Configuration
+# =============================================================================
+
+if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(sys.executable)
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -101,324 +135,444 @@ else:
 DEFAULT_PORT = 5000
 DEFAULT_TOKEN = ""
 DEFAULT_USE_HTTPS = True
-ACTIVE_USE_HTTPS = True
 DEFAULT_VLC_PORT = 8080
 DEFAULT_VLC_PASSWORD = ""
-
-app = Flask(__name__)
-OS_NAME = platform.system().lower()
 DISCOVERY_PORT = 5001
+OS_NAME = platform.system().lower()
+IDLE_RESTART_THRESHOLD = int(
+    os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600))
+)
+REPLAY_WINDOW_SECONDS = 300.0
+CLIENT_ACTIVE_TTL_SECONDS = 120.0
+CERT_RENEW_BEFORE_DAYS = 7
 
-# Command-line Argument Parser
-parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
-parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard in default browser on launch")
-parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
-parser.add_argument("--pin", default="", help="4-digit pairing PIN for device pairing (defaults to auto-generated or saved in clients.json)")
-parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))), help="HTTPS server port (default: 5000)")
-parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
-parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem)")
-parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem)")
-parser.add_argument("--vlc-port", type=int, default=int(os.environ.get("VLC_PORT", DEFAULT_VLC_PORT)), help="VLC media player HTTP port to proxy (default: 8080 or pre-configured)")
-parser.add_argument("--vlc-password", "--vlc-pass", default=os.environ.get("VLC_PASSWORD", DEFAULT_VLC_PASSWORD), help="VLC media player HTTP web password (default: empty or pre-configured)")
-cli_args, _ = parser.parse_known_args()
 
-def detect_adapters():
-    adapters = []
+def setup_logging(base_dir):
+    log = logging.getLogger("lazy_assistant")
+    if log.handlers:
+        return log
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+
     try:
-        import psutil
-        for iface_name, addrs in psutil.net_if_addrs().items():
-            for addr in addrs:
-                if addr.family == socket.AF_INET and addr.address != '127.0.0.1':
-                    bcast = addr.broadcast or '255.255.255.255'
-                    adapters.append({
-                        'name': iface_name,
-                        'ip': addr.address,
-                        'broadcast': bcast
-                    })
-        if adapters:
-            return adapters
+        os.makedirs(base_dir, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            os.path.join(base_dir, "lazy_assistant_server.log"),
+            maxBytes=1_000_000,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        log.addHandler(file_handler)
     except Exception:
         pass
 
-    os_type = platform.system().lower()
-
-    if 'windows' in os_type:
+    if sys.stdout is not None:
         try:
-            cmd = 'powershell -NoProfile -Command "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -Property InterfaceAlias, IPAddress, PrefixLength | ConvertTo-Json"'
-            raw = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, text=True).strip()
-            if raw:
-                items = json.loads(raw)
-                if isinstance(items, dict):
-                    items = [items]
-                for item in items:
-                    ip = item.get('IPAddress')
-                    alias = item.get('InterfaceAlias', 'Adapter')
-                    prefix = item.get('PrefixLength', 24)
-                    if ip and ip != '127.0.0.1' and 'loopback' not in alias.lower():
-                        try:
-                            net = ipaddress.IPv4Network(f'{ip}/{prefix}', strict=False)
-                            bcast = str(net.broadcast_address)
-                        except Exception:
-                            bcast = '255.255.255.255'
-                        adapters.append({'name': alias, 'ip': ip, 'broadcast': bcast})
+            stream_handler = logging.StreamHandler(sys.stdout)
+            stream_handler.setFormatter(formatter)
+            log.addHandler(stream_handler)
         except Exception:
             pass
 
-        if not adapters:
+    if not log.handlers:
+        log.addHandler(logging.NullHandler())
+    return log
+
+
+logger = setup_logging(BASE_DIR)
+
+
+def _subprocess_kwargs():
+    """Return platform-specific subprocess kwargs (suppresses console flash in --noconsole .exe builds)."""
+    if "windows" in OS_NAME:
+        create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        return {"creationflags": create_no_window}
+    return {}
+
+
+def _run_cmd_quiet(args, timeout=3.0):
+    return subprocess.run(
+        args,
+        shell=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+        **_subprocess_kwargs(),
+    )
+
+
+def _check_output_quiet(args, timeout=3.0):
+    return subprocess.check_output(
+        args,
+        shell=False,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=timeout,
+        **_subprocess_kwargs(),
+    )
+
+
+def parse_cli_args():
+    parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
+    parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard")
+    parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
+    parser.add_argument("--pin", default="", help="4-digit pairing PIN (defaults to auto-generated or clients.json)")
+    parser.add_argument(
+        "--port",
+        "-p",
+        type=int,
+        default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))),
+        help="Server port (default: 5000)",
+    )
+    parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
+    parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem)")
+    parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem)")
+    parser.add_argument("--vlc-port", type=int, default=None, help="VLC media player HTTP port (default: 8080)")
+    parser.add_argument("--vlc-password", "--vlc-pass", default=None, help="VLC media player HTTP password")
+    parsed, _ = parser.parse_known_args()
+    parsed.port = max(1, min(65535, int(parsed.port)))
+    if parsed.vlc_port is not None:
+        parsed.vlc_port = max(1, min(65535, int(parsed.vlc_port)))
+    return parsed
+
+
+cli_args = parse_cli_args()
+app = Flask(__name__)
+
+
+# =============================================================================
+# Atomic & Cached Configuration Store (clients.json & settings.json)
+# =============================================================================
+
+CLIENTS_FILE = os.path.join(BASE_DIR, "clients.json")
+SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
+
+
+class ConfigStore:
+    """Thread-safe JSON config persistence with mtime caching and atomic writes."""
+
+    def __init__(self, clients_file, settings_file):
+        self.clients_file = clients_file
+        self.settings_file = settings_file
+        self._clients_lock = threading.RLock()
+        self._settings_lock = threading.RLock()
+        self._clients_cache = None
+        self._clients_mtime = None
+        self._settings_cache = None
+        self._settings_mtime = None
+
+    @staticmethod
+    def _default_clients():
+        return {"admin_pin": "", "devices": {}}
+
+    @staticmethod
+    def _default_settings():
+        return {
+            "selected_adapter_ip": "",
+            "vlc_skipped": False,
+            "vlc_port": DEFAULT_VLC_PORT,
+            "vlc_password": DEFAULT_VLC_PASSWORD,
+            "master_token": "",
+        }
+
+    @staticmethod
+    def _atomic_write_json(path, data, private_perms=False):
+        directory = os.path.dirname(path) or BASE_DIR
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            if private_perms and os.name == "posix":
+                try:
+                    os.chmod(tmp_path, 0o600)
+                except Exception:
+                    pass
+            os.replace(tmp_path, path)
+        except Exception:
             try:
-                out = subprocess.check_output('ipconfig /all', shell=True, text=True, stderr=subprocess.DEVNULL)
-                current_adapter = 'Ethernet/Wi-Fi'
-                current_ip = None
-                current_mask = '255.255.255.0'
-                for line in out.splitlines():
-                    line_s = line.strip()
-                    if line and not line.startswith(' ') and ':' in line:
-                        current_adapter = line.split(':')[0].strip()
-                        current_ip = None
-                    elif 'IPv4 Address' in line_s or 'IP Address' in line_s:
-                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
-                        if m:
-                            current_ip = m.group(1)
-                    elif 'Subnet Mask' in line_s:
-                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line_s)
-                        if m:
-                            current_mask = m.group(1)
-                    if current_ip and current_ip != '127.0.0.1':
-                        try:
-                            net = ipaddress.IPv4Network(f'{current_ip}/{current_mask}', strict=False)
-                            bcast = str(net.broadcast_address)
-                        except Exception:
-                            bcast = '255.255.255.255'
-                        adapters.append({'name': current_adapter, 'ip': current_ip, 'broadcast': bcast})
-                        current_ip = None
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
             except Exception:
                 pass
+            raise
 
-    elif 'darwin' in os_type:
-        try:
-            out = subprocess.check_output('ifconfig', shell=True, text=True, stderr=subprocess.DEVNULL)
-            current_iface = 'en0'
-            for line in out.splitlines():
-                if line and not line.startswith('\t') and not line.startswith(' '):
-                    current_iface = line.split(':')[0]
-                elif 'inet ' in line:
-                    parts = line.strip().split()
-                    ip = parts[1]
-                    bcast = '255.255.255.255'
-                    if 'broadcast' in parts:
-                        bcast = parts[parts.index('broadcast') + 1]
-                    if ip != '127.0.0.1':
-                        adapters.append({'name': current_iface, 'ip': ip, 'broadcast': bcast})
-        except Exception:
-            pass
+    def load_clients(self):
+        with self._clients_lock:
+            if os.path.exists(self.clients_file):
+                try:
+                    mtime = os.path.getmtime(self.clients_file)
+                    if self._clients_cache is not None and mtime == self._clients_mtime:
+                        return copy.deepcopy(self._clients_cache)
+                    with open(self.clients_file, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    if not isinstance(loaded, dict):
+                        loaded = self._default_clients()
+                    loaded.setdefault("admin_pin", "")
+                    if not isinstance(loaded.get("devices"), dict):
+                        loaded["devices"] = {}
+                    self._clients_cache = loaded
+                    self._clients_mtime = mtime
+                    return copy.deepcopy(loaded)
+                except Exception as e:
+                    logger.warning("Could not read clients.json: %s", e)
+                    if self._clients_cache is not None:
+                        return copy.deepcopy(self._clients_cache)
+            return self._default_clients()
 
-    else:
-        try:
-            out = subprocess.check_output(['ip', '-4', '-o', 'addr', 'show'], text=True, stderr=subprocess.DEVNULL)
-            for line in out.splitlines():
-                parts = line.strip().split()
-                if len(parts) >= 4:
-                    iface = parts[1]
-                    ip = parts[3].split('/')[0]
-                    bcast = '255.255.255.255'
-                    if 'brd' in parts:
-                        bcast = parts[parts.index('brd') + 1]
-                    if iface != 'lo' and ip != '127.0.0.1':
-                        adapters.append({'name': iface, 'ip': ip, 'broadcast': bcast})
-        except Exception:
-            pass
-
-    if not adapters:
-        try:
-            host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
-            for i, ip in enumerate(host_ips):
-                if ip != '127.0.0.1':
-                    adapters.append({'name': f'Interface {i+1}', 'ip': ip, 'broadcast': '255.255.255.255'})
-        except Exception:
-            pass
-
-    seen_ips = set()
-    deduped = []
-    for ad in adapters:
-        if ad['ip'] not in seen_ips:
-            seen_ips.add(ad['ip'])
-            deduped.append(ad)
-
-    def adapter_rank(ad):
-        name = ad['name'].lower()
-        ip = ad['ip']
-        score = 100
-        # Penalize virtual, WSL, and hyper-v adapters so physical Wi-Fi/Ethernet ranks first
-        if any(v in name for v in ['vethernet', 'hyper-v', 'virtual', 'vmware', 'vbox', 'wsl', 'loopback', 'pseudo', 'teredo', 'isatap', 'docker']):
-            score -= 80
-        if 'wi-fi' in name or 'wireless' in name or 'wlan' in name:
-            score += 25
-        elif 'ethernet' in name or 'lan' in name:
-            score += 15
-        if ip.startswith('192.168.'):
-            score += 15
-        elif ip.startswith('10.'):
-            score += 5
-        return -score
-
-    deduped.sort(key=adapter_rank)
-    return deduped
-
-def ensure_self_signed_cert(cert_path=None, key_path=None):
-    if not cert_path or cert_path == "cert.pem":
-        cert_path = os.path.join(BASE_DIR, "cert.pem")
-    if not key_path or key_path == "key.pem":
-        key_path = os.path.join(BASE_DIR, "key.pem")
-    """Automatically generates a self-signed TLS/SSL certificate if one does not already exist."""
-    if os.path.exists(cert_path) and os.path.exists(key_path):
-        return cert_path, key_path
-
-    print(f"[HTTPS] Automatically creating self-signed TLS certificate ({cert_path}, {key_path})...")
-
-    # Collect SANs: localhost, hostname, and all detected network adapter IPs
-    san_dns = ["localhost"]
-    try:
-        hname = socket.gethostname()
-        if hname and hname not in san_dns:
-            san_dns.append(hname)
-    except Exception:
-        pass
-
-    seen_ips = {"127.0.0.1"}
-    try:
-        for ad in detect_adapters():
-            a_ip = ad.get('ip')
-            if a_ip and a_ip not in seen_ips:
-                seen_ips.add(a_ip)
-    except Exception:
-        pass
-
-    try:
-        local_ip = socket.gethostbyname(socket.gethostname())
-        if local_ip and local_ip not in seen_ips:
-            seen_ips.add(local_ip)
-    except Exception:
-        pass
-
-    # Method 1: Use Python cryptography package
-    try:
-        from cryptography import x509
-        from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import rsa
-        from cryptography.hazmat.primitives import serialization
-
-        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        subject = issuer = x509.Name([
-            x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
-            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Lazy Assistant"),
-            x509.NameAttribute(NameOID.COMMON_NAME, "LazyAssistant"),
-        ])
-
-        san_list = []
-        for d in san_dns:
-            san_list.append(x509.DNSName(d))
-        for ip in seen_ips:
-            san_list.append(x509.IPAddress(ipaddress.IPv4Address(ip)))
-
-        now = datetime.datetime.now(datetime.timezone.utc)
-        cert = (
-            x509.CertificateBuilder()
-            .subject_name(subject)
-            .issuer_name(issuer)
-            .public_key(key.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1))
-            .not_valid_after(now + datetime.timedelta(days=365))
-            .add_extension(
-                x509.BasicConstraints(ca=True, path_length=None),
-                critical=True
-            )
-            .add_extension(
-                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
-                critical=False
-            )
-            .add_extension(
-                x509.KeyUsage(
-                    digital_signature=True,
-                    key_encipherment=True,
-                    key_cert_sign=True,
-                    content_commitment=False,
-                    data_encipherment=False,
-                    key_agreement=False,
-                    crl_sign=False,
-                    encipher_only=False,
-                    decipher_only=False
-                ),
-                critical=True
-            )
-            .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
-            .sign(key, hashes.SHA256())
-        )
-
-        key_bytes = key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
-        fd = os.open(key_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-        with open(fd, "wb") as f:
-            f.write(key_bytes)
-        with open(cert_path, "wb") as f:
-            f.write(cert.public_bytes(serialization.Encoding.PEM))
-        print(f"[HTTPS] Self-signed certificate created successfully: {cert_path}")
-        return cert_path, key_path
-    except Exception as e:
-        # Method 2: Fall back to openssl command line if available
-        try:
-            san_entries = [f"DNS:{d}" for d in san_dns] + [f"IP:{ip}" for ip in seen_ips]
-            san_ext_str = f"subjectAltName={','.join(san_entries)}"
-
-            cmd = [
-                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                "-out", cert_path, "-keyout", key_path, "-days", "365",
-                "-subj", "/CN=LazyAssistant",
-                "-addext", san_ext_str
-            ]
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def save_clients(self, data):
+        with self._clients_lock:
             try:
-                os.chmod(key_path, 0o600)
+                self._atomic_write_json(self.clients_file, data, private_perms=True)
+                self._clients_cache = copy.deepcopy(data)
+                try:
+                    self._clients_mtime = os.path.getmtime(self.clients_file)
+                except Exception:
+                    self._clients_mtime = time.time()
+            except Exception as e:
+                logger.warning("Could not save clients.json: %s", e)
+
+    def load_settings(self):
+        with self._settings_lock:
+            defaults = self._default_settings()
+            if os.path.exists(self.settings_file):
+                try:
+                    mtime = os.path.getmtime(self.settings_file)
+                    if self._settings_cache is not None and mtime == self._settings_mtime:
+                        return copy.deepcopy(self._settings_cache)
+                    with open(self.settings_file, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        merged = dict(defaults)
+                        merged.update(loaded)
+                    else:
+                        merged = defaults
+                    self._settings_cache = merged
+                    self._settings_mtime = mtime
+                    return copy.deepcopy(merged)
+                except Exception as e:
+                    logger.warning("Could not read settings.json: %s", e)
+                    if self._settings_cache is not None:
+                        return copy.deepcopy(self._settings_cache)
+            return defaults
+
+    def save_settings(self, data):
+        with self._settings_lock:
+            try:
+                self._atomic_write_json(self.settings_file, data, private_perms=False)
+                self._settings_cache = copy.deepcopy(data)
+                try:
+                    self._settings_mtime = os.path.getmtime(self.settings_file)
+                except Exception:
+                    self._settings_mtime = time.time()
+            except Exception as e:
+                logger.warning("Could not save settings.json: %s", e)
+
+
+config_store = ConfigStore(CLIENTS_FILE, SETTINGS_FILE)
+
+
+def load_clients_data():
+    return config_store.load_clients()
+
+
+def save_clients_data(data):
+    config_store.save_clients(data)
+
+
+def load_settings():
+    return config_store.load_settings()
+
+
+def save_settings(data):
+    config_store.save_settings(data)
+
+
+# =============================================================================
+# Thread-Safe Runtime State & Event Broker
+# =============================================================================
+
+class RuntimeState:
+    """Centralized, thread-safe runtime state replacing ad-hoc globals."""
+
+    def __init__(self, args, store):
+        self._lock = threading.RLock()
+        self.port = args.port
+        self.active_use_https = DEFAULT_USE_HTTPS
+        self.dashboard_csrf_token = secrets.token_urlsafe(24)
+
+        clients_init = store.load_clients()
+        settings_init = store.load_settings()
+
+        env_token = os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "")
+        token = (args.token or env_token or settings_init.get("master_token", "") or DEFAULT_TOKEN).strip()
+        self.auth_token = token
+
+        env_pin = os.environ.get("LAZY_ASSISTANT_PIN", "") or os.environ.get("LAZYASS_PIN", "")
+        pin = (getattr(args, "pin", "") or env_pin or clients_init.get("admin_pin", "")).strip()
+        if not pin:
+            pin = f"{secrets.randbelow(9000) + 1000}"
+            clients_init["admin_pin"] = pin
+            store.save_clients(clients_init)
+        self.admin_pin = pin
+
+        env_vlc_port = os.environ.get("VLC_PORT")
+        if args.vlc_port is not None:
+            self.vlc_port = args.vlc_port
+        elif env_vlc_port:
+            try:
+                self.vlc_port = max(1, min(65535, int(env_vlc_port)))
             except Exception:
-                pass
-            print(f"[HTTPS] OpenSSL CLI generated certificate successfully: {cert_path}")
-            return cert_path, key_path
-        except Exception as sub_err:
-            print(f"[HTTPS Warning] Could not auto-generate certificate ({e} / {sub_err}).")
-            return None, None
+                self.vlc_port = DEFAULT_VLC_PORT
+        else:
+            try:
+                self.vlc_port = max(1, min(65535, int(settings_init.get("vlc_port") or DEFAULT_VLC_PORT)))
+            except Exception:
+                self.vlc_port = DEFAULT_VLC_PORT
 
-# Security & Authentication Configuration (Read from CLI args, env vars, or defaults)
-AUTH_TOKEN = (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "") or DEFAULT_TOKEN).strip()
+        env_vlc_pass = os.environ.get("VLC_PASSWORD")
+        if args.vlc_password is not None:
+            self.vlc_password = args.vlc_password
+        elif env_vlc_pass is not None:
+            self.vlc_password = env_vlc_pass
+        else:
+            saved_pass = settings_init.get("vlc_password")
+            self.vlc_password = str(saved_pass if saved_pass is not None else DEFAULT_VLC_PASSWORD)
 
-# Multi-Client State Synchronization, Versioning & Pub/Sub Event Broker
-STATE_VERSION = 1
-state_version_lock = threading.Lock()
-subscribers_lock = threading.Lock()
-system_event_subscribers = []
+        self.current_active_ip = ""
+        self.current_adapter_name = ""
+        self.selected_adapter = None
+        self.ip_changed = False
+        self.new_detected_ip = ""
+        self.state_version = 1
+        self.is_connected = False
+        self.last_connection_time = 0.0
+        self.qr_cache = {"key": None, "ts": 0}
+        self.active_clients = {}
+
+    def next_state_version(self):
+        with self._lock:
+            self.state_version += 1
+            return self.state_version
+
+    def get_state_version(self):
+        with self._lock:
+            return self.state_version
+
+    def set_adapter(self, adapter_dict):
+        with self._lock:
+            self.selected_adapter = dict(adapter_dict) if adapter_dict else None
+            if adapter_dict:
+                self.current_active_ip = adapter_dict.get("ip", "")
+                self.current_adapter_name = adapter_dict.get("name", "")
+
+    def get_network_snapshot(self):
+        with self._lock:
+            return {
+                "selected_adapter": dict(self.selected_adapter) if self.selected_adapter else None,
+                "active_ip": self.current_active_ip,
+                "adapter_name": self.current_adapter_name,
+                "ip_changed": self.ip_changed,
+                "new_detected_ip": self.new_detected_ip,
+            }
+
+    def record_connection(self):
+        with self._lock:
+            self.last_connection_time = time.time()
+            first_connect = not self.is_connected
+            if first_connect:
+                self.is_connected = True
+            return first_connect
+
+    def check_idle_and_reset_beacon(self, threshold_sec):
+        with self._lock:
+            if self.is_connected and self.last_connection_time > 0:
+                idle_duration = time.time() - self.last_connection_time
+                if idle_duration >= threshold_sec:
+                    self.is_connected = False
+                    return True, idle_duration
+            return self.is_connected, 0.0
+
+    def is_beacon_suppressed(self):
+        with self._lock:
+            return self.is_connected
+
+    def record_client_activity(self, device_id, device_name, ip):
+        now = time.time()
+        with self._lock:
+            self.active_clients[device_id] = {
+                "device_id": device_id,
+                "name": device_name,
+                "ip": ip,
+                "last_seen": now,
+            }
+            cutoff = now - CLIENT_ACTIVE_TTL_SECONDS
+            expired = [did for did, info in self.active_clients.items() if info["last_seen"] < cutoff]
+            for did in expired:
+                self.active_clients.pop(did, None)
+
+    def get_active_clients(self):
+        cutoff = time.time() - CLIENT_ACTIVE_TTL_SECONDS
+        with self._lock:
+            return [dict(c) for c in self.active_clients.values() if c["last_seen"] >= cutoff]
+
+    def pop_active_client(self, device_id):
+        with self._lock:
+            return self.active_clients.pop(device_id, None)
+
+    def get_or_refresh_qr_ts(self, active_ip, force_refresh=False):
+        with self._lock:
+            key = (active_ip, self.port, self.vlc_port, self.auth_token, self.admin_pin)
+            if force_refresh or self.qr_cache["key"] != key or not self.qr_cache["ts"]:
+                self.qr_cache["key"] = key
+                self.qr_cache["ts"] = int(time.time() * 1000)
+            return self.qr_cache["ts"]
+
+    def set_auth_token(self, new_token):
+        with self._lock:
+            self.auth_token = new_token
+
+    def set_admin_pin(self, new_pin):
+        with self._lock:
+            self.admin_pin = new_pin
+
+    def set_vlc_config(self, port, password):
+        with self._lock:
+            self.vlc_port = max(1, min(65535, int(port)))
+            self.vlc_password = str(password)
+
+    def get_vlc_config(self):
+        with self._lock:
+            return self.vlc_port, self.vlc_password
+
+
+runtime_state = RuntimeState(cli_args, config_store)
+
+_subscribers_lock = threading.Lock()
+_system_event_subscribers = []
+
 
 def next_state_version():
-    global STATE_VERSION
-    with state_version_lock:
-        STATE_VERSION += 1
-        return STATE_VERSION
+    return runtime_state.next_state_version()
+
 
 def broadcast_system_event(event_type, payload, source_device_id=None):
-    version = next_state_version()
+    version = runtime_state.next_state_version()
     event_envelope = {
         "version": version,
         "event": event_type,
         "data": payload,
         "source_device_id": source_device_id,
-        "timestamp": time.time()
+        "timestamp": time.time(),
     }
     msg_text = json.dumps(event_envelope)
-    with subscribers_lock:
+    with _subscribers_lock:
         stale = []
-        for q in system_event_subscribers:
+        for q in _system_event_subscribers:
             try:
                 q.put_nowait(msg_text)
             except queue.Full:
@@ -426,159 +580,483 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
             except Exception:
                 stale.append(q)
         for sq in stale:
-            if sq in system_event_subscribers:
-                system_event_subscribers.remove(sq)
+            if sq in _system_event_subscribers:
+                _system_event_subscribers.remove(sq)
     return version
 
-# Multi-Client Token Management, Pairing & Active Client Table
-CLIENTS_FILE = os.path.join(BASE_DIR, "clients.json")
-clients_lock = threading.Lock()
-ACTIVE_CLIENTS = {}
-active_clients_lock = threading.Lock()
-CLIENTS_CACHE = None
-CLIENTS_CACHE_MTIME = 0.0
 
-def load_clients_data():
-    global CLIENTS_CACHE, CLIENTS_CACHE_MTIME
-    with clients_lock:
-        if os.path.exists(CLIENTS_FILE):
-            try:
-                mtime = os.path.getmtime(CLIENTS_FILE)
-                if CLIENTS_CACHE is not None and mtime == CLIENTS_CACHE_MTIME:
-                    return copy.deepcopy(CLIENTS_CACHE)
-                with open(CLIENTS_FILE, "r", encoding="utf-8") as f:
-                    CLIENTS_CACHE = json.load(f)
-                    CLIENTS_CACHE_MTIME = mtime
-                    return copy.deepcopy(CLIENTS_CACHE)
-            except Exception as e:
-                print(f"[Clients Warning] Could not read clients.json: {e}")
-                if CLIENTS_CACHE is not None:
-                    return copy.deepcopy(CLIENTS_CACHE)
-        return {"admin_pin": "", "devices": {}}
+def record_client_activity(device_id, device_name, ip):
+    runtime_state.record_client_activity(device_id, device_name, ip)
 
-def save_clients_data(data):
-    global CLIENTS_CACHE, CLIENTS_CACHE_MTIME
-    with clients_lock:
+
+def get_active_clients():
+    return runtime_state.get_active_clients()
+
+
+def get_device_role(device_id, provided_token=""):
+    with runtime_state._lock:
+        master_token = runtime_state.auth_token
+    if master_token and provided_token == master_token:
+        return "admin"
+    cdata = load_clients_data()
+    devs = cdata.get("devices", {})
+    if device_id in devs:
+        dev = devs[device_id]
+        if not provided_token or dev.get("token") == provided_token:
+            return dev.get("role", "guest")
+    if provided_token:
+        for dev in devs.values():
+            if dev.get("token") == provided_token:
+                return dev.get("role", "guest")
+    if master_token:
+        return "guest"
+    return "admin"
+
+
+# =============================================================================
+# Network Adapter Discovery (Cached + shell=False)
+# =============================================================================
+
+class AdapterManager:
+    """Detects and ranks IPv4 network adapters with a short TTL cache."""
+
+    def __init__(self, ttl_seconds=8.0):
+        self.ttl_seconds = ttl_seconds
+        self._lock = threading.Lock()
+        self._cache = []
+        self._last_scan = 0.0
+
+    @staticmethod
+    def _adapter_rank(ad):
+        name = ad["name"].lower()
+        ip = ad["ip"]
+        score = 100
+        if any(
+            v in name
+            for v in (
+                "vethernet",
+                "hyper-v",
+                "virtual",
+                "vmware",
+                "vbox",
+                "wsl",
+                "loopback",
+                "pseudo",
+                "teredo",
+                "isatap",
+                "docker",
+            )
+        ):
+            score -= 80
+        if "wi-fi" in name or "wireless" in name or "wlan" in name:
+            score += 25
+        elif "ethernet" in name or "lan" in name:
+            score += 15
+        if ip.startswith("192.168."):
+            score += 15
+        elif ip.startswith("10."):
+            score += 5
+        return -score
+
+    def _scan_adapters(self):
+        adapters = []
         try:
-            with open(CLIENTS_FILE, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            CLIENTS_CACHE = copy.deepcopy(data)
+            import psutil
+            for iface_name, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    if addr.family == socket.AF_INET and addr.address != "127.0.0.1":
+                        bcast = addr.broadcast or "255.255.255.255"
+                        adapters.append({"name": iface_name, "ip": addr.address, "broadcast": bcast})
+            if adapters:
+                return self._finalize(adapters)
+        except Exception:
+            pass
+
+        if "windows" in OS_NAME:
             try:
-                CLIENTS_CACHE_MTIME = os.path.getmtime(CLIENTS_FILE)
+                raw = _check_output_quiet(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -Property InterfaceAlias, IPAddress, PrefixLength | ConvertTo-Json",
+                    ],
+                    timeout=3.0,
+                ).strip()
+                if raw:
+                    items = json.loads(raw)
+                    if isinstance(items, dict):
+                        items = [items]
+                    for item in items:
+                        ip = item.get("IPAddress")
+                        alias = item.get("InterfaceAlias", "Adapter")
+                        prefix = item.get("PrefixLength", 24)
+                        if ip and ip != "127.0.0.1" and "loopback" not in alias.lower():
+                            try:
+                                net = ipaddress.IPv4Network(f"{ip}/{prefix}", strict=False)
+                                bcast = str(net.broadcast_address)
+                            except Exception:
+                                bcast = "255.255.255.255"
+                            adapters.append({"name": alias, "ip": ip, "broadcast": bcast})
             except Exception:
-                CLIENTS_CACHE_MTIME = time.time()
-        except Exception as e:
-            print(f"[Clients Warning] Could not save clients.json: {e}")
+                pass
 
-_clients_init = load_clients_data()
-ADMIN_PIN = (
-    getattr(cli_args, 'pin', '') or
-    os.environ.get("LAZY_ASSISTANT_PIN", "") or
-    os.environ.get("LAZYASS_PIN", "") or
-    _clients_init.get("admin_pin", "")
-).strip()
+            if not adapters:
+                try:
+                    out = _check_output_quiet(["ipconfig", "/all"], timeout=3.0)
+                    current_adapter = "Ethernet/Wi-Fi"
+                    current_ip = None
+                    current_mask = "255.255.255.0"
+                    for line in out.splitlines():
+                        line_s = line.strip()
+                        if line and not line.startswith(" ") and ":" in line:
+                            current_adapter = line.split(":")[0].strip()
+                            current_ip = None
+                        elif "IPv4 Address" in line_s or "IP Address" in line_s:
+                            m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line_s)
+                            if m:
+                                current_ip = m.group(1)
+                        elif "Subnet Mask" in line_s:
+                            m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line_s)
+                            if m:
+                                current_mask = m.group(1)
+                        if current_ip and current_ip != "127.0.0.1":
+                            try:
+                                net = ipaddress.IPv4Network(f"{current_ip}/{current_mask}", strict=False)
+                                bcast = str(net.broadcast_address)
+                            except Exception:
+                                bcast = "255.255.255.255"
+                            adapters.append({"name": current_adapter, "ip": current_ip, "broadcast": bcast})
+                            current_ip = None
+                except Exception:
+                    pass
 
-if not ADMIN_PIN:
-    ADMIN_PIN = f"{secrets.randbelow(9000) + 1000}"
-    _clients_init["admin_pin"] = ADMIN_PIN
-    save_clients_data(_clients_init)
-
-# -----------------------------------------------------------------------------
-# Persistent Settings & Host Management (settings.json)
-# -----------------------------------------------------------------------------
-SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
-settings_lock = threading.Lock()
-
-def load_settings():
-    with settings_lock:
-        if os.path.exists(SETTINGS_FILE):
+        elif "darwin" in OS_NAME:
             try:
-                with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                print(f"[Settings Warning] Could not read settings.json: {e}")
-        return {
-            "selected_adapter_ip": "",
-            "vlc_skipped": False,
-            "vlc_port": DEFAULT_VLC_PORT,
-            "vlc_password": DEFAULT_VLC_PASSWORD,
-            "master_token": ""
-        }
+                out = _check_output_quiet(["ifconfig"], timeout=3.0)
+                current_iface = "en0"
+                for line in out.splitlines():
+                    if line and not line.startswith("\t") and not line.startswith(" "):
+                        current_iface = line.split(":")[0]
+                    elif "inet " in line:
+                        parts = line.strip().split()
+                        if len(parts) >= 2:
+                            ip = parts[1]
+                            bcast = "255.255.255.255"
+                            if "broadcast" in parts and parts.index("broadcast") + 1 < len(parts):
+                                bcast = parts[parts.index("broadcast") + 1]
+                            if ip != "127.0.0.1":
+                                adapters.append({"name": current_iface, "ip": ip, "broadcast": bcast})
+            except Exception:
+                pass
 
-def save_settings(data):
-    with settings_lock:
+        else:
+            try:
+                out = _check_output_quiet(["ip", "-4", "-o", "addr", "show"], timeout=3.0)
+                for line in out.splitlines():
+                    parts = line.strip().split()
+                    if len(parts) >= 4:
+                        iface = parts[1]
+                        ip = parts[3].split("/")[0]
+                        bcast = "255.255.255.255"
+                        if "brd" in parts and parts.index("brd") + 1 < len(parts):
+                            bcast = parts[parts.index("brd") + 1]
+                        if iface != "lo" and ip != "127.0.0.1":
+                            adapters.append({"name": iface, "ip": ip, "broadcast": bcast})
+            except Exception:
+                pass
+
+        if not adapters:
+            try:
+                host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
+                for i, ip in enumerate(host_ips):
+                    if ip != "127.0.0.1":
+                        adapters.append({"name": f"Interface {i + 1}", "ip": ip, "broadcast": "255.255.255.255"})
+            except Exception:
+                pass
+
+        return self._finalize(adapters)
+
+    def _finalize(self, adapters):
+        seen_ips = set()
+        deduped = []
+        for ad in adapters:
+            if ad["ip"] not in seen_ips:
+                seen_ips.add(ad["ip"])
+                deduped.append(ad)
+        deduped.sort(key=self._adapter_rank)
+        return deduped
+
+    def get_adapters(self, force=False):
+        with self._lock:
+            now = time.monotonic()
+            if not force and self._cache and (now - self._last_scan) < self.ttl_seconds:
+                return copy.deepcopy(self._cache)
+            scanned = self._scan_adapters()
+            self._cache = scanned
+            self._last_scan = now
+            return copy.deepcopy(scanned)
+
+
+adapter_manager = AdapterManager(ttl_seconds=8.0)
+
+
+def detect_adapters(force=False):
+    return adapter_manager.get_adapters(force=force)
+
+
+def select_network_adapter():
+    adapters = detect_adapters(force=True)
+    st = load_settings()
+    saved_ip = st.get("selected_adapter_ip", "")
+    if saved_ip:
+        for ad in adapters:
+            if ad["ip"] == saved_ip:
+                return ad
+    cli_ad = (
+        cli_args.adapter
+        or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))
+    ).strip()
+    if cli_ad:
+        for ad in adapters:
+            if cli_ad.lower() in ad["name"].lower() or cli_ad == ad["ip"]:
+                return ad
+    return adapters[0] if adapters else None
+
+
+# =============================================================================
+# Self-Signed TLS Certificate Manager (with Expiry Renewal)
+# =============================================================================
+
+class TlsCertManager:
+    """Manages self-signed TLS SAN certificate generation and expiration renewal."""
+
+    @staticmethod
+    def _resolve_paths(cert_path=None, key_path=None):
+        resolved_cert = os.path.join(BASE_DIR, "cert.pem") if (not cert_path or cert_path == "cert.pem") else cert_path
+        resolved_key = os.path.join(BASE_DIR, "key.pem") if (not key_path or key_path == "key.pem") else key_path
+        return resolved_cert, resolved_key
+
+    @staticmethod
+    def _is_cert_valid(cert_path):
         try:
-            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+            from cryptography import x509
+            with open(cert_path, "rb") as f:
+                cert = x509.load_pem_x509_certificate(f.read())
+            now = datetime.datetime.now(datetime.timezone.utc)
+            not_after = getattr(cert, "not_valid_after_utc", None)
+            if not_after is None:
+                not_after = cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+            remaining = not_after - now
+            if remaining < datetime.timedelta(days=CERT_RENEW_BEFORE_DAYS):
+                logger.info("[HTTPS] Existing certificate expired or expiring soon; regenerating.")
+                return False
+            return True
+        except ImportError:
+            return os.path.getsize(cert_path) > 0
         except Exception as e:
-            print(f"[Settings Warning] Could not save settings.json: {e}")
+            logger.warning("[HTTPS] Could not validate existing cert.pem (%s); regenerating.", e)
+            return False
 
-_initial_settings = load_settings()
+    @classmethod
+    def ensure_self_signed_cert(cls, cert_path=None, key_path=None):
+        cert_path, key_path = cls._resolve_paths(cert_path, key_path)
+        if os.path.exists(cert_path) and os.path.exists(key_path) and cls._is_cert_valid(cert_path):
+            return cert_path, key_path
 
-# Sync Master Auth Token with persistent settings if not explicitly provided
-if not (cli_args.token or os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "")) and _initial_settings.get("master_token"):
-    AUTH_TOKEN = _initial_settings.get("master_token", "").strip()
+        logger.info("[HTTPS] Creating self-signed TLS certificate (%s, %s)...", cert_path, key_path)
+        san_dns = ["localhost"]
+        try:
+            hname = socket.gethostname()
+            if hname and hname not in san_dns:
+                san_dns.append(hname)
+        except Exception:
+            pass
 
-# -----------------------------------------------------------------------------
-# Web-Driven VLC Dependency & Setup Verification
-# -----------------------------------------------------------------------------
-def check_vlc_installed():
-    os_t = platform.system().lower()
-    if 'windows' in os_t:
-        for p in [
-            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-            r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"
-        ]:
-            if os.path.exists(p):
-                return True
-        if shutil.which("vlc"):
-            return True
-    elif 'darwin' in os_t:
-        if os.path.exists("/Applications/VLC.app"):
-            return True
-        if shutil.which("vlc"):
-            return True
-    else:
-        if shutil.which("vlc"):
-            return True
-    return False
+        seen_ips = {"127.0.0.1"}
+        try:
+            for ad in detect_adapters():
+                a_ip = ad.get("ip")
+                if a_ip:
+                    seen_ips.add(a_ip)
+        except Exception:
+            pass
+        try:
+            local_ip = socket.gethostbyname(socket.gethostname())
+            if local_ip:
+                seen_ips.add(local_ip)
+        except Exception:
+            pass
+
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+            from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            subject = issuer = x509.Name(
+                [
+                    x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
+                    x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Lazy Assistant"),
+                    x509.NameAttribute(NameOID.COMMON_NAME, "LazyAssistant"),
+                ]
+            )
+            san_list = [x509.DNSName(d) for d in san_dns]
+            for ip in seen_ips:
+                try:
+                    san_list.append(x509.IPAddress(ipaddress.IPv4Address(ip)))
+                except Exception:
+                    pass
+
+            now = datetime.datetime.now(datetime.timezone.utc)
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(subject)
+                .issuer_name(issuer)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=365))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                .add_extension(
+                    x509.KeyUsage(
+                        digital_signature=True,
+                        key_encipherment=True,
+                        key_cert_sign=True,
+                        content_commitment=False,
+                        data_encipherment=False,
+                        key_agreement=False,
+                        crl_sign=False,
+                        encipher_only=False,
+                        decipher_only=False,
+                    ),
+                    critical=True,
+                )
+                .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
+                .sign(key, hashes.SHA256())
+            )
+
+            key_bytes = key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+            fd = os.open(key_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(key_bytes)
+            with open(cert_path, "wb") as f:
+                f.write(cert.public_bytes(serialization.Encoding.PEM))
+            logger.info("[HTTPS] Self-signed certificate created successfully: %s", cert_path)
+            return cert_path, key_path
+        except Exception as e:
+            try:
+                san_entries = [f"DNS:{d}" for d in san_dns] + [f"IP:{ip}" for ip in seen_ips]
+                cmd = [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-out",
+                    cert_path,
+                    "-keyout",
+                    key_path,
+                    "-days",
+                    "365",
+                    "-subj",
+                    "/CN=LazyAssistant",
+                    "-addext",
+                    f"subjectAltName={','.join(san_entries)}",
+                ]
+                _run_cmd_quiet(cmd, timeout=10.0)
+                if os.name == "posix":
+                    try:
+                        os.chmod(key_path, 0o600)
+                    except Exception:
+                        pass
+                logger.info("[HTTPS] OpenSSL CLI generated certificate successfully: %s", cert_path)
+                return cert_path, key_path
+            except Exception as sub_err:
+                logger.warning("[HTTPS Warning] Could not auto-generate certificate (%s / %s).", e, sub_err)
+                return None, None
+
+
+def ensure_self_signed_cert(cert_path=None, key_path=None):
+    return TlsCertManager.ensure_self_signed_cert(cert_path, key_path)
+
+
+# =============================================================================
+# VLC Detection, Configuration & Shared Event Broker
+# =============================================================================
+
+_VLC_INSTALLED_CACHE = {"value": None, "ts": 0.0}
+_VLC_INSTALLED_LOCK = threading.Lock()
+
+
+def check_vlc_installed(force=False):
+    with _VLC_INSTALLED_LOCK:
+        now = time.monotonic()
+        if not force and _VLC_INSTALLED_CACHE["value"] is not None and (now - _VLC_INSTALLED_CACHE["ts"]) < 15.0:
+            return _VLC_INSTALLED_CACHE["value"]
+
+        found = False
+        if "windows" in OS_NAME:
+            for p in (
+                r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+                r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
+            ):
+                if os.path.exists(p):
+                    found = True
+                    break
+            if not found and shutil.which("vlc"):
+                found = True
+        elif "darwin" in OS_NAME:
+            found = os.path.exists("/Applications/VLC.app") or bool(shutil.which("vlc"))
+        else:
+            found = bool(shutil.which("vlc"))
+
+        _VLC_INSTALLED_CACHE["value"] = found
+        _VLC_INSTALLED_CACHE["ts"] = now
+        return found
+
 
 def check_vlc_http_running(port=8080):
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(0.6)
-        res = s.connect_ex(('127.0.0.1', int(port)))
-        s.close()
-        return res == 0
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.6)
+            return s.connect_ex(("127.0.0.1", int(port))) == 0
     except Exception:
         return False
 
+
 def get_vlcrc_path():
-    system = platform.system().lower()
-    if 'windows' in system:
-        appdata = os.environ.get('APPDATA')
+    if "windows" in OS_NAME:
+        appdata = os.environ.get("APPDATA")
         if appdata:
-            return os.path.join(appdata, 'vlc', 'vlcrc')
-        home = os.path.expanduser('~')
-        return os.path.join(home, 'AppData', 'Roaming', 'vlc', 'vlcrc')
-    elif 'darwin' in system:
-        return os.path.expanduser('~/Library/Preferences/org.videolan.vlc/vlcrc')
-    else:
-        return os.path.expanduser('~/.config/vlc/vlcrc')
+            return os.path.join(appdata, "vlc", "vlcrc")
+        return os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "vlc", "vlcrc")
+    if "darwin" in OS_NAME:
+        return os.path.expanduser("~/Library/Preferences/org.videolan.vlc/vlcrc")
+    return os.path.expanduser("~/.config/vlc/vlcrc")
+
 
 def is_vlc_process_running():
     try:
-        system = platform.system().lower()
-        if 'windows' in system:
-            out = subprocess.check_output(['tasklist', '/FI', 'IMAGENAME eq vlc.exe'], text=True, stderr=subprocess.DEVNULL)
-            return 'vlc.exe' in out.lower()
-        else:
-            out = subprocess.check_output(['pgrep', '-x', 'vlc'], text=True, stderr=subprocess.DEVNULL)
-            return bool(out.strip())
+        if "windows" in OS_NAME:
+            out = _check_output_quiet(["tasklist", "/FI", "IMAGENAME eq vlc.exe"], timeout=2.5)
+            return "vlc.exe" in out.lower()
+        out = _check_output_quiet(["pgrep", "-x", "vlc"], timeout=2.5)
+        return bool(out.strip())
     except Exception:
         return False
 
+
 def autoconfig_vlc_lua_http(custom_password=None, port=8080):
+    port = max(1, min(65535, int(port)))
     password = custom_password or secrets.token_hex(6)
     vlcrc_path = get_vlcrc_path()
     os.makedirs(os.path.dirname(vlcrc_path), exist_ok=True)
@@ -586,7 +1064,7 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080):
     lines = []
     if os.path.exists(vlcrc_path):
         try:
-            with open(vlcrc_path, 'r', encoding='utf-8', errors='ignore') as f:
+            with open(vlcrc_path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
         except Exception:
             lines = []
@@ -594,17 +1072,17 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080):
     has_extraintf = False
     has_password = False
     has_port = False
-
     new_lines = []
+
     for line in lines:
         stripped = line.strip()
-        if re.match(r'^#?\s*extraintf\s*=', stripped, re.IGNORECASE):
+        if re.match(r"^#?\s*extraintf\s*=", stripped, re.IGNORECASE):
             new_lines.append("extraintf=http\n")
             has_extraintf = True
-        elif re.match(r'^#?\s*http-password\s*=', stripped, re.IGNORECASE):
+        elif re.match(r"^#?\s*http-password\s*=", stripped, re.IGNORECASE):
             new_lines.append(f"http-password={password}\n")
             has_password = True
-        elif re.match(r'^#?\s*http-port\s*=', stripped, re.IGNORECASE):
+        elif re.match(r"^#?\s*http-port\s*=", stripped, re.IGNORECASE):
             new_lines.append(f"http-port={port}\n")
             has_port = True
         else:
@@ -619,12 +1097,10 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080):
         if not has_port:
             new_lines.append(f"http-port={port}\n")
 
-    with open(vlcrc_path, 'w', encoding='utf-8') as f:
+    with open(vlcrc_path, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
 
-    # Update active server arguments and persistent settings
-    cli_args.vlc_password = password
-    cli_args.vlc_port = port
+    runtime_state.set_vlc_config(port, password)
     st = load_settings()
     st["vlc_password"] = password
     st["vlc_port"] = port
@@ -634,122 +1110,253 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080):
     running = is_vlc_process_running()
     return password, port, vlcrc_path, running
 
-# -----------------------------------------------------------------------------
-# Dynamic Network Monitoring & Real-time IP Shift Detection
-# -----------------------------------------------------------------------------
-CURRENT_ACTIVE_IP = ""
-CURRENT_ADAPTER_NAME = ""
-IP_CHANGED = False
-NEW_DETECTED_IP = ""
-network_monitor_lock = threading.Lock()
 
-def start_network_monitoring():
-    def monitor_worker():
-        global CURRENT_ACTIVE_IP, CURRENT_ADAPTER_NAME, IP_CHANGED, NEW_DETECTED_IP
-        while True:
-            time.sleep(3.0)
+def _resolve_vlc_target(params=None, port=None, password=None):
+    default_port, default_pass = runtime_state.get_vlc_config()
+    req_headers = request.headers if has_request_context() else {}
+
+    raw_port = (
+        port
+        or req_headers.get("X-VLC-Port")
+        or (params.get("vlc_port") if params else None)
+        or default_port
+    )
+    try:
+        vlc_port = max(1, min(65535, int(raw_port)))
+    except Exception:
+        vlc_port = default_port or 8080
+
+    if password is not None:
+        vlc_pass = str(password)
+    else:
+        hdr_pass = req_headers.get("X-VLC-Password")
+        param_pass = params.get("vlc_password") if params else None
+        vlc_pass = hdr_pass if hdr_pass is not None else (param_pass if param_pass is not None else default_pass)
+
+    return vlc_port, str(vlc_pass or "")
+
+
+def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+    query = ""
+    if params:
+        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
+        if filtered:
+            query = "?" + urllib.parse.urlencode(filtered)
+
+    headers = {}
+    if vlc_pass:
+        auth_bytes = f":{vlc_pass}".encode("utf-8")
+        headers["Authorization"] = f"Basic {base64.b64encode(auth_bytes).decode('ascii')}"
+
+    path = f"/requests/{subpath}{query}"
+    own_conn = conn is None
+    try:
+        if own_conn:
+            conn = http.client.HTTPConnection("127.0.0.1", vlc_port, timeout=3.5)
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        status = resp.status
+        body = resp.read().decode("utf-8", errors="replace")
+        if status >= 400:
+            return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
+        try:
+            return json.loads(body), status
+        except Exception:
+            return {"raw": body}, status
+    except Exception as e:
+        if conn is not None:
             try:
-                adapters = detect_adapters()
-                st = load_settings()
-                sel_ip = st.get("selected_adapter_ip", "")
-                found = None
-                if sel_ip:
-                    for ad in adapters:
-                        if ad['ip'] == sel_ip:
-                            found = ad
-                            break
-                if not found and adapters:
-                    for ad in adapters:
-                        if CURRENT_ADAPTER_NAME and ad['name'] == CURRENT_ADAPTER_NAME:
-                            found = ad
-                            break
-                    if not found:
-                        found = adapters[0]
-                if found:
-                    new_ip = found['ip']
-                    with network_monitor_lock:
-                        if CURRENT_ACTIVE_IP and new_ip != CURRENT_ACTIVE_IP:
-                            IP_CHANGED = True
-                            NEW_DETECTED_IP = new_ip
-                            print(f"\n[Network Shift] Detected IP change: {CURRENT_ACTIVE_IP} -> {new_ip}")
-                            CURRENT_ACTIVE_IP = new_ip
-                            CURRENT_ADAPTER_NAME = found['name']
-                            st["selected_adapter_ip"] = new_ip
-                            save_settings(st)
-                        elif not CURRENT_ACTIVE_IP:
-                            CURRENT_ACTIVE_IP = new_ip
-                            CURRENT_ADAPTER_NAME = found['name']
+                conn.close()
             except Exception:
                 pass
-    t = threading.Thread(target=monitor_worker, daemon=True)
-    t.start()
+        return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({e})"}, 502
+    finally:
+        if own_conn and conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
-def record_client_activity(device_id, device_name, ip):
-    now = time.time()
-    with active_clients_lock:
-        ACTIVE_CLIENTS[device_id] = {
-            "device_id": device_id,
-            "name": device_name,
-            "ip": ip,
-            "last_seen": now
-        }
-        cutoff = now - 120.0
-        expired = [did for did, info in ACTIVE_CLIENTS.items() if info["last_seen"] < cutoff]
-        for did in expired:
-            ACTIVE_CLIENTS.pop(did, None)
+def _proxy_to_vlc(subpath, params=None, port=None, password=None):
+    vlc_port, vlc_pass = _resolve_vlc_target(params=params, port=port, password=password)
+    return _fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
-def get_active_clients():
-    now = time.time()
-    cutoff = now - 120.0
-    with active_clients_lock:
-        return [c for c in ACTIVE_CLIENTS.values() if c["last_seen"] >= cutoff]
 
-def get_device_role(device_id, provided_token=""):
-    if AUTH_TOKEN and provided_token == AUTH_TOKEN:
-        return "admin"
-    cdata = load_clients_data()
-    devs = cdata.get("devices", {})
-    if device_id in devs:
-        dev = devs[device_id]
-        if not provided_token or dev.get("token") == provided_token:
-            return dev.get("role", "guest")
-    if provided_token:
-        for did, dev in devs.items():
-            if dev.get("token") == provided_token:
-                return dev.get("role", "guest")
-    if AUTH_TOKEN:
-        return "guest"
-    return "admin"
+class VlcEventBroker:
+    """Shared VLC poller per (port, password) so N SSE clients share 1 persistent socket to VLC."""
 
-# Windows audio initialization (Pycaw)
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._channels = {}
+
+    def subscribe(self, vlc_port, vlc_pass):
+        key = (int(vlc_port), str(vlc_pass or ""))
+        q = queue.Queue(maxsize=25)
+        with self._lock:
+            ch = self._channels.get(key)
+            if ch is None:
+                ch = {
+                    "subscribers": [],
+                    "last_snapshot": None,
+                    "running": True,
+                }
+                self._channels[key] = ch
+                t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
+                ch["thread"] = t
+                t.start()
+            ch["subscribers"].append(q)
+            last_snap = ch.get("last_snapshot")
+        if last_snap is not None:
+            try:
+                q.put_nowait(last_snap)
+            except Exception:
+                pass
+        return key, q
+
+    def unsubscribe(self, key, q):
+        with self._lock:
+            ch = self._channels.get(key)
+            if not ch:
+                return
+            if q in ch["subscribers"]:
+                ch["subscribers"].remove(q)
+            if not ch["subscribers"]:
+                ch["running"] = False
+                self._channels.pop(key, None)
+
+    def _broadcast(self, ch, json_str):
+        with self._lock:
+            ch["last_snapshot"] = json_str
+            subs = list(ch["subscribers"])
+        for sq in subs:
+            try:
+                sq.put_nowait(json_str)
+            except queue.Full:
+                try:
+                    sq.get_nowait()
+                    sq.put_nowait(json_str)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+    def _poll_loop(self, key, ch):
+        vlc_port, vlc_pass = key
+        last_state = None
+        last_title = None
+        last_length = None
+        last_time = -1
+        last_volume = -1
+        last_push_time = 0.0
+        conn = None
+
+        try:
+            while True:
+                with self._lock:
+                    if not ch["running"] or not ch["subscribers"]:
+                        break
+
+                if conn is None:
+                    conn = http.client.HTTPConnection("127.0.0.1", vlc_port, timeout=2.5)
+
+                now = time.time()
+                data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn)
+                if code == 502:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+
+                if code == 200 and isinstance(data, dict):
+                    curr_state = data.get("state")
+                    curr_title = (
+                        data.get("information", {}).get("category", {}).get("meta", {}).get("title")
+                        or data.get("title")
+                    )
+                    curr_length = data.get("length", 0)
+                    curr_time = data.get("time", 0)
+                    curr_vol = data.get("volume", 0)
+
+                    elapsed = now - last_push_time if last_push_time > 0 else 0
+                    expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
+                    time_jump = abs(curr_time - expected_time) >= 3 if last_time >= 0 else True
+
+                    state_changed = curr_state != last_state
+                    track_changed = curr_title != last_title or curr_length != last_length
+                    vol_changed = curr_vol != last_volume
+                    first_push = last_push_time == 0.0
+
+                    if first_push or state_changed or track_changed or vol_changed or time_jump:
+                        last_state = curr_state
+                        last_title = curr_title
+                        last_length = curr_length
+                        last_time = curr_time
+                        last_volume = curr_vol
+                        last_push_time = now
+                        self._broadcast(ch, json.dumps(data))
+                else:
+                    if last_state != "offline":
+                        last_state = "offline"
+                        last_time = -1
+                        last_push_time = now
+                        err_msg = data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"
+                        err_dict = {
+                            "state": "stopped",
+                            "time": 0,
+                            "length": 0,
+                            "volume": 0,
+                            "error": err_msg,
+                        }
+                        self._broadcast(ch, json.dumps(err_dict))
+
+                time.sleep(0.5)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+
+vlc_event_broker = VlcEventBroker()
+
+
+# =============================================================================
+# System Hardware Controller (Audio, Brightness, Media Keys, Power)
+# =============================================================================
+
 HAS_PYCAW = False
-if 'windows' in OS_NAME:
+if "windows" in OS_NAME:
     try:
         from comtypes import CLSCTX_ALL
+        from ctypes import POINTER, cast
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-        from ctypes import cast, POINTER
+
         HAS_PYCAW = True
-        print("[Audio] Windows Core Audio (Pycaw) loaded.")
+        logger.info("[Audio] Windows Core Audio (Pycaw) loaded.")
     except Exception:
-        print("[Audio Notice] Pycaw not detected. For native Windows volume control: pip install pycaw")
+        logger.info("[Audio Notice] Pycaw not detected. For native Windows volume control: pip install pycaw")
+
 
 def _get_pycaw_volume():
     if not HAS_PYCAW:
         return None
     try:
         devices = AudioUtilities.GetSpeakers()
-        if hasattr(devices, 'EndpointVolume'):
+        if hasattr(devices, "EndpointVolume"):
             return devices.EndpointVolume
-        if hasattr(devices, 'Activate'):
+        if hasattr(devices, "Activate"):
             interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
             return cast(interface, POINTER(IAudioEndpointVolume))
-        if hasattr(devices, '_dev') and hasattr(devices._dev, 'Activate'):
+        if hasattr(devices, "_dev") and hasattr(devices._dev, "Activate"):
             interface = devices._dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
             return cast(interface, POINTER(IAudioEndpointVolume))
     except Exception as e:
-        print(f"[Audio Error] Pycaw get endpoint failed: {e}")
+        logger.warning("[Audio Error] Pycaw get endpoint failed: %s", e)
     return None
+
 
 def set_windows_volume(vol_percent):
     clamped = max(0, min(100, int(vol_percent)))
@@ -760,15 +1367,16 @@ def set_windows_volume(vol_percent):
                 vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
                 return True
         except Exception as e:
-            print(f"[Audio Error] Pycaw set volume failed: {e}")
+            logger.warning("[Audio Error] Pycaw set volume failed: %s", e)
     if shutil.which("nircmd"):
         try:
             raw_vol = int((clamped / 100.0) * 65535)
-            subprocess.run(f"nircmd setsysvolume {raw_vol}", shell=True)
+            _run_cmd_quiet(["nircmd", "setsysvolume", str(raw_vol)])
             return True
         except Exception:
             pass
     return False
+
 
 def set_windows_mute(mute_bool):
     if HAS_PYCAW:
@@ -778,97 +1386,179 @@ def set_windows_mute(mute_bool):
                 vol.SetMute(1 if mute_bool else 0, None)
                 return True
         except Exception as e:
-            print(f"[Audio Error] Pycaw mute failed: {e}")
+            logger.warning("[Audio Error] Pycaw mute failed: %s", e)
     if shutil.which("nircmd"):
         try:
-            subprocess.run(f"nircmd mutesysvolume {1 if mute_bool else 0}", shell=True)
+            _run_cmd_quiet(["nircmd", "mutesysvolume", "1" if mute_bool else "0"])
             return True
         except Exception:
             pass
     return False
+
 
 def get_windows_audio():
     if HAS_PYCAW:
         try:
             vol = _get_pycaw_volume()
             if vol:
-                v = int(round(vol.GetMasterVolumeLevelScalar() * 100))
+                v = max(0, min(100, int(round(vol.GetMasterVolumeLevelScalar() * 100))))
                 m = bool(vol.GetMute())
                 return v, m
         except Exception as e:
-            print(f"[Audio Error] Pycaw get audio failed: {e}")
+            logger.warning("[Audio Error] Pycaw get audio failed: %s", e)
     return 50, False
+
+
+def get_system_audio():
+    if "windows" in OS_NAME:
+        return get_windows_audio()
+    if "darwin" in OS_NAME:
+        try:
+            out = _check_output_quiet(["osascript", "-e", "output volume of (get volume settings)"], timeout=2.0).strip()
+            muted_out = _check_output_quiet(
+                ["osascript", "-e", "output muted of (get volume settings)"], timeout=2.0
+            ).strip()
+            return max(0, min(100, int(out))), (muted_out == "true")
+        except Exception:
+            return 50, False
+    # Linux: amixer / pactl best-effort readout
+    try:
+        out = _check_output_quiet(["amixer", "sget", "Master"], timeout=2.0)
+        vol_match = re.search(r"\[(\d{1,3})%\]", out)
+        mute_match = re.search(r"\[(on|off)\]", out)
+        vol = max(0, min(100, int(vol_match.group(1)))) if vol_match else 50
+        muted = (mute_match.group(1) == "off") if mute_match else False
+        return vol, muted
+    except Exception:
+        return 50, False
+
+
+def set_system_volume(vol_percent):
+    clamped = max(0, min(100, int(vol_percent)))
+    if "windows" in OS_NAME:
+        set_windows_volume(clamped)
+    elif "darwin" in OS_NAME:
+        try:
+            _run_cmd_quiet(["osascript", "-e", f"set volume output volume {clamped}"], timeout=2.5)
+        except Exception as e:
+            logger.warning("[Audio Error] macOS volume set failed: %s", e)
+    else:
+        for cmd in (
+            ["amixer", "-D", "pulse", "sset", "Master", f"{clamped}%"],
+            ["amixer", "sset", "Master", f"{clamped}%"],
+            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{clamped}%"],
+        ):
+            try:
+                res = _run_cmd_quiet(cmd, timeout=2.5)
+                if res.returncode == 0:
+                    break
+            except Exception:
+                continue
+    return clamped
+
+
+def set_system_mute(muted):
+    muted_bool = bool(muted)
+    if "windows" in OS_NAME:
+        set_windows_mute(muted_bool)
+    elif "darwin" in OS_NAME:
+        try:
+            _run_cmd_quiet(["osascript", "-e", f"set volume output muted {str(muted_bool).lower()}"], timeout=2.5)
+        except Exception as e:
+            logger.warning("[Audio Error] macOS mute set failed: %s", e)
+    else:
+        state_arg = "mute" if muted_bool else "unmute"
+        for cmd in (
+            ["amixer", "-D", "pulse", "sset", "Master", state_arg],
+            ["amixer", "sset", "Master", state_arg],
+            ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted_bool else "0"],
+        ):
+            try:
+                res = _run_cmd_quiet(cmd, timeout=2.5)
+                if res.returncode == 0:
+                    break
+            except Exception:
+                continue
+    return muted_bool
+
 
 CURRENT_BRIGHTNESS = 80
 MONITORS_CACHE = []
+_BRIGHTNESS_LOCK = threading.Lock()
+
 
 def get_monitors_brightness():
     global CURRENT_BRIGHTNESS, MONITORS_CACHE
     monitors = []
 
-    # 1. Primary approach: screen_brightness_control (supports multi-monitor on Windows and Linux)
     try:
         import screen_brightness_control as sbc
+
         try:
             detailed = sbc.get_brightness(detailed=True)
-            if isinstance(detailed, list) and len(detailed) > 0:
+            if isinstance(detailed, list) and detailed:
                 for idx, m in enumerate(detailed):
-                    m_name = m.get('name') or m.get('model') or f"Display {idx + 1}"
-                    m_val = m.get('brightness', 80)
-                    monitors.append({
-                        "id": str(idx),
-                        "name": str(m_name),
-                        "brightness": max(0, min(100, int(m_val)))
-                    })
+                    m_name = m.get("name") or m.get("model") or f"Display {idx + 1}"
+                    m_val = m.get("brightness", 80)
+                    monitors.append(
+                        {"id": str(idx), "name": str(m_name), "brightness": max(0, min(100, int(m_val)))}
+                    )
                 if monitors:
-                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                    MONITORS_CACHE = monitors
-                    return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+                    with _BRIGHTNESS_LOCK:
+                        CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                        MONITORS_CACHE = monitors
+                    return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
         except Exception:
             pass
 
         b = sbc.get_brightness()
-        if isinstance(b, list) and len(b) > 0:
+        if isinstance(b, list) and b:
             for idx, val in enumerate(b):
-                monitors.append({
-                    "id": str(idx),
-                    "name": f"Display {idx + 1}",
-                    "brightness": max(0, min(100, int(val)))
-                })
-            CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-            MONITORS_CACHE = monitors
-            return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
-        elif isinstance(b, (int, float)):
-            CURRENT_BRIGHTNESS = int(b)
-            monitors = [{"id": "0", "name": "Primary Display", "brightness": CURRENT_BRIGHTNESS}]
-            MONITORS_CACHE = monitors
-            return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+                monitors.append(
+                    {"id": str(idx), "name": f"Display {idx + 1}", "brightness": max(0, min(100, int(val)))}
+                )
+            with _BRIGHTNESS_LOCK:
+                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                MONITORS_CACHE = monitors
+            return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+        if isinstance(b, (int, float)):
+            clamped = max(0, min(100, int(b)))
+            monitors = [{"id": "0", "name": "Primary Display", "brightness": clamped}]
+            with _BRIGHTNESS_LOCK:
+                CURRENT_BRIGHTNESS = clamped
+                MONITORS_CACHE = monitors
+            return {"supported": True, "brightness": clamped, "monitors": monitors}
     except Exception:
         pass
 
-    # 2. Windows WMI fallback (Get-CimInstance WmiMonitorBrightness)
-    if 'windows' in OS_NAME:
+    if "windows" in OS_NAME:
         try:
-            cmd = "powershell -Command \"Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Select-Object -ExpandProperty CurrentBrightness\""
-            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL).decode().strip()
-            lines = [l.strip() for l in out.splitlines() if l.strip().isdigit()]
+            out = _check_output_quiet(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Select-Object -ExpandProperty CurrentBrightness",
+                ],
+                timeout=3.0,
+            ).strip()
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip().isdigit()]
             if lines:
                 for idx, line in enumerate(lines):
-                    monitors.append({
-                        "id": str(idx),
-                        "name": f"Monitor {idx + 1}",
-                        "brightness": max(0, min(100, int(line)))
-                    })
-                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                MONITORS_CACHE = monitors
-                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+                    monitors.append(
+                        {"id": str(idx), "name": f"Monitor {idx + 1}", "brightness": max(0, min(100, int(line)))}
+                    )
+                with _BRIGHTNESS_LOCK:
+                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                    MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
         except Exception:
             pass
 
-    # 3. macOS 'brightness -l' fallback
-    elif 'darwin' in OS_NAME:
+    elif "darwin" in OS_NAME:
         try:
-            out = subprocess.check_output("brightness -l", shell=True, stderr=subprocess.DEVNULL).decode()
+            out = _check_output_quiet(["brightness", "-l"], timeout=3.0)
             display_count = 0
             for line in out.splitlines():
                 line_lower = line.lower()
@@ -876,345 +1566,317 @@ def get_monitors_brightness():
                     val_str = line.split("=" if "=" in line else ":")[-1].strip()
                     try:
                         val = float(val_str)
-                        monitors.append({
-                            "id": str(display_count),
-                            "name": f"Display {display_count + 1}",
-                            "brightness": max(0, min(100, int(val * 100)))
-                        })
+                        monitors.append(
+                            {
+                                "id": str(display_count),
+                                "name": f"Display {display_count + 1}",
+                                "brightness": max(0, min(100, int(val * 100))),
+                            }
+                        )
                         display_count += 1
                     except Exception:
                         pass
                 elif "display" in line_lower and "brightness" in line_lower:
                     try:
                         val = float(line.split()[-1].strip())
-                        monitors.append({
-                            "id": str(display_count),
-                            "name": f"Display {display_count + 1}",
-                            "brightness": max(0, min(100, int(val * 100)))
-                        })
+                        monitors.append(
+                            {
+                                "id": str(display_count),
+                                "name": f"Display {display_count + 1}",
+                                "brightness": max(0, min(100, int(val * 100))),
+                            }
+                        )
                         display_count += 1
                     except Exception:
                         pass
             if monitors:
-                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                MONITORS_CACHE = monitors
-                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+                with _BRIGHTNESS_LOCK:
+                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+                    MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
         except Exception:
             pass
 
-    # 4. Linux 'brightnessctl' fallback
-    elif 'linux' in OS_NAME:
+    else:
         try:
-            out = subprocess.check_output("brightnessctl g", shell=True, stderr=subprocess.DEVNULL).decode().strip()
-            max_b = subprocess.check_output("brightnessctl m", shell=True, stderr=subprocess.DEVNULL).decode().strip()
+            out = _check_output_quiet(["brightnessctl", "g"], timeout=2.5).strip()
+            max_b = _check_output_quiet(["brightnessctl", "m"], timeout=2.5).strip()
             if out.isdigit() and max_b.isdigit() and int(max_b) > 0:
-                val = int((int(out) / int(max_b)) * 100)
-                CURRENT_BRIGHTNESS = val
+                val = max(0, min(100, int((int(out) / int(max_b)) * 100)))
                 monitors = [{"id": "0", "name": "Built-in Display", "brightness": val}]
-                MONITORS_CACHE = monitors
-                return {"supported": True, "brightness": CURRENT_BRIGHTNESS, "monitors": monitors}
+                with _BRIGHTNESS_LOCK:
+                    CURRENT_BRIGHTNESS = val
+                    MONITORS_CACHE = monitors
+                return {"supported": True, "brightness": val, "monitors": monitors}
         except Exception:
             pass
 
-    # If all detection methods fail, brightness control is unsupported on this PC hardware/monitor
     return {
         "supported": False,
         "brightness": 0,
         "monitors": [],
-        "error": "Display brightness is not supported by this PC's hardware or display drivers."
+        "error": "Display brightness is not supported by this PC's hardware or display drivers.",
     }
 
+
 def get_system_brightness():
-    res = get_monitors_brightness()
-    return res.get("brightness", 0)
+    return get_monitors_brightness().get("brightness", 0)
+
 
 def set_system_brightness(percent, display_id=None):
     global CURRENT_BRIGHTNESS
     clamped = max(0, min(100, int(percent)))
-    CURRENT_BRIGHTNESS = clamped
+    with _BRIGHTNESS_LOCK:
+        CURRENT_BRIGHTNESS = clamped
 
-    # 1. Try screen_brightness_control
     try:
         import screen_brightness_control as sbc
+
         if display_id is not None and str(display_id).lower() != "all":
             try:
-                target_idx = int(display_id)
-                sbc.set_brightness(clamped, display=target_idx)
+                sbc.set_brightness(clamped, display=int(display_id))
                 return True
             except Exception:
                 sbc.set_brightness(clamped, display=str(display_id))
                 return True
-        else:
-            sbc.set_brightness(clamped)
-            return True
+        sbc.set_brightness(clamped)
+        return True
     except Exception:
         pass
 
-    # 2. Windows WMI fallback
-    if 'windows' in OS_NAME:
+    if "windows" in OS_NAME:
         try:
-            cmd = f"powershell -Command \"(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, {clamped})\""
-            subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _run_cmd_quiet(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    f"(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, {clamped})",
+                ],
+                timeout=3.0,
+            )
             return True
         except Exception:
             pass
-
-    # 3. macOS fallback
-    elif 'darwin' in OS_NAME:
+    elif "darwin" in OS_NAME:
         try:
             if display_id is not None and str(display_id).isdigit():
-                subprocess.run(f"brightness -d {display_id} {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                _run_cmd_quiet(["brightness", "-d", str(display_id), str(clamped / 100.0)], timeout=2.5)
             else:
-                subprocess.run(f"brightness {clamped / 100.0}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                _run_cmd_quiet(["brightness", str(clamped / 100.0)], timeout=2.5)
             return True
         except Exception:
             pass
-
-    # 4. Linux fallback
-    elif 'linux' in OS_NAME:
+    else:
         try:
-            subprocess.run(f"brightnessctl set {clamped}%", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _run_cmd_quiet(["brightnessctl", "set", f"{clamped}%"], timeout=2.5)
             return True
         except Exception:
             pass
 
     return False
 
+
+def send_system_media_key(key_code_win, mac_cmds, linux_cmds):
+    if "windows" in OS_NAME:
+        try:
+            import ctypes
+
+            keyeventf_extended = 0x0001
+            keyeventf_keyup = 0x0002
+            ctypes.windll.user32.keybd_event(key_code_win, 0, keyeventf_extended, 0)
+            time.sleep(0.05)
+            ctypes.windll.user32.keybd_event(key_code_win, 0, keyeventf_extended | keyeventf_keyup, 0)
+            return True
+        except Exception as e:
+            logger.warning("[Media] Windows keybd_event error: %s", e)
+            return False
+
+    cmd_list = mac_cmds if "darwin" in OS_NAME else linux_cmds
+    for cmd in cmd_list:
+        try:
+            res = _run_cmd_quiet(cmd, timeout=2.0)
+            if res.returncode == 0:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _delayed_exec(args, delay_sec=1.5):
+    clamped_delay = max(0.0, min(86400.0, float(delay_sec)))
+
+    def worker():
+        try:
+            time.sleep(clamped_delay)
+            _run_cmd_quiet(args, timeout=5.0)
+        except Exception as e:
+            logger.warning("[Power Error] Delayed command execution failed: %s", e)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def _dispatch_power_action(action, delay=0):
+    clamped_delay = max(0, min(86400, int(delay)))
+
+    if action == "shutdown":
+        if "windows" in OS_NAME:
+            if clamped_delay > 0:
+                _run_cmd_quiet(["shutdown", "/s", "/t", str(clamped_delay)])
+            else:
+                _delayed_exec(["shutdown", "/s", "/t", "0"], 1.5)
+        elif "darwin" in OS_NAME:
+            _delayed_exec(["sudo", "shutdown", "-h", "now"], 1.5 if clamped_delay == 0 else clamped_delay)
+        else:
+            _delayed_exec(["systemctl", "poweroff"], 1.5 if clamped_delay == 0 else clamped_delay)
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "shutdown", "delay": clamped_delay},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return {"result": "shutdown initiated", "delay": clamped_delay, "status": "scheduled", "state_version": ver}
+
+    if action == "restart":
+        if "windows" in OS_NAME:
+            if clamped_delay > 0:
+                _run_cmd_quiet(["shutdown", "/r", "/t", str(clamped_delay)])
+            else:
+                _delayed_exec(["shutdown", "/r", "/t", "0"], 1.5)
+        elif "darwin" in OS_NAME:
+            _delayed_exec(["sudo", "shutdown", "-r", "now"], 1.5 if clamped_delay == 0 else clamped_delay)
+        else:
+            _delayed_exec(["systemctl", "reboot"], 1.5 if clamped_delay == 0 else clamped_delay)
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "restart", "delay": clamped_delay},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return {"result": "restart initiated", "delay": clamped_delay, "status": "scheduled", "state_version": ver}
+
+    if action == "hibernate":
+        if "windows" in OS_NAME:
+            _delayed_exec(["shutdown", "/h"], 1.5)
+        elif "darwin" in OS_NAME:
+            _delayed_exec(["pmset", "sleepnow"], 1.5)
+        else:
+            _delayed_exec(["systemctl", "hibernate"], 1.5)
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "hibernate"},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return {"result": "hibernate initiated", "status": "scheduled", "state_version": ver}
+
+    if action == "sleep":
+        if "windows" in OS_NAME:
+            _delayed_exec(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], 1.5)
+        elif "darwin" in OS_NAME:
+            _delayed_exec(["pmset", "sleepnow"], 1.5)
+        else:
+            _delayed_exec(["systemctl", "suspend"], 1.5)
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "sleep"},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return {"result": "sleep initiated", "status": "scheduled", "state_version": ver}
+
+    if action == "lock":
+        if "windows" in OS_NAME:
+            _run_cmd_quiet(["rundll32.exe", "user32.dll,LockWorkStation"])
+        elif "darwin" in OS_NAME:
+            _run_cmd_quiet(["pmset", "displaysleepnow"])
+        else:
+            _run_cmd_quiet(["loginctl", "lock-session"])
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "lock"},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return {"result": "lock initiated", "state_version": ver}
+
+    if action == "cancel":
+        if "windows" in OS_NAME:
+            _run_cmd_quiet(["shutdown", "/a"])
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "cancel"},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return {"result": "cancelled", "state_version": ver}
+
+    raise ValueError(f"Unsupported power action: {action}")
+
+
+# =============================================================================
+# Security Helpers, Request Guards & Flask Error Handlers
+# =============================================================================
+
 @app.errorhandler(ValueError)
 def handle_value_error(e):
     return jsonify({"error": str(e)}), 400
+
 
 @app.errorhandler(403)
 def handle_forbidden_error(e):
     return jsonify({"error": getattr(e, "description", "Forbidden: Access denied.")}), 403
 
+
 @app.errorhandler(401)
 def handle_unauthorized_error(e):
     return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or PIN required.")}), 401
+
 
 @app.errorhandler(500)
 def handle_internal_error(e):
     return jsonify({"error": "Internal server error occurred on PC companion."}), 500
 
-def is_request_https():
-    return True
 
-def decrypt_payload_if_needed(raw_data):
-    return raw_data if isinstance(raw_data, dict) else {}
-
-def format_payload_str(data_dict, request_was_encrypted=False):
-    return json.dumps(data_dict)
-
-def format_response(data_dict, request_was_encrypted=False):
-    return jsonify(data_dict)
-
-# Connection tracking for Auto-Discovery Beacon:
-# Stops broadcasting when connected, restarts if idle > 3 hours
-LAST_CONNECTION_TIME = 0.0
-IS_CONNECTED = False
-IDLE_RESTART_THRESHOLD = int(os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600)))
+def get_multi_header(*names, default=""):
+    for name in names:
+        val = request.headers.get(name)
+        if val:
+            return val
+    return default
 
 
 def is_localhost_ip(remote_ip):
     if not remote_ip:
         return False
-    return remote_ip in ('127.0.0.1', '::1', 'localhost') or str(remote_ip).startswith('127.')
+    return remote_ip in ("127.0.0.1", "::1", "localhost") or str(remote_ip).startswith("127.")
 
-@app.before_request
-def guard_web_dashboard():
-    if request.path == '/' or request.path.startswith('/api/web/'):
-        if not is_localhost_ip(request.remote_addr):
-            html = (
-                "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-                "<title>403 Forbidden - Localhost Only</title>"
-                "<style>body { background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }"
-                ".card { background: #151f32; border: 1px solid #ef4444; border-radius: 16px; padding: 36px; max-width: 500px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }"
-                "h1 { color: #ef4444; margin-top: 0; font-size: 24px; font-weight: 700; }"
-                "p { color: #94a3b8; font-size: 14px; line-height: 1.6; margin: 12px 0; }"
-                ".ip { font-family: monospace; background: #0b1120; padding: 4px 8px; border-radius: 6px; color: #f59e0b; border: 1px solid #2e3d56; }"
-                "</style></head><body>"
-                "<div class='card'>"
-                "<h1>Access Denied (403)</h1>"
-                "<p>The Lazy Assistant Web Management Dashboard is strictly restricted to local administration on the host PC (<span class='ip'>localhost</span>) for security.</p>"
-                "<p>Detected Remote IP: <span class='ip'>" + str(request.remote_addr) + "</span></p>"
-                "<p>Mobile devices should connect using the Lazy Assistant Android application.</p>"
-                "</div></body></html>"
-            )
-            return Response(html, status=403, mimetype='text/html')
 
-@app.before_request
-def authenticate_request():
-    global LAST_CONNECTION_TIME, IS_CONNECTED
+def is_localhost_origin(origin_or_referer):
+    if not origin_or_referer:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(origin_or_referer)
+        host = (parsed.hostname or "").lower()
+        return host in ("localhost", "127.0.0.1", "::1")
+    except Exception:
+        return False
 
-    # Whitelist onboarding and health endpoints from pre-request auth
-    if request.path == "/" or request.path.startswith("/api/web/") or request.path in ["/health", "/pair"]:
-        return None
 
-    now = time.time()
-    LAST_CONNECTION_TIME = now
-    if not IS_CONNECTED:
-        IS_CONNECTED = True
-        print(f"\n[Auto-Discovery] Connection established with client {request.remote_addr} ({request.method} {request.path}).")
-        print("  -> Stopping UDP broadcast beacon (device is now connected).")
+def require_admin(action_label="This action"):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            if getattr(request, "_client_role", "guest") != "admin":
+                return (
+                    jsonify(
+                        {
+                            "error": f"Forbidden: {action_label} is restricted to Admin devices. Your device is connected as Guest."
+                        }
+                    ),
+                    403,
+                )
+            return fn(*args, **kwargs)
 
-    # 1. Extract Device Identity and Track Activity
-    device_id = (
-        request.headers.get("X-LazyAss-Device-Id") or
-        request.headers.get("X-LazyAssistant-Device-Id") or
-        request.headers.get("X-DeskPulse-Device-Id") or
-        request.headers.get("X-Device-Id") or
-        "default_device"
-    )
-    device_name = (
-        request.headers.get("X-LazyAss-Device-Name") or
-        request.headers.get("X-LazyAssistant-Device-Name") or
-        request.headers.get("X-DeskPulse-Device-Name") or
-        request.headers.get("X-Device-Name") or
-        request.remote_addr
-    )
-    record_client_activity(device_id, device_name, request.remote_addr)
-    request._device_id = device_id
-    request._device_name = device_name
+        return wrapper
 
-    auth_header = request.headers.get("Authorization", "")
-    custom_token = (
-        request.headers.get("X-LazyAssistant-Token") or
-        request.headers.get("X-LazyAss-Token", "") or
-        request.headers.get("X-DeskPulse-Token", "")
-    )
-    token = ""
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:].strip()
-    elif custom_token:
-        token = custom_token.strip()
+    return decorator
 
-    client_role = get_device_role(device_id, provided_token=token)
-    request._client_role = client_role
-
-    cdata = load_clients_data()
-    known_devices = cdata.get("devices", {})
-    is_valid_device_token = False
-    if token:
-        if device_id in known_devices and known_devices[device_id].get("token") == token:
-            is_valid_device_token = True
-        else:
-            for did, dinfo in known_devices.items():
-                if dinfo.get("token") == token:
-                    is_valid_device_token = True
-                    if device_id and device_id != "default_device" and device_id != did:
-                        known_devices[device_id] = dinfo
-                        save_clients_data(cdata)
-                    break
-
-    # 2. Enforce Token Authentication (HMAC Token Auth over HTTPS)
-    is_authenticated = bool(AUTH_TOKEN and token == AUTH_TOKEN) or is_valid_device_token
-    if not is_authenticated:
-        if AUTH_TOKEN or request.path not in ('/status', '/events'):
-            return jsonify({
-                "error": "Authentication required: PC server requires an Auth Token or paired device PIN, but your app profile has an invalid or missing token."
-            }), 401
-
-    # Check HMAC-SHA256 signature if present
-    sig = (
-        request.headers.get("X-LazyAssistant-Signature") or
-        request.headers.get("X-LazyAss-Signature", "") or
-        request.headers.get("X-DeskPulse-Signature", "")
-    )
-    ts = (
-        request.headers.get("X-LazyAssistant-Timestamp") or
-        request.headers.get("X-LazyAss-Timestamp", "") or
-        request.headers.get("X-DeskPulse-Timestamp", "")
-    )
-    if sig and ts:
-        body_str = request.get_data(as_text=True)
-        payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
-        effective_key = token if is_valid_device_token else AUTH_TOKEN
-        if effective_key:
-            expected = hmac.new(effective_key.encode('utf-8'), payload.encode('utf-8'), hashlib.sha256).hexdigest()
-            if not hmac.compare_digest(sig, expected):
-                return jsonify({"error": "Forbidden: HMAC signature mismatch"}), 403
-
-@app.route('/status', methods=['GET'])
-def status():
-    cdata = load_clients_data()
-    data = {
-        "status": "online",
-        "app": "Lazy Assistant",
-        "hostname": platform.node(),
-        "os": OS_NAME,
-        "platform": platform.platform(),
-        "authenticated": True,
-        "e2ee_enabled": False,
-        "only_e2ee": False,
-        "use_https": True,
-        "state_version": STATE_VERSION,
-        "device_role": getattr(request, "_client_role", "admin"),
-        "device_id": getattr(request, "_device_id", "default_device"),
-        "active_clients": len(get_active_clients()),
-        "paired_clients": len(cdata.get("devices", {}))
-    }
-    return jsonify(data)
-
-@app.route('/events', methods=['GET'])
-def system_events_stream():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    client_queue = queue.Queue(maxsize=50)
-    with subscribers_lock:
-        system_event_subscribers.append(client_queue)
-
-    def event_stream():
-        try:
-            init_vol = 50
-            init_mute = False
-            if 'windows' in OS_NAME:
-                init_vol, init_mute = get_windows_audio()
-            elif 'darwin' in OS_NAME:
-                try:
-                    out = subprocess.check_output("osascript -e 'output volume of (get volume settings)'", shell=True).decode().strip()
-                    muted_out = subprocess.check_output("osascript -e 'output muted of (get volume settings)'", shell=True).decode().strip()
-                    init_vol, init_mute = int(out), (muted_out == "true")
-                except Exception:
-                    init_vol, init_mute = 50, False
-            else:
-                init_vol, init_mute = 50, False
-
-            b_info = get_monitors_brightness()
-            snapshot = {
-                "version": STATE_VERSION,
-                "event": "initial_state",
-                "data": {
-                    "volume": init_vol,
-                    "muted": init_mute,
-                    "brightness": b_info.get("brightness", 80),
-                    "brightness_supported": b_info.get("supported", False),
-                    "monitors": b_info.get("monitors", []),
-                    "active_clients": len(get_active_clients()),
-                    "role": getattr(request, "_client_role", "guest")
-                },
-                "timestamp": time.time()
-            }
-            yield f"data: {format_payload_str(snapshot, is_enc)}\n\n"
-
-            while True:
-                try:
-                    raw_msg = client_queue.get(timeout=15.0)
-                    msg_obj = json.loads(raw_msg)
-                    yield f"data: {format_payload_str(msg_obj, is_enc)}\n\n"
-                except queue.Empty:
-                    yield ": keep-alive\n\n"
-        finally:
-            with subscribers_lock:
-                if client_queue in system_event_subscribers:
-                    system_event_subscribers.remove(client_queue)
-
-    return Response(stream_with_context(event_stream()), mimetype='text/event-stream', headers={
-        'Cache-Control': 'no-cache',
-        'X-Accel-Buffering': 'no',
-        'Connection': 'keep-alive'
-    })
 
 def compute_qr_hmac(host, port, role, ts, secret):
     if not secret:
@@ -1222,21 +1884,26 @@ def compute_qr_hmac(host, port, role, ts, secret):
     data_str = f"v=1&host={host}&port={port}&role={role.lower()}&ts={ts}"
     return hmac.new(secret.encode("utf-8"), data_str.encode("utf-8"), hashlib.sha256).hexdigest()
 
+
 def verify_qr_signature(role, ts, sig, host="", port=0):
     if not sig or not ts:
         return False
+    with runtime_state._lock:
+        master_token = runtime_state.auth_token
+        admin_pin = runtime_state.admin_pin
+        server_port = runtime_state.port
+
     candidate_secrets = set()
-    if AUTH_TOKEN:
-        candidate_secrets.add(AUTH_TOKEN)
-    if ADMIN_PIN:
-        candidate_secrets.add(ADMIN_PIN)
+    if master_token:
+        candidate_secrets.add(master_token)
+    if admin_pin:
+        candidate_secrets.add(admin_pin)
 
     cdata = load_clients_data()
     for dev in cdata.get("devices", {}).values():
         if dev.get("role") == "admin" and dev.get("token"):
             candidate_secrets.add(dev["token"])
 
-    server_port = getattr(cli_args, 'port', DEFAULT_PORT)
     candidate_ports = [port] if port else []
     if server_port not in candidate_ports:
         candidate_ports.append(server_port)
@@ -1256,36 +1923,265 @@ def verify_qr_signature(role, ts, sig, host="", port=0):
     except Exception:
         pass
 
+    sig_lower = sig.strip().lower()
     for secret in candidate_secrets:
         for chost in candidate_hosts:
             for cport in candidate_ports:
-                expected = compute_qr_hmac(chost, cport, role, ts, secret)
-                if hmac.compare_digest(expected, sig.lower()):
+                expected = compute_qr_hmac(chost, cport, role, ts, secret).lower()
+                if expected and hmac.compare_digest(expected, sig_lower):
                     return True
     return False
 
-@app.route('/pair', methods=['POST'])
-def pair_device():
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
+
+def _validate_hmac_timestamp(ts_raw):
     try:
-        data = decrypt_payload_if_needed(raw_data)
-    except Exception as e:
-        print(f"[Pairing] Payload decryption warning: {e}, using raw data if dict")
-        data = raw_data if isinstance(raw_data, dict) else {}
+        ts_val = float(ts_raw)
+    except (ValueError, TypeError):
+        return False
+    # Android sends epoch milliseconds (13 digits); tolerate seconds (10 digits) as well
+    ts_seconds = ts_val / 1000.0 if ts_val > 1e12 else ts_val
+    return abs(time.time() - ts_seconds) <= REPLAY_WINDOW_SECONDS
+
+
+@app.before_request
+def guard_web_dashboard():
+    if not (request.path == "/" or request.path.startswith("/api/web/")):
+        return None
+
+    if not is_localhost_ip(request.remote_addr):
+        if request.path.startswith("/api/web/"):
+            return jsonify({"error": "Forbidden: Localhost administration only."}), 403
+        safe_ip = html.escape(str(request.remote_addr or "unknown"))
+        denied_html = (
+            "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            "<title>403 Forbidden - Localhost Only</title>"
+            "<style>body { background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; "
+            "display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }"
+            ".card { background: #151f32; border: 1px solid #ef4444; border-radius: 16px; padding: 36px; max-width: 500px; text-align: center; "
+            "box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }"
+            "h1 { color: #ef4444; margin-top: 0; font-size: 24px; font-weight: 700; }"
+            "p { color: #94a3b8; font-size: 14px; line-height: 1.6; margin: 12px 0; }"
+            ".ip { font-family: monospace; background: #0b1120; padding: 4px 8px; border-radius: 6px; color: #f59e0b; border: 1px solid #2e3d56; }"
+            "</style></head><body>"
+            "<div class='card'>"
+            "<h1>Access Denied (403)</h1>"
+            "<p>The Lazy Assistant Web Management Dashboard is strictly restricted to local administration on the host PC "
+            "(<span class='ip'>localhost</span>) for security.</p>"
+            f"<p>Detected Remote IP: <span class='ip'>{safe_ip}</span></p>"
+            "<p>Mobile devices should connect using the Lazy Assistant Android application.</p>"
+            "</div></body></html>"
+        )
+        return Response(denied_html, status=403, mimetype="text/html")
+
+    if request.path.startswith("/api/web/") and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        origin = request.headers.get("Origin") or request.headers.get("Referer") or ""
+        if origin and not is_localhost_origin(origin):
+            return jsonify({"error": "Forbidden: Cross-origin request rejected."}), 403
+        csrf_header = request.headers.get("X-CSRF-Token", "")
+        if not csrf_header or not hmac.compare_digest(csrf_header, runtime_state.dashboard_csrf_token):
+            return jsonify({"error": "Forbidden: Missing or invalid dashboard CSRF token."}), 403
+    return None
+
+
+@app.before_request
+def authenticate_request():
+    if request.path == "/" or request.path.startswith("/api/web/") or request.path in ("/health", "/pair"):
+        return None
+
+    first_connect = runtime_state.record_connection()
+    if first_connect:
+        logger.info(
+            "[Auto-Discovery] Connection established with client %s (%s %s). Stopping UDP beacon.",
+            request.remote_addr,
+            request.method,
+            request.path,
+        )
+
+    device_id = get_multi_header(
+        "X-LazyAss-Device-Id",
+        "X-LazyAssistant-Device-Id",
+        "X-DeskPulse-Device-Id",
+        "X-Device-Id",
+        default="default_device",
+    )
+    device_name = get_multi_header(
+        "X-LazyAss-Device-Name",
+        "X-LazyAssistant-Device-Name",
+        "X-DeskPulse-Device-Name",
+        "X-Device-Name",
+        default=request.remote_addr or "Unknown",
+    )
+    record_client_activity(device_id, device_name, request.remote_addr)
+    request._device_id = device_id
+    request._device_name = device_name
+
+    auth_header = request.headers.get("Authorization", "")
+    custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token", "X-DeskPulse-Token")
+    token = ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+    elif custom_token:
+        token = custom_token.strip()
+
+    request._client_role = get_device_role(device_id, provided_token=token)
+
+    with runtime_state._lock:
+        master_token = runtime_state.auth_token
+
+    cdata = load_clients_data()
+    known_devices = cdata.get("devices", {})
+    is_valid_device_token = False
+    if token:
+        if device_id in known_devices and hmac.compare_digest(known_devices[device_id].get("token", ""), token):
+            is_valid_device_token = True
+        else:
+            for did, dinfo in known_devices.items():
+                if dinfo.get("token") and hmac.compare_digest(dinfo["token"], token):
+                    is_valid_device_token = True
+                    if device_id and device_id != "default_device" and device_id != did:
+                        known_devices[device_id] = dinfo
+                        save_clients_data(cdata)
+                    break
+
+    is_master_match = bool(master_token and token and hmac.compare_digest(master_token, token))
+    is_authenticated = is_master_match or is_valid_device_token
+    if not is_authenticated:
+        if master_token or request.path not in ("/status", "/events"):
+            return (
+                jsonify(
+                    {
+                        "error": "Authentication required: PC server requires an Auth Token or paired device PIN, "
+                        "but your app profile has an invalid or missing token."
+                    }
+                ),
+                401,
+            )
+
+    sig = get_multi_header("X-LazyAssistant-Signature", "X-LazyAss-Signature", "X-DeskPulse-Signature")
+    ts = get_multi_header("X-LazyAssistant-Timestamp", "X-LazyAss-Timestamp", "X-DeskPulse-Timestamp")
+    if sig and ts:
+        if not _validate_hmac_timestamp(ts):
+            return jsonify({"error": "Forbidden: Request timestamp expired or outside replay window."}), 403
+        body_str = request.get_data(as_text=True)
+        payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
+        effective_key = token if is_valid_device_token else master_token
+        if effective_key:
+            expected = hmac.new(effective_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig.strip().lower(), expected.lower()):
+                return jsonify({"error": "Forbidden: HMAC signature mismatch"}), 403
+    return None
+
+
+# =============================================================================
+# Mobile API Routes (/health, /status, /events, /pair, /clients, /audio, /display, /media, /vlc, /power)
+# =============================================================================
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify(
+        {
+            "status": "ok",
+            "app": "Lazy Assistant",
+            "state_version": runtime_state.get_state_version(),
+        }
+    )
+
+
+@app.route("/status", methods=["GET"])
+def status():
+    cdata = load_clients_data()
+    return jsonify(
+        {
+            "status": "online",
+            "app": "Lazy Assistant",
+            "hostname": platform.node(),
+            "os": OS_NAME,
+            "platform": platform.platform(),
+            "authenticated": True,
+            "e2ee_enabled": False,
+            "only_e2ee": False,
+            "use_https": runtime_state.active_use_https,
+            "state_version": runtime_state.get_state_version(),
+            "device_role": getattr(request, "_client_role", "admin"),
+            "device_id": getattr(request, "_device_id", "default_device"),
+            "active_clients": len(get_active_clients()),
+            "paired_clients": len(cdata.get("devices", {})),
+        }
+    )
+
+
+@app.route("/events", methods=["GET"])
+def system_events_stream():
+    client_queue = queue.Queue(maxsize=50)
+    with _subscribers_lock:
+        _system_event_subscribers.append(client_queue)
+
+    client_role = getattr(request, "_client_role", "guest")
+
+    def event_stream():
+        try:
+            init_vol, init_mute = get_system_audio()
+            b_info = get_monitors_brightness()
+            snapshot = {
+                "version": runtime_state.get_state_version(),
+                "event": "initial_state",
+                "data": {
+                    "volume": init_vol,
+                    "muted": init_mute,
+                    "brightness": b_info.get("brightness", 80),
+                    "brightness_supported": b_info.get("supported", False),
+                    "monitors": b_info.get("monitors", []),
+                    "active_clients": len(get_active_clients()),
+                    "role": client_role,
+                },
+                "timestamp": time.time(),
+            }
+            yield f"data: {json.dumps(snapshot)}\n\n"
+
+            while True:
+                try:
+                    raw_msg = client_queue.get(timeout=15.0)
+                    yield f"data: {raw_msg}\n\n"
+                except queue.Empty:
+                    yield ": keep-alive\n\n"
+        finally:
+            with _subscribers_lock:
+                if client_queue in _system_event_subscribers:
+                    _system_event_subscribers.remove(client_queue)
+
+    return Response(
+        stream_with_context(event_stream()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.route("/pair", methods=["POST"])
+def pair_device():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        data = {}
+
     req_pin = str(data.get("pin", "")).strip()
     dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
-    dev_name = str(data.get("device_name", "")).strip() or getattr(request, "_device_name", request.remote_addr)
+    dev_name = str(data.get("device_name", "")).strip() or getattr(
+        request, "_device_name", request.remote_addr or "Mobile Device"
+    )
     req_role = str(data.get("role", "")).strip().lower()
     req_sig = str(data.get("sig", "")).strip()
     try:
         req_ts = int(data.get("ts", 0))
     except (ValueError, TypeError):
         req_ts = 0
-    server_port = getattr(cli_args, 'port', DEFAULT_PORT)
+
+    with runtime_state._lock:
+        server_port = runtime_state.port
+        admin_pin = runtime_state.admin_pin
+
     req_host = str(data.get("host", "")).strip()
     try:
         req_port = int(data.get("port", server_port))
@@ -1298,106 +2194,93 @@ def pair_device():
     is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port)
     is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port)
 
-    # Detect escalation: signature was issued for guest, but client requested admin
     if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
-        return jsonify({
-            "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
-        }), 403
+        return (
+            jsonify(
+                {
+                    "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+                }
+            ),
+            403,
+        )
 
     is_admin = False
-    if req_pin and req_pin == ADMIN_PIN:
+    if req_pin and admin_pin and hmac.compare_digest(req_pin, admin_pin):
         is_admin = True
     elif is_valid_admin_sig:
         is_admin = True
     elif req_role == "admin":
-        return jsonify({
-            "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
-        }), 403
+        return (
+            jsonify(
+                {
+                    "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+                }
+            ),
+            403,
+        )
     elif is_valid_guest_sig or req_role == "guest" or req_pin in ("0000", "guest", ""):
         is_admin = False
     else:
-        return jsonify({
-            "error": "Invalid pairing PIN. Please enter the 4-digit PIN shown on the PC server console."
-        }), 401
+        return jsonify({"error": "Invalid pairing PIN. Please enter the 4-digit PIN shown on the PC server."}), 401
 
     role = "admin" if is_admin else "guest"
     dev_token = secrets.token_hex(16)
+    now = time.time()
     devices[dev_id] = {
         "device_id": dev_id,
         "name": dev_name,
         "role": role,
         "token": dev_token,
-        "paired_at": time.time(),
-        "last_seen": time.time(),
-        "last_ip": request.remote_addr
+        "paired_at": now,
+        "last_seen": now,
+        "last_ip": request.remote_addr,
     }
     cdata["devices"] = devices
     save_clients_data(cdata)
 
-    broadcast_system_event("client_paired", {
-        "device_id": dev_id,
-        "name": dev_name,
-        "role": role,
-        "active_clients": len(get_active_clients())
-    }, source_device_id=dev_id)
-
-    print(f"\n[Pairing] Successfully paired device '{dev_name}' (ID: {dev_id[:8]}...) as role [{role.upper()}].")
-    res_payload = {
-        "status": "paired",
-        "device_id": dev_id,
-        "device_name": dev_name,
-        "role": role,
-        "token": dev_token,
-        "state_version": STATE_VERSION,
-        "use_https": True,
-        "e2ee_enabled": False
-    }
-    return jsonify(res_payload)
-
-@app.route('/clients', methods=['GET'])
-def list_clients():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
+    broadcast_system_event(
+        "client_paired",
+        {"device_id": dev_id, "name": dev_name, "role": role, "active_clients": len(get_active_clients())},
+        source_device_id=dev_id,
     )
-    cdata = load_clients_data()
-    devices = cdata.get("devices", {})
-    client_list = []
+
+    logger.info("[Pairing] Paired device '%s' (%s...) as [%s].", dev_name, dev_id[:8], role.upper())
+    return jsonify(
+        {
+            "status": "paired",
+            "device_id": dev_id,
+            "device_name": dev_name,
+            "role": role,
+            "token": dev_token,
+            "state_version": runtime_state.get_state_version(),
+            "use_https": runtime_state.active_use_https,
+            "e2ee_enabled": False,
+        }
+    )
+
+
+def _serialize_clients(devices_dict):
     now = time.time()
-    for did, dinfo in devices.items():
-        client_list.append({
-            "device_id": did,
-            "name": dinfo.get("name", did),
-            "role": dinfo.get("role", "guest"),
-            "paired_at": dinfo.get("paired_at", 0),
-            "last_seen": dinfo.get("last_seen", 0),
-            "last_ip": dinfo.get("last_ip", ""),
-            "is_active": (now - dinfo.get("last_seen", 0)) < 120.0
-        })
+    result = []
+    for did, dinfo in devices_dict.items():
+        result.append(
+            {
+                "device_id": did,
+                "name": dinfo.get("name", did),
+                "role": dinfo.get("role", "guest"),
+                "paired_at": dinfo.get("paired_at", 0),
+                "last_seen": dinfo.get("last_seen", 0),
+                "last_ip": dinfo.get("last_ip", ""),
+                "is_active": (now - dinfo.get("last_seen", 0)) < CLIENT_ACTIVE_TTL_SECONDS,
+            }
+        )
+    return result
 
-    return format_response({
-        "clients": client_list,
-        "active_count": len(get_active_clients()),
-        "state_version": STATE_VERSION,
-        "your_role": getattr(request, "_client_role", "guest"),
-        "admin_pin": ADMIN_PIN if getattr(request, "_client_role", "guest") == "admin" else None
-    }, is_enc)
 
-@app.route('/clients/revoke', methods=['POST'])
-@app.route('/clients/<path:target_dev_id>/revoke', methods=['POST', 'DELETE'])
-def revoke_client(target_dev_id=None):
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    data = decrypt_payload_if_needed(raw_data)
-    target_id = str(target_dev_id or data.get("device_id", "") or request.args.get("device_id", "")).strip()
-
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Only Admin devices can revoke connected clients."
-        }), 403
+def revoke_client_by_id(target_id, source_device_id=None):
+    target_id = str(target_id or "").strip()
+    if not target_id:
+        return None
 
     cdata = load_clients_data()
     devices = cdata.get("devices", {})
@@ -1418,371 +2301,201 @@ def revoke_client(target_dev_id=None):
         cdata["devices"] = devices
         save_clients_data(cdata)
 
-    with active_clients_lock:
-        if found_key in ACTIVE_CLIENTS:
-            act = ACTIVE_CLIENTS.pop(found_key)
-            device_name = act.get("name", device_name)
-        elif target_id in ACTIVE_CLIENTS:
-            act = ACTIVE_CLIENTS.pop(target_id)
-            device_name = act.get("name", device_name)
+    act = runtime_state.pop_active_client(found_key or target_id)
+    if act:
+        device_name = act.get("name", device_name)
+        if not found_key:
             found_key = target_id
 
     if found_key:
-        broadcast_system_event("client_revoked", {
-            "device_id": found_key,
-            "name": device_name
-        }, source_device_id=getattr(request, "_device_id", None))
+        broadcast_system_event(
+            "client_revoked",
+            {"device_id": found_key, "name": device_name},
+            source_device_id=source_device_id,
+        )
+        logger.info("[Pairing] Revoked access for device '%s' (%s).", device_name, found_key)
+        return found_key
+    return None
 
-        print(f"[Pairing] Revoked access for device '{device_name}' ({found_key}).")
-        return format_response({"status": "revoked", "device_id": found_key}, is_enc)
 
+@app.route("/clients", methods=["GET"])
+def list_clients():
+    cdata = load_clients_data()
+    client_role = getattr(request, "_client_role", "guest")
+    with runtime_state._lock:
+        admin_pin = runtime_state.admin_pin
+    return jsonify(
+        {
+            "clients": _serialize_clients(cdata.get("devices", {})),
+            "active_count": len(get_active_clients()),
+            "state_version": runtime_state.get_state_version(),
+            "your_role": client_role,
+            "admin_pin": admin_pin if client_role == "admin" else None,
+        }
+    )
+
+
+@app.route("/clients/revoke", methods=["POST"])
+@app.route("/clients/<path:target_dev_id>/revoke", methods=["POST", "DELETE"])
+@require_admin("Revoking connected clients")
+def revoke_client(target_dev_id=None):
+    data = request.get_json(silent=True) or {}
+    target_id = str(target_dev_id or data.get("device_id", "") or request.args.get("device_id", "")).strip()
+    found_key = revoke_client_by_id(target_id, source_device_id=getattr(request, "_device_id", None))
+    if found_key:
+        return jsonify({"status": "revoked", "device_id": found_key})
     return jsonify({"error": "Device not found"}), 404
 
-@app.route('/audio/status', methods=['GET'])
+
+@app.route("/audio/status", methods=["GET"])
 def audio_status():
-    if 'windows' in OS_NAME:
-        vol, muted = get_windows_audio()
-        result = {"volume": vol, "muted": muted}
-    elif 'darwin' in OS_NAME:
-        try:
-            out = subprocess.check_output("osascript -e 'output volume of (get volume settings)'", shell=True).decode().strip()
-            muted_out = subprocess.check_output("osascript -e 'output muted of (get volume settings)'", shell=True).decode().strip()
-            result = {"volume": int(out), "muted": muted_out == "true"}
-        except Exception:
-            result = {"volume": 50, "muted": False}
-    else:
-        result = {"volume": 50, "muted": False}
+    vol, muted = get_system_audio()
+    return jsonify({"volume": vol, "muted": muted, "state_version": runtime_state.get_state_version()})
 
-    result["state_version"] = STATE_VERSION
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    return format_response(result, is_enc)
 
-@app.route('/audio/volume', methods=['POST'])
+@app.route("/audio/volume", methods=["POST"])
 def set_volume():
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
+    data = request.get_json(silent=True) or {}
+    vol = set_system_volume(int(data.get("volume", 50)))
+    ver = broadcast_system_event(
+        "volume_change",
+        {"volume": vol, "muted": False},
+        source_device_id=getattr(request, "_device_id", None),
     )
-    data = decrypt_payload_if_needed(raw_data)
-    vol = int(data.get('volume', 50))
+    return jsonify({"volume": vol, "muted": False, "state_version": ver})
 
-    if 'windows' in OS_NAME:
-        set_windows_volume(vol)
-    elif 'darwin' in OS_NAME:
-        subprocess.run(f"osascript -e 'set volume output volume {vol}'", shell=True)
-    else:
-        subprocess.run(f"amixer -D pulse sset Master {vol}%", shell=True)
 
-    ver = broadcast_system_event("volume_change", {"volume": vol, "muted": False}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"volume": vol, "muted": False, "state_version": ver}, is_enc)
-
-@app.route('/audio/mute', methods=['POST'])
+@app.route("/audio/mute", methods=["POST"])
 def set_mute():
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
+    data = request.get_json(silent=True) or {}
+    muted = set_system_mute(bool(data.get("muted", False)))
+    ver = broadcast_system_event(
+        "mute_change",
+        {"muted": muted},
+        source_device_id=getattr(request, "_device_id", None),
     )
-    data = decrypt_payload_if_needed(raw_data)
-    muted = bool(data.get('muted', False))
+    return jsonify({"muted": muted, "state_version": ver})
 
-    if 'windows' in OS_NAME:
-        set_windows_mute(muted)
-    elif 'darwin' in OS_NAME:
-        subprocess.run(f"osascript -e 'set volume output muted {str(muted).lower()}'", shell=True)
-    else:
-        state = "mute" if muted else "unmute"
-        subprocess.run(f"amixer -D pulse sset Master {state}", shell=True)
 
-    ver = broadcast_system_event("mute_change", {"muted": muted}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"muted": muted, "state_version": ver}, is_enc)
-
-@app.route('/display/brightness', methods=['GET'])
+@app.route("/display/brightness", methods=["GET"])
 def get_brightness_route():
     result = get_monitors_brightness()
-    result["state_version"] = STATE_VERSION
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    return format_response(result, is_enc)
+    result["state_version"] = runtime_state.get_state_version()
+    return jsonify(result)
 
-@app.route('/display/brightness', methods=['POST'])
+
+@app.route("/display/brightness", methods=["POST"])
 def set_brightness_route():
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    data = decrypt_payload_if_needed(raw_data)
-    b = int(data.get('brightness', 80))
-    display_id = data.get('display')
+    data = request.get_json(silent=True) or {}
+    b = max(0, min(100, int(data.get("brightness", 80))))
+    display_id = data.get("display")
     set_system_brightness(b, display_id=display_id)
     result = get_monitors_brightness()
-    ver = broadcast_system_event("brightness_change", result, source_device_id=getattr(request, "_device_id", None))
-    result["state_version"] = ver
-    return format_response(result, is_enc)
-
-def send_system_media_key(key_code_win, mac_cmd, linux_cmd):
-    if 'windows' in OS_NAME:
-        try:
-            import ctypes
-            KEYEVENTF_EXTENDEDKEY = 0x0001
-            KEYEVENTF_KEYUP = 0x0002
-            ctypes.windll.user32.keybd_event(key_code_win, 0, KEYEVENTF_EXTENDEDKEY, 0)
-            time.sleep(0.05)
-            ctypes.windll.user32.keybd_event(key_code_win, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0)
-            return True
-        except Exception as e:
-            print(f"[Media] Windows keybd_event error: {e}")
-            return False
-    elif 'darwin' in OS_NAME:
-        try:
-            subprocess.run(mac_cmd, shell=True, timeout=2)
-            return True
-        except Exception as e:
-            print(f"[Media] macOS error: {e}")
-            return False
-    else:
-        try:
-            subprocess.run(linux_cmd, shell=True, timeout=2)
-            return True
-        except Exception as e:
-            print(f"[Media] Linux error: {e}")
-            return False
-
-@app.route('/media/play_pause', methods=['POST'])
-def media_play_pause():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
+    ver = broadcast_system_event(
+        "brightness_change",
+        result,
+        source_device_id=getattr(request, "_device_id", None),
     )
+    result["state_version"] = ver
+    return jsonify(result)
+
+
+@app.route("/media/play_pause", methods=["POST"])
+def media_play_pause():
     send_system_media_key(
         0xB3,
-        "osascript -e 'tell application \"System Events\" to key code 16'",
-        "playerctl play-pause || xdotool key XF86AudioPlay"
+        [["osascript", "-e", 'tell application "System Events" to key code 16']],
+        [["playerctl", "play-pause"], ["xdotool", "key", "XF86AudioPlay"]],
     )
-    ver = broadcast_system_event("media_action", {"action": "play_pause"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"action": "play_pause", "status": "ok", "state_version": ver}, is_enc)
+    ver = broadcast_system_event(
+        "media_action", {"action": "play_pause"}, source_device_id=getattr(request, "_device_id", None)
+    )
+    return jsonify({"action": "play_pause", "status": "ok", "state_version": ver})
 
-@app.route('/media/next', methods=['POST'])
+
+@app.route("/media/next", methods=["POST"])
 def media_next():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     send_system_media_key(
         0xB0,
-        "osascript -e 'tell application \"Spotify\" to next track' 2>/dev/null || osascript -e 'tell application \"Music\" to next track'",
-        "playerctl next || xdotool key XF86AudioNext"
+        [
+            ["osascript", "-e", 'tell application "Spotify" to next track'],
+            ["osascript", "-e", 'tell application "Music" to next track'],
+        ],
+        [["playerctl", "next"], ["xdotool", "key", "XF86AudioNext"]],
     )
-    ver = broadcast_system_event("media_action", {"action": "next"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"action": "next", "status": "ok", "state_version": ver}, is_enc)
+    ver = broadcast_system_event(
+        "media_action", {"action": "next"}, source_device_id=getattr(request, "_device_id", None)
+    )
+    return jsonify({"action": "next", "status": "ok", "state_version": ver})
 
-@app.route('/media/previous', methods=['POST'])
+
+@app.route("/media/previous", methods=["POST"])
 def media_previous():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     send_system_media_key(
         0xB1,
-        "osascript -e 'tell application \"Spotify\" to previous track' 2>/dev/null || osascript -e 'tell application \"Music\" to previous track'",
-        "playerctl previous || xdotool key XF86AudioPrev"
+        [
+            ["osascript", "-e", 'tell application "Spotify" to previous track'],
+            ["osascript", "-e", 'tell application "Music" to previous track'],
+        ],
+        [["playerctl", "previous"], ["xdotool", "key", "XF86AudioPrev"]],
     )
-    ver = broadcast_system_event("media_action", {"action": "previous"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"action": "previous", "status": "ok", "state_version": ver}, is_enc)
+    ver = broadcast_system_event(
+        "media_action", {"action": "previous"}, source_device_id=getattr(request, "_device_id", None)
+    )
+    return jsonify({"action": "previous", "status": "ok", "state_version": ver})
 
-@app.route('/media/stop', methods=['POST'])
+
+@app.route("/media/stop", methods=["POST"])
 def media_stop():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     send_system_media_key(
         0xB2,
-        "osascript -e 'tell application \"Spotify\" to pause' 2>/dev/null",
-        "playerctl stop || xdotool key XF86AudioStop"
+        [["osascript", "-e", 'tell application "Spotify" to pause']],
+        [["playerctl", "stop"], ["xdotool", "key", "XF86AudioStop"]],
     )
-    ver = broadcast_system_event("media_action", {"action": "stop"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"action": "stop", "status": "ok", "state_version": ver}, is_enc)
-
-# ==============================================================================
-# VLC MEDIA PLAYER PROXY ENDPOINTS (All VLC traffic routed through Python server)
-# ==============================================================================
-def _proxy_to_vlc(subpath, params=None, port=None, password=None):
-    req_headers = request.headers if has_request_context() else {}
-    vlc_port = (
-        port or
-        req_headers.get("X-VLC-Port") or
-        (params.get("vlc_port") if params else None) or
-        (str(cli_args.vlc_port) if cli_args.vlc_port else None) or
-        os.environ.get("VLC_PORT") or
-        str(DEFAULT_VLC_PORT)
+    ver = broadcast_system_event(
+        "media_action", {"action": "stop"}, source_device_id=getattr(request, "_device_id", None)
     )
-    try:
-        vlc_port = int(vlc_port)
-    except Exception:
-        vlc_port = DEFAULT_VLC_PORT if DEFAULT_VLC_PORT else 8080
+    return jsonify({"action": "stop", "status": "ok", "state_version": ver})
 
-    vlc_pass = (
-        password if password is not None else (
-            req_headers.get("X-VLC-Password") or
-            (params.get("vlc_password") if params else None) or
-            cli_args.vlc_password or
-            DEFAULT_VLC_PASSWORD or
-            os.environ.get("VLC_PASSWORD", "")
-        )
-    )
 
-    query = ""
-    if params:
-        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
-        if filtered:
-            query = "?" + urllib.parse.urlencode(filtered)
-
-    url = f"http://127.0.0.1:{vlc_port}/requests/{subpath}{query}"
-    req = urllib.request.Request(url)
-    if vlc_pass:
-        auth_bytes = f":{vlc_pass}".encode('utf-8')
-        req.add_header("Authorization", f"Basic {base64.b64encode(auth_bytes).decode('ascii')}")
-
-    try:
-        with urllib.request.urlopen(req, timeout=3.5) as resp:
-            content = resp.read().decode('utf-8')
-            try:
-                return json.loads(content), resp.status
-            except Exception:
-                return {"raw": content}, resp.status
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode('utf-8')
-        return {"error": f"VLC HTTP {e.code}: Check VLC web password in settings", "details": err_body}, e.code
-    except Exception as e:
-        return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({str(e)})"}, 502
-
-@app.route('/vlc/status', methods=['GET'])
+@app.route("/vlc/status", methods=["GET"])
 def vlc_proxy_status():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     data, code = _proxy_to_vlc("status.json", params=dict(request.args))
-    if code != 200:
-        return jsonify(data), code
-    return format_response(data, is_enc)
+    return jsonify(data), code
 
-@app.route('/vlc/command', methods=['GET', 'POST'])
+
+@app.route("/vlc/command", methods=["GET", "POST"])
 def vlc_proxy_command():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     req_params = dict(request.args)
     if request.is_json:
-        body = decrypt_payload_if_needed(request.get_json(silent=True) or {})
+        body = request.get_json(silent=True) or {}
         if isinstance(body, dict):
             req_params.update(body)
-
     data, code = _proxy_to_vlc("status.json", params=req_params)
-    if code != 200:
-        return jsonify(data), code
-    return format_response(data, is_enc)
+    return jsonify(data), code
 
-@app.route('/vlc/playlist', methods=['GET'])
+
+@app.route("/vlc/playlist", methods=["GET"])
 def vlc_proxy_playlist():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
     data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
-    if code != 200:
-        return jsonify(data), code
-    return format_response(data, is_enc)
+    return jsonify(data), code
 
-@app.route('/vlc/events', methods=['GET'])
+
+@app.route("/vlc/events", methods=["GET"])
 def vlc_proxy_events():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    vlc_port = (
-        request.headers.get("X-VLC-Port") or
-        request.args.get("vlc_port") or
-        (str(cli_args.vlc_port) if cli_args.vlc_port else None) or
-        os.environ.get("VLC_PORT") or
-        str(DEFAULT_VLC_PORT)
-    )
-    try:
-        vlc_port = int(vlc_port)
-    except Exception:
-        vlc_port = DEFAULT_VLC_PORT if DEFAULT_VLC_PORT else 8080
-
-    vlc_pass = (
-        request.headers.get("X-VLC-Password") or
-        request.args.get("vlc_password") or
-        cli_args.vlc_password or
-        DEFAULT_VLC_PASSWORD or
-        os.environ.get("VLC_PASSWORD", "")
-    )
+    vlc_port, vlc_pass = _resolve_vlc_target(params=dict(request.args))
+    key, client_queue = vlc_event_broker.subscribe(vlc_port, vlc_pass)
 
     def event_stream():
-        last_state = None
-        last_title = None
-        last_length = None
-        last_time = -1
-        last_volume = -1
-        last_push_time = 0.0
-
-        while True:
-            now = time.time()
-            data, code = _proxy_to_vlc("status.json", port=vlc_port, password=vlc_pass)
-
-            if code == 200 and isinstance(data, dict):
-                curr_state = data.get("state")
-                curr_title = data.get("information", {}).get("category", {}).get("meta", {}).get("title") or data.get("title")
-                curr_length = data.get("length", 0)
-                curr_time = data.get("time", 0)
-                curr_vol = data.get("volume", 0)
-
-                elapsed = now - last_push_time if last_push_time > 0 else 0
-                expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
-                time_jump = abs(curr_time - expected_time) >= 3 if last_time >= 0 else True
-
-                state_changed = (curr_state != last_state)
-                track_changed = (curr_title != last_title or curr_length != last_length)
-                vol_changed = (curr_vol != last_volume)
-                first_push = (last_push_time == 0.0)
-
-                if first_push or state_changed or track_changed or vol_changed or time_jump:
-                    last_state = curr_state
-                    last_title = curr_title
-                    last_length = curr_length
-                    last_time = curr_time
-                    last_volume = curr_vol
-                    last_push_time = now
-
-                    payload_str = format_payload_str(data, is_enc)
+        try:
+            while True:
+                try:
+                    payload_str = client_queue.get(timeout=15.0)
                     yield f"data: {payload_str}\n\n"
-                elif now - last_push_time >= 15.0:
-                    last_push_time = now
+                except queue.Empty:
                     yield ": keep-alive\n\n"
-            else:
-                if last_state != "offline":
-                    last_state = "offline"
-                    last_time = -1
-                    last_push_time = now
-                    err_dict = {"state": "stopped", "time": 0, "length": 0, "volume": 0, "error": data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"}
-                    payload_str = format_payload_str(err_dict, is_enc)
-                    yield f"data: {payload_str}\n\n"
-                elif now - last_push_time >= 15.0:
-                    last_push_time = now
-                    yield ": keep-alive\n\n"
-
-            time.sleep(0.5)
+        finally:
+            vlc_event_broker.unsubscribe(key, client_queue)
 
     return Response(
         stream_with_context(event_stream()),
@@ -1790,159 +2503,49 @@ def vlc_proxy_events():
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no"
-        }
+            "X-Accel-Buffering": "no",
+        },
     )
 
-def _delayed_exec(cmd, delay_sec=1.5):
-    def worker():
-        try:
-            time.sleep(delay_sec)
-            subprocess.run(cmd, shell=True)
-        except Exception as e:
-            print(f"[Power Error] Delayed command execution failed: {e}")
-    t = threading.Thread(target=worker, daemon=True)
-    t.start()
 
-@app.route('/power/shutdown', methods=['POST'])
+@app.route("/power/shutdown", methods=["POST"])
+@require_admin("Destructive power actions (Shutdown)")
 def shutdown():
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    data = decrypt_payload_if_needed(raw_data)
-    delay = int(data.get('delay', 0))
+    data = request.get_json(silent=True) or {}
+    delay = int(data.get("delay", 0))
+    return jsonify(_dispatch_power_action("shutdown", delay=delay))
 
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Destructive power actions (Shutdown) are restricted to Admin devices. Your device is connected as Guest."
-        }), 403
 
-    if 'windows' in OS_NAME:
-        if delay > 0:
-            subprocess.run(f"shutdown /s /t {delay}", shell=True)
-        else:
-            _delayed_exec("shutdown /s /t 0", 1.5)
-    elif 'darwin' in OS_NAME:
-        _delayed_exec("sudo shutdown -h now", 1.5 if delay == 0 else delay)
-    else:
-        _delayed_exec("systemctl poweroff", 1.5 if delay == 0 else delay)
-
-    ver = broadcast_system_event("power_action", {"action": "shutdown", "delay": delay}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"result": "shutdown initiated", "delay": delay, "status": "scheduled", "state_version": ver}, is_enc)
-
-@app.route('/power/restart', methods=['POST'])
+@app.route("/power/restart", methods=["POST"])
+@require_admin("Destructive power actions (Restart)")
 def restart():
-    raw_data = request.get_json(silent=True) or {}
-    is_enc = raw_data.get('encrypted', False) or (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-    data = decrypt_payload_if_needed(raw_data)
-    delay = int(data.get('delay', 0))
+    data = request.get_json(silent=True) or {}
+    delay = int(data.get("delay", 0))
+    return jsonify(_dispatch_power_action("restart", delay=delay))
 
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Destructive power actions (Restart) are restricted to Admin devices. Your device is connected as Guest."
-        }), 403
 
-    if 'windows' in OS_NAME:
-        if delay > 0:
-            subprocess.run(f"shutdown /r /t {delay}", shell=True)
-        else:
-            _delayed_exec("shutdown /r /t 0", 1.5)
-    elif 'darwin' in OS_NAME:
-        _delayed_exec("sudo shutdown -r now", 1.5 if delay == 0 else delay)
-    else:
-        _delayed_exec("systemctl reboot", 1.5 if delay == 0 else delay)
-
-    ver = broadcast_system_event("power_action", {"action": "restart", "delay": delay}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"result": "restart initiated", "delay": delay, "status": "scheduled", "state_version": ver}, is_enc)
-
-@app.route('/power/hibernate', methods=['POST'])
+@app.route("/power/hibernate", methods=["POST"])
+@require_admin("Destructive power actions (Hibernate)")
 def hibernate():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
+    return jsonify(_dispatch_power_action("hibernate"))
 
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Destructive power actions (Hibernate) are restricted to Admin devices. Your device is connected as Guest."
-        }), 403
 
-    if 'windows' in OS_NAME:
-        _delayed_exec("shutdown /h", 1.5)
-    elif 'darwin' in OS_NAME:
-        _delayed_exec("pmset sleepnow", 1.5)
-    else:
-        _delayed_exec("systemctl hibernate", 1.5)
-
-    ver = broadcast_system_event("power_action", {"action": "hibernate"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"result": "hibernate initiated", "status": "scheduled", "state_version": ver}, is_enc)
-
-@app.route('/power/sleep', methods=['POST'])
+@app.route("/power/sleep", methods=["POST"])
+@require_admin("Power actions (Sleep)")
 def sleep():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
+    return jsonify(_dispatch_power_action("sleep"))
 
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Power actions (Sleep) are restricted to Admin devices. Your device is connected as Guest."
-        }), 403
 
-    if 'windows' in OS_NAME:
-        _delayed_exec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", 1.5)
-    elif 'darwin' in OS_NAME:
-        _delayed_exec("pmset sleepnow", 1.5)
-    else:
-        _delayed_exec("systemctl suspend", 1.5)
-
-    ver = broadcast_system_event("power_action", {"action": "sleep"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"result": "sleep initiated", "status": "scheduled", "state_version": ver}, is_enc)
-
-@app.route('/power/lock', methods=['POST'])
+@app.route("/power/lock", methods=["POST"])
+@require_admin("Power actions (Lock)")
 def lock():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
+    return jsonify(_dispatch_power_action("lock"))
 
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Power actions (Lock) are restricted to Admin devices. Your device is connected as Guest."
-        }), 403
 
-    if 'windows' in OS_NAME:
-        subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
-    elif 'darwin' in OS_NAME:
-        subprocess.run("pmset displaysleepnow", shell=True)
-    else:
-        subprocess.run("loginctl lock-session", shell=True)
-
-    ver = broadcast_system_event("power_action", {"action": "lock"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"result": "lock initiated", "state_version": ver}, is_enc)
-
-@app.route('/power/cancel', methods=['POST'])
+@app.route("/power/cancel", methods=["POST"])
+@require_admin("Power actions (Cancel)")
 def cancel_shutdown():
-    is_enc = (
-        request.headers.get("X-LazyAssistant-Encrypted") == "true" or
-        request.headers.get("X-LazyAss-Encrypted") == "true"
-    )
-
-    if getattr(request, "_client_role", "guest") != "admin":
-        return jsonify({
-            "error": "Forbidden: Power actions (Cancel) are restricted to Admin devices. Your device is connected as Guest."
-        }), 403
-
-    if 'windows' in OS_NAME:
-        subprocess.run("shutdown /a", shell=True)
-
-    ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=getattr(request, "_device_id", None))
-    return format_response({"result": "cancelled", "state_version": ver}, is_enc)
+    return jsonify(_dispatch_power_action("cancel"))
 
 
 # =============================================================================
@@ -2116,7 +2719,6 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
     </div>
   </header>
 
-  <!-- Real-time Dynamic IP Shift Alert Banner -->
   <div id="ipAlertBanner" class="banner banner-amber" style="display:none;">
     <div>
       <strong>&#x26A0;&#xFE0F; Network IP Shift Detected:</strong>
@@ -2127,7 +2729,6 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
     </div>
   </div>
 
-  <!-- Missing VLC Alert Banner -->
   <div id="vlcAlertBanner" class="banner banner-rose" style="display:none;">
     <div>
       <strong>&#x26A0;&#xFE0F; VLC Media Player Not Detected:</strong>
@@ -2141,9 +2742,7 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
   </div>
 
   <div class="grid">
-    <!-- LEFT COLUMN: QR PAIRING & NETWORK ADAPTER -->
     <div style="display: flex; flex-direction: column; gap: 20px;">
-      <!-- Scan & Go QR Pairing Card -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -2174,7 +2773,6 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
         </div>
       </div>
 
-      <!-- Network Interface Selection Card -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -2197,9 +2795,7 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
       </div>
     </div>
 
-    <!-- RIGHT COLUMN: SECURITY, VLC & PAIRED CLIENTS -->
     <div style="display: flex; flex-direction: column; gap: 20px;">
-      <!-- Security & Access Controls Card -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -2231,7 +2827,6 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
         </div>
       </div>
 
-      <!-- VLC Remote Setup & Management Card -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -2240,16 +2835,15 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
           </div>
         </div>
 
-        <!-- 1-Click Auto Config Banner & Action -->
         <div style="background: rgba(6, 182, 212, 0.1); border: 1px solid rgba(6, 182, 212, 0.3); border-radius: 10px; padding: 12px; margin-bottom: 14px;">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
             <div>
-              <div style="font-weight: 700; color: var(--primary); font-size: 13px;">⚡ Automatic 1-Click VLC Setup</div>
+              <div style="font-weight: 700; color: var(--primary); font-size: 13px;">Automatic 1-Click VLC Setup</div>
               <div style="font-size: 12px; color: var(--text-sub); margin-top: 2px;">
                 Generates a secure one-time password and configures VLC automatically.
               </div>
             </div>
-            <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">⚡ Auto-Configure VLC (1-Click)</button>
+            <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">Auto-Configure VLC (1-Click)</button>
           </div>
           <div id="vlcAutoconfigAlert" style="display: none; margin-top: 10px; font-size: 12px; padding: 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.15); border: 1px solid var(--emerald); color: var(--emerald);"></div>
         </div>
@@ -2285,7 +2879,6 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
         </details>
       </div>
 
-      <!-- Paired & Active Devices Card -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -2323,11 +2916,18 @@ var qrcode=(function(){var P=function(x,w){var g=236,l=17,n=x,s=O[w],t=null,r=0,
 </script>
 
 <script>
+const CSRF_TOKEN = "__CSRF_TOKEN__";
 let currentRole = 'admin';
 let currentState = null;
 let qrInstance = null;
 let pinRevealed = false;
 let tokenRevealed = false;
+let vlcPasswordRevealed = false;
+let pollTimer = null;
+
+function csrfHeaders(extra = {}) {
+  return Object.assign({ 'X-CSRF-Token': CSRF_TOKEN }, extra);
+}
 
 function setQrRole(role) {
   currentRole = role;
@@ -2351,7 +2951,7 @@ function renderQrCode() {
     qrInstance = qr;
   } catch (e) {
     console.error("QR render error:", e);
-    qrDiv.innerHTML = '<div style="color:var(--rose);font-size:12px;padding:20px;text-align:center;">Failed to generate QR code</div>';
+    qrDiv.textContent = 'Failed to generate QR code';
   }
 }
 
@@ -2360,6 +2960,7 @@ function refreshQrCode() {
 }
 
 async function fetchState(forceQr = false) {
+  if (document.hidden && !forceQr) return;
   try {
     const url = forceQr ? '/api/web/state?refresh_qr=1' : '/api/web/state';
     const res = await fetch(url);
@@ -2376,18 +2977,16 @@ async function fetchState(forceQr = false) {
     document.getElementById('chipPort').textContent = data.port;
     document.getElementById('activeDeviceCount').textContent = data.active_clients_count || 0;
 
-    // PIN & Token
     if (!pinRevealed) {
       document.getElementById('pinInput').value = data.admin_pin || '';
     }
     if (!tokenRevealed) {
       document.getElementById('tokenInput').value = data.auth_token || '';
     }
-    if (!vlcPasswordRevealed && data.vlc && data.vlc.password) {
+    if (!vlcPasswordRevealed && data.vlc && data.vlc.password !== undefined) {
       document.getElementById('vlcPasswordInput').value = data.vlc.password;
     }
 
-    // IP Shift Banner
     const ipBanner = document.getElementById('ipAlertBanner');
     if (data.ip_changed) {
       document.getElementById('ipAlertText').textContent = `Host IP shifted to ${data.new_ip}. Dynamic configuration updated.`;
@@ -2396,7 +2995,6 @@ async function fetchState(forceQr = false) {
       ipBanner.style.display = 'none';
     }
 
-    // VLC Banner & Status
     const vlcBanner = document.getElementById('vlcAlertBanner');
     const vlcSubtitle = document.getElementById('vlcStatusSubtitle');
     if (!data.vlc.installed && !data.vlc.skipped) {
@@ -2419,26 +3017,24 @@ async function fetchState(forceQr = false) {
 
     document.getElementById('vlcPortInput').value = data.vlc.port;
 
-    // Adapters dropdown
     const select = document.getElementById('adapterSelect');
-    if (select.children.length === 0 || select.dataset.loadedCount !== String(data.adapters.length)) {
+    const adapterSig = (data.adapters || []).map(a => a.ip).join(',') + '|' + (data.active_ip || '');
+    if (select.dataset.adapterSig !== adapterSig) {
       select.innerHTML = '';
-      data.adapters.forEach(ad => {
+      (data.adapters || []).forEach(ad => {
         const opt = document.createElement('option');
         opt.value = ad.ip;
         opt.textContent = `${ad.name} (${ad.ip})`;
         if (ad.ip === data.active_ip) opt.selected = true;
         select.appendChild(opt);
       });
-      select.dataset.loadedCount = String(data.adapters.length);
+      select.dataset.adapterSig = adapterSig;
     }
 
-    // Render or update QR code only on initial load, IP/token/port change, or explicit user refresh
     if (forceQr || !qrInstance || prevIp !== data.active_ip || prevToken !== data.auth_token || prevVlcPort !== currentVlcPort) {
       renderQrCode();
     }
 
-    // Paired clients table
     renderClients(data.clients);
   } catch (err) {
     console.error("State polling error:", err);
@@ -2447,23 +3043,64 @@ async function fetchState(forceQr = false) {
 
 function renderClients(clients) {
   const tbody = document.getElementById('devicesTableBody');
+  tbody.innerHTML = '';
   if (!clients || clients.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>';
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.style.textAlign = 'center';
+    td.style.color = 'var(--text-muted)';
+    td.textContent = 'No devices paired yet.';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
     return;
   }
-  let html = '';
+
   clients.forEach(c => {
-    const roleBadge = c.role === 'admin' ? '<span class="badge badge-admin">Admin</span>' : '<span class="badge badge-guest">Guest</span>';
-    const statusText = c.is_active ? '<span class="text-success">&#x25CF; Active</span>' : '<span class="text-muted">Idle</span>';
-    html += `<tr>
-      <td><strong>${c.name}</strong></td>
-      <td>${roleBadge}</td>
-      <td><span style="font-family:monospace;">${c.last_ip || '-'}</span></td>
-      <td>${statusText}</td>
-      <td><button class="btn btn-danger btn-sm" onclick="revokeClient('${c.device_id}')">Revoke</button></td>
-    </tr>`;
+    const tr = document.createElement('tr');
+
+    const tdName = document.createElement('td');
+    const strong = document.createElement('strong');
+    strong.textContent = c.name || c.device_id || 'Device';
+    tdName.appendChild(strong);
+
+    const tdRole = document.createElement('td');
+    const roleBadge = document.createElement('span');
+    roleBadge.className = c.role === 'admin' ? 'badge badge-admin' : 'badge badge-guest';
+    roleBadge.textContent = c.role === 'admin' ? 'Admin' : 'Guest';
+    tdRole.appendChild(roleBadge);
+
+    const tdIp = document.createElement('td');
+    const ipSpan = document.createElement('span');
+    ipSpan.style.fontFamily = 'monospace';
+    ipSpan.textContent = c.last_ip || '-';
+    tdIp.appendChild(ipSpan);
+
+    const tdStatus = document.createElement('td');
+    const stSpan = document.createElement('span');
+    if (c.is_active) {
+      stSpan.className = 'text-success';
+      stSpan.textContent = '\u25CF Active';
+    } else {
+      stSpan.className = 'text-muted';
+      stSpan.textContent = 'Idle';
+    }
+    tdStatus.appendChild(stSpan);
+
+    const tdAction = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-danger btn-sm';
+    btn.textContent = 'Revoke';
+    btn.addEventListener('click', () => revokeClient(c.device_id));
+    tdAction.appendChild(btn);
+
+    tr.appendChild(tdName);
+    tr.appendChild(tdRole);
+    tr.appendChild(tdIp);
+    tr.appendChild(tdStatus);
+    tr.appendChild(tdAction);
+    tbody.appendChild(tr);
   });
-  tbody.innerHTML = html;
 }
 
 function togglePinVisibility() {
@@ -2480,32 +3117,30 @@ function toggleTokenVisibility() {
 
 async function rotateToken() {
   if (!confirm('Rotate Master Auth Token? Mobile clients will need to scan the new QR code.')) return;
-  const res = await fetch('/api/web/token/rotate', { method: 'POST' });
-  if (res.ok) {
-    fetchState();
-  }
+  const res = await fetch('/api/web/token/rotate', {
+    method: 'POST',
+    headers: csrfHeaders()
+  });
+  if (res.ok) fetchState(true);
 }
 
 async function randomizePin() {
-  const res = await fetch('/api/web/pin/randomize', { method: 'POST' });
-  if (res.ok) {
-    fetchState();
-  }
+  const res = await fetch('/api/web/pin/randomize', {
+    method: 'POST',
+    headers: csrfHeaders()
+  });
+  if (res.ok) fetchState();
 }
 
 async function applyAdapter() {
   const ip = document.getElementById('adapterSelect').value;
   const res = await fetch('/api/web/adapter', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ ip })
   });
-  if (res.ok) {
-    fetchState();
-  }
+  if (res.ok) fetchState(true);
 }
-
-let vlcPasswordRevealed = false;
 
 function toggleVlcPasswordVisibility() {
   const inp = document.getElementById('vlcPasswordInput');
@@ -2537,10 +3172,10 @@ async function autoconfigVlc() {
   btn.disabled = true;
   btn.textContent = 'Configuring VLC...';
   try {
-    const port = parseInt(document.getElementById('vlcPortInput').value) || 8080;
+    const port = parseInt(document.getElementById('vlcPortInput').value, 10) || 8080;
     const res = await fetch('/api/web/vlc/autoconfig', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ port })
     });
     const result = await res.json();
@@ -2564,21 +3199,24 @@ async function autoconfigVlc() {
 }
 
 async function saveVlcConfig() {
-  const port = parseInt(document.getElementById('vlcPortInput').value) || 8080;
+  const port = parseInt(document.getElementById('vlcPortInput').value, 10) || 8080;
   const pwd = document.getElementById('vlcPasswordInput').value;
   const res = await fetch('/api/web/vlc/config', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ port, password: pwd })
   });
   if (res.ok) {
     alert('VLC settings saved.');
-    fetchState();
+    fetchState(true);
   }
 }
 
 async function skipVlcSetup() {
-  const res = await fetch('/api/web/vlc/skip', { method: 'POST' });
+  const res = await fetch('/api/web/vlc/skip', {
+    method: 'POST',
+    headers: csrfHeaders()
+  });
   if (res.ok) {
     document.getElementById('vlcAlertBanner').style.display = 'none';
     fetchState();
@@ -2586,7 +3224,10 @@ async function skipVlcSetup() {
 }
 
 async function dismissIpAlert() {
-  const res = await fetch('/api/web/dismiss-ip-alert', { method: 'POST' });
+  const res = await fetch('/api/web/dismiss-ip-alert', {
+    method: 'POST',
+    headers: csrfHeaders()
+  });
   if (res.ok) {
     document.getElementById('ipAlertBanner').style.display = 'none';
   }
@@ -2594,195 +3235,191 @@ async function dismissIpAlert() {
 
 async function shutdownServer() {
   if (!confirm('Are you sure you want to shut down the Lazy Assistant PC server?')) return;
-  await fetch('/api/web/shutdown', { method: 'POST' });
+  await fetch('/api/web/shutdown', {
+    method: 'POST',
+    headers: csrfHeaders()
+  });
   document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#0b1120;color:#f8fafc;font-family:sans-serif;"><h2>Server has been shut down safely. You may close this tab.</h2></div>';
 }
 
 async function revokeClient(devId) {
   if (!confirm('Revoke access for this device?')) return;
-  const res = await fetch('/clients/revoke', {
+  const res = await fetch('/api/web/clients/revoke', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (currentState?.auth_token || '') },
+    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ device_id: devId })
   });
-  if (res.ok) {
-    fetchState();
-  }
+  if (res.ok) fetchState();
 }
 
-// Initialize and poll every 3 seconds
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => {
+    if (!document.hidden) fetchState();
+  }, 3000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) fetchState();
+});
+
 fetchState();
-setInterval(fetchState, 3000);
+startPolling();
 </script>
 </body>
 </html>
 """
 
-@app.route('/', methods=['GET'])
+
+@app.route("/", methods=["GET"])
 def web_dashboard_index():
-    return Response(DASHBOARD_HTML_TEMPLATE, mimetype='text/html')
+    rendered = DASHBOARD_HTML_TEMPLATE.replace("__CSRF_TOKEN__", runtime_state.dashboard_csrf_token)
+    return Response(rendered, mimetype="text/html")
 
-_QR_CACHE = {"key": None, "ts": 0}
 
-@app.route('/api/web/state', methods=['GET'])
+@app.route("/api/web/state", methods=["GET"])
 def api_web_state():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
     adapters = detect_adapters()
     st = load_settings()
+    vlc_port, vlc_pass = runtime_state.get_vlc_config()
     vlc_inst = check_vlc_installed()
-    vlc_run = check_vlc_http_running(cli_args.vlc_port)
+    vlc_run = check_vlc_http_running(vlc_port)
     cdata = load_clients_data()
-    devices = cdata.get("devices", {})
-    now = time.time()
+    net = runtime_state.get_network_snapshot()
 
-    active_ip = CURRENT_ACTIVE_IP
+    active_ip = net["active_ip"]
     if not active_ip and adapters:
-        active_ip = adapters[0]['ip']
+        active_ip = adapters[0]["ip"]
 
     force_qr = request.args.get("refresh_qr") == "1"
-    qr_state_key = (active_ip, cli_args.port, cli_args.vlc_port, AUTH_TOKEN, ADMIN_PIN)
-    if force_qr or _QR_CACHE["key"] != qr_state_key or not _QR_CACHE["ts"]:
-        _QR_CACHE["key"] = qr_state_key
-        _QR_CACHE["ts"] = int(time.time() * 1000)
-    ts_now = _QR_CACHE["ts"]
+    ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr)
 
-    admin_sig = compute_qr_hmac(active_ip, cli_args.port, "admin", ts_now, AUTH_TOKEN or ADMIN_PIN)
-    guest_sig = compute_qr_hmac(active_ip, cli_args.port, "guest", ts_now, AUTH_TOKEN or ADMIN_PIN)
+    with runtime_state._lock:
+        server_port = runtime_state.port
+        auth_token = runtime_state.auth_token
+        admin_pin = runtime_state.admin_pin
+
+    secret = auth_token or admin_pin
+    admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, secret)
+    guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, secret)
 
     admin_payload = {
         "type": "lazyass_connection",
         "v": 1,
         "name": platform.node() or "PC",
         "host": active_ip,
-        "port": cli_args.port,
-        "vlc_port": cli_args.vlc_port,
+        "port": server_port,
+        "vlc_port": vlc_port,
         "https": True,
         "role": "admin",
-        "token": AUTH_TOKEN,
+        "token": auth_token,
         "os": OS_NAME.upper(),
         "ts": ts_now,
-        "sig": admin_sig
+        "sig": admin_sig,
     }
-
     guest_payload = {
         "type": "lazyass_connection",
         "v": 1,
         "name": platform.node() or "PC",
         "host": active_ip,
-        "port": cli_args.port,
+        "port": server_port,
         "https": True,
         "role": "guest",
         "os": OS_NAME.upper(),
         "ts": ts_now,
-        "sig": guest_sig
+        "sig": guest_sig,
     }
 
-    client_list = []
-    for did, dinfo in devices.items():
-        client_list.append({
-            "device_id": did,
-            "name": dinfo.get("name", did),
-            "role": dinfo.get("role", "guest"),
-            "paired_at": dinfo.get("paired_at", 0),
-            "last_seen": dinfo.get("last_seen", 0),
-            "last_ip": dinfo.get("last_ip", ""),
-            "is_active": (now - dinfo.get("last_seen", 0)) < 120.0
-        })
+    return jsonify(
+        {
+            "hostname": platform.node(),
+            "os": OS_NAME,
+            "port": server_port,
+            "active_ip": active_ip,
+            "active_adapter": net["adapter_name"],
+            "adapters": adapters,
+            "ip_changed": net["ip_changed"],
+            "new_ip": net["new_detected_ip"],
+            "vlc": {
+                "installed": vlc_inst,
+                "running": vlc_run,
+                "skipped": st.get("vlc_skipped", False),
+                "port": vlc_port,
+                "has_password": bool(vlc_pass),
+                "password": vlc_pass,
+            },
+            "admin_pin": admin_pin,
+            "auth_token": auth_token,
+            "admin_qr": json.dumps(admin_payload, separators=(",", ":")),
+            "guest_qr": json.dumps(guest_payload, separators=(",", ":")),
+            "clients": _serialize_clients(cdata.get("devices", {})),
+            "active_clients_count": len(get_active_clients()),
+        }
+    )
 
-    return jsonify({
-        "hostname": platform.node(),
-        "os": OS_NAME,
-        "port": cli_args.port,
-        "active_ip": active_ip,
-        "active_adapter": CURRENT_ADAPTER_NAME,
-        "adapters": adapters,
-        "ip_changed": IP_CHANGED,
-        "new_ip": NEW_DETECTED_IP,
-        "vlc": {
-            "installed": vlc_inst,
-            "running": vlc_run,
-            "skipped": st.get("vlc_skipped", False),
-            "port": cli_args.vlc_port,
-            "has_password": bool(cli_args.vlc_password),
-            "password": cli_args.vlc_password
-        },
-        "admin_pin": ADMIN_PIN,
-        "auth_token": AUTH_TOKEN,
-        "admin_qr": json.dumps(admin_payload, separators=(',', ':')),
-        "guest_qr": json.dumps(guest_payload, separators=(',', ':')),
-        "clients": client_list,
-        "active_clients_count": len(get_active_clients())
-    })
 
-@app.route('/api/web/adapter', methods=['POST'])
+@app.route("/api/web/adapter", methods=["POST"])
 def api_web_adapter():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
     data = request.get_json(silent=True) or {}
     chosen_ip = str(data.get("ip", "")).strip()
-    adapters = detect_adapters()
-    global CURRENT_ACTIVE_IP, CURRENT_ADAPTER_NAME, selected_adapter
-    matched = None
-    for ad in adapters:
-        if ad['ip'] == chosen_ip:
-            matched = ad
-            break
+    matched = next((ad for ad in detect_adapters(force=True) if ad["ip"] == chosen_ip), None)
     if matched:
-        CURRENT_ACTIVE_IP = matched['ip']
-        CURRENT_ADAPTER_NAME = matched['name']
-        selected_adapter = matched
+        runtime_state.set_adapter(matched)
         st = load_settings()
-        st["selected_adapter_ip"] = matched['ip']
+        st["selected_adapter_ip"] = matched["ip"]
         save_settings(st)
         return jsonify({"status": "ok", "adapter": matched})
     return jsonify({"error": "Adapter not found"}), 400
 
-@app.route('/api/web/token/rotate', methods=['POST'])
+
+@app.route("/api/web/token/rotate", methods=["POST"])
 def api_web_rotate_token():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
-    global AUTH_TOKEN
     new_token = secrets.token_hex(24)
-    AUTH_TOKEN = new_token
+    runtime_state.set_auth_token(new_token)
     st = load_settings()
     st["master_token"] = new_token
     save_settings(st)
     broadcast_system_event("token_rotated", {"timestamp": time.time()})
-    print(f"\n[Security] Master Auth Token rotated via Web Dashboard.")
+    logger.info("[Security] Master Auth Token rotated via Web Dashboard.")
     return jsonify({"status": "ok", "token": new_token})
 
-@app.route('/api/web/pin/randomize', methods=['POST'])
+
+@app.route("/api/web/pin/randomize", methods=["POST"])
 def api_web_randomize_pin():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
-    global ADMIN_PIN
     new_pin = f"{secrets.randbelow(9000) + 1000}"
-    ADMIN_PIN = new_pin
+    runtime_state.set_admin_pin(new_pin)
     cdata = load_clients_data()
     cdata["admin_pin"] = new_pin
     save_clients_data(cdata)
-    print(f"\n[Security] Admin PIN randomized to [{new_pin}] via Web Dashboard.")
+    logger.info("[Security] Admin PIN randomized to [%s] via Web Dashboard.", new_pin)
     return jsonify({"status": "ok", "pin": new_pin})
 
-@app.route('/api/web/vlc/skip', methods=['POST'])
+
+@app.route("/api/web/clients/revoke", methods=["POST"])
+def api_web_revoke_client():
+    data = request.get_json(silent=True) or {}
+    target_id = str(data.get("device_id", "")).strip()
+    found_key = revoke_client_by_id(target_id, source_device_id="web_dashboard")
+    if found_key:
+        return jsonify({"status": "revoked", "device_id": found_key})
+    return jsonify({"error": "Device not found"}), 404
+
+
+@app.route("/api/web/vlc/skip", methods=["POST"])
 def api_web_vlc_skip():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
     st = load_settings()
     st["vlc_skipped"] = True
     save_settings(st)
     return jsonify({"status": "ok", "vlc_skipped": True})
 
-@app.route('/api/web/vlc/config', methods=['POST'])
+
+@app.route("/api/web/vlc/config", methods=["POST"])
 def api_web_vlc_config():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
     data = request.get_json(silent=True) or {}
-    v_port = int(data.get("port", cli_args.vlc_port))
-    v_pwd = str(data.get("password", cli_args.vlc_password)).strip()
-    cli_args.vlc_port = v_port
-    cli_args.vlc_password = v_pwd
+    cur_port, cur_pass = runtime_state.get_vlc_config()
+    v_port = max(1, min(65535, int(data.get("port", cur_port))))
+    v_pwd = str(data.get("password", cur_pass)).strip()
+    runtime_state.set_vlc_config(v_port, v_pwd)
     st = load_settings()
     st["vlc_port"] = v_port
     st["vlc_password"] = v_pwd
@@ -2790,262 +3427,303 @@ def api_web_vlc_config():
     save_settings(st)
     return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
 
-@app.route('/api/web/vlc/autoconfig', methods=['POST'])
+
+@app.route("/api/web/vlc/autoconfig", methods=["POST"])
 def api_web_vlc_autoconfig():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
     try:
         data = request.get_json(silent=True) or {}
-        port = int(data.get("port", cli_args.vlc_port or 8080))
+        cur_port, _ = runtime_state.get_vlc_config()
+        port = int(data.get("port", cur_port or 8080))
         pwd, v_port, v_path, v_running = autoconfig_vlc_lua_http(port=port)
         msg = f"VLC Lua HTTP successfully configured with password [{pwd}]."
         if v_running:
             msg += " Note: VLC is currently running. Please restart VLC for new settings to take effect."
-        print(f"\n[VLC Autoconfig] {msg}")
-        return jsonify({
-            "status": "ok",
-            "password": pwd,
-            "port": v_port,
-            "vlcrc_path": v_path,
-            "vlc_running": v_running,
-            "message": msg
-        })
+        logger.info("[VLC Autoconfig] %s", msg)
+        return jsonify(
+            {
+                "status": "ok",
+                "password": pwd,
+                "port": v_port,
+                "vlcrc_path": v_path,
+                "vlc_running": v_running,
+                "message": msg,
+            }
+        )
     except Exception as e:
-        return jsonify({"error": f"Failed to configure VLC: {str(e)}"}), 500
+        return jsonify({"error": f"Failed to configure VLC: {e}"}), 500
 
-@app.route('/api/web/dismiss-ip-alert', methods=['POST'])
+
+@app.route("/api/web/dismiss-ip-alert", methods=["POST"])
 def api_web_dismiss_ip():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
-    global IP_CHANGED
-    IP_CHANGED = False
+    with runtime_state._lock:
+        runtime_state.ip_changed = False
     return jsonify({"status": "ok"})
 
-@app.route('/api/web/shutdown', methods=['POST'])
+
+@app.route("/api/web/shutdown", methods=["POST"])
 def api_web_shutdown():
-    if not is_localhost_ip(request.remote_addr):
-        return jsonify({"error": "Forbidden"}), 403
     def do_exit():
         time.sleep(0.5)
-        print("\n[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
+        logger.info("[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
         os._exit(0)
+
     threading.Thread(target=do_exit, daemon=True).start()
     return jsonify({"status": "shutting_down", "message": "Server is shutting down safely."})
 
-def select_network_adapter():
-    adapters = detect_adapters()
-    st = load_settings()
-    saved_ip = st.get("selected_adapter_ip", "")
-    if saved_ip:
-        for ad in adapters:
-            if ad['ip'] == saved_ip:
-                return ad
-    cli_ad = (cli_args.adapter or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))).strip()
-    if cli_ad:
-        for ad in adapters:
-            if cli_ad.lower() in ad['name'].lower() or cli_ad == ad['ip']:
-                return ad
-    if adapters:
-        return adapters[0]
-    return None
 
-def start_discovery_beacon(adapter=None):
-    def beacon_worker():
-        global IS_CONNECTED, LAST_CONNECTION_TIME
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        except Exception:
-            pass
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        except Exception:
-            pass
+# =============================================================================
+# Network Discovery Service (Monitor Worker & UDP Auto-Discovery Beacon)
+# =============================================================================
 
-        bound = False
-        try:
-            sock.bind(('', DISCOVERY_PORT))
-            bound = True
-        except Exception as e:
-            print(f"[Discovery Warning] Could not bind UDP socket to port {DISCOVERY_PORT}: {e}")
+class NetworkDiscoveryService:
+    """Keeps active network interface current and broadcasts UDP discovery beacons when idle."""
 
-        sock.settimeout(1.0)
-        last_broadcast_time = 0
-
-        while True:
-            now = time.time()
-
-            # Dynamic adapter IP resolution
-            ad = selected_adapter
-            if ad and ad.get('broadcast'):
-                broadcast_targets = [ad['broadcast']]
-                if ad['broadcast'] != '255.255.255.255':
-                    broadcast_targets.append('255.255.255.255')
-                adapter_ip = ad.get('ip', '')
-            else:
-                broadcast_targets = ['255.255.255.255', '<broadcast>']
-                adapter_ip = CURRENT_ACTIVE_IP or (detect_adapters()[0]['ip'] if detect_adapters() else '')
-
-            if IS_CONNECTED and LAST_CONNECTION_TIME > 0:
-                idle_duration = now - LAST_CONNECTION_TIME
-                if idle_duration >= IDLE_RESTART_THRESHOLD:
-                    IS_CONNECTED = False
-                    hours_idle = idle_duration / 3600.0
-                    print(f"\n[Auto-Discovery] No connection activity for {hours_idle:.1f} hours (> 3h threshold).")
-                    print("  -> Restarting UDP auto-discovery beacon.")
-
-            payload_dict = {
-                "service": "lazyass",
-                "port": cli_args.port
-            }
-            if adapter_ip:
-                payload_dict["ip"] = adapter_ip
-
-            payload_bytes = json.dumps(payload_dict).encode('utf-8')
-
-            if not IS_CONNECTED:
-                if now - last_broadcast_time >= 3.0:
-                    for target_ip in broadcast_targets:
-                        try:
-                            sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
-                        except Exception:
-                            pass
-                    last_broadcast_time = now
-
-            if bound:
+    @staticmethod
+    def start_network_monitoring():
+        def monitor_worker():
+            while True:
+                time.sleep(4.0)
                 try:
-                    data, addr = sock.recvfrom(2048)
-                    if data:
-                        sock.sendto(payload_bytes, addr)
-                except socket.timeout:
-                    pass
+                    adapters = detect_adapters(force=True)
+                    if not adapters:
+                        continue
+                    st = load_settings()
+                    sel_ip = st.get("selected_adapter_ip", "")
+                    net = runtime_state.get_network_snapshot()
+
+                    found = None
+                    if sel_ip:
+                        found = next((ad for ad in adapters if ad["ip"] == sel_ip), None)
+                    if not found and net["adapter_name"]:
+                        found = next((ad for ad in adapters if ad["name"] == net["adapter_name"]), None)
+                    if not found:
+                        found = adapters[0]
+
+                    if found:
+                        new_ip = found["ip"]
+                        with runtime_state._lock:
+                            prev_ip = runtime_state.current_active_ip
+                            if prev_ip and new_ip != prev_ip:
+                                runtime_state.ip_changed = True
+                                runtime_state.new_detected_ip = new_ip
+                                runtime_state.set_adapter(found)
+                                logger.info("[Network Shift] Detected IP change: %s -> %s", prev_ip, new_ip)
+                                st["selected_adapter_ip"] = new_ip
+                                save_settings(st)
+                            elif not prev_ip:
+                                runtime_state.set_adapter(found)
                 except Exception:
-                    time.sleep(0.2)
-            else:
-                time.sleep(1.0)
+                    pass
 
-    t = threading.Thread(target=beacon_worker, daemon=True)
-    t.start()
-    target_desc = f"{adapter['name']} ({adapter['ip']}) -> {adapter['broadcast']}" if adapter else "All Interfaces (255.255.255.255)"
-    print(f"[Discovery] UDP auto-discovery beacon running on port {DISCOVERY_PORT} [{target_desc}]")
+        threading.Thread(target=monitor_worker, daemon=True).start()
 
-def check_server_running_and_handle(port):
-    """Detect if an instance of Lazy Assistant Server is already running on the configured port.
-    If already running, open http://localhost:<port> in the default browser and exit cleanly with code 0."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            if s.connect_ex(('127.0.0.1', port)) == 0:
-                print("=" * 60)
-                print(f" [Launcher] Lazy Assistant Companion Server is already active on port {port}.")
-                print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
-                print("=" * 60)
-                try:
-                    import webbrowser
-                    webbrowser.open(f"http://localhost:{port}")
-                except Exception as be:
-                    print(f" [Launcher] Note: Could not auto-open browser: {be}")
-                sys.exit(0)
-    except Exception:
-        pass
+    @staticmethod
+    def start_discovery_beacon(initial_adapter=None):
+        def beacon_worker():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            except Exception:
+                pass
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except Exception:
+                pass
+
+            bound = False
+            try:
+                sock.bind(("", DISCOVERY_PORT))
+                bound = True
+            except Exception as e:
+                logger.warning("[Discovery Warning] Could not bind UDP socket to port %s: %s", DISCOVERY_PORT, e)
+
+            sock.settimeout(1.0)
+            last_broadcast_time = 0.0
+
+            while True:
+                now = time.time()
+                net = runtime_state.get_network_snapshot()
+                ad = net["selected_adapter"]
+
+                if ad and ad.get("broadcast"):
+                    broadcast_targets = [ad["broadcast"]]
+                    if ad["broadcast"] != "255.255.255.255":
+                        broadcast_targets.append("255.255.255.255")
+                    adapter_ip = ad.get("ip", "")
+                else:
+                    broadcast_targets = ["255.255.255.255", "<broadcast>"]
+                    cached_ads = detect_adapters()
+                    adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
+
+                restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
+                if restarted and idle_sec > 0:
+                    logger.info(
+                        "[Auto-Discovery] No connection activity for %.1f hours. Restarting UDP beacon.",
+                        idle_sec / 3600.0,
+                    )
+
+                with runtime_state._lock:
+                    port = runtime_state.port
+
+                payload_dict = {"service": "lazyass", "port": port}
+                if adapter_ip:
+                    payload_dict["ip"] = adapter_ip
+                payload_bytes = json.dumps(payload_dict).encode("utf-8")
+
+                if not runtime_state.is_beacon_suppressed():
+                    if now - last_broadcast_time >= 3.0:
+                        for target_ip in broadcast_targets:
+                            try:
+                                sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
+                            except Exception:
+                                pass
+                        last_broadcast_time = now
+
+                if bound:
+                    try:
+                        data, addr = sock.recvfrom(2048)
+                        if data:
+                            sock.sendto(payload_bytes, addr)
+                    except socket.timeout:
+                        pass
+                    except Exception:
+                        time.sleep(0.2)
+                else:
+                    time.sleep(1.0)
+
+        threading.Thread(target=beacon_worker, daemon=True).start()
+        target_desc = (
+            f"{initial_adapter['name']} ({initial_adapter['ip']}) -> {initial_adapter['broadcast']}"
+            if initial_adapter
+            else "All Interfaces (255.255.255.255)"
+        )
+        logger.info("[Discovery] UDP auto-discovery beacon running on port %s [%s]", DISCOVERY_PORT, target_desc)
+
+
+# =============================================================================
+# Dual HTTP/HTTPS WSGI Server (Worker-Thread TLS Peek)
+# =============================================================================
 
 def auto_open_browser(port):
-    if getattr(cli_args, 'no_browser', False):
+    if getattr(cli_args, "no_browser", False):
         return
+
     def opener():
         time.sleep(1.2)
         try:
             import webbrowser
+
             url = f"http://localhost:{port}"
-            print(f"[Dashboard] Opening Web Management Dashboard in default browser: {url}")
+            logger.info("[Dashboard] Opening Web Management Dashboard: %s", url)
             webbrowser.open(url)
         except Exception as e:
-            print(f"[Dashboard] Could not auto-open browser: {e}")
-    t = threading.Thread(target=opener, daemon=True)
-    t.start()
+            logger.warning("[Dashboard] Could not auto-open browser: %s", e)
+
+    threading.Thread(target=opener, daemon=True).start()
+
 
 def run_dual_server(flask_app, host, port, ssl_ctx=None):
     try:
-        from werkzeug.serving import make_server, WSGIRequestHandler
+        from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
         class CustomWSGIRequestHandler(WSGIRequestHandler):
             def get_environ(self):
                 env = super().get_environ()
                 if isinstance(self.connection, ssl.SSLSocket):
-                    env['wsgi.url_scheme'] = 'https'
+                    env["wsgi.url_scheme"] = "https"
                 return env
 
-        server = make_server(host, port, flask_app, threaded=True, request_handler=CustomWSGIRequestHandler)
-        if ssl_ctx:
-            orig_get_request = server.get_request
-            def dual_get_request():
-                conn, addr = orig_get_request()
-                try:
-                    peek = conn.recv(1, socket.MSG_PEEK)
-                    if peek == b'\x16':
-                        conn = ssl_ctx.wrap_socket(conn, server_side=True)
-                except Exception:
-                    pass
-                return conn, addr
-            server.get_request = dual_get_request
+        class DualProtocolWSGIServer(ThreadedWSGIServer):
+            def __init__(self, server_address, app_arg, tls_context=None):
+                self._tls_context = tls_context
+                super().__init__(
+                    server_address[0],
+                    server_address[1],
+                    app_arg,
+                    handler=CustomWSGIRequestHandler,
+                )
 
-        print(f"[Server] Companion server active. Serving on {host}:{port} (PID: {os.getpid()}). Press Ctrl+C to stop.")
+            def process_request_thread(self, client_socket, client_address):
+                active_sock = client_socket
+                if self._tls_context is not None:
+                    try:
+                        active_sock.settimeout(2.0)
+                        peek = active_sock.recv(1, socket.MSG_PEEK)
+                        active_sock.settimeout(None)
+                        if peek == b"\x16":
+                            active_sock = self._tls_context.wrap_socket(active_sock, server_side=True)
+                    except Exception:
+                        try:
+                            active_sock.close()
+                        except Exception:
+                            pass
+                        return
+                super().process_request_thread(active_sock, client_address)
+
+        server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)
+        logger.info("[Server] Companion server active on %s:%s (PID: %s). Press Ctrl+C to stop.", host, port, os.getpid())
         server.serve_forever()
     except OSError as e:
-        if getattr(e, 'errno', None) in (98, 10048) or 'address already in use' in str(e).lower():
-            print("=" * 60)
-            print(f" [Launcher] Port {port} is already in use by another running instance.")
-            print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
-            print("=" * 60)
-            try:
-                import webbrowser
-                webbrowser.open(f"http://localhost:{port}")
-            except Exception:
-                pass
-            sys.exit(0)
+        if getattr(e, "errno", None) in (98, 10048) or "address already in use" in str(e).lower():
+            open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")
         raise
     except Exception as e:
-        print(f"[Server Warning] Custom dual WSGI runner encountered ({e}), launching standard runner.")
+        logger.warning("[Server Warning] Dual WSGI server fallback (%s); launching standard runner.", e)
         try:
             if ssl_ctx:
                 flask_app.run(host=host, port=port, ssl_context=ssl_ctx, threaded=True)
             else:
                 flask_app.run(host=host, port=port, threaded=True)
         except OSError as e2:
-            if getattr(e2, 'errno', None) in (98, 10048) or 'address already in use' in str(e2).lower():
-                print("=" * 60)
-                print(f" [Launcher] Port {port} is already in use by another running instance.")
-                print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
-                print("=" * 60)
-                try:
-                    import webbrowser
-                    webbrowser.open(f"http://localhost:{port}")
-                except Exception:
-                    pass
-                sys.exit(0)
+            if getattr(e2, "errno", None) in (98, 10048) or "address already in use" in str(e2).lower():
+                open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")
             raise
 
-if __name__ == '__main__':
-    # Windows COM bootstrap patch for background audio control threads
+
+# =============================================================================
+# Application Entrypoint
+# =============================================================================
+
+def main():
     try:
         import comtypes
 
-        _original_bootstrap = threading.Thread._bootstrap
+        original_bootstrap = threading.Thread._bootstrap
 
-        def _patched_bootstrap(self):
+        def patched_bootstrap(self):
             comtypes.CoInitialize()
             try:
-                _original_bootstrap(self)
+                original_bootstrap(self)
             finally:
                 comtypes.CoUninitialize()
 
-        threading.Thread._bootstrap = _patched_bootstrap
+        threading.Thread._bootstrap = patched_bootstrap
     except ImportError:
         pass
 
-    server_port = cli_args.port
-    check_server_running_and_handle(server_port)
+    server_port = runtime_state.port
+
+    # Double-check single-instance port before binding
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", server_port)) == 0:
+                open_dashboard_and_exit(
+                    server_port,
+                    reason=f"Lazy Assistant Companion Server is already active on port {server_port}.",
+                )
+    except SystemExit:
+        raise
+    except Exception:
+        pass
+
     selected_adapter = select_network_adapter()
+    if selected_adapter:
+        runtime_state.set_adapter(selected_adapter)
+    else:
+        adapters = detect_adapters()
+        if adapters:
+            runtime_state.set_adapter(adapters[0])
 
     cert_file, key_file = ensure_self_signed_cert(cli_args.cert, cli_args.keyfile)
     ssl_context = None
@@ -3055,47 +3733,42 @@ if __name__ == '__main__':
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
             ssl_context = ctx
-            ACTIVE_USE_HTTPS = True
+            runtime_state.active_use_https = True
         except Exception as ssl_err:
-            print(f"[HTTPS Warning] Could not initialize TLS 1.2+ context ({ssl_err}), running plain HTTP.")
-            ssl_context = None
-            ACTIVE_USE_HTTPS = False
+            logger.warning("[HTTPS Warning] Could not initialize TLS 1.2+ context (%s), running plain HTTP.", ssl_err)
+            runtime_state.active_use_https = False
     else:
-        print("[HTTPS Warning] Certificate not available, running plain HTTP.")
-        ACTIVE_USE_HTTPS = False
+        logger.warning("[HTTPS Warning] Certificate not available, running plain HTTP.")
+        runtime_state.active_use_https = False
 
-    protocol_str = "https" if ACTIVE_USE_HTTPS else "http"
+    protocol_str = "https" if runtime_state.active_use_https else "http"
+    vlc_port, vlc_pass = runtime_state.get_vlc_config()
 
+    logger.info("=" * 60)
+    logger.info(" Lazy Assistant Universal PC Companion Server")
+    logger.info(" OS: %s | Host: %s", OS_NAME.capitalize(), platform.node())
+    logger.info(" Transport Protocol: [%s]", "HTTPS (TLS Enabled by Default)" if runtime_state.active_use_https else "HTTP")
+    logger.info(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
+    logger.info(" Multi-Device Pairing: Active | 4-Digit Admin PIN: [ %s ]", runtime_state.admin_pin)
+    logger.info(" Multi-Client Sync: SSE Pub/Sub broker enabled at %s://0.0.0.0:%s/events", protocol_str, server_port)
+    vlc_auth_str = "password configured" if vlc_pass else "no password"
+    logger.info(" VLC Proxying: Active on %s://0.0.0.0:%s/vlc/ (VLC port %s, %s)", protocol_str, server_port, vlc_port, vlc_auth_str)
+    logger.info(" Local Auto-Discovery: UDP beacon active on port %s", DISCOVERY_PORT)
+    logger.info(" Broadcast Policy: Stops when connected | Restarts after 3h idle")
     if selected_adapter:
-        CURRENT_ACTIVE_IP = selected_adapter['ip']
-        CURRENT_ADAPTER_NAME = selected_adapter['name']
-    elif detect_adapters():
-        all_ad = detect_adapters()
-        CURRENT_ACTIVE_IP = all_ad[0]['ip']
-        CURRENT_ADAPTER_NAME = all_ad[0]['name']
-
-    print("=" * 60)
-    print(" Lazy Assistant Universal PC Companion Server")
-    print(f" OS: {OS_NAME.capitalize()} | Host: {platform.node()}")
-    print(" Transport Protocol: [HTTPS (TLS Enabled by Default)]")
-    print(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
-    print(f" Multi-Device Pairing: Active | 4-Digit Admin PIN: [ {ADMIN_PIN} ]")
-    print(f" Multi-Client Sync: SSE Pub/Sub broker enabled at {protocol_str}://0.0.0.0:{server_port}/events")
-    vlc_auth_str = "password configured" if (cli_args.vlc_password or DEFAULT_VLC_PASSWORD) else "no password"
-    print(f" VLC Proxying: Active on {protocol_str}://0.0.0.0:{server_port}/vlc/ (proxies local VLC port {cli_args.vlc_port}, {vlc_auth_str})")
-    print(f" Local Auto-Discovery: UDP beacon active on port {DISCOVERY_PORT}")
-    print(f" Broadcast Policy: Stops when connected | Restarts after 3h idle")
-    if selected_adapter:
-        print(f" Selected Adapter: {selected_adapter['name']} ({selected_adapter['ip']}) -> {selected_adapter['broadcast']}")
+        logger.info(" Selected Adapter: %s (%s) -> %s", selected_adapter["name"], selected_adapter["ip"], selected_adapter["broadcast"])
     else:
-        print(" Selected Adapter: All Network Interfaces (Global Broadcast)")
-    print(f" Web Dashboard: Running at http://localhost:{server_port} (Localhost Only)")
-    print(f" Mobile API Gateway: Listening on {protocol_str}://0.0.0.0:{server_port}")
-    print("=" * 60)
+        logger.info(" Selected Adapter: All Network Interfaces (Global Broadcast)")
+    logger.info(" Web Dashboard: http://localhost:%s (Localhost Only)", server_port)
+    logger.info(" Mobile API Gateway: %s://0.0.0.0:%s", protocol_str, server_port)
+    logger.info("=" * 60)
 
-    start_network_monitoring()
-    start_discovery_beacon(selected_adapter)
+    NetworkDiscoveryService.start_network_monitoring()
+    NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
     auto_open_browser(server_port)
 
-    # Starts server and blocks indefinitely (never exits prematurely)
-    run_dual_server(app, '0.0.0.0', server_port, ssl_context)
+    run_dual_server(app, "0.0.0.0", server_port, ssl_context)
+
+
+if __name__ == "__main__":
+    main()
