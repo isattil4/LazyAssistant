@@ -2612,173 +2612,585 @@ DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Lazy Assistant - PC Companion Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.ico">
 <style>
 :root {
-  --bg: #0b1120;
-  --card: #151f32;
-  --card-elevated: #1e293b;
-  --border: #2e3d56;
-  --border-focus: #06b6d4;
-  --text-main: #f8fafc;
+  --bg: #060b14;
+  --bg-glow: radial-gradient(900px 420px at 15% -5%, rgba(6, 182, 212, 0.14), transparent 65%),
+             radial-gradient(750px 380px at 88% 0%, rgba(59, 130, 246, 0.12), transparent 60%);
+  --card: rgba(15, 23, 42, 0.86);
+  --card-solid: #0f172a;
+  --card-elevated: #172238;
+  --input-bg: #0b1322;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --border-focus: #22d3ee;
+  --text-main: #f1f5f9;
   --text-sub: #94a3b8;
   --text-muted: #64748b;
   --primary: #06b6d4;
+  --primary-bright: #22d3ee;
   --primary-hover: #0891b2;
   --emerald: #10b981;
+  --emerald-soft: rgba(16, 185, 129, 0.14);
   --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.14);
   --rose: #ef4444;
+  --rose-soft: rgba(239, 68, 68, 0.14);
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
+  --shadow-card: 0 18px 40px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
+  min-height: 100vh;
   background-color: var(--bg);
+  background-image: var(--bg-glow);
+  background-attachment: fixed;
   color: var(--text-main);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
   line-height: 1.5;
-  padding: 24px;
+  padding: 28px 22px 48px;
 }
-.container { max-width: 1100px; margin: 0 auto; }
+.container { max-width: 1180px; margin: 0 auto; }
+
+/* Header */
 header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 24px;
+  padding: 16px 20px;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin-bottom: 20px;
   flex-wrap: wrap;
   gap: 16px;
+  box-shadow: var(--shadow-card);
 }
 .header-left { display: flex; align-items: center; gap: 14px; }
 .logo-icon {
-  width: 44px; height: 44px; border-radius: 12px;
+  width: 44px; height: 44px; border-radius: 13px;
   background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%);
   display: flex; align-items: center; justify-content: center;
-  font-weight: 900; font-size: 20px; color: #fff; box-shadow: 0 4px 12px rgba(6,182,212,0.3);
+  color: #fff;
+  box-shadow: 0 8px 20px -4px rgba(6, 182, 212, 0.45);
+  flex-shrink: 0;
 }
-h1 { font-size: 20px; font-weight: 700; color: #fff; margin: 0; }
-.subtitle { font-size: 13px; color: var(--text-sub); }
+h1 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #fff;
+  margin: 0;
+}
+.subtitle {
+  font-size: 12.5px;
+  color: var(--text-sub);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
 .header-badges { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .status-pill {
-  display: inline-flex; align-items: center; gap: 8px;
-  background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4);
-  color: #34d399; padding: 6px 14px; border-radius: 9999px; font-size: 12px; font-weight: 600;
+  background: var(--emerald-soft);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  color: #34d399;
 }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
+.status-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65);
+  animation: pulseDot 2.2s infinite;
+}
+@keyframes pulseDot {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65); }
+  70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
 .localhost-badge {
-  display: inline-flex; align-items: center; gap: 6px;
-  background: rgba(6, 182, 212, 0.12); border: 1px solid rgba(6, 182, 212, 0.3);
-  color: var(--primary); padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  background: rgba(6, 182, 212, 0.11);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  color: var(--primary-bright);
 }
 
+/* Telemetry Summary Strip */
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-bottom: 20px;
+}
+@media (max-width: 920px) { .stats-strip { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 520px) { .stats-strip { grid-template-columns: 1fr; } }
+.stat-tile {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: var(--shadow-card);
+}
+.stat-icon {
+  width: 36px; height: 36px; border-radius: 10px;
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  color: var(--primary-bright);
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.stat-icon.emerald { background: var(--emerald-soft); border-color: rgba(16,185,129,0.28); color: #34d399; }
+.stat-icon.amber { background: var(--amber-soft); border-color: rgba(245,158,11,0.28); color: #fbbf24; }
+.stat-icon.blue { background: rgba(59,130,246,0.14); border-color: rgba(59,130,246,0.28); color: #60a5fa; }
+.stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); font-weight: 600; }
+.stat-value {
+  font-size: 14.5px; font-weight: 700; color: #fff;
+  margin-top: 1px; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Alert Banners */
 .banner {
-  border-radius: 12px; padding: 14px 18px; margin-bottom: 20px;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  font-size: 14px; flex-wrap: wrap;
+  border-radius: 14px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13.5px;
+  flex-wrap: wrap;
 }
-.banner-amber { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; }
-.banner-rose { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; }
-.banner-actions { display: flex; gap: 10px; align-items: center; }
+.banner-content { display: flex; align-items: center; gap: 10px; }
+.banner-amber { background: var(--amber-soft); border: 1px solid rgba(245, 158, 11, 0.36); color: #fde68a; }
+.banner-rose { background: var(--rose-soft); border: 1px solid rgba(239, 68, 68, 0.38); color: #fecaca; }
+.banner-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+/* Main Grid */
+.grid { display: grid; grid-template-columns: 1fr 1.08fr; gap: 20px; align-items: start; }
+.col-stack { display: flex; flex-direction: column; gap: 20px; }
+@media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
 
 .card {
-  background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-  padding: 20px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3);
+  background: var(--card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.2s ease;
 }
-.card-header {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.06);
-}
-.card-title { font-size: 16px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 8px; }
-.card-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.card:hover { border-color: var(--border-strong); }
+.card-full { margin-top: 20px; }
 
+.card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+}
+.card-title-row { display: flex; align-items: center; gap: 10px; }
+.card-icon {
+  width: 32px; height: 32px; border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: var(--primary-bright);
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.card-title { font-size: 15.5px; font-weight: 700; color: #fff; letter-spacing: -0.01em; }
+.card-subtitle { font-size: 12.5px; color: var(--text-sub); margin-top: 2px; }
+
+/* QR Section */
+.qr-tab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 4px;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.qr-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--text-sub);
+  transition: all 0.18s ease;
+  white-space: nowrap;
+}
+.qr-tab:hover { color: #fff; }
+.qr-tab.active {
+  background: linear-gradient(135deg, #06b6d4 0%, #22d3ee 100%);
+  color: #04101d;
+  box-shadow: 0 4px 14px rgba(6, 182, 212, 0.35);
+}
+
+.qr-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  border-radius: 18px;
+  background: radial-gradient(circle at center, rgba(6, 182, 212, 0.09), rgba(11, 19, 34, 0.65));
+  border: 1px dashed rgba(34, 211, 238, 0.25);
+  margin-bottom: 14px;
+}
 .qr-container {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: #ffffff; padding: 20px; border-radius: 16px; margin: 14px auto;
-  width: fit-content; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  padding: 16px;
+  border-radius: 16px;
+  max-width: 100%;
+  box-shadow: 0 20px 40px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.15);
 }
 #qrcode {
-  width: 340px; height: 340px;
-  display: flex; align-items: center; justify-content: center;
+  width: 340px;
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: #ffffff;
 }
 #qrcode svg {
-  width: 340px; height: 340px; display: block;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
-.qr-tab-bar {
-  display: flex; background: var(--card-elevated); border-radius: 10px;
-  padding: 4px; gap: 4px; margin-bottom: 12px; width: 100%;
-}
-.qr-tab {
-  flex: 1; padding: 8px 12px; border-radius: 8px; text-align: center;
-  font-size: 13px; font-weight: 600; cursor: pointer; border: none; background: transparent; color: var(--text-sub);
-  transition: all 0.2s;
-}
-.qr-tab.active { background: var(--primary); color: #000; }
-
-.info-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; justify-content: center; }
+.info-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .chip {
-  background: var(--card-elevated); border: 1px solid var(--border);
-  padding: 4px 10px; border-radius: 6px; font-size: 12px; font-family: monospace; color: var(--text-sub);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-sub);
 }
-.chip strong { color: #fff; }
+.chip strong { color: #f8fafc; font-weight: 600; }
+.helper-note {
+  text-align: center;
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--text-sub);
+}
 
-.form-group { margin-bottom: 14px; }
-label { display: block; font-size: 12px; font-weight: 600; color: var(--text-sub); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+/* Forms & Inputs */
+.form-group { margin-bottom: 16px; }
+.form-group:last-of-type { margin-bottom: 12px; }
+label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 7px;
+}
+.label-hint { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-muted); font-size: 11.5px; }
+
 select, input[type="text"], input[type="password"], input[type="number"] {
-  width: 100%; background: var(--card-elevated); border: 1px solid var(--border);
-  border-radius: 8px; padding: 10px 14px; color: #fff; font-size: 14px;
-  outline: none; transition: border-color 0.2s;
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 13px;
+  color: #f8fafc;
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
-select:focus, input:focus { border-color: var(--border-focus); }
-.input-with-button { display: flex; gap: 8px; }
+input[type="password"], input[type="text"].mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.03em;
+}
+select:focus, input:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.14);
+}
+.input-with-button {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+@media (max-width: 560px) {
+  .input-with-button { flex-wrap: wrap; }
+  .input-with-button input, .input-with-button select { flex: 1 1 100%; }
+}
 
+/* Buttons */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
-  cursor: pointer; border: none; transition: background-color 0.15s, opacity 0.15s;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-decoration: none;
 }
-.btn-primary { background: var(--primary); color: #000; }
-.btn-primary:hover { background: var(--primary-hover); }
-.btn-secondary { background: var(--card-elevated); color: var(--text-main); border: 1px solid var(--border); }
-.btn-secondary:hover { background: #27354a; }
-.btn-danger { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
-.btn-danger:hover { background: rgba(239, 68, 68, 0.3); }
-.btn-sm { padding: 6px 10px; font-size: 12px; }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn-primary {
+  background: linear-gradient(135deg, #06b6d4 0%, #22d3ee 100%);
+  color: #04101d;
+  box-shadow: 0 4px 14px -2px rgba(6, 182, 212, 0.38);
+}
+.btn-primary:hover { filter: brightness(1.07); }
+.btn-secondary {
+  background: var(--card-elevated);
+  color: var(--text-main);
+  border-color: var(--border);
+}
+.btn-secondary:hover { background: #21304d; border-color: var(--border-strong); }
+.btn-danger {
+  background: var(--rose-soft);
+  color: #fda4af;
+  border-color: rgba(239, 68, 68, 0.34);
+}
+.btn-danger:hover { background: rgba(239, 68, 68, 0.24); color: #fff; }
+.btn-sm { padding: 7px 11px; font-size: 12px; }
 
-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
-th { text-align: left; padding: 10px 12px; color: var(--text-muted); font-size: 11px; text-transform: uppercase; border-bottom: 1px solid var(--border); }
-td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(--text-main); }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
-.badge-admin { background: rgba(6,182,212,0.18); color: #38bdf8; border: 1px solid rgba(6,182,212,0.4); }
-.badge-guest { background: rgba(148,163,184,0.18); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.4); }
-.text-success { color: #34d399; }
+/* VLC Callout */
+.vlc-spotlight {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.12), rgba(59, 130, 246, 0.08));
+  border: 1px solid rgba(34, 211, 238, 0.26);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  margin-bottom: 16px;
+}
+.vlc-spotlight-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.vlc-grid {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+@media (max-width: 560px) { .vlc-grid { grid-template-columns: 1fr; } }
+
+details.manual-guide {
+  font-size: 12.5px;
+  color: var(--text-sub);
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  padding-top: 12px;
+  margin-top: 8px;
+}
+details.manual-guide summary {
+  cursor: pointer;
+  color: var(--primary-bright);
+  font-weight: 600;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+details.manual-guide summary::-webkit-details-marker { display: none; }
+details.manual-guide ol { margin-left: 18px; margin-top: 8px; line-height: 1.7; }
+
+.live-indicator {
+  font-size: 12px;
+  color: var(--text-sub);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.live-indicator-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 8px var(--emerald);
+  flex-shrink: 0;
+}
+
+/* Table */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(11, 19, 34, 0.55);
+}
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th {
+  text-align: left;
+  padding: 11px 14px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+  background: rgba(23, 34, 56, 0.65);
+}
+td { padding: 12px 14px; border-bottom: 1px solid rgba(148, 163, 184, 0.08); color: var(--text-main); }
+tr:last-child td { border-bottom: none; }
+tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
+.badge {
+  display: inline-flex; align-items: center;
+  padding: 3px 9px; border-radius: 9999px;
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+}
+.badge-admin { background: rgba(6, 182, 212, 0.16); color: #38bdf8; border: 1px solid rgba(6, 182, 212, 0.35); }
+.badge-guest { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.28); }
+.text-success { color: #34d399; font-weight: 600; }
 .text-muted { color: var(--text-muted); }
+
+/* Toast Stack */
+.toast-container {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 240px;
+  max-width: 360px;
+  padding: 11px 15px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.6);
+  animation: toastIn 0.2s ease-out;
+}
+.toast.toast-error { border-color: rgba(239, 68, 68, 0.5); color: #fecaca; }
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 </style>
 </head>
 <body>
 <div class="container">
   <header>
     <div class="header-left">
-      <div class="logo-icon">&#x26A1;</div>
+      <div class="logo-icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
       <div>
-        <h1>Lazy Assistant PC Companion</h1>
-        <div class="subtitle" id="headerSubtitle">Decoupled Server Core &bull; Initializing...</div>
+        <h1>Lazy Assistant Companion</h1>
+        <div class="subtitle" id="headerSubtitle">Initializing companion runtime...</div>
       </div>
     </div>
     <div class="header-badges">
-      <div class="status-pill"><span class="status-dot"></span> Active &amp; Listening</div>
-      <div class="localhost-badge">&#x1F512; Localhost Only</div>
-      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">&#x23FB; Shut Down</button>
+      <div class="pill status-pill"><span class="status-dot"></span> Active &amp; Listening</div>
+      <div class="pill localhost-badge">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        Localhost Admin
+      </div>
+      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        Shut Down
+      </button>
     </div>
   </header>
 
+  <div class="stats-strip">
+    <div class="stat-tile">
+      <div class="stat-icon" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">Host Endpoint</div>
+        <div class="stat-value" id="metricEndpoint">-</div>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-icon emerald" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">Transport &amp; Auth</div>
+        <div class="stat-value">TLS 1.2+ &bull; HMAC</div>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-icon amber" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">VLC Bridge</div>
+        <div class="stat-value" id="metricVlc">Checking...</div>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-icon blue" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">Connected Clients</div>
+        <div class="stat-value"><span id="activeDeviceCount">0</span> active</div>
+      </div>
+    </div>
+  </div>
+
   <div id="ipAlertBanner" class="banner banner-amber" style="display:none;">
-    <div>
-      <strong>&#x26A0;&#xFE0F; Network IP Shift Detected:</strong>
-      <span id="ipAlertText">Your host IP address changed. The pairing QR code and configuration have automatically updated.</span>
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div>
+        <strong>Network IP Shift Detected:</strong>
+        <span id="ipAlertText">Your host IP address changed. The pairing QR code and configuration have automatically updated.</span>
+      </div>
     </div>
     <div class="banner-actions">
       <button class="btn btn-secondary btn-sm" onclick="dismissIpAlert()">Dismiss</button>
@@ -2786,35 +3198,54 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
   </div>
 
   <div id="vlcAlertBanner" class="banner banner-rose" style="display:none;">
-    <div>
-      <strong>&#x26A0;&#xFE0F; VLC Media Player Not Detected:</strong>
-      <span>VLC is required for remote media playback control. Download VLC or proceed without it.</span>
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <div>
+        <strong>VLC Media Player Not Detected:</strong>
+        <span>VLC is required for remote media playback control. Install VLC or skip setup.</span>
+      </div>
     </div>
     <div class="banner-actions">
-      <a href="https://www.videolan.org/vlc/" target="_blank" class="btn btn-primary btn-sm">&#x2B07;&#xFE0F; Download VLC</a>
+      <a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Download VLC</a>
       <button class="btn btn-secondary btn-sm" onclick="skipVlcSetup()">Skip VLC Setup</button>
-      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">Shut Down Server</button>
+      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">Shut Down</button>
     </div>
   </div>
 
   <div class="grid">
-    <div style="display: flex; flex-direction: column; gap: 20px;">
+    <div class="col-stack">
       <div class="card">
         <div class="card-header">
-          <div>
-            <div class="card-title">&#x1F4F1; Scan &amp; Go Pairing QR</div>
-            <div class="card-subtitle">Auto-configures IP, Port, HTTPS, Tokens &amp; Security</div>
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M17 17h4v4h-4z"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Scan &amp; Go Pairing QR</div>
+              <div class="card-subtitle">Auto-configures Host IP, Port, HTTPS, Tokens &amp; Role</div>
+            </div>
           </div>
-          <button class="btn btn-secondary btn-sm" onclick="refreshQrCode()" title="Generate a fresh QR signature now">&#x21BB; Refresh QR</button>
+          <button class="btn btn-secondary btn-sm" onclick="refreshQrCode()" title="Generate a fresh QR signature now">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            Refresh QR
+          </button>
         </div>
 
         <div class="qr-tab-bar">
-          <button class="qr-tab active" id="tabAdmin" onclick="setQrRole('admin')">&#x1F6E1;&#xFE0F; Admin (Full Access)</button>
-          <button class="qr-tab" id="tabGuest" onclick="setQrRole('guest')">&#x1F465; Guest (Media Only)</button>
+          <button class="qr-tab active" id="tabAdmin" onclick="setQrRole('admin')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Admin (Full Access)
+          </button>
+          <button class="qr-tab" id="tabGuest" onclick="setQrRole('guest')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            Guest (Media Only)
+          </button>
         </div>
 
-        <div class="qr-container">
-          <div id="qrcode"></div>
+        <div class="qr-stage">
+          <div class="qr-container">
+            <div id="qrcode"></div>
+          </div>
         </div>
 
         <div class="info-chips">
@@ -2824,145 +3255,179 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
           <div class="chip">Auth: <strong>HMAC-SHA256</strong></div>
         </div>
 
-        <div style="text-align: center; margin-top: 14px; font-size: 13px; color: var(--text-sub);">
+        <div class="helper-note">
           Open the Lazy Assistant mobile app and tap <strong>Scan QR</strong> to import this profile instantly.
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div>
-            <div class="card-title">&#x1F310; Network Adapter Selection</div>
-            <div class="card-subtitle">Choose active interface for UDP beacon and mobile connections</div>
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Network Adapter Selection</div>
+              <div class="card-subtitle">Physical interfaces prioritized with Wi-Fi first</div>
+            </div>
           </div>
         </div>
 
         <div class="form-group">
-          <label>Active Host Interface / IP</label>
+          <label for="adapterSelect">Active Host Interface / IP</label>
           <div class="input-with-button">
             <select id="adapterSelect"></select>
             <button class="btn btn-primary" onclick="applyAdapter()">Apply</button>
           </div>
         </div>
 
-        <div style="font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
-          <span style="color: var(--emerald);">&#x25CF;</span> Real-time Dynamic IP Monitor is actively polling for network shifts.
+        <div class="live-indicator">
+          <span class="live-indicator-dot"></span>
+          <span>Dynamic IP Monitor is actively polling for network changes.</span>
         </div>
       </div>
     </div>
 
-    <div style="display: flex; flex-direction: column; gap: 20px;">
+    <div class="col-stack">
       <div class="card">
         <div class="card-header">
-          <div>
-            <div class="card-title">&#x1F510; Security &amp; Access Controls</div>
-            <div class="card-subtitle">HMAC token rotation and pairing PIN management</div>
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Security &amp; Access Controls</div>
+              <div class="card-subtitle">HMAC token rotation and 4-digit admin pairing PIN</div>
+            </div>
           </div>
         </div>
 
         <div class="form-group">
-          <label>4-Digit Admin Pairing PIN</label>
+          <label for="pinInput">
+            <span>4-Digit Admin Pairing PIN</span>
+            <span class="label-hint">Used for PIN pairing</span>
+          </label>
           <div class="input-with-button">
-            <input type="password" id="pinInput" value="__INITIAL_PIN__" readonly>
-            <button class="btn btn-secondary btn-sm" onclick="togglePinVisibility()">Reveal</button>
+            <input type="password" id="pinInput" class="mono" value="__INITIAL_PIN__" readonly>
+            <button class="btn btn-secondary btn-sm" id="btnRevealPin" onclick="togglePinVisibility()">Reveal</button>
+            <button class="btn btn-secondary btn-sm" onclick="copyFieldValue('pinInput', 'Admin PIN')">Copy</button>
             <button class="btn btn-secondary btn-sm" onclick="randomizePin()">Randomize</button>
           </div>
         </div>
 
         <div class="form-group">
-          <label>Master Authentication Token</label>
+          <label for="tokenInput">
+            <span>Master Authentication Token</span>
+            <span class="label-hint">48-char hex secret</span>
+          </label>
           <div class="input-with-button">
-            <input type="password" id="tokenInput" value="__INITIAL_TOKEN__" readonly>
-            <button class="btn btn-secondary btn-sm" onclick="toggleTokenVisibility()">Reveal</button>
+            <input type="password" id="tokenInput" class="mono" value="__INITIAL_TOKEN__" readonly>
+            <button class="btn btn-secondary btn-sm" id="btnRevealToken" onclick="toggleTokenVisibility()">Reveal</button>
+            <button class="btn btn-secondary btn-sm" onclick="copyFieldValue('tokenInput', 'Master Token')">Copy</button>
             <button class="btn btn-primary btn-sm" onclick="rotateToken()">Rotate Token</button>
           </div>
         </div>
 
         <div style="font-size: 12px; color: var(--text-muted);">
-          All mobile client requests require valid tokens and HMAC-SHA256 timestamped signatures.
+          All mobile client requests require valid bearer tokens and timestamped HMAC-SHA256 signatures.
         </div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div>
-            <div class="card-title">&#x1F3AC; VLC Remote Connection Setup</div>
-            <div class="card-subtitle" id="vlcStatusSubtitle">Detecting VLC status...</div>
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+            </div>
+            <div>
+              <div class="card-title">VLC Remote Connection Setup</div>
+              <div class="card-subtitle" id="vlcStatusSubtitle">Detecting VLC status...</div>
+            </div>
           </div>
         </div>
 
-        <div style="background: rgba(6, 182, 212, 0.1); border: 1px solid rgba(6, 182, 212, 0.3); border-radius: 10px; padding: 12px; margin-bottom: 14px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <div class="vlc-spotlight">
+          <div class="vlc-spotlight-row">
             <div>
-              <div style="font-weight: 700; color: var(--primary); font-size: 13px;">Automatic 1-Click VLC Setup</div>
+              <div style="font-weight: 700; color: var(--primary-bright); font-size: 13px;">Automatic 1-Click VLC Setup</div>
               <div style="font-size: 12px; color: var(--text-sub); margin-top: 2px;">
-                Generates a secure one-time password and configures VLC automatically.
+                Generates a secure password and configures VLC Lua HTTP automatically.
               </div>
             </div>
-            <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">Auto-Configure VLC (1-Click)</button>
+            <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">Auto-Configure VLC</button>
           </div>
-          <div id="vlcAutoconfigAlert" style="display: none; margin-top: 10px; font-size: 12px; padding: 8px; border-radius: 6px; background: rgba(16, 185, 129, 0.15); border: 1px solid var(--emerald); color: var(--emerald);"></div>
+          <div id="vlcAutoconfigAlert" style="display: none; margin-top: 10px; font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--emerald-soft); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7;"></div>
         </div>
 
-        <div class="grid" style="grid-template-columns: 1fr 2fr; gap: 10px; margin-bottom: 12px;">
+        <div class="vlc-grid">
           <div class="form-group" style="margin-bottom: 0;">
-            <label>VLC HTTP Port</label>
+            <label for="vlcPortInput">HTTP Port</label>
             <input type="number" id="vlcPortInput" value="8080">
           </div>
           <div class="form-group" style="margin-bottom: 0;">
-            <label>VLC HTTP Password</label>
+            <label for="vlcPasswordInput">HTTP Password</label>
             <div class="input-with-button">
               <input type="password" id="vlcPasswordInput" placeholder="Password from VLC / Auto-config">
-              <button class="btn btn-secondary btn-sm" onclick="toggleVlcPasswordVisibility()">Reveal</button>
+              <button class="btn btn-secondary btn-sm" id="btnRevealVlc" onclick="toggleVlcPasswordVisibility()">Reveal</button>
               <button class="btn btn-secondary btn-sm" onclick="copyVlcPassword()">Copy</button>
             </div>
           </div>
         </div>
 
-        <div style="display: flex; justify-content: flex-end; margin-bottom: 10px; gap: 8px;">
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 4px; gap: 8px;">
           <button class="btn btn-secondary btn-sm" onclick="saveVlcConfig()">Save Custom Settings</button>
         </div>
 
-        <details style="font-size: 12px; color: var(--text-sub); border-top: 1px solid var(--border); padding-top: 8px;">
-          <summary style="cursor: pointer; color: var(--primary); font-weight: 600;">Manual setup instructions (if not using 1-Click)</summary>
-          <ol style="margin-left: 20px; margin-top: 6px; line-height: 1.6;">
+        <details class="manual-guide">
+          <summary>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            Manual setup instructions (if not using 1-Click)
+          </summary>
+          <ol>
             <li>In VLC, go to <strong>Tools &gt; Preferences</strong> (Ctrl+P).</li>
-            <li>At bottom-left, select <strong>All</strong> under "Show settings".</li>
+            <li>At bottom-left, select <strong>All</strong> under &ldquo;Show settings&rdquo;.</li>
             <li>Navigate to <strong>Interface &gt; Main interfaces</strong> and check <strong>Web</strong>.</li>
             <li>Click <strong>Main interfaces &gt; Lua</strong>, and set a password in <strong>Lua HTTP</strong>.</li>
             <li>Click <strong>Save</strong> and restart VLC.</li>
           </ol>
         </details>
       </div>
+    </div>
+  </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div class="card-title">&#x1F4BB; Paired Devices</div>
-            <div class="card-subtitle"><span id="activeDeviceCount">0</span> active client(s) currently connected</div>
-          </div>
+  <div class="card card-full">
+    <div class="card-header">
+      <div class="card-title-row">
+        <div class="card-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         </div>
-
-        <div style="overflow-x: auto;">
-          <table>
-            <thead>
-              <tr>
-                <th>Device</th>
-                <th>Role</th>
-                <th>IP Address</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="devicesTableBody">
-              <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>
-            </tbody>
-          </table>
+        <div>
+          <div class="card-title">Paired Mobile Devices</div>
+          <div class="card-subtitle">Authorized clients paired via PIN or QR scan</div>
         </div>
       </div>
     </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Device</th>
+            <th>Role</th>
+            <th>IP Address</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="devicesTableBody">
+          <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
+
+<div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
 <script>
 /* Kazuhiko Arase qrcode-generator v1.4.4 */
@@ -2980,6 +3445,59 @@ let pinRevealed = false;
 let tokenRevealed = false;
 let vlcPasswordRevealed = false;
 let pollTimer = null;
+
+function showToast(message, isError = false) {
+  const container = document.getElementById('toastContainer');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = 'toast' + (isError ? ' toast-error' : '');
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(6px)';
+    toast.style.transition = 'all 0.2s ease';
+    setTimeout(() => toast.remove(), 220);
+  }, 2600);
+}
+
+function copyTextWithFallback(text, label) {
+  if (!text) {
+    showToast(`No ${label} available to copy.`, true);
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(`${label} copied to clipboard.`);
+    }).catch(() => {
+      legacyCopyText(text, label);
+    });
+  } else {
+    legacyCopyText(text, label);
+  }
+}
+
+function legacyCopyText(text, label) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+    showToast(`${label} copied to clipboard.`);
+  } catch (e) {
+    showToast(`Failed to copy ${label}.`, true);
+  } finally {
+    ta.remove();
+  }
+}
+
+function copyFieldValue(inputId, label) {
+  const inp = document.getElementById(inputId);
+  copyTextWithFallback(inp ? inp.value : '', label);
+}
 
 function csrfHeaders(extra = {}) {
   return Object.assign({ 'X-CSRF-Token': CSRF_TOKEN }, extra);
@@ -3013,6 +3531,7 @@ function renderQrCode() {
 
 function refreshQrCode() {
   fetchState(true);
+  showToast('Pairing QR signature refreshed.');
 }
 
 async function fetchState(forceQr = false) {
@@ -3031,6 +3550,8 @@ async function fetchState(forceQr = false) {
     document.getElementById('headerSubtitle').textContent = `${data.hostname} (${data.os.toUpperCase()}) • Port ${data.port}`;
     document.getElementById('chipHost').textContent = data.active_ip || '0.0.0.0';
     document.getElementById('chipPort').textContent = data.port;
+    const metricEndpoint = document.getElementById('metricEndpoint');
+    if (metricEndpoint) metricEndpoint.textContent = `${data.active_ip || '0.0.0.0'}:${data.port}`;
     document.getElementById('activeDeviceCount').textContent = data.active_clients_count || 0;
 
     document.getElementById('pinInput').value = data.admin_pin || '';
@@ -3049,21 +3570,26 @@ async function fetchState(forceQr = false) {
 
     const vlcBanner = document.getElementById('vlcAlertBanner');
     const vlcSubtitle = document.getElementById('vlcStatusSubtitle');
+    const metricVlc = document.getElementById('metricVlc');
     if (!data.vlc.installed && !data.vlc.skipped) {
       vlcBanner.style.display = 'flex';
       vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
       vlcSubtitle.style.color = 'var(--rose)';
+      if (metricVlc) metricVlc.textContent = 'Not Installed';
     } else {
       vlcBanner.style.display = 'none';
       if (data.vlc.running) {
         vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${data.vlc.port}`;
         vlcSubtitle.style.color = 'var(--emerald)';
+        if (metricVlc) metricVlc.textContent = `Active :${data.vlc.port}`;
       } else if (data.vlc.installed) {
         vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${data.vlc.port}`;
         vlcSubtitle.style.color = 'var(--amber)';
+        if (metricVlc) metricVlc.textContent = `Idle :${data.vlc.port}`;
       } else {
         vlcSubtitle.textContent = 'VLC Setup Skipped';
         vlcSubtitle.style.color = 'var(--text-muted)';
+        if (metricVlc) metricVlc.textContent = 'Skipped';
       }
     }
 
@@ -3134,7 +3660,7 @@ function renderClients(clients) {
 
     const tdIp = document.createElement('td');
     const ipSpan = document.createElement('span');
-    ipSpan.style.fontFamily = 'monospace';
+    ipSpan.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ipSpan.textContent = c.last_ip || '-';
     tdIp.appendChild(ipSpan);
 
@@ -3167,14 +3693,18 @@ function renderClients(clients) {
 
 function togglePinVisibility() {
   const inp = document.getElementById('pinInput');
+  const btn = document.getElementById('btnRevealPin');
   pinRevealed = !pinRevealed;
   inp.type = pinRevealed ? 'text' : 'password';
+  if (btn) btn.textContent = pinRevealed ? 'Hide' : 'Reveal';
 }
 
 function toggleTokenVisibility() {
   const inp = document.getElementById('tokenInput');
+  const btn = document.getElementById('btnRevealToken');
   tokenRevealed = !tokenRevealed;
   inp.type = tokenRevealed ? 'text' : 'password';
+  if (btn) btn.textContent = tokenRevealed ? 'Hide' : 'Reveal';
 }
 
 async function rotateToken() {
@@ -3183,7 +3713,10 @@ async function rotateToken() {
     method: 'POST',
     headers: csrfHeaders()
   });
-  if (res.ok) fetchState(true);
+  if (res.ok) {
+    fetchState(true);
+    showToast('Master Auth Token rotated.');
+  }
 }
 
 async function randomizePin() {
@@ -3191,48 +3724,49 @@ async function randomizePin() {
     method: 'POST',
     headers: csrfHeaders()
   });
-  if (res.ok) fetchState();
+  if (res.ok) {
+    fetchState();
+    showToast('Admin pairing PIN randomized.');
+  }
 }
 
 async function applyAdapter() {
   const ip = document.getElementById('adapterSelect').value;
+  if (!ip) {
+    showToast('No physical network adapter selected.', true);
+    return;
+  }
   const res = await fetch('/api/web/adapter', {
     method: 'POST',
     headers: csrfHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ ip })
   });
-  if (res.ok) fetchState(true);
+  if (res.ok) {
+    fetchState(true);
+    showToast(`Active adapter set to ${ip}.`);
+  } else {
+    showToast('Failed to apply network adapter.', true);
+  }
 }
 
 function toggleVlcPasswordVisibility() {
   const inp = document.getElementById('vlcPasswordInput');
+  const btn = document.getElementById('btnRevealVlc');
   vlcPasswordRevealed = !vlcPasswordRevealed;
   inp.type = vlcPasswordRevealed ? 'text' : 'password';
+  if (btn) btn.textContent = vlcPasswordRevealed ? 'Hide' : 'Reveal';
 }
 
 function copyVlcPassword() {
   const inp = document.getElementById('vlcPasswordInput');
-  if (!inp.value) {
-    alert('No VLC password configured yet.');
-    return;
-  }
-  navigator.clipboard.writeText(inp.value).then(() => {
-    alert('VLC password copied to clipboard!');
-  }).catch(() => {
-    const prevType = inp.type;
-    inp.type = 'text';
-    inp.select();
-    document.execCommand('copy');
-    inp.type = prevType;
-    alert('VLC password copied to clipboard!');
-  });
+  copyTextWithFallback(inp ? inp.value : '', 'VLC password');
 }
 
 async function autoconfigVlc() {
   const btn = document.getElementById('btnAutoconfigVlc');
   const originalText = btn.textContent;
   btn.disabled = true;
-  btn.textContent = 'Configuring VLC...';
+  btn.textContent = 'Configuring...';
   try {
     const port = parseInt(document.getElementById('vlcPortInput').value, 10) || 8080;
     const res = await fetch('/api/web/vlc/autoconfig', {
@@ -3248,12 +3782,15 @@ async function autoconfigVlc() {
       document.getElementById('vlcPasswordInput').value = result.password;
       document.getElementById('vlcPasswordInput').type = 'text';
       vlcPasswordRevealed = true;
+      const revBtn = document.getElementById('btnRevealVlc');
+      if (revBtn) revBtn.textContent = 'Hide';
       fetchState();
+      showToast('VLC HTTP configured automatically.');
     } else {
-      alert(result.error || 'Failed to auto-configure VLC.');
+      showToast(result.error || 'Failed to auto-configure VLC.', true);
     }
   } catch (e) {
-    alert('Request failed: ' + e);
+    showToast('Request failed: ' + e, true);
   } finally {
     btn.disabled = false;
     btn.textContent = originalText;
@@ -3269,8 +3806,10 @@ async function saveVlcConfig() {
     body: JSON.stringify({ port, password: pwd })
   });
   if (res.ok) {
-    alert('VLC settings saved.');
+    showToast('VLC settings saved.');
     fetchState(true);
+  } else {
+    showToast('Failed to save VLC settings.', true);
   }
 }
 
@@ -3282,6 +3821,7 @@ async function skipVlcSetup() {
   if (res.ok) {
     document.getElementById('vlcAlertBanner').style.display = 'none';
     fetchState();
+    showToast('VLC setup skipped.');
   }
 }
 
@@ -3301,7 +3841,7 @@ async function shutdownServer() {
     method: 'POST',
     headers: csrfHeaders()
   });
-  document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#0b1120;color:#f8fafc;font-family:sans-serif;"><h2>Server has been shut down safely. You may close this tab.</h2></div>';
+  document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#060b14;color:#f8fafc;font-family:sans-serif;text-align:center;padding:24px;"><div><h2 style="margin-bottom:8px;">Server shut down safely</h2><p style="color:#94a3b8;font-size:14px;">You may close this browser tab.</p></div></div>';
 }
 
 async function revokeClient(devId) {
@@ -3311,7 +3851,10 @@ async function revokeClient(devId) {
     headers: csrfHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ device_id: devId })
   });
-  if (res.ok) fetchState();
+  if (res.ok) {
+    fetchState();
+    showToast('Device access revoked.');
+  }
 }
 
 function startPolling() {
