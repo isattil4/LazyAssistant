@@ -409,7 +409,12 @@ class RuntimeState:
         settings_init = store.load_settings()
 
         env_token = os.environ.get("LAZY_ASSISTANT_AUTH_TOKEN", "") or os.environ.get("LAZYASS_AUTH_TOKEN", "")
-        token = (args.token or env_token or settings_init.get("master_token", "") or DEFAULT_TOKEN).strip()
+        raw_token = args.token or env_token or settings_init.get("master_token") or DEFAULT_TOKEN or ""
+        token = str(raw_token).strip()
+        if not token:
+            token = secrets.token_hex(24)
+            settings_init["master_token"] = token
+            store.save_settings(settings_init)
         self.auth_token = token
 
         env_pin = os.environ.get("LAZY_ASSISTANT_PIN", "") or os.environ.get("LAZYASS_PIN", "")
@@ -627,35 +632,83 @@ class AdapterManager:
         self._last_scan = 0.0
 
     @staticmethod
-    def _adapter_rank(ad):
+    def _is_wifi_name(name_lower):
+        if any(k in name_lower for k in ("wi-fi", "wifi", "wireless", "wlan", "802.11", "airport")):
+            return True
+        return name_lower.startswith(("wl", "wlan", "wlp", "wlo", "wlx"))
+
+    @staticmethod
+    def _is_virtual_adapter(ad):
+        name = (ad.get("name") or "").lower()
+        virtual_keywords = (
+            "vethernet",
+            "hyper-v",
+            "virtual",
+            "vmware",
+            "vmnet",
+            "vbox",
+            "wsl",
+            "loopback",
+            "pseudo",
+            "teredo",
+            "isatap",
+            "docker",
+            "tailscale",
+            "zerotier",
+            "wireguard",
+            "openvpn",
+            "nordlynx",
+            "protonvpn",
+            "mullvad",
+            "cloudflare",
+            "warp",
+            "anyconnect",
+            "pangp",
+            "globalprotect",
+            "fortinet",
+            "hamachi",
+            "radmin",
+            "softether",
+            "bluetooth",
+            "npcap",
+            "wi-fi direct",
+            "hosted network",
+            "wintun",
+            "tap-windows",
+            "tun-windows",
+            "tunnel",
+            "virbr",
+            "br-",
+            "veth",
+            "utun",
+        )
+        if any(v in name for v in virtual_keywords):
+            return True
+        if name.startswith(("local area connection*", "tun", "tap", "wg", "zt", "awdl", "llw", "feth")):
+            return True
+        if re.search(r"\b(tun|tap|wg|zt|veth|virbr)\d*\b", name):
+            return True
+        return False
+
+    @classmethod
+    def _adapter_rank(cls, ad):
         name = ad["name"].lower()
         ip = ad["ip"]
         score = 100
-        if any(
-            v in name
-            for v in (
-                "vethernet",
-                "hyper-v",
-                "virtual",
-                "vmware",
-                "vbox",
-                "wsl",
-                "loopback",
-                "pseudo",
-                "teredo",
-                "isatap",
-                "docker",
-            )
-        ):
-            score -= 80
-        if "wi-fi" in name or "wireless" in name or "wlan" in name:
+
+        if cls._is_virtual_adapter(ad):
+            score -= 120
+        elif cls._is_wifi_name(name):
+            score += 100
+        elif "ethernet" in name or re.search(r"\blan\b", name) or name.startswith(("eth", "enp", "eno", "ens", "en")):
             score += 25
-        elif "ethernet" in name or "lan" in name:
+
+        if ip.startswith("169.254."):
+            score -= 150
+        elif ip.startswith("192.168."):
             score += 15
-        if ip.startswith("192.168."):
-            score += 15
-        elif ip.startswith("10."):
-            score += 5
+        elif ip.startswith("10.") or re.match(r"^172\.(1[6-9]|2\d|3[0-1])\.", ip):
+            score += 10
         return -score
 
     def _scan_adapters(self):
@@ -780,13 +833,15 @@ class AdapterManager:
 
     def _finalize(self, adapters):
         seen_ips = set()
-        deduped = []
+        filtered = []
         for ad in adapters:
-            if ad["ip"] not in seen_ips:
-                seen_ips.add(ad["ip"])
-                deduped.append(ad)
-        deduped.sort(key=self._adapter_rank)
-        return deduped
+            if ad["ip"] in seen_ips:
+                continue
+            seen_ips.add(ad["ip"])
+            if not self._is_virtual_adapter(ad):
+                filtered.append(ad)
+        filtered.sort(key=self._adapter_rank)
+        return filtered
 
     def get_adapters(self, force=False):
         with self._lock:
@@ -1985,7 +2040,7 @@ def guard_web_dashboard():
 
 @app.before_request
 def authenticate_request():
-    if request.path == "/" or request.path.startswith("/api/web/") or request.path in ("/health", "/pair"):
+    if request.path in ("/", "/favicon.ico", "/health", "/pair") or request.path.startswith("/api/web/"):
         return None
 
     first_connect = runtime_state.record_connection()
@@ -2558,6 +2613,7 @@ DASHBOARD_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lazy Assistant - PC Companion Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.ico">
 <style>
 :root {
   --bg: #0b1120;
@@ -2807,7 +2863,7 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
         <div class="form-group">
           <label>4-Digit Admin Pairing PIN</label>
           <div class="input-with-button">
-            <input type="password" id="pinInput" readonly>
+            <input type="password" id="pinInput" value="__INITIAL_PIN__" readonly>
             <button class="btn btn-secondary btn-sm" onclick="togglePinVisibility()">Reveal</button>
             <button class="btn btn-secondary btn-sm" onclick="randomizePin()">Randomize</button>
           </div>
@@ -2816,7 +2872,7 @@ td { padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(
         <div class="form-group">
           <label>Master Authentication Token</label>
           <div class="input-with-button">
-            <input type="password" id="tokenInput" readonly>
+            <input type="password" id="tokenInput" value="__INITIAL_TOKEN__" readonly>
             <button class="btn btn-secondary btn-sm" onclick="toggleTokenVisibility()">Reveal</button>
             <button class="btn btn-primary btn-sm" onclick="rotateToken()">Rotate Token</button>
           </div>
@@ -2963,7 +3019,7 @@ async function fetchState(forceQr = false) {
   if (document.hidden && !forceQr) return;
   try {
     const url = forceQr ? '/api/web/state?refresh_qr=1' : '/api/web/state';
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     const prevIp = currentState ? currentState.active_ip : null;
@@ -2977,12 +3033,8 @@ async function fetchState(forceQr = false) {
     document.getElementById('chipPort').textContent = data.port;
     document.getElementById('activeDeviceCount').textContent = data.active_clients_count || 0;
 
-    if (!pinRevealed) {
-      document.getElementById('pinInput').value = data.admin_pin || '';
-    }
-    if (!tokenRevealed) {
-      document.getElementById('tokenInput').value = data.auth_token || '';
-    }
+    document.getElementById('pinInput').value = data.admin_pin || '';
+    document.getElementById('tokenInput').value = data.auth_token || '';
     if (!vlcPasswordRevealed && data.vlc && data.vlc.password !== undefined) {
       document.getElementById('vlcPasswordInput').value = data.vlc.password;
     }
@@ -3021,13 +3073,23 @@ async function fetchState(forceQr = false) {
     const adapterSig = (data.adapters || []).map(a => a.ip).join(',') + '|' + (data.active_ip || '');
     if (select.dataset.adapterSig !== adapterSig) {
       select.innerHTML = '';
-      (data.adapters || []).forEach(ad => {
+      const adaptersList = data.adapters || [];
+      if (adaptersList.length === 0) {
         const opt = document.createElement('option');
-        opt.value = ad.ip;
-        opt.textContent = `${ad.name} (${ad.ip})`;
-        if (ad.ip === data.active_ip) opt.selected = true;
+        opt.value = '';
+        opt.textContent = 'No physical network adapters detected';
+        opt.disabled = true;
+        opt.selected = true;
         select.appendChild(opt);
-      });
+      } else {
+        adaptersList.forEach(ad => {
+          const opt = document.createElement('option');
+          opt.value = ad.ip;
+          opt.textContent = `${ad.name} (${ad.ip})`;
+          if (ad.ip === data.active_ip) opt.selected = true;
+          select.appendChild(opt);
+        });
+      }
       select.dataset.adapterSig = adapterSig;
     }
 
@@ -3271,10 +3333,43 @@ startPolling();
 """
 
 
+FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#3b82f6"/>'
+    '</linearGradient></defs>'
+    '<rect width="64" height="64" rx="16" fill="url(#g)"/>'
+    '<path d="M36 12L18 36h13l-3 16 18-24H33z" fill="#ffffff"/>'
+    '</svg>'
+)
+
+
+@app.route("/favicon.ico", methods=["GET"])
+def favicon():
+    return Response(
+        FAVICON_SVG,
+        status=200,
+        mimetype="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 @app.route("/", methods=["GET"])
 def web_dashboard_index():
-    rendered = DASHBOARD_HTML_TEMPLATE.replace("__CSRF_TOKEN__", runtime_state.dashboard_csrf_token)
-    return Response(rendered, mimetype="text/html")
+    with runtime_state._lock:
+        cur_pin = runtime_state.admin_pin
+        cur_token = runtime_state.auth_token
+    rendered = (
+        DASHBOARD_HTML_TEMPLATE
+        .replace("__CSRF_TOKEN__", runtime_state.dashboard_csrf_token)
+        .replace("__INITIAL_PIN__", html.escape(cur_pin or "", quote=True))
+        .replace("__INITIAL_TOKEN__", html.escape(cur_token or "", quote=True))
+    )
+    return Response(
+        rendered,
+        mimetype="text/html",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
 
 
 @app.route("/api/web/state", methods=["GET"])
@@ -3330,7 +3425,7 @@ def api_web_state():
         "sig": guest_sig,
     }
 
-    return jsonify(
+    resp = jsonify(
         {
             "hostname": platform.node(),
             "os": OS_NAME,
@@ -3356,6 +3451,8 @@ def api_web_state():
             "active_clients_count": len(get_active_clients()),
         }
     )
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
 
 
 @app.route("/api/web/adapter", methods=["POST"])
