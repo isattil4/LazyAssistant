@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.OsType
+import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -357,21 +358,22 @@ private fun DiscoveredPcRow(
                             modifier = Modifier.weight(1f, fill = false)
                         )
 
+                        val isDark = LocalLazyAssColors.current.isDark
                         val (osBg, osBorder, osText) = when (pc.osType) {
                             OsType.WINDOWS -> Triple(
-                                Color(0xFF0078D4).copy(alpha = 0.22f),
+                                Color(0xFF0078D4).copy(alpha = if (isDark) 0.22f else 0.12f),
                                 Color(0xFF0078D4).copy(alpha = 0.55f),
-                                Color(0xFF93C5FD)
+                                if (isDark) Color(0xFF93C5FD) else Color(0xFF0369A1)
                             )
                             OsType.LINUX -> Triple(
-                                PulseAmber.copy(alpha = 0.22f),
+                                PulseAmber.copy(alpha = if (isDark) 0.22f else 0.14f),
                                 PulseAmber.copy(alpha = 0.55f),
-                                Color(0xFFFDE68A)
+                                if (isDark) Color(0xFFFDE68A) else Color(0xFFB45309)
                             )
                             OsType.MACOS -> Triple(
-                                Color(0xFFA855F7).copy(alpha = 0.22f),
+                                Color(0xFFA855F7).copy(alpha = if (isDark) 0.22f else 0.12f),
                                 Color(0xFFA855F7).copy(alpha = 0.55f),
-                                Color(0xFFD8B4FE)
+                                if (isDark) Color(0xFFD8B4FE) else Color(0xFF7E22CE)
                             )
                         }
 

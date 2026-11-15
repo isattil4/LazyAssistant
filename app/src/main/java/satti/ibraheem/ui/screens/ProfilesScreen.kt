@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,11 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,11 +37,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.ProfileActions
 import satti.ibraheem.ui.components.ProfileEditDialog
@@ -90,6 +97,8 @@ fun ProfilesScreen(
     var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
     var autoScanOnOpen by remember { mutableStateOf(false) }
 
+    val isDark = LocalLazyAssColors.current.isDark
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -97,13 +106,13 @@ fun ProfilesScreen(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Target Computers Section Header
+        // Target Computers Section Header with Backup/Restore icon action
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "TARGET COMPUTERS",
                     style = MaterialTheme.typography.labelMedium.copy(
@@ -117,93 +126,82 @@ fun ProfilesScreen(
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                 )
             }
+
+            FilledTonalIconButton(
+                onClick = { showBackupRestoreDialog = true },
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = PulseCardBgElevated,
+                    contentColor = PulseCyan
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("backup_restore_profiles_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Backup,
+                    contentDescription = "Backup or Restore Profiles",
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        if (state.profiles.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
 
-        // Primary Action Buttons (Backup/Restore, Scan QR, Scan LAN, Add PC)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Primary Action Bar: Scan QR (primary), Scan LAN, and Manual Add
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = { showBackupRestoreDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("backup_restore_profiles_button")
-                ) {
-                    Icon(
-                        Icons.Default.Backup,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Backup/Restore",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
-                }
-
-                OutlinedButton(
+                Button(
                     onClick = { showQrScanDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseEmerald),
-                    border = BorderStroke(1.dp, PulseEmerald.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = if (isDark) Color.Black else Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.25f)
+                        .heightIn(min = 48.dp)
                         .testTag("scan_qr_button")
                 ) {
                     Icon(
                         Icons.Default.QrCodeScanner,
                         contentDescription = null,
-                        tint = PulseEmerald,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Scan QR",
-                        color = PulseEmerald,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
                         maxLines = 1
                     )
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 OutlinedButton(
                     onClick = {
                         editingProfile = null
                         autoScanOnOpen = true
                         showEditDialog = true
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
                     border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("scan_lan_button")
                 ) {
                     Icon(
                         Icons.Default.Radar,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Scan LAN",
                         fontWeight = FontWeight.SemiBold,
@@ -212,31 +210,29 @@ fun ProfilesScreen(
                     )
                 }
 
-                Button(
+                OutlinedButton(
                     onClick = {
                         editingProfile = null
                         autoScanOnOpen = false
                         showEditDialog = true
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseCyan,
-                        contentColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
+                    border = BorderStroke(1.dp, PulseBorder),
                     modifier = Modifier
-                        .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("add_pc_button")
                 ) {
                     Icon(
                         Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        contentDescription = "Add PC Manually",
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Add PC",
-                        fontWeight = FontWeight.Bold,
+                        text = "Add",
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
                         maxLines = 1
                     )
@@ -251,12 +247,14 @@ fun ProfilesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 24.dp),
+                    .padding(vertical = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Card(
-                    modifier = Modifier.fillMaxWidth().testTag("empty_profiles_card"),
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_profiles_card"),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
                     border = BorderStroke(1.dp, PulseBorder)
                 ) {
@@ -265,20 +263,20 @@ fun ProfilesScreen(
                             .fillMaxWidth()
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(PulseCyan.copy(alpha = 0.15f)),
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(PulseCyan.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Computer,
                                 contentDescription = null,
                                 tint = PulseCyan,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                         Text(
@@ -289,45 +287,112 @@ fun ProfilesScreen(
                             )
                         )
                         Text(
-                            text = "All profiles have been removed. Scan a QR code or add a PC manually to reconnect.",
+                            text = "Pair a PC quickly by scanning its Server QR code, discovering it on your LAN, or entering its address manually.",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextSecondaryDark,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Button(
+                            onClick = { showQrScanDialog = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PulseCyan,
+                                contentColor = if (isDark) Color.Black else Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("scan_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Scan Server QR", fontWeight = FontWeight.Bold)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingProfile = null
+                                    autoScanOnOpen = true
+                                    showEditDialog = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                                border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("scan_lan_button")
+                            ) {
+                                Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Scan LAN", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    editingProfile = null
+                                    autoScanOnOpen = false
+                                    showEditDialog = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
+                                border = BorderStroke(1.dp, PulseBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("add_pc_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add Manually", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 80.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(state.profiles, key = { it.id }) { profile ->
-                    val isSelected = state.selectedProfile?.id == profile.id
-                    val isGuestProfile = profile.isGuest || (isSelected && state.deviceRole.equals("guest", ignoreCase = true))
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val columns = if (maxWidth >= 680.dp) 2 else 1
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 80.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(state.profiles, key = { it.id }) { profile ->
+                        val isSelected = state.selectedProfile?.id == profile.id
+                        val isGuestProfile = profile.isGuest || (isSelected && state.deviceRole.equals("guest", ignoreCase = true))
 
-                    PcProfileItemCard(
-                        profile = profile,
-                        isSelected = isSelected,
-                        isGuest = isGuestProfile,
-                        onSelect = { actions.onSelectProfile(profile) },
-                        onEdit = {
-                            if (!isGuestProfile) {
-                                editingProfile = profile
-                                autoScanOnOpen = false
-                                showEditDialog = true
-                            }
-                        },
-                        onShareQr = {
-                            if (!isGuestProfile) {
-                                qrShareProfile = profile
-                            }
-                        },
-                        onDelete = { actions.onDeleteProfile(profile) },
-                        onSetDefault = { actions.onSetDefaultProfile(profile) }
-                    )
+                        PcProfileItemCard(
+                            profile = profile,
+                            isSelected = isSelected,
+                            isGuest = isGuestProfile,
+                            onSelect = { actions.onSelectProfile(profile) },
+                            onEdit = {
+                                if (!isGuestProfile) {
+                                    editingProfile = profile
+                                    autoScanOnOpen = false
+                                    showEditDialog = true
+                                }
+                            },
+                            onShareQr = {
+                                if (!isGuestProfile) {
+                                    qrShareProfile = profile
+                                }
+                            },
+                            onDelete = { actions.onDeleteProfile(profile) },
+                            onSetDefault = { actions.onSetDefaultProfile(profile) }
+                        )
+                    }
                 }
             }
         }
@@ -608,20 +673,20 @@ private fun PcProfileItemCard(
                     }
                 }
 
-                // Action Buttons: Share QR, Default, Edit, Delete
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Action Buttons: Share QR, Default, Edit, Delete (48dp touch targets)
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     if (!isGuest) {
                         IconButton(
                             onClick = onShareQr,
                             modifier = Modifier
-                                .size(36.dp)
+                                .minimumInteractiveComponentSize()
                                 .testTag("share_qr_button_${profile.id}")
                         ) {
                             Icon(
                                 Icons.Default.QrCode2,
                                 contentDescription = "Share via QR Code",
                                 tint = PulseCyan,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -629,13 +694,13 @@ private fun PcProfileItemCard(
                     if (!profile.isDefault) {
                         IconButton(
                             onClick = onSetDefault,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 Icons.Default.StarOutline,
                                 contentDescription = "Set Default",
                                 tint = TextMutedDark,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -643,26 +708,26 @@ private fun PcProfileItemCard(
                     if (!isGuest) {
                         IconButton(
                             onClick = onEdit,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 Icons.Default.Edit,
                                 contentDescription = "Edit Profile",
                                 tint = PulseCyan,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
 
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "Delete Profile",
                             tint = PulseRose,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

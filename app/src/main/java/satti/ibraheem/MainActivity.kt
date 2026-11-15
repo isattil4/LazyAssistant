@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,6 +64,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +95,7 @@ import satti.ibraheem.ui.actions.ProfileActions
 import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.components.ConnectionStatusDialog
+import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.SettingsDialog
 import satti.ibraheem.ui.screens.DashboardScreen
 import satti.ibraheem.ui.screens.GuideScreen
@@ -175,12 +178,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LazyAssTheme(darkTheme = isDarkTheme, amoledDark = state.isAmoledDark) {
+            LazyAssTheme(
+                darkTheme = isDarkTheme,
+                amoledDark = state.isAmoledDark,
+                dynamicColor = state.isDynamicColor
+            ) {
                 var currentTab by remember { mutableStateOf(LazyAssNavTab.DASHBOARD) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 var showConnectionDialog by remember { mutableStateOf(false) }
                 var showSettingsDialog by remember { mutableStateOf(false) }
+                var showDashboardQrScan by remember { mutableStateOf(false) }
 
                 // Memoized UI action groups to avoid cascading lambda allocations across tabs
                 val dashboardActions = remember(viewModel) {
@@ -206,6 +214,7 @@ class MainActivity : ComponentActivity() {
                         onOpenConnectionDetails = { showConnectionDialog = true },
                         onNavigateToVlc = { currentTab = LazyAssNavTab.VLC },
                         onNavigateToProfiles = { currentTab = LazyAssNavTab.PROFILES },
+                        onOpenQrScan = { showDashboardQrScan = true },
                         onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
                         onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
                         onResetControlOrder = { viewModel.resetControlOrder() }
@@ -250,6 +259,7 @@ class MainActivity : ComponentActivity() {
                     SettingsActions(
                         onSetThemeMode = { viewModel.setThemeMode(it) },
                         onSetAmoledDark = { viewModel.setAmoledDark(it) },
+                        onSetDynamicColor = { viewModel.setDynamicColor(it) },
                         onSetPortraitLocked = { viewModel.setPortraitLocked(it) },
                         onSetHapticEnabled = { viewModel.setHapticEnabled(it) },
                         onSetHapticIntensity = { viewModel.setHapticIntensity(it) },
@@ -441,6 +451,17 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showSettingsDialog = false }
                     )
                 }
+
+                // Quick QR Scan Dialog launched from Dashboard onboarding
+                if (showDashboardQrScan) {
+                    QrScanDialog(
+                        onQrScanned = { payload ->
+                            showDashboardQrScan = false
+                            viewModel.connectFromQrPayload(payload)
+                        },
+                        onDismiss = { showDashboardQrScan = false }
+                    )
+                }
             }
         }
     }
@@ -478,23 +499,32 @@ private fun LazyAssTopBar(
                     )
                 }
 
-                Column {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { expandedDropdown = true }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Text(
                         text = "Lazy Assistant",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimaryDark,
                             letterSpacing = 0.5.sp
-                        )
+                        ),
+                        maxLines = 1
                     )
-                    Box(modifier = Modifier.clickable { expandedDropdown = true }) {
+                    Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = state.selectedProfile?.name ?: "Select PC",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold
-                                )
+                                ),
+                                maxLines = 1
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
@@ -562,34 +592,41 @@ private fun LazyAssTopBar(
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(statusColor.copy(alpha = 0.15f))
-                    .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(24.dp))
                     .clickable(onClick = onOpenConnectionStatus)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("top_bar_connection_pill"),
                 contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(statusColor.copy(alpha = 0.15f))
+                        .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(statusColor)
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = statusColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        ),
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(statusColor)
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 

@@ -60,9 +60,10 @@ data class LazyAssUiState(
     val heartbeatIntervalSeconds: Int = 5,
     // VLC Settings
     val vlcSeekSeconds: Int = 10,
-    // Theme Mode & AMOLED Pure Black
+    // Theme Mode, AMOLED Pure Black & Material You Dynamic Color
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isAmoledDark: Boolean = false,
+    val isDynamicColor: Boolean = false,
     // Screen Orientation
     val isPortraitLocked: Boolean = false,
     // Quick Settings Tiles Preferences

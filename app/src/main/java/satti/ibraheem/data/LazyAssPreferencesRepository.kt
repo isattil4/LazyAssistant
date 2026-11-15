@@ -37,6 +37,7 @@ private val KEY_VLC_SEEK_SECONDS = intPreferencesKey("vlc_seek_seconds")
 private val KEY_DEMO_EXPLICIT = booleanPreferencesKey("demo_mode_user_explicitly_enabled")
 private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
 private val KEY_AMOLED_DARK = booleanPreferencesKey("amoled_dark")
+private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
 private val KEY_PORTRAIT_LOCKED = booleanPreferencesKey("portrait_locked")
 private val KEY_QUICK_TILES_REQUIRE_UNLOCK = booleanPreferencesKey("quick_tiles_require_unlock")
 private val KEY_QUICK_TILES_SHUTDOWN_DELAY = intPreferencesKey("quick_tiles_shutdown_delay")
@@ -62,6 +63,7 @@ data class UserSettings(
     val demoModeUserExplicitlyEnabled: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isAmoledDark: Boolean = false,
+    val isDynamicColor: Boolean = false,
     val isPortraitLocked: Boolean = false,
     val quickTilesRequireUnlock: Boolean = false,
     val quickTilesShutdownDelaySeconds: Int = 0,
@@ -120,6 +122,7 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
                 demoModeUserExplicitlyEnabled = prefs[KEY_DEMO_EXPLICIT] ?: false,
                 themeMode = themeMode,
                 isAmoledDark = prefs[KEY_AMOLED_DARK] ?: false,
+                isDynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
                 isPortraitLocked = prefs[KEY_PORTRAIT_LOCKED] ?: false,
                 quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: false,
                 quickTilesShutdownDelaySeconds = prefs[KEY_QUICK_TILES_SHUTDOWN_DELAY] ?: 0,
@@ -178,6 +181,10 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
 
     suspend fun setAmoledDark(enabled: Boolean) {
         dataStore.edit { it[KEY_AMOLED_DARK] = enabled }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        dataStore.edit { it[KEY_DYNAMIC_COLOR] = enabled }
     }
 
     suspend fun setPortraitLocked(locked: Boolean) {

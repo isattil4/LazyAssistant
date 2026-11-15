@@ -2,23 +2,35 @@ package satti.ibraheem.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,10 +63,19 @@ import satti.ibraheem.ui.components.settings.MultiDevicePairingSection
 import satti.ibraheem.ui.components.settings.QuickTilesSettingsSection
 import satti.ibraheem.ui.components.settings.VlcSettingsSection
 import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
+
+private enum class SettingsCategory(val label: String) {
+    ALL("All"),
+    THEME("Theme"),
+    CONTROLS("Controls"),
+    PAIRING("Pairing"),
+    SYSTEM("System")
+}
 
 @Composable
 fun SettingsDialog(
@@ -68,6 +89,7 @@ fun SettingsDialog(
     var showQrShareDialog by remember { mutableStateOf(false) }
     var showQrScanDialog by remember { mutableStateOf(false) }
     var showLoggingDialog by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
     val dialogSnackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.lastNotification) {
@@ -80,144 +102,221 @@ fun SettingsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = true
         )
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
             contentAlignment = Alignment.Center
         ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
+            val isWideScreen = maxWidth >= 680.dp
+            val containerModifier = if (isWideScreen) {
+                Modifier
+                    .padding(horizontal = 24.dp, vertical = 24.dp)
+                    .widthIn(max = 720.dp)
+                    .heightIn(max = maxHeight * 0.9f)
                     .fillMaxWidth()
-                    .testTag("app_settings_dialog"),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                border = BorderStroke(1.dp, PulseBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(PulseCyan.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = null,
-                                tint = PulseCyan,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+            } else {
+                Modifier.fillMaxSize()
+            }
 
+            Surface(
+                modifier = containerModifier.testTag("app_settings_dialog"),
+                shape = if (isWideScreen) RoundedCornerShape(20.dp) else RoundedCornerShape(0.dp),
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = if (isWideScreen) 6.dp else 0.dp,
+                border = if (isWideScreen) BorderStroke(1.dp, PulseBorder) else null
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Sticky Top Header
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp
+                    ) {
                         Column {
-                            Text(
-                                text = "App Settings",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimaryDark
-                                )
-                            )
-                            Text(
-                                text = "Theme, quick tiles, haptics & network",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    IconButton(onClick = onDismiss) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Close Settings",
+                                            tint = TextSecondaryDark
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(PulseCyan.copy(alpha = 0.18f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Settings,
+                                            contentDescription = null,
+                                            tint = PulseCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = "App Settings",
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimaryDark
+                                            )
+                                        )
+                                        Text(
+                                            text = "Theme, quick tiles, haptics & pairing",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = TextSecondaryDark
+                                            )
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onDismiss,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PulseCyan,
+                                        contentColor = if (isDarkTheme) Color.Black else Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 40.dp)
+                                        .testTag("settings_done_button")
+                                ) {
+                                    Text("Done", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            // Category Quick-Filter Chips
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SettingsCategory.entries.forEach { category ->
+                                    val selected = selectedCategory == category
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { selectedCategory = category },
+                                        label = {
+                                            Text(
+                                                text = category.label,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PulseCyan.copy(alpha = 0.2f),
+                                            selectedLabelColor = PulseCyan,
+                                            containerColor = PulseCardBgElevated,
+                                            labelColor = TextSecondaryDark
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = PulseBorder,
+                                            selectedBorderColor = PulseCyan.copy(alpha = 0.6f)
+                                        )
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
                         }
                     }
 
+                    // Scrollable Settings Body
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        AppearanceSettingsSection(
-                            state = state,
-                            isDarkTheme = isDarkTheme,
-                            onSetThemeMode = actions.onSetThemeMode,
-                            onSetAmoledDark = actions.onSetAmoledDark,
-                            onSetPortraitLocked = actions.onSetPortraitLocked
-                        )
+                        if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.THEME) {
+                            AppearanceSettingsSection(
+                                state = state,
+                                isDarkTheme = isDarkTheme,
+                                onSetThemeMode = actions.onSetThemeMode,
+                                onSetAmoledDark = actions.onSetAmoledDark,
+                                onSetDynamicColor = actions.onSetDynamicColor,
+                                onSetPortraitLocked = actions.onSetPortraitLocked
+                            )
+                        }
 
-                        QuickTilesSettingsSection(
-                            state = state,
-                            onSetQuickTilesRequireUnlock = actions.onSetQuickTilesRequireUnlock,
-                            onSetQuickTilesShutdownDelay = actions.onSetQuickTilesShutdownDelay,
-                            onSetQuickTilesRestartDelay = actions.onSetQuickTilesRestartDelay
-                        )
+                        if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.CONTROLS) {
+                            QuickTilesSettingsSection(
+                                state = state,
+                                onSetQuickTilesRequireUnlock = actions.onSetQuickTilesRequireUnlock,
+                                onSetQuickTilesShutdownDelay = actions.onSetQuickTilesShutdownDelay,
+                                onSetQuickTilesRestartDelay = actions.onSetQuickTilesRestartDelay
+                            )
 
-                        HapticsSettingsSection(
-                            state = state,
-                            onSetHapticEnabled = actions.onSetHapticEnabled,
-                            onSetHapticIntensity = actions.onSetHapticIntensity,
-                            onSetHapticOnButtons = actions.onSetHapticOnButtons,
-                            onSetHapticOnSliders = actions.onSetHapticOnSliders,
-                            onSetHapticOnPowerActions = actions.onSetHapticOnPowerActions,
-                            onTestHaptic = actions.onTestHaptic
-                        )
+                            HapticsSettingsSection(
+                                state = state,
+                                onSetHapticEnabled = actions.onSetHapticEnabled,
+                                onSetHapticIntensity = actions.onSetHapticIntensity,
+                                onSetHapticOnButtons = actions.onSetHapticOnButtons,
+                                onSetHapticOnSliders = actions.onSetHapticOnSliders,
+                                onSetHapticOnPowerActions = actions.onSetHapticOnPowerActions,
+                                onTestHaptic = actions.onTestHaptic
+                            )
 
-                        MonitoringSettingsSection(
-                            state = state,
-                            onSetAutoHeartbeat = actions.onSetAutoHeartbeat,
-                            onSetHeartbeatInterval = actions.onSetHeartbeatInterval,
-                            onToggleSimulator = actions.onToggleSimulator
-                        )
+                            VlcSettingsSection(
+                                state = state,
+                                onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
+                            )
+                        }
 
-                        MultiDevicePairingSection(
-                            state = state,
-                            onEditDeviceName = {
-                                editedDeviceName = state.deviceName
-                                showEditNameDialog = true
-                            },
-                            onPairWithPin = actions.onPairWithPin,
-                            onShowQrShare = { showQrShareDialog = true },
-                            onShowQrScan = { showQrScanDialog = true },
-                            onRefreshClients = actions.onRefreshClients,
-                            onRevokeClient = actions.onRevokeClient
-                        )
+                        if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.PAIRING) {
+                            MultiDevicePairingSection(
+                                state = state,
+                                onEditDeviceName = {
+                                    editedDeviceName = state.deviceName
+                                    showEditNameDialog = true
+                                },
+                                onPairWithPin = actions.onPairWithPin,
+                                onShowQrShare = { showQrShareDialog = true },
+                                onShowQrScan = { showQrScanDialog = true },
+                                onRefreshClients = actions.onRefreshClients,
+                                onRevokeClient = actions.onRevokeClient
+                            )
+                        }
 
-                        VlcSettingsSection(
-                            state = state,
-                            onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
-                        )
+                        if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.SYSTEM) {
+                            MonitoringSettingsSection(
+                                state = state,
+                                onSetAutoHeartbeat = actions.onSetAutoHeartbeat,
+                                onSetHeartbeatInterval = actions.onSetHeartbeatInterval,
+                                onToggleSimulator = actions.onToggleSimulator
+                            )
 
-                        DiagnosticsSettingsSection(
-                            state = state,
-                            onToggleDebugMode = actions.onToggleDebugMode,
-                            onSetLogLevel = actions.onSetLogLevel,
-                            onViewLogs = { showLoggingDialog = true }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Button(
-                            onClick = onDismiss,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PulseCyan,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.testTag("settings_done_button")
-                        ) {
-                            Text("Done", fontWeight = FontWeight.Bold)
+                            DiagnosticsSettingsSection(
+                                state = state,
+                                onToggleDebugMode = actions.onToggleDebugMode,
+                                onSetLogLevel = actions.onSetLogLevel,
+                                onViewLogs = { showLoggingDialog = true }
+                            )
                         }
                     }
                 }
@@ -250,7 +349,9 @@ fun SettingsDialog(
                     onValueChange = { editedDeviceName = it },
                     label = { Text("Device Friendly Name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("edit_device_name_input"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_device_name_input"),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = PulseCyan,
                         unfocusedBorderColor = PulseBorder,
@@ -267,7 +368,10 @@ fun SettingsDialog(
                         }
                         showEditNameDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = if (isDarkTheme) Color.Black else Color.White
+                    )
                 ) {
                     Text("Save", fontWeight = FontWeight.Bold)
                 }

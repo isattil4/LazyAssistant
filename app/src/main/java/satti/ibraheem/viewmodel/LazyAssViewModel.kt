@@ -148,6 +148,7 @@ class LazyAssViewModel(
                         demoModeUserExplicitlyEnabled = settings.demoModeUserExplicitlyEnabled,
                         themeMode = settings.themeMode,
                         isAmoledDark = settings.isAmoledDark,
+                        isDynamicColor = settings.isDynamicColor,
                         isPortraitLocked = settings.isPortraitLocked,
                         quickTilesRequireUnlock = settings.quickTilesRequireUnlock,
                         quickTilesShutdownDelaySeconds = settings.quickTilesShutdownDelaySeconds,
@@ -370,6 +371,11 @@ class LazyAssViewModel(
 
     fun setAmoledDark(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAmoledDark(enabled) }
+        triggerClickHaptic()
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
         triggerClickHaptic()
     }
 

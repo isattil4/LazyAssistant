@@ -31,6 +31,7 @@ data class DashboardActions(
     val onOpenConnectionDetails: () -> Unit,
     val onNavigateToVlc: () -> Unit,
     val onNavigateToProfiles: () -> Unit,
+    val onOpenQrScan: () -> Unit = {},
     val onReorderControls: (Int, Int) -> Unit = { _, _ -> },
     val onMoveControl: (DashboardControlElement, Int) -> Unit = { _, _ -> },
     val onResetControlOrder: () -> Unit = {}
@@ -70,6 +71,7 @@ data class ProfileActions(
 data class SettingsActions(
     val onSetThemeMode: (AppThemeMode) -> Unit,
     val onSetAmoledDark: (Boolean) -> Unit,
+    val onSetDynamicColor: (Boolean) -> Unit = {},
     val onSetPortraitLocked: (Boolean) -> Unit = {},
     val onSetHapticEnabled: (Boolean) -> Unit,
     val onSetHapticIntensity: (HapticIntensity) -> Unit,

@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components.settings
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,10 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
@@ -45,6 +48,7 @@ internal fun AppearanceSettingsSection(
     isDarkTheme: Boolean,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetAmoledDark: (Boolean) -> Unit,
+    onSetDynamicColor: (Boolean) -> Unit = {},
     onSetPortraitLocked: (Boolean) -> Unit
 ) {
     SectionHeaderLabel(title = "APPEARANCE & THEME", icon = Icons.Default.Palette)
@@ -87,6 +91,56 @@ internal fun AppearanceSettingsSection(
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
+        val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (state.isDynamicColor && supportsDynamicColor) PulseCyan else TextSecondaryDark,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Dynamic Color (Material You)",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimaryDark
+                        )
+                    )
+                }
+                Text(
+                    text = if (supportsDynamicColor) {
+                        "Adapt app accents and surfaces to your Android wallpaper palette"
+                    } else {
+                        "Requires Android 12 or higher"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                )
+            }
+            Switch(
+                checked = state.isDynamicColor && supportsDynamicColor,
+                onCheckedChange = onSetDynamicColor,
+                enabled = supportsDynamicColor,
+                colors = settingsSwitchColors(),
+                modifier = Modifier.testTag("dynamic_color_switch")
+            )
+        }
+
+        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
         Text(
             text = "THEME MODE PREFERENCE",
             style = MaterialTheme.typography.labelSmall.copy(
@@ -119,6 +173,7 @@ internal fun AppearanceSettingsSection(
                             RoundedCornerShape(8.dp)
                         )
                         .clickable { onSetThemeMode(mode) }
+                        .heightIn(min = 48.dp)
                         .padding(vertical = 10.dp, horizontal = 4.dp)
                         .testTag("theme_mode_button_${mode.name.lowercase()}"),
                     contentAlignment = Alignment.Center

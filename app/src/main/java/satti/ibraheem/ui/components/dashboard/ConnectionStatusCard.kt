@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,9 +47,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.OsType
+import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -137,16 +140,50 @@ fun ConnectionStatusCard(
                         )
                     }
                     Column {
-                        Text(
-                            text = profile?.name ?: "No Target Selected",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimaryDark
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = profile?.name ?: "No Target Selected",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimaryDark
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                        )
+                            if (profile?.useHttps == true || (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank())) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Encrypted connection",
+                                    tint = if (profile.useHttps) PulseCyan else PulseEmerald,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        val metaSubtitle = if (profile != null) {
+                            val osLabel = when (profile.osType) {
+                                OsType.WINDOWS -> "Windows"
+                                OsType.LINUX -> "Linux"
+                                OsType.MACOS -> "macOS"
+                            }
+                            val securityLabel = when {
+                                profile.useHttps -> "HTTPS"
+                                profile.isE2eeEnabled && profile.encryptionKey.isNotBlank() -> "E2EE"
+                                profile.authToken.isNotBlank() -> "Auth"
+                                else -> "Open LAN"
+                            }
+                            "${profile.host}:${profile.agentPort} · $osLabel · $securityLabel"
+                        } else {
+                            "Tap to add PC"
+                        }
                         Text(
-                            text = if (profile != null) "${profile.host} : ${profile.agentPort} • Tap for details" else "Tap to add PC",
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            text = metaSubtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -286,130 +323,19 @@ fun ConnectionStatusCard(
                     }
                 }
 
-                // Security HTTPS / E2EE / Auth / Open LAN Badge
-                if (profile?.useHttps == true) {
+                // Role badge when connected as Guest
+                if (profile != null && (profile.isGuest || state.deviceRole.equals("guest", ignoreCase = true))) {
+                    val isDark = LocalLazyAssColors.current.isDark
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
-                            .background(PulseCyan.copy(alpha = 0.18f))
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = PulseCyan,
-                                modifier = Modifier.size(10.dp)
-                            )
-                            Text(
-                                "HTTPS",
-                                color = PulseCyan,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                } else if (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(PulseEmerald.copy(alpha = 0.18f))
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = PulseEmerald,
-                                modifier = Modifier.size(10.dp)
-                            )
-                            Text(
-                                "E2EE",
-                                color = PulseEmerald,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                } else if (profile?.authToken?.isNotBlank() == true) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(PulseCyan.copy(alpha = 0.18f))
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            "AUTH",
-                            color = PulseCyan,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(PulseEmerald.copy(alpha = 0.12f))
-                            .padding(horizontal = 7.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            "OPEN LAN",
-                            color = PulseEmerald,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // OS Badge
-                if (profile != null) {
-                    val (osBg, osBorder, osText) = when (profile.osType) {
-                        OsType.WINDOWS -> Triple(
-                            PulseCyan.copy(alpha = 0.15f),
-                            PulseCyan.copy(alpha = 0.4f),
-                            PulseCyan
-                        )
-
-                        OsType.LINUX -> Triple(
-                            PulseAmber.copy(alpha = 0.15f),
-                            PulseAmber.copy(alpha = 0.4f),
-                            Color(0xFFFDE68A)
-                        )
-
-                        OsType.MACOS -> Triple(
-                            Color(0xFFA855F7).copy(alpha = 0.18f),
-                            Color(0xFFA855F7).copy(alpha = 0.45f),
-                            Color(0xFFD8B4FE)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(osBg)
-                            .border(1.dp, osBorder, RoundedCornerShape(20.dp))
+                            .background(PulseAmber.copy(alpha = 0.16f))
+                            .border(1.dp, PulseAmber.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = when (profile.osType) {
-                                OsType.WINDOWS -> "WINDOWS"
-                                OsType.LINUX -> "LINUX"
-                                OsType.MACOS -> "MACOS"
-                            },
-                            color = osText,
+                            text = "GUEST",
+                            color = if (isDark) Color(0xFFFDE68A) else PulseAmber,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,
                             maxLines = 1,
@@ -467,12 +393,14 @@ fun ConnectionStatusCard(
                             FilledTonalButton(
                                 onClick = onChangeTarget,
                                 colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = PulseRose.copy(alpha = 0.25f),
-                                    contentColor = Color.White
+                                    containerColor = PulseRose.copy(alpha = 0.18f),
+                                    contentColor = PulseRose
                                 ),
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("fix_mode_mismatch_button")
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("fix_mode_mismatch_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Tune,
@@ -501,9 +429,10 @@ fun ConnectionStatusCard(
                         contentColor = PulseEmerald
                     ),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("wake_on_lan_button")
                 ) {
                     Icon(
