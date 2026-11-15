@@ -222,4 +222,130 @@ class VlcPlaybackSyncTest {
         assertEquals("Bearer fresh_paired_token", vlcCmdReq.header("Authorization"))
         assertEquals("pl_pause", vlcCmdReq.url.queryParameter("command"))
     }
+
+    @Test
+    fun vlcClient_parsesNumericStreamIds_activeTracks_andSubtitleScale() {
+        val client = fakeHttpClient()
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        val rawJson = """
+            {
+              "state": "playing",
+              "time": 42,
+              "length": 1800,
+              "volume": 256,
+              "audio_track": 2,
+              "subtitle_track": 10,
+              "sub_text_scale": 150,
+              "information": {
+                "category": {
+                  "meta": {"title": "Sample Movie", "filename": "sample.mkv"},
+                  "Stream 10": {"Type": "Subtitle", "Language": "Arabic", "Codec": "subt"},
+                  "Stream 0": {"Type": "Video", "Codec": "h264"},
+                  "Stream 2": {"Type": "Audio", "Language": "Japanese", "Codec": "aac"},
+                  "Stream 1": {"Type": "Audio", "Language": "English", "Codec": "ac3"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "English", "Codec": "subt"}
+                }
+              }
+            }
+        """.trimIndent()
+
+        val status = vlcClient.parseVlcStatusJson(rawJson)
+        assertEquals(listOf(1, 2), status.audioTracks.map { it.id })
+        assertEquals(listOf(3, 10), status.subtitleTracks.map { it.id })
+        assertEquals(2, status.currentAudioTrackId)
+        assertEquals(10, status.currentSubtitleTrackId)
+        assertEquals(150, status.subtitleScalePercent)
+        assertTrue(status.hasReportedAudioTrack)
+        assertTrue(status.hasReportedSubtitleTrack)
+        assertTrue(status.hasReportedSubtitleScale)
+        assertTrue(status.subtitleTracks.first { it.id == 10 }.isSelected)
+        assertFalse(status.subtitleTracks.first { it.id == 3 }.isSelected)
+    }
+
+    @Test
+    fun vlcPlaybackRepository_preservesSelectedSubtitleTrack_andDispatchesScaleCommands() = runBlocking {
+        // Server returns status.json WITHOUT subtitle_track key for same movie (simulating stock VLC 3.0 response)
+        val partialVlcJson = """
+            {
+              "state": "playing",
+              "time": 60,
+              "length": 1200,
+              "volume": 256,
+              "information": {
+                "category": {
+                  "meta": {"title": "Inception", "filename": "inception.mkv"},
+                  "Stream 0": {"Type": "Video", "Codec": "h264"},
+                  "Stream 1": {"Type": "Audio", "Language": "English", "Decoded format": "f32l"},
+                  "Stream 2": {"Type": "Subtitle", "Language": "English"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "Spanish"}
+                }
+              }
+            }
+        """.trimIndent()
+
+        val client = fakeHttpClient(vlcResponseCode = 200, vlcBody = partialVlcJson)
+        val vlcRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcRepo)
+        val profile = PcProfile(
+            id = 1L,
+            name = "Home PC",
+            host = "192.168.1.40",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(vlcRepo.getStatus(profile))
+
+        assertEquals(1, playbackRepo.vlcStatus.value.currentAudioTrackId)
+        assertEquals(-1, playbackRepo.vlcStatus.value.currentSubtitleTrackId)
+
+        // Select Stream 3 subtitle track
+        recordedRequests.clear()
+        playbackRepo.setSubtitleTrack(3)
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" &&
+                    it.url.queryParameter("command") == "subtitle_track"
+            } && recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+        }
+
+        val subCmd = recordedRequests.first {
+            it.url.encodedPath == "/vlc/command" && it.url.queryParameter("command") == "subtitle_track"
+        }
+        assertEquals("3", subCmd.url.queryParameter("val"))
+        // Even after /vlc/status omitted subtitle_track for the same movie, selection must NOT revert to -1
+        assertEquals(3, playbackRepo.vlcStatus.value.currentSubtitleTrackId)
+
+        // Test subtitle scale preset, step, and reset
+        recordedRequests.clear()
+        playbackRepo.setSubtitleScale(150)
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" && it.url.queryParameter("command") == "subtitle_scale"
+            }
+        }
+        assertEquals(150, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        playbackRepo.stepSubtitleScale(10)
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" &&
+                    it.url.queryParameter("command") == "key" &&
+                    it.url.queryParameter("val") == "subtitle-text-scale-up"
+            }
+        }
+        assertEquals(160, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        playbackRepo.resetSubtitleScale()
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" &&
+                    it.url.queryParameter("command") == "key" &&
+                    it.url.queryParameter("val") == "subtitle-text-scale-normal"
+            }
+        }
+        assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+    }
 }

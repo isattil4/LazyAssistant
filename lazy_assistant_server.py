@@ -1238,6 +1238,166 @@ def _proxy_to_vlc(subpath, params=None, port=None, password=None):
     return _fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 
+_vlc_runtime_lock = threading.Lock()
+_vlc_runtime_state = {}
+
+
+def _vlc_media_key(data):
+    if not isinstance(data, dict):
+        return ("", "", 0)
+    meta = data.get("information", {}).get("category", {}).get("meta", {})
+    if not isinstance(meta, dict):
+        meta = {}
+    filename = str(meta.get("filename", "") or "")
+    title = str(meta.get("title", "") or data.get("title", "") or "")
+    try:
+        length = int(data.get("length", 0) or 0)
+    except Exception:
+        length = 0
+    return (filename, title, length)
+
+
+def _get_vlc_runtime_entry(vlc_port):
+    port_key = int(vlc_port)
+    entry = _vlc_runtime_state.get(port_key)
+    if entry is None:
+        entry = {
+            "media_key": None,
+            "audio_track": None,
+            "subtitle_track": None,
+            "sub_text_scale": 100,
+        }
+        _vlc_runtime_state[port_key] = entry
+    return entry
+
+
+def _apply_vlc_runtime_state(vlc_port, data):
+    if not isinstance(data, dict):
+        return data
+    media_key = _vlc_media_key(data)
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        if entry["media_key"] is not None and entry["media_key"] != media_key:
+            entry["audio_track"] = None
+            entry["subtitle_track"] = None
+        entry["media_key"] = media_key
+
+        if "audio_track" in data and data["audio_track"] is not None:
+            try:
+                entry["audio_track"] = int(data["audio_track"])
+            except Exception:
+                pass
+        elif entry["audio_track"] is not None:
+            data["audio_track"] = entry["audio_track"]
+
+        if "subtitle_track" in data and data["subtitle_track"] is not None:
+            try:
+                entry["subtitle_track"] = int(data["subtitle_track"])
+            except Exception:
+                pass
+        elif entry["subtitle_track"] is not None:
+            data["subtitle_track"] = entry["subtitle_track"]
+
+        if "sub_text_scale" in data and data["sub_text_scale"] is not None:
+            try:
+                entry["sub_text_scale"] = max(10, min(500, int(data["sub_text_scale"])))
+            except Exception:
+                pass
+        else:
+            data["sub_text_scale"] = entry["sub_text_scale"]
+    return data
+
+
+def _record_vlc_command(vlc_port, req_params, data=None):
+    cmd = str((req_params or {}).get("command", "") or "").strip()
+    val = (req_params or {}).get("val")
+    media_key = _vlc_media_key(data) if isinstance(data, dict) else None
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        if media_key is not None:
+            if entry["media_key"] is not None and entry["media_key"] != media_key:
+                entry["audio_track"] = None
+                entry["subtitle_track"] = None
+            entry["media_key"] = media_key
+
+        if cmd == "audio_track" and val is not None:
+            try:
+                entry["audio_track"] = int(val)
+            except Exception:
+                pass
+        elif cmd == "subtitle_track" and val is not None:
+            try:
+                entry["subtitle_track"] = int(val)
+            except Exception:
+                pass
+        elif cmd == "key" and val is not None:
+            val_s = str(val).strip()
+            if val_s == "subtitle-text-scale-normal":
+                entry["sub_text_scale"] = 100
+            elif val_s == "subtitle-text-scale-up":
+                entry["sub_text_scale"] = min(500, int(entry["sub_text_scale"]) + 10)
+            elif val_s == "subtitle-text-scale-down":
+                entry["sub_text_scale"] = max(10, int(entry["sub_text_scale"]) - 10)
+
+
+def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
+    try:
+        target = max(10, min(500, int(target_percent)))
+    except Exception:
+        target = 100
+
+    # Reset cleanly to 100% first so consecutive preset changes never drift
+    data, code = _fetch_vlc_http(
+        "status.json",
+        params={"command": "key", "val": "subtitle-text-scale-normal"},
+        vlc_port=vlc_port,
+        vlc_pass=vlc_pass,
+    )
+    if code >= 400:
+        return data, code
+
+    steps = int(round((target - 100) / 10.0))
+    if steps != 0:
+        step_key = "subtitle-text-scale-up" if steps > 0 else "subtitle-text-scale-down"
+        for _ in range(min(40, abs(steps))):
+            time.sleep(0.02)
+            data, code = _fetch_vlc_http(
+                "status.json",
+                params={"command": "key", "val": step_key},
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+            if code >= 400:
+                break
+
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        entry["sub_text_scale"] = target
+
+    if isinstance(data, dict):
+        _apply_vlc_runtime_state(vlc_port, data)
+    return data, code
+
+
+def _vlc_stream_signature(data):
+    category = data.get("information", {}).get("category", {}) if isinstance(data, dict) else {}
+    if not isinstance(category, dict):
+        return ()
+    sig = []
+    for k in sorted(category.keys()):
+        if k.lower().startswith("stream"):
+            v = category.get(k)
+            if isinstance(v, dict):
+                sig.append((
+                    k,
+                    v.get("Type"),
+                    v.get("Language"),
+                    v.get("Decoded format"),
+                    v.get("selected"),
+                ))
+    return tuple(sig)
+
+
 class VlcEventBroker:
     """Shared VLC poller per (port, password) so N SSE clients share 1 persistent socket to VLC."""
 
@@ -1255,6 +1415,7 @@ class VlcEventBroker:
                     "subscribers": [],
                     "last_snapshot": None,
                     "running": True,
+                    "wake_event": threading.Event(),
                 }
                 self._channels[key] = ch
                 t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
@@ -1278,7 +1439,15 @@ class VlcEventBroker:
                 ch["subscribers"].remove(q)
             if not ch["subscribers"]:
                 ch["running"] = False
+                ch["wake_event"].set()
                 self._channels.pop(key, None)
+
+    def notify_command(self, vlc_port, vlc_pass=""):
+        target_port = int(vlc_port)
+        with self._lock:
+            for (port, _), ch in self._channels.items():
+                if port == target_port:
+                    ch["wake_event"].set()
 
     def _broadcast(self, ch, json_str):
         with self._lock:
@@ -1303,6 +1472,10 @@ class VlcEventBroker:
         last_length = None
         last_time = -1
         last_volume = -1
+        last_audio = None
+        last_sub = None
+        last_sub_scale = None
+        last_stream_sig = None
         last_push_time = 0.0
         conn = None
 
@@ -1325,6 +1498,7 @@ class VlcEventBroker:
                     conn = None
 
                 if code == 200 and isinstance(data, dict):
+                    _apply_vlc_runtime_state(vlc_port, data)
                     curr_state = data.get("state")
                     curr_title = (
                         data.get("information", {}).get("category", {}).get("meta", {}).get("title")
@@ -1333,6 +1507,10 @@ class VlcEventBroker:
                     curr_length = data.get("length", 0)
                     curr_time = data.get("time", 0)
                     curr_vol = data.get("volume", 0)
+                    curr_audio = data.get("audio_track")
+                    curr_sub = data.get("subtitle_track")
+                    curr_sub_scale = data.get("sub_text_scale")
+                    curr_stream_sig = _vlc_stream_signature(data)
 
                     elapsed = now - last_push_time if last_push_time > 0 else 0
                     expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
@@ -1341,14 +1519,24 @@ class VlcEventBroker:
                     state_changed = curr_state != last_state
                     track_changed = curr_title != last_title or curr_length != last_length
                     vol_changed = curr_vol != last_volume
+                    streams_changed = (
+                        curr_audio != last_audio
+                        or curr_sub != last_sub
+                        or curr_sub_scale != last_sub_scale
+                        or curr_stream_sig != last_stream_sig
+                    )
                     first_push = last_push_time == 0.0
 
-                    if first_push or state_changed or track_changed or vol_changed or time_jump:
+                    if first_push or state_changed or track_changed or vol_changed or streams_changed or time_jump:
                         last_state = curr_state
                         last_title = curr_title
                         last_length = curr_length
                         last_time = curr_time
                         last_volume = curr_vol
+                        last_audio = curr_audio
+                        last_sub = curr_sub
+                        last_sub_scale = curr_sub_scale
+                        last_stream_sig = curr_stream_sig
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data))
                 else:
@@ -1366,7 +1554,8 @@ class VlcEventBroker:
                         }
                         self._broadcast(ch, json.dumps(err_dict))
 
-                time.sleep(0.5)
+                ch["wake_event"].wait(timeout=0.5)
+                ch["wake_event"].clear()
         finally:
             if conn is not None:
                 try:
@@ -2515,7 +2704,11 @@ def media_stop():
 
 @app.route("/vlc/status", methods=["GET"])
 def vlc_proxy_status():
-    data, code = _proxy_to_vlc("status.json", params=dict(request.args))
+    req_params = dict(request.args)
+    vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+    data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+    if code == 200 and isinstance(data, dict):
+        _apply_vlc_runtime_state(vlc_port, data)
     return jsonify(data), code
 
 
@@ -2526,7 +2719,19 @@ def vlc_proxy_command():
         body = request.get_json(silent=True) or {}
         if isinstance(body, dict):
             req_params.update(body)
-    data, code = _proxy_to_vlc("status.json", params=req_params)
+    vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+    cmd = str(req_params.get("command", "") or "").strip()
+    if cmd == "subtitle_scale":
+        data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
+        if code < 400:
+            vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify(data), code
+
+    data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+    if code == 200 and isinstance(data, dict):
+        _record_vlc_command(vlc_port, req_params, data=data)
+        _apply_vlc_runtime_state(vlc_port, data)
+        vlc_event_broker.notify_command(vlc_port, vlc_pass)
     return jsonify(data), code
 
 

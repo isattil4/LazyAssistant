@@ -262,6 +262,9 @@ class MainActivity : ComponentActivity() {
                         onPlayPlaylistItem = { viewModel.playVlcPlaylistItem(it) },
                         onSetAudioTrack = { viewModel.setVlcAudioTrack(it) },
                         onSetSubtitleTrack = { viewModel.setVlcSubtitleTrack(it) },
+                        onSetSubtitleScale = { viewModel.setVlcSubtitleScale(it) },
+                        onStepSubtitleScale = { viewModel.stepVlcSubtitleScale(it) },
+                        onResetSubtitleScale = { viewModel.resetVlcSubtitleScale() },
                         onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
                         onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) }
                     )
@@ -363,7 +366,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val showVlcBadge = state.vlcStatus.state == PlaybackState.PLAYING
                 val showDevicesBadge = state.profiles.isEmpty() && !state.isSimulatedMode
                 val tabStateHolder = rememberSaveableStateHolder()
 
@@ -374,7 +376,6 @@ class MainActivity : ComponentActivity() {
                         if (useNavRail) {
                             LazyAssNavRail(
                                 currentTab = currentTab,
-                                showVlcBadge = showVlcBadge,
                                 showDevicesBadge = showDevicesBadge,
                                 onSelectTab = {
                                     viewModel.triggerClickHaptic()
@@ -409,7 +410,6 @@ class MainActivity : ComponentActivity() {
                                 if (!useNavRail) {
                                     LazyAssBottomNav(
                                         currentTab = currentTab,
-                                        showVlcBadge = showVlcBadge,
                                         showDevicesBadge = showDevicesBadge,
                                         onSelectTab = {
                                             viewModel.triggerClickHaptic()
@@ -692,11 +692,9 @@ private fun LazyAssTopBar(
 private fun NavTabIconWithBadge(
     tab: LazyAssNavTab,
     isSelected: Boolean,
-    showVlcBadge: Boolean,
     showDevicesBadge: Boolean
 ) {
     val badgeColor = when (tab) {
-        LazyAssNavTab.VLC -> if (showVlcBadge) PulseAmber else null
         LazyAssNavTab.PROFILES -> if (showDevicesBadge) PulseCyan else null
         else -> null
     }
@@ -727,7 +725,6 @@ private fun NavTabIconWithBadge(
 @Composable
 private fun LazyAssNavRail(
     currentTab: LazyAssNavTab,
-    showVlcBadge: Boolean,
     showDevicesBadge: Boolean,
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
@@ -750,7 +747,6 @@ private fun LazyAssNavRail(
                         NavTabIconWithBadge(
                             tab = tab,
                             isSelected = isSelected,
-                            showVlcBadge = showVlcBadge,
                             showDevicesBadge = showDevicesBadge
                         )
                     },
@@ -783,7 +779,6 @@ private fun LazyAssNavRail(
 @Composable
 private fun LazyAssBottomNav(
     currentTab: LazyAssNavTab,
-    showVlcBadge: Boolean,
     showDevicesBadge: Boolean,
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
@@ -805,7 +800,6 @@ private fun LazyAssBottomNav(
                         NavTabIconWithBadge(
                             tab = tab,
                             isSelected = isSelected,
-                            showVlcBadge = showVlcBadge,
                             showDevicesBadge = showDevicesBadge
                         )
                     },

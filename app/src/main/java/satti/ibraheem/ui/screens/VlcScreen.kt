@@ -237,7 +237,7 @@ fun VlcScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Media Action Chips: Streams / Subtitles / Playlist (48dp touch height)
+                    // Media Action Chips: Subtitles / Playlist (48dp touch height)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
@@ -246,7 +246,9 @@ fun VlcScreen(
                             onClick = { showTracksSheet = true },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vlc_subtitles_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Subtitles,
@@ -256,7 +258,7 @@ fun VlcScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = "Tracks",
+                                text = "Subtitles",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
@@ -324,13 +326,16 @@ fun VlcScreen(
         onPlayItem = actions.onPlayPlaylistItem
     )
 
-    // Tracks & Subtitles Bottom Sheet
+    // Subtitles & Audio Bottom Sheet
     VlcTrackSelectorSheet(
         show = showTracksSheet,
         vlc = vlc,
         onDismiss = { showTracksSheet = false },
         onSetAudioTrack = actions.onSetAudioTrack,
-        onSetSubtitleTrack = actions.onSetSubtitleTrack
+        onSetSubtitleTrack = actions.onSetSubtitleTrack,
+        onSetSubtitleScale = actions.onSetSubtitleScale,
+        onStepSubtitleScale = actions.onStepSubtitleScale,
+        onResetSubtitleScale = actions.onResetSubtitleScale
     )
 }
 

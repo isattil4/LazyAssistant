@@ -190,7 +190,7 @@ class VlcClient(
         return result
     }
 
-    private fun parseVlcStatusJson(jsonString: String, latencyMs: Long? = null): VlcStatus {
+    internal fun parseVlcStatusJson(jsonString: String, latencyMs: Long? = null): VlcStatus {
         return try {
             val json = JSONObject(jsonString)
             val state = when (json.optString("state", "stopped").lowercase()) {
@@ -208,6 +208,30 @@ class VlcClient(
             val isFullscreen = json.optBoolean("fullscreen", false)
             val rate = json.optDouble("rate", 1.0).toFloat()
 
+            var reportedAudioId = optIntAnyKey(
+                json,
+                "audio_track",
+                "currentaudio",
+                "audio_es",
+                "audio-es",
+                "current_audio_track"
+            )
+            var reportedSubtitleId = optIntAnyKey(
+                json,
+                "subtitle_track",
+                "subtitles",
+                "spu_es",
+                "spu-es",
+                "current_subtitle_track"
+            )
+            val reportedSubtitleScale = optIntAnyKey(
+                json,
+                "sub_text_scale",
+                "sub-text-scale",
+                "subtitle_text_scale",
+                "subtitle_scale"
+            )
+
             var title = ""
             var artist = ""
             var album = ""
@@ -224,52 +248,96 @@ class VlcClient(
                     filename = metaObj.optString("filename", "")
                 }
 
-                var audioIdx = 1
-                var subIdx = 0
+                val streamRegex = Regex("""^Stream\s*(\d+)$""", RegexOption.IGNORE_CASE)
+                val streamEntries = mutableListOf<Pair<Int, String>>()
                 val keys = categoryObj.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
-                    if (key.startsWith("Stream", ignoreCase = true)) {
-                        val streamObj = categoryObj.optJSONObject(key) ?: continue
-                        val type = streamObj.optString("Type", "")
-                        val lang = streamObj.optString("Language", "")
-                        val codec = streamObj.optString("Codec", "")
-                        val desc = streamObj.optString("Description", "")
-                        val label = buildString {
-                            if (lang.isNotBlank()) append(lang)
-                            if (desc.isNotBlank()) {
-                                if (isNotEmpty()) append(" - ")
-                                append(desc)
-                            } else if (codec.isNotBlank()) {
-                                if (isNotEmpty()) append(" (")
-                                append(codec.take(20))
-                                if (isNotEmpty()) append(")")
-                            }
-                            if (isEmpty()) append(key)
-                        }
-
-                        if (type.equals("Audio", ignoreCase = true)) {
-                            audioTracks.add(
-                                VlcTrackInfo(
-                                    id = audioIdx++,
-                                    name = label,
-                                    language = lang,
-                                    codec = codec
-                                )
-                            )
-                        } else if (type.equals("Subtitle", ignoreCase = true)) {
-                            subtitleTracks.add(
-                                VlcTrackInfo(
-                                    id = subIdx++,
-                                    name = label,
-                                    language = lang,
-                                    codec = codec
-                                )
-                            )
+                    val match = streamRegex.matchEntire(key.trim())
+                    if (match != null) {
+                        val streamNum = match.groupValues[1].toIntOrNull()
+                        if (streamNum != null) {
+                            streamEntries.add(streamNum to key)
                         }
                     }
                 }
+                streamEntries.sortBy { it.first }
+
+                var audioDecodedId: Int? = null
+                var subDecodedId: Int? = null
+
+                for ((streamNum, key) in streamEntries) {
+                    val streamObj = categoryObj.optJSONObject(key) ?: continue
+                    val streamId = optIntAnyKey(streamObj, "id", "track_id", "es_id") ?: streamNum
+                    val type = streamObj.optString("Type", "")
+                    val lang = streamObj.optString("Language", "")
+                    val codec = streamObj.optString("Codec", "")
+                    val desc = streamObj.optString("Description", "")
+                    val isExplicitSelected = streamObj.optBoolean("selected", false) ||
+                        streamObj.optInt("selected", 0) == 1 ||
+                        streamObj.optBoolean("active", false)
+                    val isDecoded = streamObj.has("Decoded format") || streamObj.has("Decoded blocks")
+
+                    val label = buildString {
+                        if (lang.isNotBlank()) append(lang)
+                        if (desc.isNotBlank()) {
+                            if (isNotEmpty()) append(" - ")
+                            append(desc)
+                        } else if (codec.isNotBlank()) {
+                            if (isNotEmpty()) append(" (")
+                            append(codec.take(20))
+                            if (isNotEmpty()) append(")")
+                        }
+                        if (isEmpty()) append(key)
+                    }
+
+                    if (type.equals("Audio", ignoreCase = true)) {
+                        audioTracks.add(
+                            VlcTrackInfo(
+                                id = streamId,
+                                name = label,
+                                isSelected = isExplicitSelected,
+                                language = lang,
+                                codec = codec
+                            )
+                        )
+                        if (isExplicitSelected && reportedAudioId == null) {
+                            reportedAudioId = streamId
+                        }
+                        if (isDecoded && audioDecodedId == null) {
+                            audioDecodedId = streamId
+                        }
+                    } else if (type.equals("Subtitle", ignoreCase = true)) {
+                        subtitleTracks.add(
+                            VlcTrackInfo(
+                                id = streamId,
+                                name = label,
+                                isSelected = isExplicitSelected,
+                                language = lang,
+                                codec = codec
+                            )
+                        )
+                        if (isExplicitSelected && reportedSubtitleId == null) {
+                            reportedSubtitleId = streamId
+                        }
+                        if (isDecoded && subDecodedId == null) {
+                            subDecodedId = streamId
+                        }
+                    }
+                }
+
+                if (reportedAudioId == null && audioDecodedId != null) {
+                    reportedAudioId = audioDecodedId
+                }
+                if (reportedSubtitleId == null && subDecodedId != null) {
+                    reportedSubtitleId = subDecodedId
+                }
             }
+
+            val resolvedAudioId = reportedAudioId ?: -1
+            val resolvedSubtitleId = reportedSubtitleId ?: -1
+            val resolvedAudioTracks = audioTracks.map { it.copy(isSelected = it.id == resolvedAudioId) }
+            val resolvedSubtitleTracks = subtitleTracks.map { it.copy(isSelected = it.id == resolvedSubtitleId) }
 
             val displayTitle = when {
                 title.isNotBlank() -> title
@@ -293,8 +361,14 @@ class VlcClient(
                 volumePercent = volumePercent,
                 isFullscreen = isFullscreen,
                 playbackRate = rate,
-                audioTracks = audioTracks,
-                subtitleTracks = subtitleTracks,
+                audioTracks = resolvedAudioTracks,
+                subtitleTracks = resolvedSubtitleTracks,
+                currentAudioTrackId = resolvedAudioId,
+                currentSubtitleTrackId = resolvedSubtitleId,
+                subtitleScalePercent = (reportedSubtitleScale ?: 100).coerceIn(10, 500),
+                hasReportedAudioTrack = reportedAudioId != null,
+                hasReportedSubtitleTrack = reportedSubtitleId != null,
+                hasReportedSubtitleScale = reportedSubtitleScale != null,
                 errorMessage = null
             )
         } catch (e: Exception) {
@@ -304,5 +378,18 @@ class VlcClient(
                 errorMessage = "Failed to parse VLC status: ${e.message}"
             )
         }
+    }
+
+    private fun optIntAnyKey(json: JSONObject, vararg keys: String): Int? {
+        for (k in keys) {
+            if (json.has(k) && !json.isNull(k)) {
+                val raw = json.opt(k)
+                when (raw) {
+                    is Number -> return raw.toInt()
+                    is String -> raw.trim().toIntOrNull()?.let { return it }
+                }
+            }
+        }
+        return null
     }
 }

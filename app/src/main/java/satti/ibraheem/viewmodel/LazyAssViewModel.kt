@@ -1037,14 +1037,40 @@ class LazyAssViewModel(
         triggerClickHaptic()
         _uiState.update { it.copy(selectedAudioTrackId = trackId) }
         vlcPlaybackRepo.setAudioTrack(trackId)
-        showNotification("Audio track changed")
+        val trackName = _uiState.value.vlcStatus.audioTracks.find { it.id == trackId }?.name
+        showNotification(if (trackName != null) "Audio: $trackName" else "Audio track changed")
     }
 
     fun setVlcSubtitleTrack(trackId: Int) {
         triggerClickHaptic()
         _uiState.update { it.copy(selectedSubtitleTrackId = trackId) }
         vlcPlaybackRepo.setSubtitleTrack(trackId)
-        showNotification(if (trackId < 0) "Subtitles disabled" else "Subtitle track changed")
+        val trackName = _uiState.value.vlcStatus.subtitleTracks.find { it.id == trackId }?.name
+        showNotification(
+            when {
+                trackId < 0 -> "Subtitles disabled"
+                trackName != null -> "Subtitles: $trackName"
+                else -> "Subtitle track changed"
+            }
+        )
+    }
+
+    fun setVlcSubtitleScale(scalePercent: Int) {
+        triggerClickHaptic()
+        val clamped = scalePercent.coerceIn(10, 500)
+        vlcPlaybackRepo.setSubtitleScale(clamped)
+        showNotification("Subtitle scale: $clamped%")
+    }
+
+    fun stepVlcSubtitleScale(deltaPercent: Int) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.stepSubtitleScale(deltaPercent)
+    }
+
+    fun resetVlcSubtitleScale() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.resetSubtitleScale()
+        showNotification("Subtitle scale reset to 100%")
     }
 
     // --- PROFILE CRUD ---

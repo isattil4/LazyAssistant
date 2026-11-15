@@ -21,6 +21,7 @@ import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.VlcMediaNotificationManager
 import satti.ibraheem.service.VlcMediaReceiver
@@ -115,11 +116,26 @@ class VlcPlaybackRepository internal constructor(
                     title = "Interstellar - Stay (Hans Zimmer)",
                     artist = "Hans Zimmer",
                     album = "Interstellar Soundtrack",
+                    filename = "Interstellar.2014.1080p.mkv",
                     timeSeconds = 142,
                     lengthSeconds = 412,
                     positionPercent = 142f / 412f,
                     volumePercent = 90,
-                    playbackRate = 1.0f
+                    playbackRate = 1.0f,
+                    audioTracks = listOf(
+                        VlcTrackInfo(id = 1, name = "English - Surround 5.1", isSelected = true, language = "English", codec = "ac3"),
+                        VlcTrackInfo(id = 2, name = "French - Stereo", isSelected = false, language = "French", codec = "aac")
+                    ),
+                    subtitleTracks = listOf(
+                        VlcTrackInfo(id = 3, name = "English (SDH)", isSelected = true, language = "English", codec = "subt"),
+                        VlcTrackInfo(id = 4, name = "Arabic", isSelected = false, language = "Arabic", codec = "subt")
+                    ),
+                    currentAudioTrackId = 1,
+                    currentSubtitleTrackId = 3,
+                    subtitleScalePercent = 100,
+                    hasReportedAudioTrack = true,
+                    hasReportedSubtitleTrack = true,
+                    hasReportedSubtitleScale = true
                 )
             )
         } else {
@@ -144,10 +160,54 @@ class VlcPlaybackRepository internal constructor(
 
     fun updateStatus(status: VlcStatus) {
         val previous = lastNotifiedStatus
-        _vlcStatus.value = status
+        val current = _vlcStatus.value
+        val sameMedia = current.isConnected && status.isConnected &&
+            current.title == status.title &&
+            current.filename == status.filename &&
+            current.lengthSeconds == status.lengthSeconds
+
+        val mergedAudioId = when {
+            status.hasReportedAudioTrack -> status.currentAudioTrackId
+            sameMedia && current.hasReportedAudioTrack -> current.currentAudioTrackId
+            sameMedia && current.currentAudioTrackId != -1 &&
+                status.audioTracks.any { it.id == current.currentAudioTrackId } -> current.currentAudioTrackId
+            status.audioTracks.size == 1 -> status.audioTracks.first().id
+            else -> status.currentAudioTrackId
+        }
+        val mergedAudioReported = status.hasReportedAudioTrack ||
+            (sameMedia && current.hasReportedAudioTrack)
+
+        val mergedSubtitleId = when {
+            status.hasReportedSubtitleTrack -> status.currentSubtitleTrackId
+            sameMedia && current.hasReportedSubtitleTrack &&
+                (current.currentSubtitleTrackId == -1 ||
+                    status.subtitleTracks.any { it.id == current.currentSubtitleTrackId }) -> current.currentSubtitleTrackId
+            else -> status.currentSubtitleTrackId
+        }
+        val mergedSubtitleReported = status.hasReportedSubtitleTrack ||
+            (sameMedia && current.hasReportedSubtitleTrack)
+
+        val mergedScale = if (status.hasReportedSubtitleScale) {
+            status.subtitleScalePercent
+        } else {
+            current.subtitleScalePercent
+        }
+
+        val mergedStatus = status.copy(
+            currentAudioTrackId = mergedAudioId,
+            currentSubtitleTrackId = mergedSubtitleId,
+            subtitleScalePercent = mergedScale.coerceIn(10, 500),
+            hasReportedAudioTrack = mergedAudioReported,
+            hasReportedSubtitleTrack = mergedSubtitleReported,
+            hasReportedSubtitleScale = status.hasReportedSubtitleScale || current.hasReportedSubtitleScale,
+            audioTracks = status.audioTracks.map { it.copy(isSelected = it.id == mergedAudioId) },
+            subtitleTracks = status.subtitleTracks.map { it.copy(isSelected = it.id == mergedSubtitleId) }
+        )
+
+        _vlcStatus.value = mergedStatus
         ensureTickerState()
 
-        if (!status.isConnected) {
+        if (!mergedStatus.isConnected) {
             if (previous?.isConnected == true) {
                 lastNotifiedStatus = null
                 VlcMediaNotificationManager.cancelNotification(appContext)
@@ -156,15 +216,15 @@ class VlcPlaybackRepository internal constructor(
         }
 
         val shouldSyncNotification = previous == null ||
-            previous.isConnected != status.isConnected ||
-            previous.state != status.state ||
-            previous.title != status.title ||
-            previous.artist != status.artist ||
-            previous.album != status.album ||
-            previous.lengthSeconds != status.lengthSeconds ||
-            previous.playbackRate != status.playbackRate ||
+            previous.isConnected != mergedStatus.isConnected ||
+            previous.state != mergedStatus.state ||
+            previous.title != mergedStatus.title ||
+            previous.artist != mergedStatus.artist ||
+            previous.album != mergedStatus.album ||
+            previous.lengthSeconds != mergedStatus.lengthSeconds ||
+            previous.playbackRate != mergedStatus.playbackRate ||
             lastNotifiedSeekSeconds != seekSeconds ||
-            abs(status.timeSeconds - previous.timeSeconds) > 2L
+            abs(mergedStatus.timeSeconds - previous.timeSeconds) > 2L
 
         if (shouldSyncNotification) {
             syncNotification()
@@ -250,6 +310,7 @@ class VlcPlaybackRepository internal constructor(
     private fun dispatchVlcCommand(
         command: String,
         params: Map<String, String> = emptyMap(),
+        forceApplyStatus: Boolean = false,
         onComplete: (() -> Unit)? = null,
         afterSend: (suspend (PcProfile) -> Unit)? = null
     ) {
@@ -271,7 +332,7 @@ class VlcPlaybackRepository internal constructor(
                 mediaRepo.sendCommand(profile, command, params, devId, devName)
                     .onSuccess { returnedStatus ->
                         if (returnedStatus.errorMessage.isNullOrBlank()) {
-                            if (streamJob?.isActive != true || !_vlcStatus.value.isConnected) {
+                            if (forceApplyStatus || streamJob?.isActive != true || !_vlcStatus.value.isConnected) {
                                 updateStatus(
                                     returnedStatus.copy(
                                         latencyMs = _vlcStatus.value.latencyMs
@@ -486,11 +547,103 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun setAudioTrack(trackId: Int) {
-        dispatchVlcCommand("audio_track", mapOf("val" to trackId.toString()))
+        _vlcStatus.update { current ->
+            current.copy(
+                currentAudioTrackId = trackId,
+                hasReportedAudioTrack = true,
+                audioTracks = current.audioTracks.map { it.copy(isSelected = it.id == trackId) }
+            )
+        }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "audio_track",
+            params = mapOf("val" to trackId.toString()),
+            forceApplyStatus = true
+        ) { profile ->
+            delay(150)
+            val (devId, devName) = ensureDeviceIdentity()
+            val refreshed = mediaRepo.getStatus(profile, devId, devName)
+            if (refreshed.errorMessage.isNullOrBlank()) {
+                updateStatus(refreshed)
+            }
+        }
     }
 
     fun setSubtitleTrack(trackId: Int) {
-        dispatchVlcCommand("subtitle_track", mapOf("val" to trackId.toString()))
+        _vlcStatus.update { current ->
+            current.copy(
+                currentSubtitleTrackId = trackId,
+                hasReportedSubtitleTrack = true,
+                subtitleTracks = current.subtitleTracks.map { it.copy(isSelected = it.id == trackId) }
+            )
+        }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "subtitle_track",
+            params = mapOf("val" to trackId.toString()),
+            forceApplyStatus = true
+        ) { profile ->
+            delay(150)
+            val (devId, devName) = ensureDeviceIdentity()
+            val refreshed = mediaRepo.getStatus(profile, devId, devName)
+            if (refreshed.errorMessage.isNullOrBlank()) {
+                updateStatus(refreshed)
+            }
+        }
+    }
+
+    fun setSubtitleScale(scalePercent: Int) {
+        val clamped = scalePercent.coerceIn(10, 500)
+        _vlcStatus.update {
+            it.copy(
+                subtitleScalePercent = clamped,
+                hasReportedSubtitleScale = true
+            )
+        }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "subtitle_scale",
+            params = mapOf("val" to clamped.toString()),
+            forceApplyStatus = true
+        )
+    }
+
+    fun stepSubtitleScale(deltaPercent: Int) {
+        val current = _vlcStatus.value.subtitleScalePercent
+        val next = (current + deltaPercent).coerceIn(10, 500)
+        _vlcStatus.update {
+            it.copy(
+                subtitleScalePercent = next,
+                hasReportedSubtitleScale = true
+            )
+        }
+        if (isSimulatedMode) return
+
+        val hotkey = if (deltaPercent >= 0) "subtitle-text-scale-up" else "subtitle-text-scale-down"
+        dispatchVlcCommand(
+            command = "key",
+            params = mapOf("val" to hotkey),
+            forceApplyStatus = true
+        )
+    }
+
+    fun resetSubtitleScale() {
+        _vlcStatus.update {
+            it.copy(
+                subtitleScalePercent = 100,
+                hasReportedSubtitleScale = true
+            )
+        }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "key",
+            params = mapOf("val" to "subtitle-text-scale-normal"),
+            forceApplyStatus = true
+        )
     }
 
     fun resetReconnection() {
