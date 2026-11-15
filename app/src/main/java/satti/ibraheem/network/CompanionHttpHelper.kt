@@ -1,6 +1,8 @@
 package satti.ibraheem.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -204,10 +206,20 @@ internal object CompanionHttpHelper {
             includeVlcHeaders = includeVlcHeaders
         )
 
+        val call = sseClient.newCall(reqBuilder.build())
+        val cancelHandle: DisposableHandle? = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                call.cancel()
+            }
+        }
+
         val response = try {
-            sseClient.newCall(reqBuilder.build()).execute()
+            call.execute()
         } catch (e: Exception) {
-            onFailure?.invoke(formatConnectionException(e, profile.host))?.let { emit(it) }
+            cancelHandle?.dispose()
+            if (currentCoroutineContext().isActive) {
+                onFailure?.invoke(formatConnectionException(e, profile.host))?.let { emit(it) }
+            }
             return@flow
         }
 
@@ -240,6 +252,7 @@ internal object CompanionHttpHelper {
                 }
             }
         } finally {
+            cancelHandle?.dispose()
             try {
                 response.close()
             } catch (_: Exception) {

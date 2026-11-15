@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -82,12 +84,31 @@ class LazyAssViewModel(
 
     init {
         NetworkClientProvider.init(application)
+        observeVlcTargetSync()
         observeSettings()
         observeProfiles()
         observePlaybackState()
         observeLogs()
         initDeviceIdentity()
         startHeartbeat()
+    }
+
+    private fun observeVlcTargetSync() {
+        viewModelScope.launch {
+            _uiState
+                .map { it.selectedProfile to it.isSimulatedMode }
+                .distinctUntilChanged()
+                .collect { (profile, simulated) ->
+                    vlcPlaybackRepo.setActiveProfile(profile, simulated)
+                }
+        }
+        viewModelScope.launch {
+            vlcPlaybackRepo.commandErrors.collect { errMsg ->
+                triggerErrorHaptic()
+                handleRejectionError(errMsg)
+                showNotification(errMsg, isError = true)
+            }
+        }
     }
 
     private fun profileStreamKey(profile: PcProfile): String =
@@ -124,6 +145,7 @@ class LazyAssViewModel(
             val id = prefsRepo.getDeviceId()
             val name = prefsRepo.getDeviceName()
             val settings = prefsRepo.getSettings()
+            vlcPlaybackRepo.setDeviceIdentity(id, name)
             _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
             AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
         }
@@ -159,6 +181,10 @@ class LazyAssViewModel(
                     )
                 }
                 vlcPlaybackRepo.setSeekSeconds(settings.vlcSeekSeconds)
+                vlcPlaybackRepo.setActiveProfile(
+                    _uiState.value.selectedProfile,
+                    settings.demoModeUserExplicitlyEnabled
+                )
             }
         }
     }
@@ -207,6 +233,9 @@ class LazyAssViewModel(
                         currentSelected.useHttps != selected?.useHttps ||
                         currentSelected.authToken != selected?.authToken
 
+                    val repoOutOfSync = vlcPlaybackRepo.activeProfile != selected ||
+                        vlcPlaybackRepo.isSimulatedMode != isSimulated
+
                     _uiState.update {
                         it.copy(
                             profiles = domainProfiles,
@@ -215,11 +244,14 @@ class LazyAssViewModel(
                         )
                     }
 
+                    if (profileChanged || repoOutOfSync) {
+                        vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
+                    }
+
                     if (profileChanged) {
                         lastKnownStateVersion = 0L
                         stopSystemEventStream()
                         stopVlcEventStream()
-                        vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
                         if (_isAppInForeground.value) {
                             refreshConnectionStatus(isManual = false)
                         }
@@ -352,6 +384,12 @@ class LazyAssViewModel(
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                isSimulatedMode = enabled,
+                demoModeUserExplicitlyEnabled = enabled
+            )
+        }
         viewModelScope.launch { prefsRepo.setDemoModeExplicit(enabled) }
         triggerClickHaptic()
         if (enabled) {
@@ -522,7 +560,7 @@ class LazyAssViewModel(
             // Probe companion /status and /vlc/status concurrently
             val (statusResult, vlcRes) = coroutineScope {
                 val statusDeferred = async { systemRepo.checkStatus(profile, devId, devName) }
-                val vlcDeferred = async { vlcMediaRepo.getStatus(profile) }
+                val vlcDeferred = async { vlcMediaRepo.getStatus(profile, devId, devName) }
                 statusDeferred.await() to vlcDeferred.await()
             }
 
@@ -566,6 +604,7 @@ class LazyAssViewModel(
                 val updatedProfile = profile.copy(role = statusResult.deviceRole)
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                 _uiState.update { it.copy(selectedProfile = updatedProfile) }
+                vlcPlaybackRepo.setActiveProfile(updatedProfile, _uiState.value.isSimulatedMode)
             }
 
             if (modeMismatch != null) {
@@ -1165,6 +1204,7 @@ class LazyAssViewModel(
                         modeMismatchWarning = null
                     )
                 }
+                vlcPlaybackRepo.setActiveProfile(updatedProfile, _uiState.value.isSimulatedMode)
                 showNotification("Paired with ${profile.name} as ${pairRes.role.uppercase()}")
                 refreshConnectedClients()
                 refreshConnectionStatus(isManual = false)
@@ -1210,9 +1250,12 @@ class LazyAssViewModel(
                     selectedProfile = finalProfile,
                     deviceRole = payload.role,
                     isSimulatedMode = false,
+                    demoModeUserExplicitlyEnabled = false,
                     modeMismatchWarning = null
                 )
             }
+            vlcPlaybackRepo.setActiveProfile(finalProfile, false)
+            prefsRepo.setDemoModeExplicit(false)
             prefsRepo.setDeviceRole(payload.role)
             if (payload.token.isNotBlank()) {
                 prefsRepo.setDeviceToken(payload.token)
@@ -1252,6 +1295,7 @@ class LazyAssViewModel(
         triggerClickHaptic()
         viewModelScope.launch {
             prefsRepo.setDeviceName(newName)
+            vlcPlaybackRepo.setDeviceIdentity(_uiState.value.deviceId, newName)
             _uiState.update { it.copy(deviceName = newName) }
             showNotification("Device name updated to '$newName'")
             refreshConnectedClients()

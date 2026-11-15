@@ -19,6 +19,9 @@ interface PcProfileDao {
     @Query("SELECT * FROM pc_profiles WHERE isDefault = 1 LIMIT 1")
     suspend fun getDefaultProfile(): PcProfileEntity?
 
+    @Query("SELECT * FROM pc_profiles ORDER BY isDefault DESC, id ASC LIMIT 1")
+    suspend fun getFirstProfile(): PcProfileEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProfile(profile: PcProfileEntity): Long
 

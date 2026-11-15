@@ -21,7 +21,11 @@ class VlcClient(
         const val VLC_OFFLINE_MESSAGE = "VLC Player is not running on PC or HTTP interface is disabled"
     }
 
-    suspend fun getStatus(profile: PcProfile): VlcStatus = withContext(Dispatchers.IO) {
+    suspend fun getStatus(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): VlcStatus = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
         val companionPath = "/vlc/status"
         val companionUrl = "${CompanionHttpHelper.buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
@@ -31,6 +35,8 @@ class VlcClient(
             profile = profile,
             method = "GET",
             path = companionPath,
+            deviceId = deviceId,
+            deviceName = deviceName,
             includeVlcHeaders = true
         )
 
@@ -63,7 +69,9 @@ class VlcClient(
     suspend fun sendCommand(
         profile: PcProfile,
         command: String,
-        params: Map<String, String> = emptyMap()
+        params: Map<String, String> = emptyMap(),
+        deviceId: String = "",
+        deviceName: String = ""
     ): Result<VlcStatus> = withContext(Dispatchers.IO) {
         val companionPath = "/vlc/command"
         val queryMap = linkedMapOf("command" to command).apply { putAll(params) }
@@ -81,6 +89,8 @@ class VlcClient(
             profile = profile,
             method = "GET",
             path = companionPath,
+            deviceId = deviceId,
+            deviceName = deviceName,
             includeVlcHeaders = true
         )
 
@@ -101,7 +111,11 @@ class VlcClient(
         }
     }
 
-    suspend fun getPlaylist(profile: PcProfile): Result<List<VlcPlaylistItem>> =
+    suspend fun getPlaylist(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<List<VlcPlaylistItem>> =
         withContext(Dispatchers.IO) {
             val companionPath = "/vlc/playlist"
             val companionUrl = "${CompanionHttpHelper.buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
@@ -111,6 +125,8 @@ class VlcClient(
                 profile = profile,
                 method = "GET",
                 path = companionPath,
+                deviceId = deviceId,
+                deviceName = deviceName,
                 includeVlcHeaders = true
             )
 
@@ -131,10 +147,16 @@ class VlcClient(
             }
         }
 
-    fun streamVlcEvents(profile: PcProfile): Flow<VlcStatus> = CompanionHttpHelper.streamSse(
+    fun streamVlcEvents(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Flow<VlcStatus> = CompanionHttpHelper.streamSse(
         sseClient = sseClient,
         profile = profile,
         path = "/vlc/events",
+        deviceId = deviceId,
+        deviceName = deviceName,
         includeVlcHeaders = true,
         parseData = { rawData -> parseVlcStatusJson(rawData) },
         onFailure = { errMsg -> VlcStatus(isConnected = false, errorMessage = errMsg) }

@@ -4,20 +4,22 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import satti.ibraheem.data.VlcPlaybackRepository
+import satti.ibraheem.network.NetworkClientProvider
 
 class VlcMediaReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val seekSeconds = intent.getIntExtra(EXTRA_SEEK_SECONDS, 10)
-        val playbackRepo = VlcPlaybackRepository.getInstance(context.applicationContext)
-
-        when (action) {
-            ACTION_PLAY_PAUSE -> playbackRepo.togglePlayPause()
-            ACTION_PREV -> playbackRepo.previous()
-            ACTION_NEXT -> playbackRepo.next()
-            ACTION_SEEK_BACK -> playbackRepo.seekDelta(-seekSeconds)
-            ACTION_SEEK_FWD -> playbackRepo.seekDelta(seekSeconds)
+        val appContext = context.applicationContext
+        NetworkClientProvider.init(appContext)
+        val playbackRepo = VlcPlaybackRepository.getInstance(appContext)
+        val pendingResult = goAsync()
+        playbackRepo.dispatchNotificationAction(action, seekSeconds) {
+            try {
+                pendingResult.finish()
+            } catch (_: Exception) {
+            }
         }
     }
 

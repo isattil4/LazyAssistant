@@ -7,8 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -18,10 +21,13 @@ import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.VlcMediaNotificationManager
+import satti.ibraheem.service.VlcMediaReceiver
+import satti.ibraheem.util.AppLogger
 import kotlin.math.abs
 
-class VlcPlaybackRepository private constructor(
+class VlcPlaybackRepository internal constructor(
     private val appContext: Context,
     private val mediaRepo: VlcMediaRepository = VlcMediaRepository()
 ) {
@@ -39,6 +45,9 @@ class VlcPlaybackRepository private constructor(
     private val _reconnectionState = MutableStateFlow(ReconnectionState())
     val reconnectionState: StateFlow<ReconnectionState> = _reconnectionState.asStateFlow()
 
+    private val _commandErrors = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val commandErrors: SharedFlow<String> = _commandErrors.asSharedFlow()
+
     @Volatile
     var activeProfile: PcProfile? = null
         private set
@@ -51,15 +60,52 @@ class VlcPlaybackRepository private constructor(
     var seekSeconds: Int = 10
         private set
 
+    @Volatile
+    var deviceId: String = ""
+        private set
+
+    @Volatile
+    var deviceName: String = ""
+        private set
+
     private var streamJob: Job? = null
     private var tickerJob: Job? = null
 
     private var lastNotifiedStatus: VlcStatus? = null
     private var lastNotifiedSeekSeconds: Int = -1
 
+    init {
+        NetworkClientProvider.init(appContext)
+    }
+
+    fun setDeviceIdentity(id: String, name: String) {
+        if (id.isNotBlank()) deviceId = id
+        if (name.isNotBlank()) deviceName = name
+    }
+
+    private suspend fun ensureDeviceIdentity(): Pair<String, String> {
+        if (deviceId.isNotBlank() && deviceName.isNotBlank()) {
+            return deviceId to deviceName
+        }
+        return try {
+            val prefs = LazyAssPreferencesRepository.getInstance(appContext)
+            val resolvedId = deviceId.ifBlank { prefs.getDeviceId().also { deviceId = it } }
+            val resolvedName = deviceName.ifBlank { prefs.getDeviceName().also { deviceName = it } }
+            resolvedId to resolvedName
+        } catch (_: Exception) {
+            deviceId to deviceName
+        }
+    }
+
     fun setActiveProfile(profile: PcProfile?, simulated: Boolean) {
+        val changed = activeProfile != profile || isSimulatedMode != simulated
+        if (!changed) return
+
+        val wasSimulated = isSimulatedMode
+        val profileIdChanged = activeProfile?.id != profile?.id
         activeProfile = profile
         isSimulatedMode = simulated
+
         if (simulated) {
             updateStatus(
                 VlcStatus(
@@ -77,7 +123,14 @@ class VlcPlaybackRepository private constructor(
                 )
             )
         } else {
-            ensureTickerState()
+            if (wasSimulated || profileIdChanged) {
+                _playlist.value = emptyList()
+            }
+            if (wasSimulated) {
+                updateStatus(VlcStatus())
+            } else {
+                ensureTickerState()
+            }
         }
     }
 
@@ -183,9 +236,11 @@ class VlcPlaybackRepository private constructor(
         val existing = activeProfile
         if (existing != null) return existing
         return try {
-            val db = AppDatabase.getInstance(appContext)
-            val profile = db.pcProfileDao().getDefaultProfile()?.toDomain()
-            activeProfile = profile
+            val dao = AppDatabase.getInstance(appContext).pcProfileDao()
+            val profile = (dao.getDefaultProfile() ?: dao.getFirstProfile())?.toDomain()
+            if (activeProfile == null && profile != null) {
+                activeProfile = profile
+            }
             profile
         } catch (_: Exception) {
             null
@@ -195,23 +250,75 @@ class VlcPlaybackRepository private constructor(
     private fun dispatchVlcCommand(
         command: String,
         params: Map<String, String> = emptyMap(),
+        onComplete: (() -> Unit)? = null,
         afterSend: (suspend (PcProfile) -> Unit)? = null
     ) {
-        if (isSimulatedMode) return
+        if (isSimulatedMode) {
+            onComplete?.invoke()
+            return
+        }
         scope.launch {
-            val profile = resolveDefaultProfile() ?: return@launch
-            mediaRepo.sendCommand(profile, command, params)
-            afterSend?.invoke(profile)
+            try {
+                val profile = resolveDefaultProfile()
+                if (profile == null) {
+                    val msg = "No PC profile selected. Add or select a PC in Devices."
+                    AppLogger.w("VlcPlayback", "Cannot send VLC command '$command': $msg")
+                    _commandErrors.tryEmit(msg)
+                    return@launch
+                }
+
+                val (devId, devName) = ensureDeviceIdentity()
+                mediaRepo.sendCommand(profile, command, params, devId, devName)
+                    .onSuccess { returnedStatus ->
+                        if (returnedStatus.errorMessage.isNullOrBlank()) {
+                            if (streamJob?.isActive != true || !_vlcStatus.value.isConnected) {
+                                updateStatus(
+                                    returnedStatus.copy(
+                                        latencyMs = _vlcStatus.value.latencyMs
+                                    )
+                                )
+                            }
+                        }
+                        afterSend?.invoke(profile)
+                    }
+                    .onFailure { err ->
+                        val detail = err.message ?: "Could not reach PC"
+                        AppLogger.e(
+                            "VlcPlayback",
+                            "VLC command '$command' failed on ${profile.name} (${profile.host}:${profile.agentPort}): $detail"
+                        )
+                        _commandErrors.tryEmit("VLC command failed: $detail")
+                    }
+            } finally {
+                onComplete?.invoke()
+            }
         }
     }
 
-    fun togglePlayPause() {
+    fun dispatchNotificationAction(
+        action: String,
+        seekSeconds: Int,
+        onComplete: () -> Unit
+    ) {
+        when (action) {
+            VlcMediaReceiver.ACTION_PLAY_PAUSE -> togglePlayPauseInternal(onComplete)
+            VlcMediaReceiver.ACTION_PREV -> previousInternal(onComplete)
+            VlcMediaReceiver.ACTION_NEXT -> nextInternal(onComplete)
+            VlcMediaReceiver.ACTION_SEEK_BACK -> seekDeltaInternal(-seekSeconds, onComplete)
+            VlcMediaReceiver.ACTION_SEEK_FWD -> seekDeltaInternal(seekSeconds, onComplete)
+            else -> onComplete()
+        }
+    }
+
+    fun togglePlayPause() = togglePlayPauseInternal(null)
+
+    private fun togglePlayPauseInternal(onComplete: (() -> Unit)?) {
         val current = _vlcStatus.value.state
         val next = if (current == PlaybackState.PLAYING) PlaybackState.PAUSED else PlaybackState.PLAYING
         _vlcStatus.update { it.copy(state = next) }
         ensureTickerState()
         syncNotification()
-        dispatchVlcCommand("pl_pause")
+        dispatchVlcCommand("pl_pause", onComplete = onComplete)
     }
 
     fun stop() {
@@ -224,7 +331,9 @@ class VlcPlaybackRepository private constructor(
         dispatchVlcCommand("pl_stop")
     }
 
-    fun next() {
+    fun next() = nextInternal(null)
+
+    private fun nextInternal(onComplete: (() -> Unit)?) {
         if (isSimulatedMode) {
             updateStatus(
                 _vlcStatus.value.copy(
@@ -236,12 +345,15 @@ class VlcPlaybackRepository private constructor(
                     state = PlaybackState.PLAYING
                 )
             )
+            onComplete?.invoke()
             return
         }
-        dispatchVlcCommand("pl_next")
+        dispatchVlcCommand("pl_next", onComplete = onComplete)
     }
 
-    fun previous() {
+    fun previous() = previousInternal(null)
+
+    private fun previousInternal(onComplete: (() -> Unit)?) {
         if (isSimulatedMode) {
             updateStatus(
                 _vlcStatus.value.copy(
@@ -253,12 +365,15 @@ class VlcPlaybackRepository private constructor(
                     state = PlaybackState.PLAYING
                 )
             )
+            onComplete?.invoke()
             return
         }
-        dispatchVlcCommand("pl_previous")
+        dispatchVlcCommand("pl_previous", onComplete = onComplete)
     }
 
-    fun seekDelta(deltaSeconds: Int) {
+    fun seekDelta(deltaSeconds: Int) = seekDeltaInternal(deltaSeconds, null)
+
+    private fun seekDeltaInternal(deltaSeconds: Int, onComplete: (() -> Unit)?) {
         val current = _vlcStatus.value.timeSeconds
         val total = _vlcStatus.value.lengthSeconds
         val target = (current + deltaSeconds).coerceIn(0L, if (total > 0) total else Long.MAX_VALUE)
@@ -272,7 +387,7 @@ class VlcPlaybackRepository private constructor(
         syncNotification()
 
         val param = if (deltaSeconds >= 0) "+${deltaSeconds}s" else "${deltaSeconds}s"
-        dispatchVlcCommand("seek", mapOf("val" to param))
+        dispatchVlcCommand("seek", mapOf("val" to param), onComplete = onComplete)
     }
 
     fun seekPosition(fraction: Float) {
@@ -332,14 +447,16 @@ class VlcPlaybackRepository private constructor(
 
         scope.launch {
             val profile = resolveDefaultProfile() ?: return@launch
+            val (devId, devName) = ensureDeviceIdentity()
             _isLoadingPlaylist.value = true
-            mediaRepo.getPlaylist(profile)
+            mediaRepo.getPlaylist(profile, devId, devName)
                 .onSuccess { list ->
                     _playlist.value = list
                     _isLoadingPlaylist.value = false
                 }
-                .onFailure {
+                .onFailure { err ->
                     _isLoadingPlaylist.value = false
+                    AppLogger.w("VlcPlayback", "Failed to fetch VLC playlist: ${err.message}")
                 }
         }
     }
@@ -361,7 +478,8 @@ class VlcPlaybackRepository private constructor(
 
         dispatchVlcCommand("pl_play", mapOf("id" to itemId)) { profile ->
             delay(400)
-            val updated = mediaRepo.getStatus(profile)
+            val (devId, devName) = ensureDeviceIdentity()
+            val updated = mediaRepo.getStatus(profile, devId, devName)
             updateStatus(updated)
             fetchPlaylist()
         }
@@ -391,6 +509,7 @@ class VlcPlaybackRepository private constructor(
         }
 
         streamJob = scope.launch {
+            val (devId, devName) = ensureDeviceIdentity()
             var attempt = 0
             val maxAttempts = 3
             val backoffDelays = listOf(2, 5, 10)
@@ -400,7 +519,7 @@ class VlcPlaybackRepository private constructor(
                 var failureReason = "VLC stream disconnected"
 
                 try {
-                    mediaRepo.streamVlcEvents(profile).collect { newStatus ->
+                    mediaRepo.streamVlcEvents(profile, devId, devName).collect { newStatus ->
                         if (!newStatus.isConnected && !newStatus.errorMessage.isNullOrBlank()) {
                             streamFailed = true
                             failureReason = newStatus.errorMessage

@@ -7,12 +7,15 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,15 +26,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,9 +46,12 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.OndemandVideo
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailDefaults
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
@@ -64,6 +68,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +86,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -89,6 +96,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.actions.ProfileActions
@@ -103,6 +111,7 @@ import satti.ibraheem.ui.screens.ProfilesScreen
 import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
@@ -120,11 +129,11 @@ enum class LazyAssNavTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    DASHBOARD("Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    VLC("VLC Media", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
-    PROFILES("Computers", Icons.Filled.Devices, Icons.Outlined.Devices),
+    DASHBOARD("Control", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    VLC("VLC", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
+    PROFILES("Devices", Icons.Filled.Devices, Icons.Outlined.Devices),
     GUIDE(
-        "Setup Guide",
+        "Guide",
         Icons.AutoMirrored.Filled.HelpOutline,
         Icons.AutoMirrored.Outlined.HelpOutline
     )
@@ -160,6 +169,22 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.SYSTEM -> systemInDark
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.DARK -> true
+            }
+
+            // Keep system status bar & navigation bar icon colors synced with forced Light/Dark theme
+            LaunchedEffect(isDarkTheme) {
+                val barStyle = if (isDarkTheme) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                this@MainActivity.enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
             }
 
             // Pause heartbeat and SSE streams while app is backgrounded
@@ -338,6 +363,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val showVlcBadge = state.vlcStatus.state == PlaybackState.PLAYING
+                val showDevicesBadge = state.profiles.isEmpty() && !state.isSimulatedMode
+                val tabStateHolder = rememberSaveableStateHolder()
+
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useNavRail = maxWidth >= 600.dp
 
@@ -345,7 +374,8 @@ class MainActivity : ComponentActivity() {
                         if (useNavRail) {
                             LazyAssNavRail(
                                 currentTab = currentTab,
-                                isDarkTheme = isDarkTheme,
+                                showVlcBadge = showVlcBadge,
+                                showDevicesBadge = showDevicesBadge,
                                 onSelectTab = {
                                     viewModel.triggerClickHaptic()
                                     currentTab = it
@@ -379,7 +409,8 @@ class MainActivity : ComponentActivity() {
                                 if (!useNavRail) {
                                     LazyAssBottomNav(
                                         currentTab = currentTab,
-                                        isDarkTheme = isDarkTheme,
+                                        showVlcBadge = showVlcBadge,
+                                        showDevicesBadge = showDevicesBadge,
                                         onSelectTab = {
                                             viewModel.triggerClickHaptic()
                                             currentTab = it
@@ -400,27 +431,35 @@ class MainActivity : ComponentActivity() {
                                     .widthIn(max = 840.dp)
                                     .fillMaxSize()
 
-                                when (currentTab) {
-                                    LazyAssNavTab.DASHBOARD -> DashboardScreen(
-                                        state = state,
-                                        actions = dashboardActions,
-                                        modifier = contentModifier
-                                    )
+                                Crossfade(
+                                    targetState = currentTab,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "nav_tab_crossfade"
+                                ) { tab ->
+                                    tabStateHolder.SaveableStateProvider(key = tab.name) {
+                                        when (tab) {
+                                            LazyAssNavTab.DASHBOARD -> DashboardScreen(
+                                                state = state,
+                                                actions = dashboardActions,
+                                                modifier = contentModifier
+                                            )
 
-                                    LazyAssNavTab.VLC -> VlcScreen(
-                                        state = state,
-                                        actions = vlcActions,
-                                        modifier = contentModifier
-                                    )
+                                            LazyAssNavTab.VLC -> VlcScreen(
+                                                state = state,
+                                                actions = vlcActions,
+                                                modifier = contentModifier
+                                            )
 
-                                    LazyAssNavTab.PROFILES -> ProfilesScreen(
-                                        state = state,
-                                        actions = profileActions,
-                                        modifier = contentModifier
-                                    )
+                                            LazyAssNavTab.PROFILES -> ProfilesScreen(
+                                                state = state,
+                                                actions = profileActions,
+                                                modifier = contentModifier
+                                            )
 
-                                    LazyAssNavTab.GUIDE -> Box(modifier = contentModifier) {
-                                        GuideScreen()
+                                            LazyAssNavTab.GUIDE -> Box(modifier = contentModifier) {
+                                                GuideScreen()
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -650,95 +689,146 @@ private fun LazyAssTopBar(
 }
 
 @Composable
+private fun NavTabIconWithBadge(
+    tab: LazyAssNavTab,
+    isSelected: Boolean,
+    showVlcBadge: Boolean,
+    showDevicesBadge: Boolean
+) {
+    val badgeColor = when (tab) {
+        LazyAssNavTab.VLC -> if (showVlcBadge) PulseAmber else null
+        LazyAssNavTab.PROFILES -> if (showDevicesBadge) PulseCyan else null
+        else -> null
+    }
+    val iconComposable: @Composable () -> Unit = {
+        Icon(
+            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+            contentDescription = tab.title,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+
+    if (badgeColor != null) {
+        BadgedBox(
+            badge = {
+                Badge(
+                    containerColor = badgeColor,
+                    modifier = Modifier.size(7.dp)
+                )
+            }
+        ) {
+            iconComposable()
+        }
+    } else {
+        iconComposable()
+    }
+}
+
+@Composable
 private fun LazyAssNavRail(
     currentTab: LazyAssNavTab,
-    isDarkTheme: Boolean,
+    showVlcBadge: Boolean,
+    showDevicesBadge: Boolean,
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
-    NavigationRail(
-        containerColor = PulseCardBg,
-        contentColor = TextPrimaryDark,
-        modifier = Modifier
-            .fillMaxHeight()
-            .testTag("lazyass_navigation_rail")
-    ) {
-        Spacer(modifier = Modifier.weight(1f))
-        LazyAssNavTab.entries.forEach { tab ->
-            val isSelected = currentTab == tab
-            NavigationRailItem(
-                selected = isSelected,
-                onClick = { onSelectTab(tab) },
-                icon = {
-                    Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.title,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = tab.title,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 11.sp
-                    )
-                },
-                colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = if (isDarkTheme) Color.Black else Color.White,
-                    selectedTextColor = PulseCyan,
-                    indicatorColor = PulseCyan,
-                    unselectedIconColor = TextSecondaryDark,
-                    unselectedTextColor = TextMutedDark
-                ),
-                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-            )
+    Row(modifier = Modifier.fillMaxHeight()) {
+        NavigationRail(
+            containerColor = PulseCardBg,
+            contentColor = TextPrimaryDark,
+            windowInsets = NavigationRailDefaults.windowInsets,
+            modifier = Modifier
+                .fillMaxHeight()
+                .testTag("lazyass_navigation_rail")
+        ) {
+            Spacer(modifier = Modifier.weight(1f))
+            LazyAssNavTab.entries.forEach { tab ->
+                val isSelected = currentTab == tab
+                NavigationRailItem(
+                    selected = isSelected,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        NavTabIconWithBadge(
+                            tab = tab,
+                            isSelected = isSelected,
+                            showVlcBadge = showVlcBadge,
+                            showDevicesBadge = showDevicesBadge
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = PulseCyan,
+                        selectedTextColor = PulseCyan,
+                        indicatorColor = PulseCyan.copy(alpha = 0.16f),
+                        unselectedIconColor = TextSecondaryDark,
+                        unselectedTextColor = TextMutedDark
+                    ),
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
         }
-        Spacer(modifier = Modifier.weight(1f))
+        VerticalDivider(color = PulseBorder, thickness = 1.dp)
     }
 }
 
 @Composable
 private fun LazyAssBottomNav(
     currentTab: LazyAssNavTab,
-    isDarkTheme: Boolean,
+    showVlcBadge: Boolean,
+    showDevicesBadge: Boolean,
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
-    NavigationBar(
-        containerColor = PulseCardBg,
-        contentColor = TextPrimaryDark,
-        tonalElevation = 8.dp,
-        modifier = Modifier
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .testTag("lazyass_bottom_navigation")
-    ) {
-        LazyAssNavTab.entries.forEach { tab ->
-            val isSelected = currentTab == tab
+    Column {
+        HorizontalDivider(color = PulseBorder, thickness = 1.dp)
+        NavigationBar(
+            containerColor = PulseCardBg,
+            contentColor = TextPrimaryDark,
+            tonalElevation = 0.dp,
+            modifier = Modifier.testTag("lazyass_bottom_navigation")
+        ) {
+            LazyAssNavTab.entries.forEach { tab ->
+                val isSelected = currentTab == tab
 
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onSelectTab(tab) },
-                icon = {
-                    Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.title,
-                        modifier = Modifier.size(22.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        text = tab.title,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 11.sp
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = if (isDarkTheme) Color.Black else Color.White,
-                    selectedTextColor = PulseCyan,
-                    indicatorColor = PulseCyan,
-                    unselectedIconColor = TextSecondaryDark,
-                    unselectedTextColor = TextMutedDark
-                ),
-                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-            )
+                NavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        NavTabIconWithBadge(
+                            tab = tab,
+                            isSelected = isSelected,
+                            showVlcBadge = showVlcBadge,
+                            showDevicesBadge = showDevicesBadge
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PulseCyan,
+                        selectedTextColor = PulseCyan,
+                        indicatorColor = PulseCyan.copy(alpha = 0.16f),
+                        unselectedIconColor = TextSecondaryDark,
+                        unselectedTextColor = TextMutedDark
+                    ),
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                )
+            }
         }
     }
 }

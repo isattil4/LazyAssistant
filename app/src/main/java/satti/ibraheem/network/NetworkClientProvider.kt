@@ -121,8 +121,8 @@ object NetworkClientProvider {
             .dispatcher(dispatcher)
             .connectionPool(connectionPool)
             .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .writeTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(4500, TimeUnit.MILLISECONDS)
+            .writeTimeout(3000, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(true)
             .sslSocketFactory(sslContext.socketFactory, lanTrustManager)
             .hostnameVerifier(tofuHostnameVerifier)
@@ -130,9 +130,18 @@ object NetworkClientProvider {
     }
 
     val sharedSseClient: OkHttpClient by lazy {
+        val sseDispatcher = Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 8
+        }
+        val sseConnectionPool = ConnectionPool(4, 1, TimeUnit.MINUTES)
+
         sharedClient.newBuilder()
+            .dispatcher(sseDispatcher)
+            .connectionPool(sseConnectionPool)
             .connectTimeout(3000, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
             .build()
     }
 }

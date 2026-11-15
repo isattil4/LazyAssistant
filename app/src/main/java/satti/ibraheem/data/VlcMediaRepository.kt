@@ -8,23 +8,37 @@ import satti.ibraheem.network.VlcClient
 
 class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
 
-    suspend fun getStatus(profile: PcProfile): VlcStatus {
-        return vlcClient.getStatus(profile)
+    suspend fun getStatus(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): VlcStatus {
+        return vlcClient.getStatus(profile, deviceId, deviceName)
     }
 
     suspend fun sendCommand(
         profile: PcProfile,
         command: String,
-        params: Map<String, String> = emptyMap()
+        params: Map<String, String> = emptyMap(),
+        deviceId: String = "",
+        deviceName: String = ""
     ): Result<VlcStatus> {
-        return vlcClient.sendCommand(profile, command, params)
+        return vlcClient.sendCommand(profile, command, params, deviceId, deviceName)
     }
 
-    suspend fun getPlaylist(profile: PcProfile): Result<List<VlcPlaylistItem>> {
-        return vlcClient.getPlaylist(profile)
+    suspend fun getPlaylist(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<List<VlcPlaylistItem>> {
+        return vlcClient.getPlaylist(profile, deviceId, deviceName)
     }
 
-    fun streamVlcEvents(profile: PcProfile): Flow<VlcStatus> {
-        return vlcClient.streamVlcEvents(profile)
+    fun streamVlcEvents(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Flow<VlcStatus> {
+        return vlcClient.streamVlcEvents(profile, deviceId, deviceName)
     }
 }
