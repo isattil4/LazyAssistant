@@ -458,6 +458,7 @@ class RuntimeState:
         self.last_connection_time = 0.0
         self.qr_cache = {"key": None, "ts": 0}
         self.active_clients = {}
+        self.active_sse_clients = {}
 
     def next_state_version(self):
         with self._lock:
@@ -509,24 +510,121 @@ class RuntimeState:
     def record_client_activity(self, device_id, device_name, ip):
         now = time.time()
         with self._lock:
+            existing = self.active_clients.get(device_id, {})
+            resolved_name = device_name or existing.get("name") or ip or "Unknown"
+            resolved_ip = ip or existing.get("ip") or ""
             self.active_clients[device_id] = {
                 "device_id": device_id,
-                "name": device_name,
-                "ip": ip,
+                "name": resolved_name,
+                "ip": resolved_ip,
                 "last_seen": now,
             }
+            if device_id and device_id != "default_device" and resolved_ip:
+                fallback = self.active_clients.get("default_device")
+                if fallback and fallback.get("ip") == resolved_ip:
+                    self.active_clients.pop("default_device", None)
             cutoff = now - CLIENT_ACTIVE_TTL_SECONDS
-            expired = [did for did, info in self.active_clients.items() if info["last_seen"] < cutoff]
+            expired = [
+                did
+                for did, info in self.active_clients.items()
+                if info["last_seen"] < cutoff and self.active_sse_clients.get(did, 0) <= 0
+            ]
             for did in expired:
                 self.active_clients.pop(did, None)
 
-    def get_active_clients(self):
+    def find_active_device_by_ip(self, ip):
+        if not ip:
+            return None
         cutoff = time.time() - CLIENT_ACTIVE_TTL_SECONDS
         with self._lock:
-            return [dict(c) for c in self.active_clients.values() if c["last_seen"] >= cutoff]
+            best = None
+            for did, info in self.active_clients.items():
+                if did == "default_device":
+                    continue
+                if info.get("ip") == ip and (
+                    info["last_seen"] >= cutoff or self.active_sse_clients.get(did, 0) > 0
+                ):
+                    if best is None or info["last_seen"] > best["last_seen"]:
+                        best = info
+            return dict(best) if best else None
+
+    def increment_sse_client(self, device_id, device_name, ip):
+        if not device_id:
+            return
+        now = time.time()
+        with self._lock:
+            self.active_sse_clients[device_id] = self.active_sse_clients.get(device_id, 0) + 1
+            existing = self.active_clients.get(device_id, {})
+            resolved_ip = ip or existing.get("ip") or ""
+            self.active_clients[device_id] = {
+                "device_id": device_id,
+                "name": device_name or existing.get("name") or resolved_ip or "Unknown",
+                "ip": resolved_ip,
+                "last_seen": now,
+            }
+            if device_id != "default_device" and resolved_ip:
+                fallback = self.active_clients.get("default_device")
+                if fallback and fallback.get("ip") == resolved_ip:
+                    self.active_clients.pop("default_device", None)
+
+    def decrement_sse_client(self, device_id):
+        if not device_id:
+            return
+        now = time.time()
+        with self._lock:
+            count = self.active_sse_clients.get(device_id, 0)
+            if count <= 1:
+                self.active_sse_clients.pop(device_id, None)
+            else:
+                self.active_sse_clients[device_id] = count - 1
+            if device_id in self.active_clients:
+                self.active_clients[device_id]["last_seen"] = now
+
+    def is_client_active(self, device_id):
+        cutoff = time.time() - CLIENT_ACTIVE_TTL_SECONDS
+        with self._lock:
+            if self.active_sse_clients.get(device_id, 0) > 0:
+                return True
+            info = self.active_clients.get(device_id)
+            return bool(info and info.get("last_seen", 0) >= cutoff)
+
+    def get_client_last_seen(self, device_id):
+        now = time.time()
+        with self._lock:
+            if self.active_sse_clients.get(device_id, 0) > 0:
+                return now
+            info = self.active_clients.get(device_id)
+            return info.get("last_seen", 0) if info else 0
+
+    def get_active_clients(self):
+        now = time.time()
+        cutoff = now - CLIENT_ACTIVE_TTL_SECONDS
+        with self._lock:
+            result = []
+            seen_ids = set()
+            for did, info in self.active_clients.items():
+                sse_count = self.active_sse_clients.get(did, 0)
+                if info["last_seen"] >= cutoff or sse_count > 0:
+                    entry = dict(info)
+                    if sse_count > 0:
+                        entry["last_seen"] = max(entry["last_seen"], now)
+                    result.append(entry)
+                    seen_ids.add(did)
+            for did, sse_count in self.active_sse_clients.items():
+                if sse_count > 0 and did not in seen_ids:
+                    result.append(
+                        {
+                            "device_id": did,
+                            "name": did,
+                            "ip": "",
+                            "last_seen": now,
+                        }
+                    )
+            return result
 
     def pop_active_client(self, device_id):
         with self._lock:
+            self.active_sse_clients.pop(device_id, None)
             return self.active_clients.pop(device_id, None)
 
     def get_or_refresh_qr_ts(self, active_ip, force_refresh=False):
@@ -2232,32 +2330,20 @@ def authenticate_request():
     if request.path in ("/", "/favicon.ico", "/health", "/pair") or request.path.startswith("/api/web/"):
         return None
 
-    first_connect = runtime_state.record_connection()
-    if first_connect:
-        logger.info(
-            "[Auto-Discovery] Connection established with client %s (%s %s). Stopping UDP beacon.",
-            request.remote_addr,
-            request.method,
-            request.path,
-        )
-
-    device_id = get_multi_header(
+    raw_device_id = get_multi_header(
         "X-LazyAss-Device-Id",
         "X-LazyAssistant-Device-Id",
         "X-DeskPulse-Device-Id",
         "X-Device-Id",
-        default="default_device",
-    )
-    device_name = get_multi_header(
+        default="",
+    ).strip()
+    raw_device_name = get_multi_header(
         "X-LazyAss-Device-Name",
         "X-LazyAssistant-Device-Name",
         "X-DeskPulse-Device-Name",
         "X-Device-Name",
-        default=request.remote_addr or "Unknown",
-    )
-    record_client_activity(device_id, device_name, request.remote_addr)
-    request._device_id = device_id
-    request._device_name = device_name
+        default="",
+    ).strip()
 
     auth_header = request.headers.get("Authorization", "")
     custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token", "X-DeskPulse-Token")
@@ -2267,25 +2353,61 @@ def authenticate_request():
     elif custom_token:
         token = custom_token.strip()
 
-    request._client_role = get_device_role(device_id, provided_token=token)
-
     with runtime_state._lock:
         master_token = runtime_state.auth_token
 
     cdata = load_clients_data()
     known_devices = cdata.get("devices", {})
     is_valid_device_token = False
+    matched_did = None
+    clients_dirty = False
     if token:
-        if device_id in known_devices and hmac.compare_digest(known_devices[device_id].get("token", ""), token):
+        if raw_device_id and raw_device_id in known_devices and hmac.compare_digest(
+            known_devices[raw_device_id].get("token", ""), token
+        ):
             is_valid_device_token = True
+            matched_did = raw_device_id
         else:
             for did, dinfo in known_devices.items():
                 if dinfo.get("token") and hmac.compare_digest(dinfo["token"], token):
                     is_valid_device_token = True
-                    if device_id and device_id != "default_device" and device_id != did:
-                        known_devices[device_id] = dinfo
-                        save_clients_data(cdata)
+                    matched_did = did
+                    if raw_device_id and raw_device_id != "default_device" and raw_device_id != did:
+                        known_devices[raw_device_id] = dinfo
+                        matched_did = raw_device_id
+                        clients_dirty = True
                     break
+
+    device_id = raw_device_id
+    device_name = raw_device_name
+    if not device_id or device_id == "default_device":
+        if matched_did:
+            device_id = matched_did
+            if not device_name:
+                device_name = known_devices.get(matched_did, {}).get("name", "")
+        else:
+            active_by_ip = runtime_state.find_active_device_by_ip(request.remote_addr)
+            if active_by_ip:
+                device_id = active_by_ip["device_id"]
+                if not device_name:
+                    device_name = active_by_ip.get("name", "")
+            else:
+                same_ip_paired = [
+                    (did, dinfo)
+                    for did, dinfo in known_devices.items()
+                    if dinfo.get("last_ip") == request.remote_addr
+                ]
+                if len(same_ip_paired) == 1:
+                    device_id = same_ip_paired[0][0]
+                    if not device_name:
+                        device_name = same_ip_paired[0][1].get("name", "")
+    if not device_id:
+        device_id = "default_device"
+    if not device_name:
+        if device_id in known_devices and known_devices[device_id].get("name"):
+            device_name = known_devices[device_id]["name"]
+        else:
+            device_name = request.remote_addr or "Unknown"
 
     is_master_match = bool(master_token and token and hmac.compare_digest(master_token, token))
     is_authenticated = is_master_match or is_valid_device_token
@@ -2313,6 +2435,38 @@ def authenticate_request():
             expected = hmac.new(effective_key.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(sig.strip().lower(), expected.lower()):
                 return jsonify({"error": "Forbidden: HMAC signature mismatch"}), 403
+
+    first_connect = runtime_state.record_connection()
+    if first_connect:
+        logger.info(
+            "[Auto-Discovery] Connection established with client %s (%s %s). Stopping UDP beacon.",
+            request.remote_addr,
+            request.method,
+            request.path,
+        )
+
+    record_client_activity(device_id, device_name, request.remote_addr)
+    request._device_id = device_id
+    request._device_name = device_name
+    request._client_role = get_device_role(device_id, provided_token=token)
+
+    if device_id in known_devices:
+        now = time.time()
+        dinfo = known_devices[device_id]
+        prev_seen = float(dinfo.get("last_seen", 0) or 0)
+        prev_ip = dinfo.get("last_ip", "")
+        prev_name = dinfo.get("name", "")
+        new_name = raw_device_name or prev_name or device_name
+        if (now - prev_seen) >= 20.0 or prev_ip != request.remote_addr or new_name != prev_name:
+            clients_dirty = True
+        dinfo["last_seen"] = now
+        dinfo["last_ip"] = request.remote_addr
+        if new_name:
+            dinfo["name"] = new_name
+
+    if clients_dirty:
+        cdata["devices"] = known_devices
+        save_clients_data(cdata)
     return None
 
 
@@ -2361,8 +2515,12 @@ def system_events_stream():
         _system_event_subscribers.append(client_queue)
 
     client_role = getattr(request, "_client_role", "guest")
+    sse_dev_id = getattr(request, "_device_id", "default_device")
+    sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")
+    sse_ip = request.remote_addr
 
     def event_stream():
+        runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
         try:
             init_vol, init_mute = get_system_audio()
             b_info = get_monitors_brightness()
@@ -2389,6 +2547,7 @@ def system_events_stream():
                 except queue.Empty:
                     yield ": keep-alive\n\n"
         finally:
+            runtime_state.decrement_sse_client(sse_dev_id)
             with _subscribers_lock:
                 if client_queue in _system_event_subscribers:
                     _system_event_subscribers.remove(client_queue)
@@ -2481,6 +2640,7 @@ def pair_device():
     }
     cdata["devices"] = devices
     save_clients_data(cdata)
+    record_client_activity(dev_id, dev_name, request.remote_addr)
 
     broadcast_system_event(
         "client_paired",
@@ -2507,15 +2667,21 @@ def _serialize_clients(devices_dict):
     now = time.time()
     result = []
     for did, dinfo in devices_dict.items():
+        stored_last_seen = float(dinfo.get("last_seen", 0) or 0)
+        live_last_seen = float(runtime_state.get_client_last_seen(did) or 0)
+        effective_last_seen = max(stored_last_seen, live_last_seen)
+        is_active = runtime_state.is_client_active(did) or (
+            effective_last_seen > 0 and (now - effective_last_seen) < CLIENT_ACTIVE_TTL_SECONDS
+        )
         result.append(
             {
                 "device_id": did,
                 "name": dinfo.get("name", did),
                 "role": dinfo.get("role", "guest"),
                 "paired_at": dinfo.get("paired_at", 0),
-                "last_seen": dinfo.get("last_seen", 0),
+                "last_seen": effective_last_seen,
                 "last_ip": dinfo.get("last_ip", ""),
-                "is_active": (now - dinfo.get("last_seen", 0)) < CLIENT_ACTIVE_TTL_SECONDS,
+                "is_active": is_active,
             }
         )
     return result
@@ -2745,8 +2911,12 @@ def vlc_proxy_playlist():
 def vlc_proxy_events():
     vlc_port, vlc_pass = _resolve_vlc_target(params=dict(request.args))
     key, client_queue = vlc_event_broker.subscribe(vlc_port, vlc_pass)
+    sse_dev_id = getattr(request, "_device_id", "default_device")
+    sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")
+    sse_ip = request.remote_addr
 
     def event_stream():
+        runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
         try:
             while True:
                 try:
@@ -2755,6 +2925,7 @@ def vlc_proxy_events():
                 except queue.Empty:
                     yield ": keep-alive\n\n"
         finally:
+            runtime_state.decrement_sse_client(sse_dev_id)
             vlc_event_broker.unsubscribe(key, client_queue)
 
     return Response(

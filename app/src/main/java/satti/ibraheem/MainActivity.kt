@@ -76,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -208,12 +209,12 @@ class MainActivity : ComponentActivity() {
                 amoledDark = state.isAmoledDark,
                 dynamicColor = state.isDynamicColor
             ) {
-                var currentTab by remember { mutableStateOf(LazyAssNavTab.DASHBOARD) }
+                var currentTab by rememberSaveable { mutableStateOf(LazyAssNavTab.DASHBOARD) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                var showConnectionDialog by remember { mutableStateOf(false) }
-                var showSettingsDialog by remember { mutableStateOf(false) }
-                var showDashboardQrScan by remember { mutableStateOf(false) }
+                var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
+                var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+                var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
 
                 // Memoized UI action groups to avoid cascading lambda allocations across tabs
                 val dashboardActions = remember(viewModel) {
@@ -515,7 +516,7 @@ private fun LazyAssTopBar(
     onOpenSettings: () -> Unit,
     onOpenProfiles: () -> Unit
 ) {
-    var expandedDropdown by remember { mutableStateOf(false) }
+    var expandedDropdown by rememberSaveable { mutableStateOf(false) }
 
     TopAppBar(
         title = {

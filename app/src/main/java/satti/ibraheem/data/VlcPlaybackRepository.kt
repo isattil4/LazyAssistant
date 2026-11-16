@@ -22,6 +22,7 @@ import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.VlcMediaNotificationManager
 import satti.ibraheem.service.VlcMediaReceiver
@@ -82,16 +83,19 @@ class VlcPlaybackRepository internal constructor(
     fun setDeviceIdentity(id: String, name: String) {
         if (id.isNotBlank()) deviceId = id
         if (name.isNotBlank()) deviceName = name
+        CompanionHttpHelper.setDefaultDeviceIdentity(deviceId, deviceName)
     }
 
     private suspend fun ensureDeviceIdentity(): Pair<String, String> {
         if (deviceId.isNotBlank() && deviceName.isNotBlank()) {
+            CompanionHttpHelper.setDefaultDeviceIdentity(deviceId, deviceName)
             return deviceId to deviceName
         }
         return try {
             val prefs = LazyAssPreferencesRepository.getInstance(appContext)
             val resolvedId = deviceId.ifBlank { prefs.getDeviceId().also { deviceId = it } }
             val resolvedName = deviceName.ifBlank { prefs.getDeviceName().also { deviceName = it } }
+            CompanionHttpHelper.setDefaultDeviceIdentity(resolvedId, resolvedName)
             resolvedId to resolvedName
         } catch (_: Exception) {
             deviceId to deviceName

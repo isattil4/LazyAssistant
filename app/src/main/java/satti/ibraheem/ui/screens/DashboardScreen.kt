@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,8 +91,8 @@ fun DashboardScreen(
     actions: DashboardActions,
     modifier: Modifier = Modifier
 ) {
-    var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
-    var isEditLayoutMode by remember { mutableStateOf(false) }
+    var pendingPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
+    var isEditLayoutMode by rememberSaveable { mutableStateOf(false) }
     var draggedElement by remember { mutableStateOf<DashboardControlElement?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var targetDropIndex by remember { mutableIntStateOf(-1) }

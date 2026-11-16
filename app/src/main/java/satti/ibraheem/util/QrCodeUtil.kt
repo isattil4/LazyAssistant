@@ -98,8 +98,7 @@ data class QrConnectionPayload(
                 name = profile.name,
                 host = profile.host,
                 port = profile.agentPort,
-                // Strip VLC port and password for guest (Issue 2)
-                vlcPort = if (isAdmin) profile.vlcPort else 0,
+                vlcPort = 0,
                 useHttps = true,
                 role = if (isAdmin) "admin" else "guest",
                 // Provide token or pin only if admin (Option C)
@@ -107,8 +106,7 @@ data class QrConnectionPayload(
                 pin = if (isAdmin) pin else "",
                 encryptionKey = "",
                 isE2eeEnabled = false,
-                // Strip sensitive credentials for guest (Issue 2)
-                vlcPassword = if (isAdmin) profile.vlcPassword else "",
+                vlcPassword = "",
                 macAddress = if (isAdmin) profile.macAddress else "",
                 osType = profile.osType.name,
                 ts = ts,

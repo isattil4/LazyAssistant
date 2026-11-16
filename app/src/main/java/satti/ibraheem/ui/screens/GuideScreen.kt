@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +50,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 @Composable
 fun GuideScreen() {
     val context = LocalContext.current
-    var selectedTab by remember { mutableStateOf(GuideTab.SECURITY) }
+    var selectedTab by rememberSaveable { mutableStateOf(GuideTab.SECURITY) }
     var copiedItem by remember { mutableStateOf<String?>(null) }
 
     fun copyToClipboard(label: String, text: String) {

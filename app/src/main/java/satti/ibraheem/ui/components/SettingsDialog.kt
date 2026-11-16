@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,12 +85,12 @@ fun SettingsDialog(
     actions: SettingsActions,
     onDismiss: () -> Unit
 ) {
-    var showEditNameDialog by remember { mutableStateOf(false) }
-    var editedDeviceName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
-    var showQrShareDialog by remember { mutableStateOf(false) }
-    var showQrScanDialog by remember { mutableStateOf(false) }
-    var showLoggingDialog by remember { mutableStateOf(false) }
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
+    var showEditNameDialog by rememberSaveable { mutableStateOf(false) }
+    var editedDeviceName by rememberSaveable(state.deviceName) { mutableStateOf(state.deviceName) }
+    var showQrShareDialog by rememberSaveable { mutableStateOf(false) }
+    var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
+    var showLoggingDialog by rememberSaveable { mutableStateOf(false) }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
     val dialogSnackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.lastNotification) {

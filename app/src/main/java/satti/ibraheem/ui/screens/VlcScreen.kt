@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,8 +87,8 @@ fun VlcScreen(
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
 
-    var showPlaylistSheet by remember { mutableStateOf(false) }
-    var showTracksSheet by remember { mutableStateOf(false) }
+    var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
+    var showTracksSheet by rememberSaveable { mutableStateOf(false) }
 
     // Vinyl rotation animation for active playback
     val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
@@ -372,11 +373,13 @@ private fun VlcTargetHeader(
                     .background(if (isOnline) PulseAmber else PulseRose)
             )
             Text(
-                text = "VLC HTTP @ ${profile?.host ?: "127.0.0.1"}:${profile?.vlcPort ?: 8080}",
+                text = "VLC • ${profile?.name ?: (profile?.host ?: "127.0.0.1")}",
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondaryDark
-                )
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

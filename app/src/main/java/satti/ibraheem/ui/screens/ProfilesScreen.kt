@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,12 +91,19 @@ fun ProfilesScreen(
     actions: ProfileActions,
     modifier: Modifier = Modifier
 ) {
-    var showEditDialog by remember { mutableStateOf(false) }
-    var showBackupRestoreDialog by remember { mutableStateOf(false) }
-    var showQrScanDialog by remember { mutableStateOf(false) }
-    var qrShareProfile by remember { mutableStateOf<PcProfile?>(null) }
-    var editingProfile by remember { mutableStateOf<PcProfile?>(null) }
-    var autoScanOnOpen by remember { mutableStateOf(false) }
+    var showEditDialog by rememberSaveable { mutableStateOf(false) }
+    var showBackupRestoreDialog by rememberSaveable { mutableStateOf(false) }
+    var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
+    var qrShareProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var autoScanOnOpen by rememberSaveable { mutableStateOf(false) }
+
+    val editingProfile = remember(editingProfileId, state.profiles) {
+        editingProfileId?.let { id -> state.profiles.find { it.id == id } }
+    }
+    val qrShareProfile = remember(qrShareProfileId, state.profiles) {
+        qrShareProfileId?.let { id -> state.profiles.find { it.id == id } }
+    }
 
     val isDark = LocalLazyAssColors.current.isDark
 
@@ -183,7 +191,7 @@ fun ProfilesScreen(
 
                 OutlinedButton(
                     onClick = {
-                        editingProfile = null
+                        editingProfileId = null
                         autoScanOnOpen = true
                         showEditDialog = true
                     },
@@ -212,7 +220,7 @@ fun ProfilesScreen(
 
                 OutlinedButton(
                     onClick = {
-                        editingProfile = null
+                        editingProfileId = null
                         autoScanOnOpen = false
                         showEditDialog = true
                     },
@@ -319,7 +327,7 @@ fun ProfilesScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    editingProfile = null
+                                    editingProfileId = null
                                     autoScanOnOpen = true
                                     showEditDialog = true
                                 },
@@ -338,7 +346,7 @@ fun ProfilesScreen(
 
                             OutlinedButton(
                                 onClick = {
-                                    editingProfile = null
+                                    editingProfileId = null
                                     autoScanOnOpen = false
                                     showEditDialog = true
                                 },
@@ -379,14 +387,14 @@ fun ProfilesScreen(
                             onSelect = { actions.onSelectProfile(profile) },
                             onEdit = {
                                 if (!isGuestProfile) {
-                                    editingProfile = profile
+                                    editingProfileId = profile.id
                                     autoScanOnOpen = false
                                     showEditDialog = true
                                 }
                             },
                             onShareQr = {
                                 if (!isGuestProfile) {
-                                    qrShareProfile = profile
+                                    qrShareProfileId = profile.id
                                 }
                             },
                             onDelete = { actions.onDeleteProfile(profile) },
@@ -432,8 +440,8 @@ fun ProfilesScreen(
 
     if (qrShareProfile != null) {
         QrShareDialog(
-            profile = qrShareProfile!!,
-            onDismiss = { qrShareProfile = null }
+            profile = qrShareProfile,
+            onDismiss = { qrShareProfileId = null }
         )
     }
 }
@@ -537,7 +545,7 @@ private fun PcProfileItemCard(
                         }
 
                         Text(
-                            text = "${profile.host} (Agent: ${profile.agentPort} | VLC: ${profile.vlcPort})",
+                            text = "${profile.host}:${profile.agentPort}",
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

@@ -17,6 +17,7 @@ import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
+import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.network.PcCompanionClient
 
@@ -50,6 +51,10 @@ abstract class BasePcTileService : TileService() {
         NetworkClientProvider.init(applicationContext)
         val prefsRepo = LazyAssPreferencesRepository.getInstance(applicationContext)
         scope.launch {
+            CompanionHttpHelper.setDefaultDeviceIdentity(
+                prefsRepo.getDeviceId(),
+                prefsRepo.getDeviceName()
+            )
             prefsRepo.settingsFlow.collectLatest { settings ->
                 cachedRequireUnlock = settings.quickTilesRequireUnlock
                 cachedShutdownDelaySeconds = settings.quickTilesShutdownDelaySeconds
@@ -126,6 +131,14 @@ abstract class BasePcTileService : TileService() {
                 withContext(Dispatchers.Main) {
                     tile.state = Tile.STATE_ACTIVE
                     tile.updateTile()
+                }
+
+                val prefsRepo = LazyAssPreferencesRepository.getInstance(applicationContext)
+                if (CompanionHttpHelper.defaultDeviceId.isBlank()) {
+                    CompanionHttpHelper.setDefaultDeviceIdentity(
+                        prefsRepo.getDeviceId(),
+                        prefsRepo.getDeviceName()
+                    )
                 }
 
                 val result = actionBlock(profile)

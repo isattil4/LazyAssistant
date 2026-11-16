@@ -18,6 +18,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,6 +34,7 @@ import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.VlcClient
 import satti.ibraheem.util.HapticFeedbackManager
@@ -63,6 +65,7 @@ class VlcPlaybackSyncTest {
 
     @After
     fun tearDown() {
+        CompanionHttpHelper.clearDefaultDeviceIdentity()
         db.close()
     }
 
@@ -347,5 +350,40 @@ class VlcPlaybackSyncTest {
             }
         }
         assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+    }
+
+    @Test
+    fun companionRequests_omitVlcHeaders_andUseFallbackDeviceIdentity() = runBlocking {
+        CompanionHttpHelper.setDefaultDeviceIdentity("dev-fallback-uuid", "Galaxy S24")
+        val client = fakeHttpClient()
+        val pcClient = PcCompanionClient(client = client, sseClient = client)
+        val vlcClient = VlcClient(client = client, sseClient = client)
+
+        val profile = PcProfile(
+            id = 7L,
+            name = "Media PC",
+            host = "192.168.1.77",
+            agentPort = 5000,
+            vlcPort = 9090,
+            vlcPassword = "secret-vlc-password",
+            authToken = "agent-token",
+            useHttps = false
+        )
+
+        pcClient.getSystemAudio(profile)
+        pcClient.setSystemVolume(profile, 60)
+        vlcClient.sendCommand(profile, "pl_pause")
+
+        assertEquals(3, recordedRequests.size)
+        recordedRequests.forEach { req ->
+            assertNull("X-VLC-Port must not be sent from mobile", req.header("X-VLC-Port"))
+            assertNull("X-VLC-Password must not be sent from mobile", req.header("X-VLC-Password"))
+            assertEquals("dev-fallback-uuid", req.header("X-Device-Id"))
+            assertEquals("Galaxy S24", req.header("X-Device-Name"))
+        }
+
+        val exportedQr = QrConnectionPayload.fromProfile(profile, role = "admin")
+        assertEquals(0, exportedQr.vlcPort)
+        assertEquals("", exportedQr.vlcPassword)
     }
 }

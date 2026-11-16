@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,20 +91,18 @@ fun ProfileEditDialog(
         return
     }
 
-    var name by remember { mutableStateOf(initialProfile?.name ?: "Desktop PC") }
-    var host by remember { mutableStateOf(initialProfile?.host ?: "192.168.1.100") }
-    var agentPort by remember { mutableStateOf((initialProfile?.agentPort ?: 5000).toString()) }
-    var vlcPort by remember { mutableStateOf((initialProfile?.vlcPort ?: 8080).toString()) }
-    var vlcPassword by remember { mutableStateOf(initialProfile?.vlcPassword ?: "") }
-    var macAddress by remember { mutableStateOf(initialProfile?.macAddress ?: "") }
-    var isWolEnabled by remember { mutableStateOf(initialProfile?.isWolEnabled ?: true) }
-    var osType by remember { mutableStateOf(initialProfile?.osType ?: OsType.WINDOWS) }
-    var isDefault by remember { mutableStateOf(initialProfile?.isDefault ?: false) }
+    var name by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.name ?: "Desktop PC") }
+    var host by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.host ?: "192.168.1.100") }
+    var agentPort by rememberSaveable(initialProfile?.id) { mutableStateOf((initialProfile?.agentPort ?: 5000).toString()) }
+    var macAddress by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.macAddress ?: "") }
+    var isWolEnabled by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.isWolEnabled ?: true) }
+    var osType by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.osType ?: OsType.WINDOWS) }
+    var isDefault by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.isDefault ?: false) }
 
-    var authToken by remember { mutableStateOf(initialProfile?.authToken ?: "") }
-    var showAuthToken by remember { mutableStateOf(false) }
+    var authToken by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.authToken ?: "") }
+    var showAuthToken by rememberSaveable(initialProfile?.id) { mutableStateOf(false) }
 
-    var hostError by remember { mutableStateOf(false) }
+    var hostError by rememberSaveable(initialProfile?.id) { mutableStateOf(false) }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -221,44 +220,15 @@ fun ProfileEditDialog(
                     colors = textFieldColors()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = agentPort,
-                        onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Agent Port") },
-                        placeholder = { Text("5000") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("pc_agent_port_input"),
-                        colors = textFieldColors()
-                    )
-
-                    OutlinedTextField(
-                        value = vlcPort,
-                        onValueChange = { vlcPort = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("VLC Port") },
-                        placeholder = { Text("8080") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("pc_vlc_port_input"),
-                        colors = textFieldColors()
-                    )
-                }
-
                 OutlinedTextField(
-                    value = vlcPassword,
-                    onValueChange = { vlcPassword = it },
-                    label = { Text("VLC Web Password") },
-                    placeholder = { Text("Password in VLC Preferences") },
+                    value = agentPort,
+                    onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Agent Port") },
+                    placeholder = { Text("5000") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("pc_vlc_password_input"),
+                        .testTag("pc_agent_port_input"),
                     colors = textFieldColors()
                 )
 
@@ -572,15 +542,14 @@ fun ProfileEditDialog(
                         return@Button
                     }
                     val validAgentPort = agentPort.toIntOrNull() ?: 5000
-                    val validVlcPort = vlcPort.toIntOrNull() ?: 8080
 
                     val profile = PcProfile(
                         id = initialProfile?.id ?: 0L,
                         name = name.ifBlank { "My PC" },
                         host = host,
                         agentPort = validAgentPort,
-                        vlcPort = validVlcPort,
-                        vlcPassword = vlcPassword,
+                        vlcPort = initialProfile?.vlcPort ?: 8080,
+                        vlcPassword = initialProfile?.vlcPassword ?: "",
                         macAddress = macAddress,
                         isWolEnabled = isWolEnabled,
                         osType = osType,

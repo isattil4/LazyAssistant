@@ -36,6 +36,7 @@ import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.network.TofuCertStore
 import satti.ibraheem.service.VlcMediaNotificationManager
@@ -112,7 +113,7 @@ class LazyAssViewModel(
     }
 
     private fun profileStreamKey(profile: PcProfile): String =
-        "${profile.id}|${profile.host}|${profile.agentPort}|${profile.vlcPort}|${profile.useHttps}|${profile.authToken}"
+        "${profile.id}|${profile.host}|${profile.agentPort}|${profile.useHttps}|${profile.authToken}"
 
     fun setForegroundState(inForeground: Boolean) {
         if (_isAppInForeground.value == inForeground) return
@@ -145,6 +146,7 @@ class LazyAssViewModel(
             val id = prefsRepo.getDeviceId()
             val name = prefsRepo.getDeviceName()
             val settings = prefsRepo.getSettings()
+            CompanionHttpHelper.setDefaultDeviceIdentity(id, name)
             vlcPlaybackRepo.setDeviceIdentity(id, name)
             _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
             AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
@@ -199,7 +201,7 @@ class LazyAssViewModel(
                         host = "192.168.1.100",
                         agentPort = 5000,
                         vlcPort = 8080,
-                        vlcPassword = "admin",
+                        vlcPassword = "",
                         macAddress = "00:11:22:33:44:55",
                         osType = "WINDOWS",
                         isDefault = true
@@ -227,9 +229,7 @@ class LazyAssViewModel(
                     val profileChanged = currentSelected == null ||
                         currentSelected.id != selected?.id ||
                         currentSelected.host != selected?.host ||
-                        currentSelected.vlcPort != selected?.vlcPort ||
                         currentSelected.agentPort != selected?.agentPort ||
-                        currentSelected.vlcPassword != selected?.vlcPassword ||
                         currentSelected.useHttps != selected?.useHttps ||
                         currentSelected.authToken != selected?.authToken
 
@@ -556,6 +556,7 @@ class LazyAssViewModel(
 
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
+            CompanionHttpHelper.setDefaultDeviceIdentity(devId, devName)
 
             // Probe companion /status and /vlc/status concurrently
             val (statusResult, vlcRes) = coroutineScope {
@@ -1321,8 +1322,10 @@ class LazyAssViewModel(
         triggerClickHaptic()
         viewModelScope.launch {
             prefsRepo.setDeviceName(newName)
-            vlcPlaybackRepo.setDeviceIdentity(_uiState.value.deviceId, newName)
-            _uiState.update { it.copy(deviceName = newName) }
+            val resolvedId = _uiState.value.deviceId.ifBlank { prefsRepo.getDeviceId() }
+            CompanionHttpHelper.setDefaultDeviceIdentity(resolvedId, newName)
+            vlcPlaybackRepo.setDeviceIdentity(resolvedId, newName)
+            _uiState.update { it.copy(deviceId = resolvedId, deviceName = newName) }
             showNotification("Device name updated to '$newName'")
             refreshConnectedClients()
         }

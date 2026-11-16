@@ -268,10 +268,10 @@ fun ConnectionStatusDialog(
                     icon = Icons.Default.Terminal
                 )
 
-                // Service 2: VLC HTTP Server
+                // Service 2: VLC Media Proxy
                 ServiceStatusRow(
-                    name = "VLC Media HTTP",
-                    endpoint = "${profile?.host ?: "127.0.0.1"}:${profile?.vlcPort ?: 8080}",
+                    name = "VLC Media Player",
+                    endpoint = "Proxied via Agent :${profile?.agentPort ?: 5000}",
                     isOnline = state.isVlcOnline || state.isSimulatedMode,
                     latencyMs = state.vlcLatencyMs,
                     icon = Icons.Default.OndemandVideo

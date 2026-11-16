@@ -36,8 +36,7 @@ class VlcClient(
             method = "GET",
             path = companionPath,
             deviceId = deviceId,
-            deviceName = deviceName,
-            includeVlcHeaders = true
+            deviceName = deviceName
         )
 
         try {
@@ -90,8 +89,7 @@ class VlcClient(
             method = "GET",
             path = companionPath,
             deviceId = deviceId,
-            deviceName = deviceName,
-            includeVlcHeaders = true
+            deviceName = deviceName
         )
 
         try {
@@ -126,8 +124,7 @@ class VlcClient(
                 method = "GET",
                 path = companionPath,
                 deviceId = deviceId,
-                deviceName = deviceName,
-                includeVlcHeaders = true
+                deviceName = deviceName
             )
 
             try {
@@ -157,7 +154,6 @@ class VlcClient(
         path = "/vlc/events",
         deviceId = deviceId,
         deviceName = deviceName,
-        includeVlcHeaders = true,
         parseData = { rawData -> parseVlcStatusJson(rawData) },
         onFailure = { errMsg -> VlcStatus(isConnected = false, errorMessage = errMsg) }
     )

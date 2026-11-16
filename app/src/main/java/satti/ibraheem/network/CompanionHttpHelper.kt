@@ -24,6 +24,24 @@ internal object CompanionHttpHelper {
 
     val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+    @Volatile
+    var defaultDeviceId: String = ""
+        private set
+
+    @Volatile
+    var defaultDeviceName: String = ""
+        private set
+
+    fun setDefaultDeviceIdentity(id: String, name: String) {
+        if (id.isNotBlank()) defaultDeviceId = id
+        if (name.isNotBlank()) defaultDeviceName = name
+    }
+
+    fun clearDefaultDeviceIdentity() {
+        defaultDeviceId = ""
+        defaultDeviceName = ""
+    }
+
     fun buildBaseUrl(host: String, port: Int, useHttps: Boolean = true): String {
         val scheme = if (useHttps) "https" else "http"
         return "$scheme://$host:$port"
@@ -51,25 +69,18 @@ internal object CompanionHttpHelper {
         bodyString: String = "",
         authToken: String = "",
         deviceId: String = "",
-        deviceName: String = "",
-        vlcPort: Int? = null,
-        vlcPassword: String = ""
+        deviceName: String = ""
     ) {
         val timestamp = System.currentTimeMillis()
         builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
 
-        if (deviceId.isNotBlank()) {
-            builder.header("X-Device-Id", deviceId)
+        val resolvedDeviceId = deviceId.ifBlank { defaultDeviceId }
+        val resolvedDeviceName = deviceName.ifBlank { defaultDeviceName }
+        if (resolvedDeviceId.isNotBlank()) {
+            builder.header("X-Device-Id", resolvedDeviceId)
         }
-        if (deviceName.isNotBlank()) {
-            builder.header("X-Device-Name", deviceName)
-        }
-
-        if (vlcPort != null) {
-            builder.header("X-VLC-Port", vlcPort.toString())
-        }
-        if (vlcPassword.isNotEmpty()) {
-            builder.header("X-VLC-Password", vlcPassword)
+        if (resolvedDeviceName.isNotBlank()) {
+            builder.header("X-Device-Name", resolvedDeviceName)
         }
 
         if (authToken.isNotBlank()) {
@@ -89,8 +100,7 @@ internal object CompanionHttpHelper {
         path: String,
         bodyString: String = "",
         deviceId: String = "",
-        deviceName: String = "",
-        includeVlcHeaders: Boolean = false
+        deviceName: String = ""
     ) {
         applySecurityHeaders(
             builder = builder,
@@ -99,9 +109,7 @@ internal object CompanionHttpHelper {
             bodyString = bodyString,
             authToken = profile.authToken,
             deviceId = deviceId,
-            deviceName = deviceName,
-            vlcPort = if (includeVlcHeaders) profile.vlcPort else null,
-            vlcPassword = if (includeVlcHeaders) profile.vlcPassword else ""
+            deviceName = deviceName
         )
     }
 
@@ -187,7 +195,6 @@ internal object CompanionHttpHelper {
         path: String,
         deviceId: String = "",
         deviceName: String = "",
-        includeVlcHeaders: Boolean = false,
         parseData: (String) -> T?,
         onFailure: ((String) -> T?)? = null
     ): Flow<T> = flow {
@@ -202,8 +209,7 @@ internal object CompanionHttpHelper {
             method = "GET",
             path = path,
             deviceId = deviceId,
-            deviceName = deviceName,
-            includeVlcHeaders = includeVlcHeaders
+            deviceName = deviceName
         )
 
         val call = sseClient.newCall(reqBuilder.build())
