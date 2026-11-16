@@ -455,7 +455,7 @@ fun ShutdownTimerBanner(
 ) {
     val mins = secondsRemaining / 60
     val secs = secondsRemaining % 60
-    val formattedTime = String.format("%02d:%02d", mins, secs)
+    val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 
     Card(
         modifier = Modifier

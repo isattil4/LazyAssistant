@@ -1,0 +1,482 @@
+import copy
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import MagicMock, patch
+
+
+def _install_flask_test_shim_if_missing():
+    """Provide a lightweight stdlib Flask test shim when Flask is absent in minimal CI/build containers."""
+    if importlib.util.find_spec("flask") is not None:
+        return
+
+    flask_mod = types.ModuleType("flask")
+
+    class _RequestProxy:
+        def __init__(self):
+            self._current = None
+
+        def _set(self, req):
+            self._current = req
+
+        def __getattr__(self, item):
+            if self._current is None:
+                raise RuntimeError("Working outside of request context")
+            return getattr(self._current, item)
+
+        def __setattr__(self, key, value):
+            if key == "_current":
+                super().__setattr__(key, value)
+            elif self._current is None:
+                raise RuntimeError("Working outside of request context")
+            else:
+                setattr(self._current, key, value)
+
+    request_proxy = _RequestProxy()
+
+    class _FakeHeaders(dict):
+        def get(self, key, default=None):
+            key_l = key.lower()
+            for k, v in self.items():
+                if k.lower() == key_l:
+                    return v
+            return default
+
+    class _FakeRequest:
+        def __init__(self, method, path, headers=None, json_data=None, remote_addr="127.0.0.1", query_string=""):
+            self.method = method.upper()
+            self.path = path
+            self.headers = _FakeHeaders(headers or {})
+            self._json_data = json_data
+            self._raw_body = json.dumps(json_data) if json_data is not None else ""
+            self.remote_addr = remote_addr
+            self.host = f"{remote_addr}:5000"
+            self.args = {}
+            if query_string:
+                for pair in query_string.split("&"):
+                    if "=" in pair:
+                        k, v = pair.split("=", 1)
+                        self.args[k] = v
+            self.is_json = json_data is not None
+
+        def get_json(self, silent=False):
+            return self._json_data
+
+        def get_data(self, as_text=False):
+            return self._raw_body if as_text else self._raw_body.encode("utf-8")
+
+    class Response:
+        def __init__(self, response=b"", status=200, mimetype="text/html", headers=None):
+            self.status_code = status
+            self.mimetype = mimetype
+            self.headers = _FakeHeaders(headers or {})
+            self._closed = False
+            if isinstance(response, str):
+                self._data = response.encode("utf-8")
+                self.response = iter([self._data])
+            elif isinstance(response, (bytes, bytearray)):
+                self._data = bytes(response)
+                self.response = iter([self._data])
+            else:
+                self._data = None
+                self._gen = response
+                self.response = self._iter_chunks()
+
+        def _iter_chunks(self):
+            for chunk in self._gen:
+                yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+
+        def get_json(self):
+            if self._data is None:
+                raw = b"".join(self.response)
+            else:
+                raw = self._data
+            return json.loads(raw.decode("utf-8"))
+
+        def close(self):
+            self._closed = True
+            gen = getattr(self, "_gen", None)
+            if gen is not None and hasattr(gen, "close"):
+                gen.close()
+
+    def jsonify(obj):
+        return Response(json.dumps(obj), status=200, mimetype="application/json")
+
+    def stream_with_context(gen):
+        return gen
+
+    def has_request_context():
+        return request_proxy._current is not None
+
+    class _TestClient:
+        def __init__(self, app):
+            self.app = app
+
+        def open(self, path, method="GET", json=None, headers=None, environ_base=None, buffered=True):
+            remote_addr = (environ_base or {}).get("REMOTE_ADDR", "127.0.0.1")
+            clean_path, _, query_string = path.partition("?")
+            req = _FakeRequest(
+                method=method,
+                path=clean_path,
+                headers=headers,
+                json_data=json,
+                remote_addr=remote_addr,
+                query_string=query_string,
+            )
+            request_proxy._set(req)
+            try:
+                for hook in self.app._before_request_funcs:
+                    hook_res = hook()
+                    if hook_res is not None:
+                        return _normalize_response(hook_res)
+                handler, kwargs = self.app._match_route(clean_path, req.method)
+                if handler is None:
+                    return Response(json_err("Not found"), status=404, mimetype="application/json")
+                result = handler(**kwargs)
+                return _normalize_response(result)
+            finally:
+                request_proxy._set(None)
+
+        def get(self, path, **kwargs):
+            return self.open(path, method="GET", **kwargs)
+
+        def post(self, path, **kwargs):
+            return self.open(path, method="POST", **kwargs)
+
+    def json_err(msg):
+        return json.dumps({"error": msg})
+
+    def _normalize_response(result):
+        if isinstance(result, tuple):
+            resp_obj = result[0]
+            status = result[1]
+            if isinstance(resp_obj, Response):
+                resp_obj.status_code = status
+                return resp_obj
+            if isinstance(resp_obj, dict):
+                return Response(json.dumps(resp_obj), status=status, mimetype="application/json")
+            return Response(str(resp_obj), status=status)
+        if isinstance(result, Response):
+            return result
+        if isinstance(result, dict):
+            return Response(json.dumps(result), status=200, mimetype="application/json")
+        return Response(str(result), status=200)
+
+    class Flask:
+        def __init__(self, import_name):
+            self.import_name = import_name
+            self._before_request_funcs = []
+            self._routes = []
+            self._errorhandlers = {}
+
+        def before_request(self, fn):
+            self._before_request_funcs.append(fn)
+            return fn
+
+        def errorhandler(self, code):
+            def decorator(fn):
+                self._errorhandlers[code] = fn
+                return fn
+
+            return decorator
+
+        def route(self, rule, methods=None):
+            method_set = {m.upper() for m in (methods or ["GET"])}
+
+            def decorator(fn):
+                self._routes.append((rule, method_set, fn))
+                return fn
+
+            return decorator
+
+        def _match_route(self, path, method):
+            for rule, method_set, fn in self._routes:
+                if method not in method_set:
+                    continue
+                if rule == path:
+                    return fn, {}
+                if "<path:" in rule:
+                    prefix, _, rest = rule.partition("<path:")
+                    param_name, _, suffix = rest.partition(">")
+                    if path.startswith(prefix) and path.endswith(suffix):
+                        captured = path[len(prefix): len(path) - len(suffix) if suffix else None]
+                        return fn, {param_name: captured}
+            return None, {}
+
+        def test_client(self):
+            return _TestClient(self)
+
+    flask_mod.Flask = Flask
+    flask_mod.Response = Response
+    flask_mod.jsonify = jsonify
+    flask_mod.request = request_proxy
+    flask_mod.has_request_context = has_request_context
+    flask_mod.stream_with_context = stream_with_context
+    sys.modules["flask"] = flask_mod
+
+
+_install_flask_test_shim_if_missing()
+
+import lazy_assistant_server  # noqa: E402
+from server import vlc as server_vlc  # noqa: E402
+from server.config import _web_event_subscribers, _web_subscribers_lock, config_store, runtime_state  # noqa: E402
+
+
+class _FakeHttpResponse:
+    def __init__(self, status=200, body_dict=None):
+        self.status = status
+        payload = json.dumps(body_dict if body_dict is not None else {"state": "playing"}).encode("utf-8")
+        self._buf = io.BytesIO(payload)
+
+    def read(self):
+        return self._buf.read()
+
+
+class ServerIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._orig_clients_file = config_store.clients_file
+        self._orig_settings_file = config_store.settings_file
+        self._orig_clients_cache = config_store._clients_cache
+        self._orig_clients_mtime = config_store._clients_mtime
+        self._orig_settings_cache = config_store._settings_cache
+        self._orig_settings_mtime = config_store._settings_mtime
+
+        with runtime_state._lock:
+            self._orig_auth_token = runtime_state.auth_token
+            self._orig_admin_pin = runtime_state.admin_pin
+            self._orig_active_clients = copy.deepcopy(runtime_state.active_clients)
+            self._orig_active_sse_clients = copy.deepcopy(runtime_state.active_sse_clients)
+            self._orig_device_generations = copy.deepcopy(runtime_state.device_generations)
+            self._orig_qr_cache = copy.deepcopy(runtime_state.qr_cache)
+
+            runtime_state.auth_token = "test_master_token_123456"
+            runtime_state.admin_pin = "4242"
+            runtime_state.active_clients = {}
+            runtime_state.active_sse_clients = {}
+            runtime_state.device_generations = {}
+            runtime_state.qr_cache = {"key": None, "ts": 0}
+
+        with server_vlc._vlc_runtime_lock:
+            self._orig_vlc_runtime_state = copy.deepcopy(server_vlc._vlc_runtime_state)
+            server_vlc._vlc_runtime_state.clear()
+
+        config_store.clients_file = os.path.join(self._tmpdir.name, "clients.json")
+        config_store.settings_file = os.path.join(self._tmpdir.name, "settings.json")
+        config_store._clients_cache = None
+        config_store._clients_mtime = None
+        config_store._settings_cache = None
+        config_store._settings_mtime = None
+
+        config_store.save_clients({"admin_pin": "4242", "devices": {}, "revoked_devices": {}})
+        config_store.save_settings(
+            {
+                "selected_adapter_ip": "",
+                "vlc_skipped": False,
+                "vlc_port": 8080,
+                "vlc_password": "",
+                "master_token": "test_master_token_123456",
+            }
+        )
+
+        self.client = lazy_assistant_server.app.test_client()
+
+    def tearDown(self):
+        config_store.clients_file = self._orig_clients_file
+        config_store.settings_file = self._orig_settings_file
+        config_store._clients_cache = self._orig_clients_cache
+        config_store._clients_mtime = self._orig_clients_mtime
+        config_store._settings_cache = self._orig_settings_cache
+        config_store._settings_mtime = self._orig_settings_mtime
+
+        with runtime_state._lock:
+            runtime_state.auth_token = self._orig_auth_token
+            runtime_state.admin_pin = self._orig_admin_pin
+            runtime_state.active_clients = self._orig_active_clients
+            runtime_state.active_sse_clients = self._orig_active_sse_clients
+            runtime_state.device_generations = self._orig_device_generations
+            runtime_state.qr_cache = self._orig_qr_cache
+
+        with server_vlc._vlc_runtime_lock:
+            server_vlc._vlc_runtime_state.clear()
+            server_vlc._vlc_runtime_state.update(self._orig_vlc_runtime_state)
+
+        self._tmpdir.cleanup()
+
+    def test_pair_admin_and_guest_and_revoke_admin_device(self):
+        # 1. Pair Admin device with admin_pin
+        admin_pair_resp = self.client.post(
+            "/pair",
+            json={
+                "pin": "4242",
+                "device_id": "admin-dev-1",
+                "device_name": "Pixel Admin",
+                "role": "admin",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.20"},
+        )
+        self.assertEqual(admin_pair_resp.status_code, 200)
+        admin_payload = admin_pair_resp.get_json()
+        self.assertEqual(admin_payload["role"], "admin")
+        admin_token = admin_payload["token"]
+        self.assertTrue(admin_token)
+
+        # 2. Pair Guest device with PIN "0000"
+        guest_pair_resp = self.client.post(
+            "/pair",
+            json={
+                "pin": "0000",
+                "device_id": "guest-dev-1",
+                "device_name": "Pixel Guest",
+                "role": "guest",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.21"},
+        )
+        self.assertEqual(guest_pair_resp.status_code, 200)
+        guest_payload = guest_pair_resp.get_json()
+        self.assertEqual(guest_payload["role"], "guest")
+        guest_token = guest_payload["token"]
+        self.assertTrue(guest_token)
+
+        # 3. Verify /clients lists both admin and guest
+        list_resp = self.client.get(
+            "/clients",
+            headers={
+                "Authorization": f"Bearer {admin_token}",
+                "X-LazyAssistant-Device-Id": "admin-dev-1",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.20"},
+        )
+        self.assertEqual(list_resp.status_code, 200)
+        list_json = list_resp.get_json()
+        roles_by_id = {c["device_id"]: c["role"] for c in list_json["clients"]}
+        self.assertEqual(roles_by_id.get("admin-dev-1"), "admin")
+        self.assertEqual(roles_by_id.get("guest-dev-1"), "guest")
+
+        # 4. Revoke Admin device from web dashboard (localhost + CSRF token)
+        revoke_resp = self.client.post(
+            "/api/web/clients/revoke",
+            json={"device_id": "admin-dev-1"},
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(revoke_resp.status_code, 200)
+        self.assertEqual(revoke_resp.get_json()["status"], "revoked")
+        self.assertEqual(revoke_resp.get_json()["device_id"], "admin-dev-1")
+
+        # Verify persisted storage & generation bump
+        cdata = config_store.load_clients()
+        self.assertNotIn("admin-dev-1", cdata["devices"])
+        self.assertIn("admin-dev-1", cdata["revoked_devices"])
+        self.assertIn("guest-dev-1", cdata["devices"])
+        self.assertGreaterEqual(runtime_state.get_device_generation("admin-dev-1"), 1)
+
+        # 5. Revoked admin token is immediately rejected with 401 + revoked=True
+        denied_resp = self.client.get(
+            "/status",
+            headers={
+                "Authorization": f"Bearer {admin_token}",
+                "X-LazyAssistant-Device-Id": "admin-dev-1",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.20"},
+        )
+        self.assertEqual(denied_resp.status_code, 401)
+        self.assertTrue(denied_resp.get_json().get("revoked"))
+
+        # 6. Guest device remains authorized
+        guest_status = self.client.get(
+            "/status",
+            headers={
+                "Authorization": f"Bearer {guest_token}",
+                "X-LazyAssistant-Device-Id": "guest-dev-1",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.21"},
+        )
+        self.assertEqual(guest_status.status_code, 200)
+
+    def test_execute_vlc_subtitle_scale_reuses_single_http_connection(self):
+        mock_conn = MagicMock()
+        mock_conn.getresponse.side_effect = [
+            _FakeHttpResponse(200, {"state": "playing", "title": "Sample"}),
+            _FakeHttpResponse(200, {"state": "playing", "title": "Sample"}),
+            _FakeHttpResponse(200, {"state": "playing", "title": "Sample"}),
+            _FakeHttpResponse(200, {"state": "playing", "title": "Sample"}),
+        ]
+
+        with patch("server.vlc.http.client.HTTPConnection", return_value=mock_conn) as mock_http_cls, \
+             patch("server.vlc.time.sleep") as mock_sleep:
+            data, code = server_vlc._execute_vlc_subtitle_scale(130, 8080, "vlcpass")
+
+        self.assertEqual(code, 200)
+        self.assertEqual(data["sub_text_scale"], 130)
+        # Single persistent HTTPConnection for reset + 3 steps
+        mock_http_cls.assert_called_once_with("127.0.0.1", 8080, timeout=3.5)
+        self.assertEqual(mock_conn.request.call_count, 4)
+
+        requested_paths = [call.args[1] for call in mock_conn.request.call_args_list]
+        self.assertIn("val=subtitle-text-scale-normal", requested_paths[0])
+        for step_path in requested_paths[1:]:
+            self.assertIn("val=subtitle-text-scale-up", step_path)
+
+        mock_conn.close.assert_called_once()
+        self.assertEqual(mock_sleep.call_count, 3)
+
+    def test_web_security_guards_and_sse_events(self):
+        # Non-localhost blocked on both /api/web/state and /api/web/events
+        remote_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "192.168.1.50"})
+        self.assertEqual(remote_state.status_code, 403)
+
+        remote_events = self.client.get("/api/web/events", environ_base={"REMOTE_ADDR": "192.168.1.50"})
+        self.assertEqual(remote_events.status_code, 403)
+
+        # POST from localhost without CSRF token or invalid CSRF token -> 403
+        no_csrf = self.client.post("/api/web/pin/randomize", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(no_csrf.status_code, 403)
+
+        bad_csrf = self.client.post(
+            "/api/web/pin/randomize",
+            headers={"X-CSRF-Token": "wrong-token"},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(bad_csrf.status_code, 403)
+
+        # Valid CSRF token succeeds
+        ok_csrf = self.client.post(
+            "/api/web/pin/randomize",
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(ok_csrf.status_code, 200)
+        new_pin = ok_csrf.get_json()["pin"]
+        self.assertEqual(len(new_pin), 4)
+        self.assertTrue(new_pin.isdigit())
+
+        # Localhost SSE stream emits initial connected event and cleans up subscriber on close
+        with _web_subscribers_lock:
+            before_count = len(_web_event_subscribers)
+
+        sse_resp = self.client.get(
+            "/api/web/events",
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            buffered=False,
+        )
+        self.assertEqual(sse_resp.status_code, 200)
+        self.assertEqual(sse_resp.mimetype, "text/event-stream")
+        first_chunk = next(sse_resp.response).decode("utf-8")
+        self.assertTrue(first_chunk.startswith("data: "))
+        first_json = json.loads(first_chunk[len("data: "):].strip())
+        self.assertEqual(first_json["event"], "connected")
+        sse_resp.close()
+
+        with _web_subscribers_lock:
+            after_count = len(_web_event_subscribers)
+        self.assertEqual(after_count, before_count)
+
+
+if __name__ == "__main__":
+    unittest.main()

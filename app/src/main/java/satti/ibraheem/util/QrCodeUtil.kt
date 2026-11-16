@@ -2,7 +2,8 @@ package satti.ibraheem.util
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.EncodeHintType
@@ -140,7 +141,7 @@ data class QrConnectionPayload(
                         sig = json.optString("sig", "")
                     )
                 } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
-                    val uri = Uri.parse(trimmed)
+                    val uri = trimmed.toUri()
                     val queryHost = uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }
                     val host = queryHost
                         ?: uri.host?.takeIf { it.isNotBlank() && it != "connect" && it != "pair" }
@@ -204,7 +205,7 @@ object QrCodeUtil {
                 pixels[offset + x] = if (bitMatrix.get(x, y)) foregroundColor else backgroundColor
             }
         }
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height)
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
         return bitmap
     }

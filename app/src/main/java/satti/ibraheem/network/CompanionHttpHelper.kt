@@ -149,6 +149,67 @@ internal object CompanionHttpHelper {
         }
     }
 
+    class HttpResponseException(
+        val code: Int,
+        override val message: String
+    ) : Exception(message)
+
+    class ConnectionRequestException(
+        override val message: String,
+        override val cause: Throwable? = null
+    ) : Exception(message, cause)
+
+    inline fun <T> executeGet(
+        client: OkHttpClient,
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        badGatewayMessage: String = "Upstream service unavailable",
+        onSuccess: (Response, Long) -> T
+    ): Result<T> {
+        val url = buildUrlWithQuery(host, port, useHttps, path, queryParams)
+            ?: return Result.failure(IllegalArgumentException("Invalid host or URL"))
+        val reqBuilder = Request.Builder().url(url)
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "GET",
+            path = path,
+            authToken = authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        val start = System.currentTimeMillis()
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                val elapsed = System.currentTimeMillis() - start
+                if (response.isSuccessful) {
+                    Result.success(onSuccess(response, elapsed))
+                } else {
+                    Result.failure(
+                        HttpResponseException(
+                            code = response.code,
+                            message = extractErrorMessage(response, badGatewayMessage)
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(
+                ConnectionRequestException(
+                    message = formatConnectionException(e, host),
+                    cause = e
+                )
+            )
+        }
+    }
+
     inline fun <T> executePost(
         client: OkHttpClient,
         host: String,

@@ -1,0 +1,489 @@
+import hmac
+import json
+import platform
+import queue
+import secrets
+import time
+
+from flask import Response, jsonify, request, stream_with_context
+
+from server.auth import (
+    _serialize_clients,
+    require_admin,
+    revoke_client_by_id,
+    verify_qr_signature,
+)
+from server.config import (
+    OS_NAME,
+    _subscribers_lock,
+    _system_event_subscribers,
+    broadcast_system_event,
+    get_active_clients,
+    load_clients_data,
+    logger,
+    record_client_activity,
+    runtime_state,
+    update_clients_data,
+)
+from server.system_controls import (
+    _dispatch_power_action,
+    get_monitors_brightness,
+    get_system_audio,
+    send_system_media_key,
+    set_system_brightness,
+    set_system_mute,
+    set_system_volume,
+)
+from server.vlc import (
+    _apply_vlc_runtime_state,
+    _execute_vlc_subtitle_scale,
+    _fetch_vlc_http,
+    _proxy_to_vlc,
+    _record_vlc_command,
+    _resolve_vlc_target,
+    vlc_event_broker,
+)
+
+
+def register_mobile_routes(app):
+    """Register all mobile API routes on the Flask application."""
+
+    @app.route("/health", methods=["GET"])
+    def health():
+        return jsonify(
+            {
+                "status": "ok",
+                "app": "Lazy Assistant",
+                "state_version": runtime_state.get_state_version(),
+            }
+        )
+
+    @app.route("/status", methods=["GET"])
+    def status():
+        cdata = load_clients_data()
+        return jsonify(
+            {
+                "status": "online",
+                "app": "Lazy Assistant",
+                "hostname": platform.node(),
+                "os": OS_NAME,
+                "platform": platform.platform(),
+                "authenticated": True,
+                "e2ee_enabled": False,
+                "only_e2ee": False,
+                "use_https": runtime_state.active_use_https,
+                "state_version": runtime_state.get_state_version(),
+                "device_role": getattr(request, "_client_role", "admin"),
+                "device_id": getattr(request, "_device_id", "default_device"),
+                "active_clients": len(get_active_clients()),
+                "paired_clients": len(cdata.get("devices", {})),
+            }
+        )
+
+    @app.route("/events", methods=["GET"])
+    def system_events_stream():
+        client_queue = queue.Queue(maxsize=50)
+        with _subscribers_lock:
+            _system_event_subscribers.append(client_queue)
+
+        client_role = getattr(request, "_client_role", "guest")
+        sse_dev_id = getattr(request, "_device_id", "default_device")
+        sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")
+        sse_ip = request.remote_addr
+        connect_gen = runtime_state.get_device_generation(sse_dev_id)
+
+        def event_stream():
+            runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
+            try:
+                init_vol, init_mute = get_system_audio()
+                b_info = get_monitors_brightness()
+                snapshot = {
+                    "version": runtime_state.get_state_version(),
+                    "event": "initial_state",
+                    "data": {
+                        "volume": init_vol,
+                        "muted": init_mute,
+                        "brightness": b_info.get("brightness", 80),
+                        "brightness_supported": b_info.get("supported", False),
+                        "monitors": b_info.get("monitors", []),
+                        "active_clients": len(get_active_clients()),
+                        "role": client_role,
+                    },
+                    "timestamp": time.time(),
+                }
+                yield f"data: {json.dumps(snapshot)}\n\n"
+
+                while True:
+                    if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        while True:
+                            try:
+                                pending_msg = client_queue.get_nowait()
+                                yield f"data: {pending_msg}\n\n"
+                            except queue.Empty:
+                                break
+                        break
+                    try:
+                        raw_msg = client_queue.get(timeout=15.0)
+                        yield f"data: {raw_msg}\n\n"
+                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                            break
+                    except queue.Empty:
+                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                            break
+                        yield ": keep-alive\n\n"
+            finally:
+                runtime_state.decrement_sse_client(sse_dev_id)
+                with _subscribers_lock:
+                    if client_queue in _system_event_subscribers:
+                        _system_event_subscribers.remove(client_queue)
+
+        return Response(
+            stream_with_context(event_stream()),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+
+    @app.route("/pair", methods=["POST"])
+    def pair_device():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+
+        req_pin = str(data.get("pin", "")).strip()
+        dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
+        dev_name = str(data.get("device_name", "")).strip() or getattr(
+            request, "_device_name", request.remote_addr or "Mobile Device"
+        )
+        req_role = str(data.get("role", "")).strip().lower()
+        req_sig = str(data.get("sig", "")).strip()
+        try:
+            req_ts = int(data.get("ts", 0))
+        except (ValueError, TypeError):
+            req_ts = 0
+
+        with runtime_state._lock:
+            server_port = runtime_state.port
+            admin_pin = runtime_state.admin_pin
+
+        req_host = str(data.get("host", "")).strip()
+        try:
+            req_port = int(data.get("port", server_port))
+        except (ValueError, TypeError):
+            req_port = server_port
+
+        is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port)
+        is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port)
+
+        if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
+            return (
+                jsonify(
+                    {
+                        "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+                    }
+                ),
+                403,
+            )
+
+        is_admin = False
+        if req_pin and admin_pin and hmac.compare_digest(req_pin, admin_pin):
+            is_admin = True
+        elif is_valid_admin_sig:
+            is_admin = True
+        elif req_role == "admin":
+            return (
+                jsonify(
+                    {
+                        "error": "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+                    }
+                ),
+                403,
+            )
+        elif is_valid_guest_sig or req_role == "guest" or req_pin in ("0000", "guest", ""):
+            is_admin = False
+        else:
+            return jsonify({"error": "Invalid pairing PIN. Please enter the 4-digit PIN shown on the PC server."}), 401
+
+        role = "admin" if is_admin else "guest"
+        dev_token = secrets.token_hex(16)
+        now = time.time()
+        remote_ip = request.remote_addr
+
+        def _pair_mutator(live_cdata):
+            live_devices = live_cdata.setdefault("devices", {})
+            live_revoked = live_cdata.setdefault("revoked_devices", {})
+            live_revoked.pop(dev_id, None)
+            live_devices[dev_id] = {
+                "device_id": dev_id,
+                "name": dev_name,
+                "role": role,
+                "token": dev_token,
+                "paired_at": now,
+                "last_seen": now,
+                "last_ip": remote_ip,
+            }
+
+        update_clients_data(_pair_mutator)
+        record_client_activity(dev_id, dev_name, request.remote_addr)
+
+        broadcast_system_event(
+            "client_paired",
+            {"device_id": dev_id, "name": dev_name, "role": role, "active_clients": len(get_active_clients())},
+            source_device_id=dev_id,
+        )
+
+        logger.info("[Pairing] Paired device '%s' (%s...) as [%s].", dev_name, dev_id[:8], role.upper())
+        return jsonify(
+            {
+                "status": "paired",
+                "device_id": dev_id,
+                "device_name": dev_name,
+                "role": role,
+                "token": dev_token,
+                "state_version": runtime_state.get_state_version(),
+                "use_https": runtime_state.active_use_https,
+                "e2ee_enabled": False,
+            }
+        )
+
+    @app.route("/clients", methods=["GET"])
+    def list_clients():
+        cdata = load_clients_data()
+        client_role = getattr(request, "_client_role", "guest")
+        with runtime_state._lock:
+            admin_pin = runtime_state.admin_pin
+        return jsonify(
+            {
+                "clients": _serialize_clients(cdata.get("devices", {})),
+                "active_count": len(get_active_clients()),
+                "state_version": runtime_state.get_state_version(),
+                "your_role": client_role,
+                "admin_pin": admin_pin if client_role == "admin" else None,
+            }
+        )
+
+    @app.route("/clients/revoke", methods=["POST"])
+    @app.route("/clients/<path:target_dev_id>/revoke", methods=["POST", "DELETE"])
+    @require_admin("Revoking connected clients")
+    def revoke_client(target_dev_id=None):
+        data = request.get_json(silent=True) or {}
+        target_id = str(target_dev_id or data.get("device_id", "") or request.args.get("device_id", "")).strip()
+        found_key = revoke_client_by_id(target_id, source_device_id=getattr(request, "_device_id", None))
+        if found_key:
+            return jsonify({"status": "revoked", "device_id": found_key})
+        return jsonify({"error": "Device not found"}), 404
+
+    @app.route("/audio/status", methods=["GET"])
+    def audio_status():
+        vol, muted = get_system_audio()
+        return jsonify({"volume": vol, "muted": muted, "state_version": runtime_state.get_state_version()})
+
+    @app.route("/audio/volume", methods=["POST"])
+    def set_volume():
+        data = request.get_json(silent=True) or {}
+        vol = set_system_volume(int(data.get("volume", 50)))
+        ver = broadcast_system_event(
+            "volume_change",
+            {"volume": vol, "muted": False},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return jsonify({"volume": vol, "muted": False, "state_version": ver})
+
+    @app.route("/audio/mute", methods=["POST"])
+    def set_mute():
+        data = request.get_json(silent=True) or {}
+        muted = set_system_mute(bool(data.get("muted", False)))
+        ver = broadcast_system_event(
+            "mute_change",
+            {"muted": muted},
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        return jsonify({"muted": muted, "state_version": ver})
+
+    @app.route("/display/brightness", methods=["GET"])
+    def get_brightness_route():
+        result = get_monitors_brightness()
+        result["state_version"] = runtime_state.get_state_version()
+        return jsonify(result)
+
+    @app.route("/display/brightness", methods=["POST"])
+    def set_brightness_route():
+        data = request.get_json(silent=True) or {}
+        b = max(0, min(100, int(data.get("brightness", 80))))
+        display_id = data.get("display")
+        set_system_brightness(b, display_id=display_id)
+        result = get_monitors_brightness()
+        ver = broadcast_system_event(
+            "brightness_change",
+            result,
+            source_device_id=getattr(request, "_device_id", None),
+        )
+        result["state_version"] = ver
+        return jsonify(result)
+
+    @app.route("/media/play_pause", methods=["POST"])
+    def media_play_pause():
+        send_system_media_key(
+            0xB3,
+            [["osascript", "-e", 'tell application "System Events" to key code 16']],
+            [["playerctl", "play-pause"], ["xdotool", "key", "XF86AudioPlay"]],
+        )
+        ver = broadcast_system_event(
+            "media_action", {"action": "play_pause"}, source_device_id=getattr(request, "_device_id", None)
+        )
+        return jsonify({"action": "play_pause", "status": "ok", "state_version": ver})
+
+    @app.route("/media/next", methods=["POST"])
+    def media_next():
+        send_system_media_key(
+            0xB0,
+            [
+                ["osascript", "-e", 'tell application "Spotify" to next track'],
+                ["osascript", "-e", 'tell application "Music" to next track'],
+            ],
+            [["playerctl", "next"], ["xdotool", "key", "XF86AudioNext"]],
+        )
+        ver = broadcast_system_event(
+            "media_action", {"action": "next"}, source_device_id=getattr(request, "_device_id", None)
+        )
+        return jsonify({"action": "next", "status": "ok", "state_version": ver})
+
+    @app.route("/media/previous", methods=["POST"])
+    def media_previous():
+        send_system_media_key(
+            0xB1,
+            [
+                ["osascript", "-e", 'tell application "Spotify" to previous track'],
+                ["osascript", "-e", 'tell application "Music" to previous track'],
+            ],
+            [["playerctl", "previous"], ["xdotool", "key", "XF86AudioPrev"]],
+        )
+        ver = broadcast_system_event(
+            "media_action", {"action": "previous"}, source_device_id=getattr(request, "_device_id", None)
+        )
+        return jsonify({"action": "previous", "status": "ok", "state_version": ver})
+
+    @app.route("/media/stop", methods=["POST"])
+    def media_stop():
+        send_system_media_key(
+            0xB2,
+            [["osascript", "-e", 'tell application "Spotify" to pause']],
+            [["playerctl", "stop"], ["xdotool", "key", "XF86AudioStop"]],
+        )
+        ver = broadcast_system_event(
+            "media_action", {"action": "stop"}, source_device_id=getattr(request, "_device_id", None)
+        )
+        return jsonify({"action": "stop", "status": "ok", "state_version": ver})
+
+    @app.route("/vlc/status", methods=["GET"])
+    def vlc_proxy_status():
+        req_params = dict(request.args)
+        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if code == 200 and isinstance(data, dict):
+            _apply_vlc_runtime_state(vlc_port, data)
+        return jsonify(data), code
+
+    @app.route("/vlc/command", methods=["GET", "POST"])
+    def vlc_proxy_command():
+        req_params = dict(request.args)
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            if isinstance(body, dict):
+                req_params.update(body)
+        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        cmd = str(req_params.get("command", "") or "").strip()
+        if cmd == "subtitle_scale":
+            data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
+            if code < 400:
+                vlc_event_broker.notify_command(vlc_port, vlc_pass)
+            return jsonify(data), code
+
+        data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if code == 200 and isinstance(data, dict):
+            _record_vlc_command(vlc_port, req_params, data=data)
+            _apply_vlc_runtime_state(vlc_port, data)
+            vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify(data), code
+
+    @app.route("/vlc/playlist", methods=["GET"])
+    def vlc_proxy_playlist():
+        data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
+        return jsonify(data), code
+
+    @app.route("/vlc/events", methods=["GET"])
+    def vlc_proxy_events():
+        vlc_port, vlc_pass = _resolve_vlc_target(params=dict(request.args))
+        key, client_queue = vlc_event_broker.subscribe(vlc_port, vlc_pass)
+        sse_dev_id = getattr(request, "_device_id", "default_device")
+        sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")
+        sse_ip = request.remote_addr
+        connect_gen = runtime_state.get_device_generation(sse_dev_id)
+
+        def event_stream():
+            runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
+            try:
+                while True:
+                    if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        break
+                    try:
+                        payload_str = client_queue.get(timeout=15.0)
+                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                            break
+                        if payload_str is None:
+                            continue
+                        yield f"data: {payload_str}\n\n"
+                    except queue.Empty:
+                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                            break
+                        yield ": keep-alive\n\n"
+            finally:
+                runtime_state.decrement_sse_client(sse_dev_id)
+                vlc_event_broker.unsubscribe(key, client_queue)
+
+        return Response(
+            stream_with_context(event_stream()),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.route("/power/shutdown", methods=["POST"])
+    @require_admin("Destructive power actions (Shutdown)")
+    def shutdown():
+        data = request.get_json(silent=True) or {}
+        delay = int(data.get("delay", 0))
+        return jsonify(_dispatch_power_action("shutdown", delay=delay))
+
+    @app.route("/power/restart", methods=["POST"])
+    @require_admin("Destructive power actions (Restart)")
+    def restart():
+        data = request.get_json(silent=True) or {}
+        delay = int(data.get("delay", 0))
+        return jsonify(_dispatch_power_action("restart", delay=delay))
+
+    @app.route("/power/hibernate", methods=["POST"])
+    @require_admin("Destructive power actions (Hibernate)")
+    def hibernate():
+        return jsonify(_dispatch_power_action("hibernate"))
+
+    @app.route("/power/sleep", methods=["POST"])
+    @require_admin("Power actions (Sleep)")
+    def sleep():
+        return jsonify(_dispatch_power_action("sleep"))
+
+    @app.route("/power/lock", methods=["POST"])
+    @require_admin("Power actions (Lock)")
+    def lock():
+        return jsonify(_dispatch_power_action("lock"))
+
+    @app.route("/power/cancel", methods=["POST"])
+    @require_admin("Power actions (Cancel)")
+    def cancel_shutdown():
+        return jsonify(_dispatch_power_action("cancel"))

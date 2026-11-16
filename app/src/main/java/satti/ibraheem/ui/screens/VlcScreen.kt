@@ -45,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,8 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -90,23 +92,15 @@ fun VlcScreen(
     var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showTracksSheet by rememberSaveable { mutableStateOf(false) }
 
-    // Vinyl rotation animation for active playback
-    val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "vinyl_angle"
-    )
-
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
         val videoExts = listOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv")
         vlc.isFullscreen || vlc.subtitleTracks.isNotEmpty() || videoExts.any { lower.endsWith(it) }
     }
+
+    // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
+    val shouldSpinVinyl = isPlaying && !isVideoMedia
+    val vinylRotationState = rememberVinylRotationState(shouldSpin = shouldSpinVinyl)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isCompactHeight = maxHeight < 680.dp
@@ -191,7 +185,9 @@ fun VlcScreen(
                                 if (isPlaying) (if (isVideoMedia) PulseCyan else PulseAmber) else PulseBorder,
                                 CircleShape
                             )
-                            .rotate(if (isPlaying && !isVideoMedia) rotation else 0f),
+                            .graphicsLayer {
+                                rotationZ = if (shouldSpinVinyl) vinylRotationState.value else 0f
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         val centerAccent = if (isVideoMedia) PulseCyan else PulseAmber
@@ -337,6 +333,23 @@ fun VlcScreen(
         onSetSubtitleScale = actions.onSetSubtitleScale,
         onStepSubtitleScale = actions.onStepSubtitleScale,
         onResetSubtitleScale = actions.onResetSubtitleScale
+    )
+}
+
+@Composable
+private fun rememberVinylRotationState(shouldSpin: Boolean): State<Float> {
+    if (!shouldSpin) {
+        return remember { mutableFloatStateOf(0f) }
+    }
+    val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
+    return infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "vinyl_angle"
     )
 }
 

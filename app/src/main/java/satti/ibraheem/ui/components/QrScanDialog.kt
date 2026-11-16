@@ -59,36 +59,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.LuminanceSource
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.GlobalHistogramBinarizer
-import com.google.zxing.common.HybridBinarizer
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.ClipboardUtil
 import satti.ibraheem.util.QrCodeUtil
 import satti.ibraheem.util.QrConnectionPayload
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-
-private const val FRAME_ANALYSIS_INTERVAL_MS = 150L
 
 @Composable
 fun QrScanDialog(
@@ -97,7 +85,6 @@ fun QrScanDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val clipboardManager = LocalClipboardManager.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -228,229 +215,13 @@ fun QrScanDialog(
                 }
 
                 if (hasCameraPermission && !showManualPasteInput) {
-                    // CameraX Viewfinder with Laser Reticle
-                    Box(
-                        modifier = Modifier
-                            .size(260.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black)
-                            .border(2.dp, PulseCyan, RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val previewView = PreviewView(ctx)
-                                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                                val hasDispatchedScan = AtomicBoolean(false)
-
-                                val hints = mapOf<DecodeHintType, Any>(
-                                    DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                                    DecodeHintType.TRY_HARDER to true,
-                                    DecodeHintType.CHARACTER_SET to "UTF-8"
-                                )
-                                val reader = MultiFormatReader().apply { setHints(hints) }
-
-                                // Single-thread analyzer owns these reusable buffers cleanly
-                                var lastAnalyzedAtMs = 0L
-                                var reusableYBytes = ByteArray(0)
-                                var reusableRotBytes = ByteArray(0)
-
-                                fun tryDecode(lumSource: LuminanceSource): String? {
-                                    try {
-                                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource))).text
-                                    } catch (_: Exception) {
-                                    } finally {
-                                        reader.reset()
-                                    }
-                                    try {
-                                        return reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(lumSource))).text
-                                    } catch (_: Exception) {
-                                    } finally {
-                                        reader.reset()
-                                    }
-                                    try {
-                                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource.invert()))).text
-                                    } catch (_: Exception) {
-                                    } finally {
-                                        reader.reset()
-                                    }
-                                    return null
-                                }
-
-                                fun decodeWithRoiFallback(
-                                    bytes: ByteArray,
-                                    w: Int,
-                                    h: Int
-                                ): String? {
-                                    // 1. Fast path: center 75% ROI matching the reticle
-                                    val cropW = (w * 3) / 4
-                                    val cropH = (h * 3) / 4
-                                    val left = (w - cropW) / 2
-                                    val top = (h - cropH) / 2
-                                    val roiSource = PlanarYUVLuminanceSource(
-                                        bytes, w, h, left, top, cropW, cropH, false
-                                    )
-                                    tryDecode(roiSource)?.let { return it }
-
-                                    // 2. Fallback: full frame
-                                    val fullSource = PlanarYUVLuminanceSource(
-                                        bytes, w, h, 0, 0, w, h, false
-                                    )
-                                    return tryDecode(fullSource)
-                                }
-
-                                cameraProviderFuture.addListener({
-                                    val cameraProvider = cameraProviderFuture.get()
-                                    val preview = Preview.Builder().build().also {
-                                        it.setSurfaceProvider(previewView.surfaceProvider)
-                                    }
-
-                                    val imageAnalysis = ImageAnalysis.Builder()
-                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                        .build()
-
-                                    imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                                        try {
-                                            if (hasDispatchedScan.get()) return@setAnalyzer
-                                            val now = System.currentTimeMillis()
-                                            if (now - lastAnalyzedAtMs < FRAME_ANALYSIS_INTERVAL_MS) {
-                                                return@setAnalyzer
-                                            }
-                                            lastAnalyzedAtMs = now
-
-                                            val yPlane = imageProxy.planes[0]
-                                            val buffer = yPlane.buffer
-                                            val rowStride = yPlane.rowStride
-                                            val width = imageProxy.width
-                                            val height = imageProxy.height
-                                            val pixelCount = width * height
-
-                                            if (reusableYBytes.size < pixelCount) {
-                                                reusableYBytes = ByteArray(pixelCount)
-                                            }
-                                            val yBytes = reusableYBytes
-                                            if (rowStride == width) {
-                                                buffer.get(yBytes, 0, pixelCount)
-                                            } else {
-                                                for (row in 0 until height) {
-                                                    buffer.position(row * rowStride)
-                                                    buffer.get(yBytes, row * width, width)
-                                                }
-                                            }
-
-                                            val rotation = imageProxy.imageInfo.rotationDegrees
-                                            var finalBytes = yBytes
-                                            var finalWidth = width
-                                            var finalHeight = height
-
-                                            if (rotation != 0) {
-                                                if (reusableRotBytes.size < pixelCount) {
-                                                    reusableRotBytes = ByteArray(pixelCount)
-                                                }
-                                                val rot = reusableRotBytes
-                                                when (rotation) {
-                                                    90 -> {
-                                                        var i = 0
-                                                        for (x in 0 until width) {
-                                                            for (y in height - 1 downTo 0) {
-                                                                rot[i++] = yBytes[y * width + x]
-                                                            }
-                                                        }
-                                                        finalBytes = rot
-                                                        finalWidth = height
-                                                        finalHeight = width
-                                                    }
-                                                    180 -> {
-                                                        var i = 0
-                                                        for (idx in (pixelCount - 1) downTo 0) {
-                                                            rot[i++] = yBytes[idx]
-                                                        }
-                                                        finalBytes = rot
-                                                    }
-                                                    270 -> {
-                                                        var i = 0
-                                                        for (x in width - 1 downTo 0) {
-                                                            for (y in 0 until height) {
-                                                                rot[i++] = yBytes[y * width + x]
-                                                            }
-                                                        }
-                                                        finalBytes = rot
-                                                        finalWidth = height
-                                                        finalHeight = width
-                                                    }
-                                                }
-                                            }
-
-                                            var decodedText = decodeWithRoiFallback(
-                                                finalBytes, finalWidth, finalHeight
-                                            )
-                                            if (decodedText.isNullOrBlank() && rotation != 0) {
-                                                decodedText = decodeWithRoiFallback(yBytes, width, height)
-                                            }
-
-                                            if (!decodedText.isNullOrBlank() && !hasDispatchedScan.get()) {
-                                                val payload = QrConnectionPayload.fromString(decodedText)
-                                                if (payload != null && hasDispatchedScan.compareAndSet(false, true)) {
-                                                    previewView.post {
-                                                        onQrScanned(payload)
-                                                        onDismiss()
-                                                    }
-                                                }
-                                            }
-                                        } catch (_: Exception) {
-                                            // Frame analysis skipped
-                                        } finally {
-                                            imageProxy.close()
-                                        }
-                                    }
-
-                                    val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-                                    try {
-                                        cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
-                                            lifecycleOwner,
-                                            cameraSelector,
-                                            preview,
-                                            imageAnalysis
-                                        )
-                                    } catch (e: Exception) {
-                                        previewView.post {
-                                            scanErrorMessage = "Camera initialization failed: ${e.message}"
-                                        }
-                                    }
-                                }, ContextCompat.getMainExecutor(ctx))
-
-                                previewView
-                            },
-                            modifier = Modifier.fillMaxSize().testTag("camera_preview_view")
-                        )
-
-                        // Glowing Viewfinder Target Box Overlay
-                        val infiniteTransition = rememberInfiniteTransition(label = "scanner_laser")
-                        val laserOffset by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 180f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(1800, easing = LinearEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "laser_y"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .size(190.dp)
-                                .border(2.dp, PulseCyan.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.dp)
-                                    .padding(top = laserOffset.dp)
-                                    .background(PulseCyan)
-                            )
-                        }
-                    }
+                    QrCameraScannerBox(
+                        lifecycleOwner = lifecycleOwner,
+                        cameraExecutor = cameraExecutor,
+                        onQrScanned = onQrScanned,
+                        onScanError = { scanErrorMessage = it },
+                        onDismiss = onDismiss
+                    )
                 } else if (!hasCameraPermission && !showManualPasteInput) {
                     Box(
                         modifier = Modifier
@@ -526,7 +297,7 @@ fun QrScanDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    val clip = clipboardManager.getText()?.text
+                                    val clip = ClipboardUtil.readText(context)
                                     if (!clip.isNullOrBlank()) {
                                         manualPayloadText = clip
                                     }

@@ -755,6 +755,8 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
+    fun isEventStreamActive(): Boolean = streamJob?.isActive == true && _vlcStatus.value.isConnected
+
     fun stopStream() {
         streamJob?.cancel()
         streamJob = null

@@ -2,6 +2,7 @@ package satti.ibraheem.network
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -49,7 +50,7 @@ object TofuCertStore {
         val fingerprint = sha256Hex(cert.encoded)
         val existing = memoryPins.putIfAbsent(host, fingerprint)
         return if (existing == null) {
-            prefs?.edit()?.putString(host, fingerprint)?.apply()
+            prefs?.edit { putString(host, fingerprint) }
             true
         } else {
             existing.equals(fingerprint, ignoreCase = true)
@@ -59,12 +60,12 @@ object TofuCertStore {
     fun clearPin(host: String) {
         if (host.isBlank()) return
         memoryPins.remove(host)
-        prefs?.edit()?.remove(host)?.apply()
+        prefs?.edit { remove(host) }
     }
 
     fun clearAll() {
         memoryPins.clear()
-        prefs?.edit()?.clear()?.apply()
+        prefs?.edit { clear() }
     }
 
     private fun sha256Hex(bytes: ByteArray): String {
@@ -76,7 +77,9 @@ object TofuCertStore {
 object NetworkClientProvider {
 
     private val lanTrustManager = object : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            throw java.security.cert.CertificateException("Client certificate authentication is not supported")
+        }
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             if (chain.isNullOrEmpty()) {

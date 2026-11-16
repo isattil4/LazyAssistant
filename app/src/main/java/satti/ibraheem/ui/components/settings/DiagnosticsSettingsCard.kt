@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.model.LogLevel
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -42,6 +44,7 @@ import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
@@ -51,6 +54,7 @@ internal fun DiagnosticsSettingsSection(
     onSetLogLevel: (LogLevel) -> Unit,
     onViewLogs: () -> Unit
 ) {
+    val logs by AppLogger.logs.collectAsStateWithLifecycle()
     SectionHeaderLabel(title = "DIAGNOSTICS & LOGGING", icon = Icons.Default.BugReport)
 
     SettingsCard(modifier = Modifier.testTag("diagnostics_settings_card")) {
@@ -164,7 +168,7 @@ internal fun DiagnosticsSettingsSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "View App & System Messages (${state.appLogs.size})",
+                text = "View App & System Messages (${logs.size})",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
             )
         }

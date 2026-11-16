@@ -4,7 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
@@ -26,43 +25,38 @@ class VlcClient(
         deviceId: String = "",
         deviceName: String = ""
     ): VlcStatus = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        val companionPath = "/vlc/status"
-        val companionUrl = "${CompanionHttpHelper.buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
-        val reqBuilder = Request.Builder().url(companionUrl)
-        CompanionHttpHelper.applyProfileHeaders(
-            builder = reqBuilder,
-            profile = profile,
-            method = "GET",
-            path = companionPath,
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/status",
+            authToken = profile.authToken,
             deviceId = deviceId,
-            deviceName = deviceName
-        )
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                val elapsed = System.currentTimeMillis() - start
-                if (response.isSuccessful) {
-                    val body = response.body?.string()
-                    if (!body.isNullOrBlank()) {
-                        return@withContext parseVlcStatusJson(body, elapsed)
-                    }
-                    return@withContext VlcStatus(isConnected = true, latencyMs = elapsed)
-                } else {
-                    return@withContext VlcStatus(
-                        isConnected = false,
-                        latencyMs = null,
-                        errorMessage = CompanionHttpHelper.extractErrorMessage(response, VLC_OFFLINE_MESSAGE)
-                    )
-                }
+            deviceName = deviceName,
+            badGatewayMessage = VLC_OFFLINE_MESSAGE
+        ) { response, elapsed ->
+            val body = response.body?.string()
+            if (!body.isNullOrBlank()) {
+                parseVlcStatusJson(body, elapsed)
+            } else {
+                VlcStatus(isConnected = true, latencyMs = elapsed)
             }
-        } catch (e: Exception) {
-            VlcStatus(
-                isConnected = false,
-                latencyMs = null,
-                errorMessage = "Cannot reach Lazy Assistant at ${profile.host}:${profile.agentPort} (${CompanionHttpHelper.formatConnectionException(e, profile.host)})"
-            )
-        }
+        }.fold(
+            onSuccess = { it },
+            onFailure = { err ->
+                val message = when (err) {
+                    is CompanionHttpHelper.ConnectionRequestException ->
+                        "Cannot reach Lazy Assistant at ${profile.host}:${profile.agentPort} (${err.message})"
+                    else -> err.message ?: VLC_OFFLINE_MESSAGE
+                }
+                VlcStatus(
+                    isConnected = false,
+                    latencyMs = null,
+                    errorMessage = message
+                )
+            }
+        )
     }
 
     suspend fun sendCommand(
@@ -72,40 +66,25 @@ class VlcClient(
         deviceId: String = "",
         deviceName: String = ""
     ): Result<VlcStatus> = withContext(Dispatchers.IO) {
-        val companionPath = "/vlc/command"
         val queryMap = linkedMapOf("command" to command).apply { putAll(params) }
-        val url = CompanionHttpHelper.buildUrlWithQuery(
+        CompanionHttpHelper.executeGet(
+            client = client,
             host = profile.host,
             port = profile.agentPort,
             useHttps = profile.useHttps,
-            path = companionPath,
-            queryParams = queryMap
-        ) ?: return@withContext Result.failure(IllegalArgumentException("Invalid host or URL"))
-
-        val reqBuilder = Request.Builder().url(url)
-        CompanionHttpHelper.applyProfileHeaders(
-            builder = reqBuilder,
-            profile = profile,
-            method = "GET",
-            path = companionPath,
+            path = "/vlc/command",
+            queryParams = queryMap,
+            authToken = profile.authToken,
             deviceId = deviceId,
-            deviceName = deviceName
-        )
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (response.isSuccessful) {
-                    val body = response.body?.string()
-                    if (!body.isNullOrBlank()) {
-                        return@withContext Result.success(parseVlcStatusJson(body))
-                    }
-                    Result.success(VlcStatus(isConnected = true))
-                } else {
-                    Result.failure(Exception(CompanionHttpHelper.extractErrorMessage(response, VLC_OFFLINE_MESSAGE)))
-                }
+            deviceName = deviceName,
+            badGatewayMessage = VLC_OFFLINE_MESSAGE
+        ) { response, _ ->
+            val body = response.body?.string()
+            if (!body.isNullOrBlank()) {
+                parseVlcStatusJson(body)
+            } else {
+                VlcStatus(isConnected = true)
             }
-        } catch (e: Exception) {
-            Result.failure(Exception(CompanionHttpHelper.formatConnectionException(e, profile.host), e))
         }
     }
 
@@ -113,36 +92,26 @@ class VlcClient(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<List<VlcPlaylistItem>> =
-        withContext(Dispatchers.IO) {
-            val companionPath = "/vlc/playlist"
-            val companionUrl = "${CompanionHttpHelper.buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$companionPath"
-            val reqBuilder = Request.Builder().url(companionUrl)
-            CompanionHttpHelper.applyProfileHeaders(
-                builder = reqBuilder,
-                profile = profile,
-                method = "GET",
-                path = companionPath,
-                deviceId = deviceId,
-                deviceName = deviceName
-            )
-
-            try {
-                client.newCall(reqBuilder.build()).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val body = response.body?.string()
-                        if (!body.isNullOrBlank()) {
-                            return@withContext Result.success(parsePlaylistJson(body))
-                        }
-                        Result.success(emptyList())
-                    } else {
-                        Result.failure(Exception(CompanionHttpHelper.extractErrorMessage(response, VLC_OFFLINE_MESSAGE)))
-                    }
-                }
-            } catch (e: Exception) {
-                Result.failure(Exception(CompanionHttpHelper.formatConnectionException(e, profile.host), e))
+    ): Result<List<VlcPlaylistItem>> = withContext(Dispatchers.IO) {
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/playlist",
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            badGatewayMessage = VLC_OFFLINE_MESSAGE
+        ) { response, _ ->
+            val body = response.body?.string()
+            if (!body.isNullOrBlank()) {
+                parsePlaylistJson(body)
+            } else {
+                emptyList()
             }
         }
+    }
 
     fun streamVlcEvents(
         profile: PcProfile,

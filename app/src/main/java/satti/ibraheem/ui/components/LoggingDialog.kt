@@ -54,10 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -76,6 +74,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.ClipboardUtil
 
 @Composable
 fun LoggingDialog(
@@ -86,7 +85,6 @@ fun LoggingDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
 
     var selectedFilterLevel by remember { mutableStateOf<LogLevel?>(null) }
@@ -178,7 +176,7 @@ fun LoggingDialog(
                                 val allText = filteredLogs.joinToString("\n") {
                                     "[${it.formattedTime}] [${it.level.label}] ${it.tag}: ${it.message}${if (it.details != null) " - ${it.details}" else ""}"
                                 }
-                                clipboardManager.setText(AnnotatedString(allText))
+                                ClipboardUtil.copyText(context, "LazyAss Logs", allText)
                                 Toast.makeText(context, "Copied ${filteredLogs.size} logs to clipboard", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.size(36.dp).testTag("copy_logs_button")

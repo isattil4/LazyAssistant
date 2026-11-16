@@ -610,6 +610,40 @@ class ExampleUnitTest {
         } else null
         assertTrue(matchingMismatch == null)
     }
+
+    @Test
+    fun testBase64EncodeDecodePaddingAndBinaryEdgeCases() {
+        val empty = ByteArray(0)
+        assertEquals("", satti.ibraheem.util.CryptoUtil.base64Encode(empty))
+        assertEquals(0, satti.ibraheem.util.CryptoUtil.base64Decode("").size)
+
+        // 1-byte -> == padding
+        val oneByte = byteArrayOf(0x4D.toByte())
+        val encOne = satti.ibraheem.util.CryptoUtil.base64Encode(oneByte)
+        assertEquals("TQ==", encOne)
+        org.junit.Assert.assertArrayEquals(oneByte, satti.ibraheem.util.CryptoUtil.base64Decode(encOne))
+
+        // 2-byte -> = padding
+        val twoBytes = byteArrayOf(0x4D.toByte(), 0x61.toByte())
+        val encTwo = satti.ibraheem.util.CryptoUtil.base64Encode(twoBytes)
+        assertEquals("TWE=", encTwo)
+        org.junit.Assert.assertArrayEquals(twoBytes, satti.ibraheem.util.CryptoUtil.base64Decode(encTwo))
+
+        // 3-byte -> no padding
+        val threeBytes = byteArrayOf(0x4D.toByte(), 0x61.toByte(), 0x6E.toByte())
+        val encThree = satti.ibraheem.util.CryptoUtil.base64Encode(threeBytes)
+        assertEquals("TWFu", encThree)
+        org.junit.Assert.assertArrayEquals(threeBytes, satti.ibraheem.util.CryptoUtil.base64Decode(encThree))
+
+        // Arbitrary binary bytes including 0x00 and 0xFF and whitespace tolerance in decode
+        val binary = byteArrayOf(0x00, 0xFF.toByte(), 0x7F, 0x80.toByte(), 0x1A, 0x01, 0xFE.toByte())
+        val encBinary = satti.ibraheem.util.CryptoUtil.base64Encode(binary)
+        org.junit.Assert.assertArrayEquals(
+            binary,
+            satti.ibraheem.util.CryptoUtil.base64Decode("  $encBinary\n ")
+        )
+    }
 }
+
 
 

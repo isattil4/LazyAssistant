@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.components.settings.AppearanceSettingsSection
 import satti.ibraheem.ui.components.settings.DiagnosticsSettingsSection
@@ -68,6 +69,7 @@ import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.viewmodel.LazyAssUiState
 
 private enum class SettingsCategory(val label: String) {
@@ -403,8 +405,9 @@ fun SettingsDialog(
     }
 
     if (showLoggingDialog) {
+        val appLogs by AppLogger.logs.collectAsStateWithLifecycle()
         LoggingDialog(
-            logs = state.appLogs,
+            logs = appLogs,
             currentLogLevel = state.logLevel,
             onSetLogLevel = actions.onSetLogLevel,
             onClearLogs = actions.onClearLogs,

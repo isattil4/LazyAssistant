@@ -9,3 +9,8 @@
 2026-11-16 12:06:46,441 [INFO] [Pairing] Revoked access for device 'Pixel Admin' (admin_phone_1).
 2026-11-16 12:06:46,442 [INFO] [Pairing] Paired device 'Pixel Admin' (admin_ph...) as [ADMIN].
 2026-11-16 12:06:46,443 [INFO] [Auto-Discovery] Connection established with client 192.168.1.50 (GET /status). Stopping UDP beacon.
+2026-11-16 17:58:40,886 [INFO] [Pairing] Paired device 'Pixel Admin' (admin-de...) as [ADMIN].
+2026-11-16 17:58:40,887 [INFO] [Pairing] Paired device 'Pixel Guest' (guest-de...) as [GUEST].
+2026-11-16 17:58:40,888 [INFO] [Auto-Discovery] Connection established with client 192.168.1.20 (GET /clients). Stopping UDP beacon.
+2026-11-16 17:58:40,889 [INFO] [Pairing] Revoked access for device 'Pixel Admin' (admin-dev-1).
+2026-11-16 17:58:40,895 [INFO] [Security] Admin PIN randomized to [5997] via Web Dashboard.

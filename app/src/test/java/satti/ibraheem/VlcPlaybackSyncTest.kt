@@ -14,6 +14,8 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
+import okio.source
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -386,4 +388,119 @@ class VlcPlaybackSyncTest {
         assertEquals(0, exportedQr.vlcPort)
         assertEquals("", exportedQr.vlcPassword)
     }
+
+    @Test
+    fun heartbeat_skipsVlcStatusProbe_whenVlcEventStreamIsActive_andProbesOnManualRefresh() {
+        runBlocking {
+            val initialPc = PcProfile(
+                id = 10L,
+                name = "Cinema PC",
+                host = "192.168.1.88",
+                agentPort = 5000,
+                vlcPort = 8080,
+                authToken = "stream_tok",
+                useHttps = false,
+                isDefault = true
+            )
+            dao.insertProfile(PcProfileEntity.fromDomain(initialPc))
+            prefsRepo.markProfilesInitialized()
+            prefsRepo.setDemoModeExplicit(false)
+        }
+
+        val vlcPayload = """{"state":"playing","time":25,"length":200,"volume":256,"information":{"category":{"meta":{"title":"SSE Movie"}}}}"""
+        val openStreams = CopyOnWriteArrayList<java.io.PipedOutputStream>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/events" || path == "/events") {
+                    val out = java.io.PipedOutputStream()
+                    val inp = java.io.PipedInputStream(out)
+                    openStreams.add(out)
+                    val initialEvent = if (path == "/vlc/events") {
+                        "data: $vlcPayload\n\n"
+                    } else {
+                        "data: {\"version\":1,\"event\":\"initial_state\",\"data\":{\"volume\":50,\"muted\":false}}\n\n"
+                    }
+                    out.write(initialEvent.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    val body = object : okhttp3.ResponseBody() {
+                        override fun contentType() = "text/event-stream".toMediaType()
+                        override fun contentLength() = -1L
+                        override fun source() = inp.source().buffer()
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body)
+                        .build()
+                } else {
+                    val bodyStr = when {
+                        path == "/status" -> """{"status":"online","hostname":"CINEMA","os":"windows","authenticated":true,"device_role":"admin","state_version":1}"""
+                        path == "/clients" -> """{"clients":[]}"""
+                        path == "/audio/status" -> """{"volume":50,"muted":false}"""
+                        path == "/display/brightness" -> """{"supported":true,"brightness":70,"monitors":[]}"""
+                        path.startsWith("/vlc/status") -> vlcPayload
+                        else -> "{}"
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(bodyStr.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+
+        try {
+            awaitCondition {
+                playbackRepo.isEventStreamActive() &&
+                    viewModel.uiState.value.isCompanionOnline &&
+                    viewModel.uiState.value.isVlcOnline
+            }
+            assertTrue("VLC SSE stream should be active", playbackRepo.isEventStreamActive())
+
+            // Non-manual heartbeat refresh should probe /status but skip redundant /vlc/status
+            recordedRequests.clear()
+            viewModel.refreshConnectionStatus(isManual = false)
+            awaitCondition { recordedRequests.any { it.url.encodedPath == "/status" } }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(100)
+            assertFalse(
+                "Heartbeat refresh must skip /vlc/status while VLC SSE stream is active",
+                recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+            )
+
+            // Manual refresh must still explicitly probe /vlc/status
+            recordedRequests.clear()
+            viewModel.refreshConnectionStatus(isManual = true)
+            awaitCondition {
+                recordedRequests.any { it.url.encodedPath == "/status" } &&
+                    recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+            }
+            assertTrue(recordedRequests.any { it.url.encodedPath == "/vlc/status" })
+        } finally {
+            openStreams.forEach { runCatching { it.close() } }
+        }
+    }
 }
+

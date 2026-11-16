@@ -1,8 +1,5 @@
 package satti.ibraheem.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -78,6 +75,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.ClipboardUtil
 import satti.ibraheem.util.ProfileBackupUtil
 
 @Composable
@@ -105,17 +103,13 @@ fun ProfileExportImportDialog(
     }
 
     fun copyExportJson() {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("LazyAss Profiles Backup", exportJsonText)
-        clipboard.setPrimaryClip(clip)
+        ClipboardUtil.copyText(context, "LazyAss Profiles Backup", exportJsonText)
         copiedToClipboard = true
     }
 
     fun pasteFromClipboard() {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val item = clipboard.primaryClip?.getItemAt(0)
-        item?.text?.let {
-            importInputText = it.toString()
+        ClipboardUtil.readText(context)?.let {
+            importInputText = it
         }
     }
 

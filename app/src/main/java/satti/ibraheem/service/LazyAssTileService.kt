@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import satti.ibraheem.R
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
+import satti.ibraheem.data.UserSettings
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.CompanionHttpHelper
@@ -154,6 +155,20 @@ abstract class BasePcTileService : TileService() {
             }
         }
     }
+
+    protected suspend fun executeDelayedPowerTile(
+        profile: PcProfile,
+        action: PowerAction,
+        actionVerb: String,
+        delaySelector: (UserSettings) -> Int
+    ): Result<String> {
+        val delay = delaySelector(
+            LazyAssPreferencesRepository.getInstance(applicationContext).getSettings()
+        )
+        return pcClient.executePowerAction(profile, action, delay).map {
+            if (delay > 0) "$actionVerb in ${delay}s on ${profile.name}" else "$actionVerb initiated on ${profile.name}"
+        }
+    }
 }
 
 /**
@@ -239,10 +254,8 @@ class LazyAssShutdownTileService : BasePcTileService() {
     override fun onClick() {
         super.onClick()
         dispatchTileAction { profile ->
-            val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
-                .getSettings().quickTilesShutdownDelaySeconds
-            pcClient.executePowerAction(profile, PowerAction.SHUTDOWN, delay).map {
-                if (delay > 0) "Shutdown in ${delay}s on ${profile.name}" else "Shutdown initiated on ${profile.name}"
+            executeDelayedPowerTile(profile, PowerAction.SHUTDOWN, "Shutdown") {
+                it.quickTilesShutdownDelaySeconds
             }
         }
     }
@@ -264,10 +277,8 @@ class LazyAssRestartTileService : BasePcTileService() {
     override fun onClick() {
         super.onClick()
         dispatchTileAction { profile ->
-            val delay = LazyAssPreferencesRepository.getInstance(applicationContext)
-                .getSettings().quickTilesRestartDelaySeconds
-            pcClient.executePowerAction(profile, PowerAction.RESTART, delay).map {
-                if (delay > 0) "Restart in ${delay}s on ${profile.name}" else "Restart initiated on ${profile.name}"
+            executeDelayedPowerTile(profile, PowerAction.RESTART, "Restart") {
+                it.quickTilesRestartDelaySeconds
             }
         }
     }

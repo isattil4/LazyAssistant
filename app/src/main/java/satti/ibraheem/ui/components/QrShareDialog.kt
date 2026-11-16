@@ -45,10 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +60,7 @@ import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.ClipboardUtil
 import satti.ibraheem.util.QrCodeUtil
 import satti.ibraheem.util.QrConnectionPayload
 
@@ -78,7 +77,6 @@ fun QrShareDialog(
     }
 
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
 
     // User specifies role before QR generation
     var selectedRole by remember { mutableStateOf("guest") }
@@ -357,7 +355,7 @@ fun QrShareDialog(
                 // Copy Payload Button
                 OutlinedButton(
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(payload))
+                        ClipboardUtil.copyText(context, "LazyAss Connection Payload", payload)
                         Toast.makeText(context, "Connection payload copied to clipboard", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.fillMaxWidth().testTag("copy_qr_payload_button"),

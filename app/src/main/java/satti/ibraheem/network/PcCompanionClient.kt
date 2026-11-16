@@ -4,7 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import satti.ibraheem.model.ConnectedClient
@@ -45,77 +44,77 @@ class PcCompanionClient(
         deviceId: String = "",
         deviceName: String = ""
     ): CompanionStatusResult = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        val path = "/status"
-        val url = "${CompanionHttpHelper.buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
-        val reqBuilder = Request.Builder().url(url)
-        CompanionHttpHelper.applyProfileHeaders(
-            builder = reqBuilder,
-            profile = profile,
-            method = "GET",
-            path = path,
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/status",
+            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
-        )
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                val elapsed = System.currentTimeMillis() - start
-                if (!response.isSuccessful) {
-                    val errMsg = CompanionHttpHelper.extractErrorMessage(response)
-                    val authRejected = response.code == 401 || response.code == 403
-                    val revoked = authRejected && errMsg.contains("revoked", ignoreCase = true)
-                    return@withContext CompanionStatusResult(
-                        isOnline = false,
-                        latencyMs = null,
-                        modeMismatchWarning = errMsg,
-                        isAuthRejected = authRejected,
-                        isRevoked = revoked
-                    )
-                }
-                val body = response.body?.string() ?: ""
-                val json = try {
-                    JSONObject(body)
-                } catch (_: Exception) {
-                    JSONObject()
-                }
-                val hostname = json.optString("hostname", "")
-                val os = json.optString("os", "")
-                val isAuth = json.optBoolean("authenticated", false)
-                val stateVersion = json.optLong("state_version", 0L)
-                val deviceRole = json.optString("device_role", "admin")
-                val activeClients = json.optInt("active_clients", 1)
-                val pairedClients = json.optInt("paired_clients", 1)
-
-                val mismatch = if (isAuth && profile.authToken.isBlank()) {
-                    "Server requires an Auth Token, but none is configured in your app profile."
-                } else null
-
-                AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
-                CompanionStatusResult(
-                    isOnline = true,
-                    latencyMs = elapsed,
-                    hostname = hostname,
-                    os = os,
-                    isAuthenticated = isAuth,
-                    isE2eeEnabled = false,
-                    isOnlyE2ee = false,
-                    modeMismatchWarning = mismatch,
-                    stateVersion = stateVersion,
-                    deviceRole = deviceRole,
-                    activeClients = activeClients,
-                    pairedClients = pairedClients
-                )
+        ) { response, elapsed ->
+            val body = response.body?.string() ?: ""
+            val json = try {
+                JSONObject(body)
+            } catch (_: Exception) {
+                JSONObject()
             }
-        } catch (e: Exception) {
-            val detail = CompanionHttpHelper.formatConnectionException(e, profile.host)
-            AppLogger.w("PcClient", "GET /status failed for ${profile.host}: $detail")
+            val hostname = json.optString("hostname", "")
+            val os = json.optString("os", "")
+            val isAuth = json.optBoolean("authenticated", false)
+            val stateVersion = json.optLong("state_version", 0L)
+            val deviceRole = json.optString("device_role", "admin")
+            val activeClients = json.optInt("active_clients", 1)
+            val pairedClients = json.optInt("paired_clients", 1)
+
+            val mismatch = if (isAuth && profile.authToken.isBlank()) {
+                "Server requires an Auth Token, but none is configured in your app profile."
+            } else null
+
+            AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
             CompanionStatusResult(
-                isOnline = false,
-                latencyMs = null,
-                modeMismatchWarning = if (e is javax.net.ssl.SSLPeerUnverifiedException) detail else null
+                isOnline = true,
+                latencyMs = elapsed,
+                hostname = hostname,
+                os = os,
+                isAuthenticated = isAuth,
+                isE2eeEnabled = false,
+                isOnlyE2ee = false,
+                modeMismatchWarning = mismatch,
+                stateVersion = stateVersion,
+                deviceRole = deviceRole,
+                activeClients = activeClients,
+                pairedClients = pairedClients
             )
-        }
+        }.fold(
+            onSuccess = { it },
+            onFailure = { err ->
+                when (err) {
+                    is CompanionHttpHelper.HttpResponseException -> {
+                        val authRejected = err.code == 401 || err.code == 403
+                        val revoked = authRejected && err.message.contains("revoked", ignoreCase = true)
+                        CompanionStatusResult(
+                            isOnline = false,
+                            latencyMs = null,
+                            modeMismatchWarning = err.message,
+                            isAuthRejected = authRejected,
+                            isRevoked = revoked
+                        )
+                    }
+                    else -> {
+                        val detail = err.message ?: "Connection error"
+                        AppLogger.w("PcClient", "GET /status failed for ${profile.host}: $detail")
+                        val isSslChanged = err.cause is javax.net.ssl.SSLPeerUnverifiedException
+                        CompanionStatusResult(
+                            isOnline = false,
+                            latencyMs = null,
+                            modeMismatchWarning = if (isSslChanged) detail else null
+                        )
+                    }
+                }
+            }
+        )
     }
 
     suspend fun ping(
@@ -124,25 +123,18 @@ class PcCompanionClient(
         authToken: String = "",
         useHttps: Boolean = true
     ): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        val path = "/status"
-        val url = "${CompanionHttpHelper.buildBaseUrl(host, port, useHttps)}$path"
-        val reqBuilder = Request.Builder().url(url)
-        CompanionHttpHelper.applySecurityHeaders(
-            builder = reqBuilder,
-            method = "GET",
-            path = path,
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = host,
+            port = port,
+            useHttps = useHttps,
+            path = "/status",
             authToken = authToken
-        )
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                val elapsed = System.currentTimeMillis() - start
-                if (response.isSuccessful) Pair(true, elapsed) else Pair(false, null)
-            }
-        } catch (_: Exception) {
-            Pair(false, null)
-        }
+        ) { _, elapsed -> elapsed }
+            .fold(
+                onSuccess = { elapsed -> Pair(true, elapsed) },
+                onFailure = { Pair(false, null) }
+            )
     }
 
     suspend fun ping(profile: PcProfile): Pair<Boolean, Long?> =
@@ -159,34 +151,21 @@ class PcCompanionClient(
         authToken: String = "",
         useHttps: Boolean = true
     ): Result<SystemAudioStatus> = withContext(Dispatchers.IO) {
-        val path = "/audio/status"
-        val url = "${CompanionHttpHelper.buildBaseUrl(host, port, useHttps)}$path"
-        val reqBuilder = Request.Builder().url(url)
-        CompanionHttpHelper.applySecurityHeaders(
-            builder = reqBuilder,
-            method = "GET",
-            path = path,
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = host,
+            port = port,
+            useHttps = useHttps,
+            path = "/audio/status",
             authToken = authToken
-        )
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception(CompanionHttpHelper.extractErrorMessage(response)))
-                }
-                val body = response.body?.string()
-                    ?: return@withContext Result.failure(Exception("Empty body"))
-                val json = JSONObject(body)
-                Result.success(
-                    SystemAudioStatus(
-                        volume = json.optInt("volume", 50).coerceIn(0, 100),
-                        isMuted = json.optBoolean("muted", false),
-                        isConnected = true
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Result.failure(Exception(CompanionHttpHelper.formatConnectionException(e, host), e))
+        ) { response, _ ->
+            val body = response.body?.string() ?: throw IllegalStateException("Empty body")
+            val json = JSONObject(body)
+            SystemAudioStatus(
+                volume = json.optInt("volume", 50).coerceIn(0, 100),
+                isMuted = json.optBoolean("muted", false),
+                isConnected = true
+            )
         }
     }
 
@@ -250,57 +229,44 @@ class PcCompanionClient(
         authToken: String = "",
         useHttps: Boolean = true
     ): Result<DisplayBrightnessState> = withContext(Dispatchers.IO) {
-        val path = "/display/brightness"
-        val url = "${CompanionHttpHelper.buildBaseUrl(host, port, useHttps)}$path"
-        val reqBuilder = Request.Builder().url(url)
-        CompanionHttpHelper.applySecurityHeaders(
-            builder = reqBuilder,
-            method = "GET",
-            path = path,
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = host,
+            port = port,
+            useHttps = useHttps,
+            path = "/display/brightness",
             authToken = authToken
-        )
+        ) { response, _ ->
+            val body = response.body?.string() ?: throw IllegalStateException("Empty body")
+            val json = JSONObject(body)
+            val supported = json.optBoolean("supported", true)
+            val brightness = json.optInt("brightness", 80).coerceIn(0, 100)
+            val errorMsg = if (json.has("error")) json.optString("error") else null
 
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception(CompanionHttpHelper.extractErrorMessage(response)))
-                }
-                val body = response.body?.string()
-                    ?: return@withContext Result.failure(Exception("Empty body"))
-                val json = JSONObject(body)
-                val supported = json.optBoolean("supported", true)
-                val brightness = json.optInt("brightness", 80).coerceIn(0, 100)
-                val errorMsg = if (json.has("error")) json.optString("error") else null
-
-                val monitorsList = mutableListOf<DisplayMonitor>()
-                val monitorsArray = json.optJSONArray("monitors")
-                if (monitorsArray != null) {
-                    for (i in 0 until monitorsArray.length()) {
-                        val mObj = monitorsArray.getJSONObject(i)
-                        monitorsList.add(
-                            DisplayMonitor(
-                                id = mObj.optString("id", i.toString()),
-                                name = mObj.optString("name", "Display ${i + 1}"),
-                                brightness = mObj.optInt("brightness", brightness).coerceIn(0, 100)
-                            )
+            val monitorsList = mutableListOf<DisplayMonitor>()
+            val monitorsArray = json.optJSONArray("monitors")
+            if (monitorsArray != null) {
+                for (i in 0 until monitorsArray.length()) {
+                    val mObj = monitorsArray.getJSONObject(i)
+                    monitorsList.add(
+                        DisplayMonitor(
+                            id = mObj.optString("id", i.toString()),
+                            name = mObj.optString("name", "Display ${i + 1}"),
+                            brightness = mObj.optInt("brightness", brightness).coerceIn(0, 100)
                         )
-                    }
-                }
-
-                Result.success(
-                    DisplayBrightnessState(
-                        isSupported = supported,
-                        currentBrightness = brightness,
-                        selectedMonitorId = null,
-                        monitors = monitorsList,
-                        unsupportedReason = if (!supported) {
-                            errorMsg ?: "Hardware brightness control is unsupported on this PC's display."
-                        } else null
                     )
-                )
+                }
             }
-        } catch (e: Exception) {
-            Result.failure(Exception(CompanionHttpHelper.formatConnectionException(e, host), e))
+
+            DisplayBrightnessState(
+                isSupported = supported,
+                currentBrightness = brightness,
+                selectedMonitorId = null,
+                monitors = monitorsList,
+                unsupportedReason = if (!supported) {
+                    errorMsg ?: "Hardware brightness control is unsupported on this PC's display."
+                } else null
+            )
         }
     }
 
@@ -478,45 +444,34 @@ class PcCompanionClient(
         deviceId: String = "",
         deviceName: String = ""
     ): Result<List<ConnectedClient>> = withContext(Dispatchers.IO) {
-        val path = "/clients"
-        val url = "${CompanionHttpHelper.buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
-        val reqBuilder = Request.Builder().url(url)
-        CompanionHttpHelper.applyProfileHeaders(
-            builder = reqBuilder,
-            profile = profile,
-            method = "GET",
-            path = path,
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/clients",
+            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
-        )
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception(CompanionHttpHelper.extractErrorMessage(response)))
-                }
-                val body = response.body?.string() ?: ""
-                val json = JSONObject(body)
-                val arr = json.optJSONArray("clients") ?: JSONArray()
-                val list = buildList {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.getJSONObject(i)
-                        add(
-                            ConnectedClient(
-                                deviceId = item.optString("device_id"),
-                                name = item.optString("name"),
-                                role = item.optString("role", "guest"),
-                                lastSeen = item.optLong("last_seen", 0L),
-                                ip = item.optString("last_ip", ""),
-                                isActive = item.optBoolean("is_active", false)
-                            )
+        ) { response, _ ->
+            val body = response.body?.string() ?: ""
+            val json = JSONObject(body)
+            val arr = json.optJSONArray("clients") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    add(
+                        ConnectedClient(
+                            deviceId = item.optString("device_id"),
+                            name = item.optString("name"),
+                            role = item.optString("role", "guest"),
+                            lastSeen = item.optLong("last_seen", 0L),
+                            ip = item.optString("last_ip", ""),
+                            isActive = item.optBoolean("is_active", false)
                         )
-                    }
+                    )
                 }
-                Result.success(list)
             }
-        } catch (e: Exception) {
-            Result.failure(Exception(CompanionHttpHelper.formatConnectionException(e, profile.host), e))
         }
     }
 
