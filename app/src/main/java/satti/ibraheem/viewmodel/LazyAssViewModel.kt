@@ -1380,6 +1380,11 @@ class LazyAssViewModel(
         showNotification("Application logs cleared")
     }
 
+    fun setCurrentTabName(tabName: String) {
+        if (_uiState.value.currentTabName == tabName) return
+        _uiState.update { it.copy(currentTabName = tabName) }
+    }
+
     override fun onCleared() {
         super.onCleared()
         VlcMediaNotificationManager.cancelNotification(getApplication())

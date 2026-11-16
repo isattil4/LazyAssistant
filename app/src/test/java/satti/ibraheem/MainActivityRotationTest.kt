@@ -1,5 +1,6 @@
 package satti.ibraheem
 
+import android.content.res.Configuration
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,7 +20,7 @@ class MainActivityRotationTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun recreateActivity_retainsSelectedVlcTabAndDoesNotReturnToDashboard() {
+    fun recreateActivity_retainsSelectedVlcAndDevicesTabsAndDoesNotReturnToDashboard() {
         composeRule.onAllNodesWithTag("nav_tab_vlc").onFirst().performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("nav_tab_vlc").onFirst().assertIsSelected()
@@ -29,5 +30,26 @@ class MainActivityRotationTest {
 
         composeRule.onAllNodesWithTag("nav_tab_vlc").onFirst().assertIsSelected()
         composeRule.onAllNodesWithTag("vlc_track_info_card").onFirst().assertExists()
+
+        composeRule.onAllNodesWithTag("nav_tab_profiles").onFirst().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("nav_tab_profiles").onFirst().assertIsSelected()
+
+        // Simulate runtime configuration change without activity destruction
+        composeRule.activityRule.scenario.onActivity { activity ->
+            val landscapeConfig = Configuration(activity.resources.configuration).apply {
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+                screenWidthDp = 800
+                screenHeightDp = 360
+            }
+            activity.onConfigurationChanged(landscapeConfig)
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("nav_tab_profiles").onFirst().assertIsSelected()
+
+        // And simulate full Activity recreation (e.g. system resource change)
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("nav_tab_profiles").onFirst().assertIsSelected()
     }
 }

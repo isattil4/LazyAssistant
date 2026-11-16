@@ -145,6 +145,10 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LazyAssViewModel by viewModels()
     private val pendingNavigateToVlc = mutableStateOf(false)
 
+    companion object {
+        private const val KEY_CURRENT_TAB_NAME = "lazyass_current_tab_name"
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -153,11 +157,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_CURRENT_TAB_NAME, viewModel.uiState.value.currentTabName)
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         NetworkClientProvider.init(applicationContext)
+
+        savedInstanceState?.getString(KEY_CURRENT_TAB_NAME)?.let { savedTab ->
+            viewModel.setCurrentTabName(savedTab)
+        }
 
         if (intent?.getBooleanExtra("navigate_to_vlc", false) == true) {
             pendingNavigateToVlc.value = true
@@ -209,7 +222,8 @@ class MainActivity : ComponentActivity() {
                 amoledDark = state.isAmoledDark,
                 dynamicColor = state.isDynamicColor
             ) {
-                var currentTab by rememberSaveable { mutableStateOf(LazyAssNavTab.DASHBOARD) }
+                val currentTab = LazyAssNavTab.entries.find { it.name == state.currentTabName }
+                    ?: LazyAssNavTab.DASHBOARD
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
@@ -238,8 +252,8 @@ class MainActivity : ComponentActivity() {
                         onSendWakeOnLan = { viewModel.sendWakeOnLan() },
                         onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
                         onOpenConnectionDetails = { showConnectionDialog = true },
-                        onNavigateToVlc = { currentTab = LazyAssNavTab.VLC },
-                        onNavigateToProfiles = { currentTab = LazyAssNavTab.PROFILES },
+                        onNavigateToVlc = { viewModel.setCurrentTabName(LazyAssNavTab.VLC.name) },
+                        onNavigateToProfiles = { viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name) },
                         onOpenQrScan = { showDashboardQrScan = true },
                         onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
                         onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
@@ -340,14 +354,14 @@ class MainActivity : ComponentActivity() {
                 // Automatically switch to VLC tab when opened via VLC media notification
                 LaunchedEffect(pendingNavigateToVlc.value) {
                     if (pendingNavigateToVlc.value) {
-                        currentTab = LazyAssNavTab.VLC
+                        viewModel.setCurrentTabName(LazyAssNavTab.VLC.name)
                         pendingNavigateToVlc.value = false
                     }
                 }
 
                 // Handle back press if user is on sub-screens
                 BackHandler(enabled = currentTab != LazyAssNavTab.DASHBOARD) {
-                    currentTab = LazyAssNavTab.DASHBOARD
+                    viewModel.setCurrentTabName(LazyAssNavTab.DASHBOARD.name)
                 }
 
                 // Dynamically lock/unlock portrait orientation
@@ -380,7 +394,7 @@ class MainActivity : ComponentActivity() {
                                 showDevicesBadge = showDevicesBadge,
                                 onSelectTab = {
                                     viewModel.triggerClickHaptic()
-                                    currentTab = it
+                                    viewModel.setCurrentTabName(it.name)
                                 }
                             )
                         }
@@ -403,7 +417,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenProfiles = {
                                         viewModel.triggerClickHaptic()
-                                        currentTab = LazyAssNavTab.PROFILES
+                                        viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
                                     }
                                 )
                             },
@@ -414,7 +428,7 @@ class MainActivity : ComponentActivity() {
                                         showDevicesBadge = showDevicesBadge,
                                         onSelectTab = {
                                             viewModel.triggerClickHaptic()
-                                            currentTab = it
+                                            viewModel.setCurrentTabName(it.name)
                                         }
                                     )
                                 }
@@ -474,7 +488,7 @@ class MainActivity : ComponentActivity() {
                         state = state,
                         onRefresh = { viewModel.refreshConnectionStatus(isManual = true) },
                         onOpenGuide = {
-                            currentTab = LazyAssNavTab.GUIDE
+                            viewModel.setCurrentTabName(LazyAssNavTab.GUIDE.name)
                             showConnectionDialog = false
                         },
                         onRetrustCert = { viewModel.retrustCurrentHostCert() },
