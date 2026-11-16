@@ -28,5 +28,6 @@ data class SystemBroadcastEvent(
     val muted: Boolean? = null,
     val brightness: Int? = null,
     val powerAction: String? = null,
-    val sourceDeviceId: String? = null
+    val sourceDeviceId: String? = null,
+    val targetDeviceId: String? = null
 )

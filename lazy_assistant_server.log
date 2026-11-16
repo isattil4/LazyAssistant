@@ -1,1 +1,11 @@
 2026-11-16 11:09:09,255 [INFO] [Auto-Discovery] Connection established with client 192.168.1.5 (GET /audio/status). Stopping UDP beacon.
+2026-11-16 12:05:51,625 [INFO] [Pairing] Paired device 'Pixel Admin' (admin_ph...) as [ADMIN].
+2026-11-16 12:05:51,626 [INFO] [Pairing] Revoked access for device 'Pixel Admin' (admin_phone_1).
+2026-11-16 12:05:51,626 [INFO] [Auto-Discovery] Connection established with client 192.168.1.50 (GET /status). Stopping UDP beacon.
+2026-11-16 12:05:51,627 [INFO] [Pairing] Paired device 'Pixel Admin' (admin_ph...) as [ADMIN].
+2026-11-16 12:06:31,053 [INFO] [Pairing] Paired device 'Pixel Admin' (admin_ph...) as [ADMIN].
+2026-11-16 12:06:31,060 [INFO] [Pairing] Revoked access for device 'Pixel Admin' (admin_phone_1).
+2026-11-16 12:06:46,437 [INFO] [Pairing] Paired device 'Pixel Admin' (admin_ph...) as [ADMIN].
+2026-11-16 12:06:46,441 [INFO] [Pairing] Revoked access for device 'Pixel Admin' (admin_phone_1).
+2026-11-16 12:06:46,442 [INFO] [Pairing] Paired device 'Pixel Admin' (admin_ph...) as [ADMIN].
+2026-11-16 12:06:46,443 [INFO] [Auto-Discovery] Connection established with client 192.168.1.50 (GET /status). Stopping UDP beacon.

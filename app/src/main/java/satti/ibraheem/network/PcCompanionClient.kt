@@ -30,7 +30,9 @@ data class CompanionStatusResult(
     val stateVersion: Long = 0L,
     val deviceRole: String = "admin",
     val activeClients: Int = 1,
-    val pairedClients: Int = 1
+    val pairedClients: Int = 1,
+    val isAuthRejected: Boolean = false,
+    val isRevoked: Boolean = false
 )
 
 class PcCompanionClient(
@@ -60,10 +62,15 @@ class PcCompanionClient(
             client.newCall(reqBuilder.build()).execute().use { response ->
                 val elapsed = System.currentTimeMillis() - start
                 if (!response.isSuccessful) {
+                    val errMsg = CompanionHttpHelper.extractErrorMessage(response)
+                    val authRejected = response.code == 401 || response.code == 403
+                    val revoked = authRejected && errMsg.contains("revoked", ignoreCase = true)
                     return@withContext CompanionStatusResult(
                         isOnline = false,
                         latencyMs = null,
-                        modeMismatchWarning = CompanionHttpHelper.extractErrorMessage(response)
+                        modeMismatchWarning = errMsg,
+                        isAuthRejected = authRejected,
+                        isRevoked = revoked
                     )
                 }
                 val body = response.body?.string() ?: ""
@@ -553,8 +560,24 @@ class PcCompanionClient(
                 muted = if (dataObj?.has("muted") == true) dataObj.optBoolean("muted") else null,
                 brightness = if (dataObj?.has("brightness") == true) dataObj.optInt("brightness") else null,
                 powerAction = dataObj?.optString("action")?.takeIf { it.isNotBlank() },
-                sourceDeviceId = json.optString("source_device_id", "")
+                sourceDeviceId = json.optString("source_device_id", ""),
+                targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() }
             )
+        },
+        onFailure = { errMsg ->
+            if (errMsg.contains("revoked", ignoreCase = true) ||
+                errMsg.contains("Authentication required", ignoreCase = true) ||
+                errMsg.contains("Unauthorized", ignoreCase = true) ||
+                errMsg.contains("Forbidden", ignoreCase = true)
+            ) {
+                SystemBroadcastEvent(
+                    version = 0L,
+                    event = "auth_rejected",
+                    powerAction = errMsg
+                )
+            } else {
+                null
+            }
         }
     )
 }

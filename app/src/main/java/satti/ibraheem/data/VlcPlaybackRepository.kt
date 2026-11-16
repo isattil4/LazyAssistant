@@ -699,6 +699,23 @@ class VlcPlaybackRepository internal constructor(
                 if (!isActive) break
 
                 if (streamFailed) {
+                    val isAuthError = failureReason.contains("revoked", ignoreCase = true) ||
+                        failureReason.contains("Authentication required", ignoreCase = true) ||
+                        failureReason.contains("Unauthorized", ignoreCase = true) ||
+                        failureReason.contains("Forbidden", ignoreCase = true)
+                    if (isAuthError) {
+                        _reconnectionState.value = ReconnectionState(
+                            isReconnecting = false,
+                            attempt = 0,
+                            maxAttempts = maxAttempts,
+                            nextRetrySeconds = 0,
+                            hasExhaustedRetries = true,
+                            lastError = failureReason
+                        )
+                        _commandErrors.tryEmit(failureReason)
+                        onError(failureReason)
+                        break
+                    }
                     if (attempt < maxAttempts) {
                         val currentAttemptNumber = attempt + 1
                         val delaySeconds = backoffDelays.getOrElse(attempt) { 10 }

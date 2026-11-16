@@ -265,7 +265,7 @@ class ConfigStore:
 
     @staticmethod
     def _default_clients():
-        return {"admin_pin": "", "devices": {}}
+        return {"admin_pin": "", "devices": {}, "revoked_devices": {}}
 
     @staticmethod
     def _default_settings():
@@ -315,6 +315,8 @@ class ConfigStore:
                     loaded.setdefault("admin_pin", "")
                     if not isinstance(loaded.get("devices"), dict):
                         loaded["devices"] = {}
+                    if not isinstance(loaded.get("revoked_devices"), dict):
+                        loaded["revoked_devices"] = {}
                     self._clients_cache = loaded
                     self._clients_mtime = mtime
                     return copy.deepcopy(loaded)
@@ -335,6 +337,13 @@ class ConfigStore:
                     self._clients_mtime = time.time()
             except Exception as e:
                 logger.warning("Could not save clients.json: %s", e)
+
+    def update_clients(self, mutator):
+        with self._clients_lock:
+            data = self.load_clients()
+            result = mutator(data)
+            self.save_clients(data)
+            return result
 
     def load_settings(self):
         with self._settings_lock:
@@ -382,6 +391,10 @@ def load_clients_data():
 
 def save_clients_data(data):
     config_store.save_clients(data)
+
+
+def update_clients_data(mutator):
+    return config_store.update_clients(mutator)
 
 
 def load_settings():
@@ -459,6 +472,7 @@ class RuntimeState:
         self.qr_cache = {"key": None, "ts": 0}
         self.active_clients = {}
         self.active_sse_clients = {}
+        self.device_generations = {}
 
     def next_state_version(self):
         with self._lock:
@@ -625,7 +639,34 @@ class RuntimeState:
     def pop_active_client(self, device_id):
         with self._lock:
             self.active_sse_clients.pop(device_id, None)
-            return self.active_clients.pop(device_id, None)
+            popped = self.active_clients.pop(device_id, None)
+            popped_ip = (popped or {}).get("ip")
+            if popped_ip:
+                has_other = any(
+                    did != "default_device" and info.get("ip") == popped_ip
+                    for did, info in self.active_clients.items()
+                )
+                if not has_other:
+                    fallback = self.active_clients.get("default_device")
+                    if fallback and fallback.get("ip") == popped_ip:
+                        self.active_clients.pop("default_device", None)
+                        self.active_sse_clients.pop("default_device", None)
+            return popped
+
+    def get_device_generation(self, device_id):
+        if not device_id:
+            return 0
+        with self._lock:
+            return self.device_generations.get(device_id, 0)
+
+    def bump_device_generation(self, device_id):
+        if not device_id:
+            return 0
+        with self._lock:
+            next_gen = self.device_generations.get(device_id, 0) + 1
+            self.device_generations[device_id] = next_gen
+            self.qr_cache = {"key": None, "ts": 0}
+            return next_gen
 
     def get_or_refresh_qr_ts(self, active_ip, force_refresh=False):
         with self._lock:
@@ -697,11 +738,13 @@ def get_active_clients():
 
 
 def get_device_role(device_id, provided_token=""):
+    cdata = load_clients_data()
+    if device_id and device_id != "default_device" and device_id in cdata.get("revoked_devices", {}):
+        return "guest"
     with runtime_state._lock:
         master_token = runtime_state.auth_token
     if master_token and provided_token == master_token:
         return "admin"
-    cdata = load_clients_data()
     devs = cdata.get("devices", {})
     if device_id in devs:
         dev = devs[device_id]
@@ -1547,6 +1590,15 @@ class VlcEventBroker:
                 if port == target_port:
                     ch["wake_event"].set()
 
+    def wake_all_subscribers(self):
+        with self._lock:
+            subs = [sq for ch in self._channels.values() for sq in ch["subscribers"]]
+        for sq in subs:
+            try:
+                sq.put_nowait(None)
+            except Exception:
+                pass
+
     def _broadcast(self, ch, json_str):
         with self._lock:
             ch["last_snapshot"] = json_str
@@ -2358,9 +2410,11 @@ def authenticate_request():
 
     cdata = load_clients_data()
     known_devices = cdata.get("devices", {})
+    revoked_devices = cdata.get("revoked_devices", {})
     is_valid_device_token = False
     matched_did = None
-    clients_dirty = False
+    auto_register_alias = False
+    matched_alias_info = None
     if token:
         if raw_device_id and raw_device_id in known_devices and hmac.compare_digest(
             known_devices[raw_device_id].get("token", ""), token
@@ -2372,10 +2426,15 @@ def authenticate_request():
                 if dinfo.get("token") and hmac.compare_digest(dinfo["token"], token):
                     is_valid_device_token = True
                     matched_did = did
-                    if raw_device_id and raw_device_id != "default_device" and raw_device_id != did:
-                        known_devices[raw_device_id] = dinfo
+                    if (
+                        raw_device_id
+                        and raw_device_id != "default_device"
+                        and raw_device_id != did
+                        and raw_device_id not in revoked_devices
+                    ):
+                        auto_register_alias = True
+                        matched_alias_info = dict(dinfo)
                         matched_did = raw_device_id
-                        clients_dirty = True
                     break
 
     device_id = raw_device_id
@@ -2403,6 +2462,21 @@ def authenticate_request():
                         device_name = same_ip_paired[0][1].get("name", "")
     if not device_id:
         device_id = "default_device"
+
+    if (
+        (raw_device_id and raw_device_id != "default_device" and raw_device_id in revoked_devices)
+        or (device_id and device_id != "default_device" and device_id in revoked_devices)
+    ):
+        return (
+            jsonify(
+                {
+                    "error": "Access revoked: This device was revoked by the PC host. Re-pair with PIN or QR code to reconnect.",
+                    "revoked": True,
+                }
+            ),
+            401,
+        )
+
     if not device_name:
         if device_id in known_devices and known_devices[device_id].get("name"):
             device_name = known_devices[device_id]["name"]
@@ -2450,7 +2524,8 @@ def authenticate_request():
     request._device_name = device_name
     request._client_role = get_device_role(device_id, provided_token=token)
 
-    if device_id in known_devices:
+    need_persist = auto_register_alias
+    if not need_persist and device_id in known_devices:
         now = time.time()
         dinfo = known_devices[device_id]
         prev_seen = float(dinfo.get("last_seen", 0) or 0)
@@ -2458,15 +2533,32 @@ def authenticate_request():
         prev_name = dinfo.get("name", "")
         new_name = raw_device_name or prev_name or device_name
         if (now - prev_seen) >= 20.0 or prev_ip != request.remote_addr or new_name != prev_name:
-            clients_dirty = True
-        dinfo["last_seen"] = now
-        dinfo["last_ip"] = request.remote_addr
-        if new_name:
-            dinfo["name"] = new_name
+            need_persist = True
 
-    if clients_dirty:
-        cdata["devices"] = known_devices
-        save_clients_data(cdata)
+    if need_persist:
+        now = time.time()
+        remote_ip = request.remote_addr
+
+        def _persist_client_seen(live_cdata):
+            live_devices = live_cdata.setdefault("devices", {})
+            live_revoked = live_cdata.get("revoked_devices", {})
+            if device_id in live_revoked:
+                return False
+            if auto_register_alias and device_id not in live_devices and matched_alias_info is not None:
+                alias_copy = dict(matched_alias_info)
+                alias_copy["device_id"] = device_id
+                live_devices[device_id] = alias_copy
+            if device_id in live_devices:
+                target = live_devices[device_id]
+                new_name = raw_device_name or target.get("name", "") or device_name
+                target["last_seen"] = now
+                target["last_ip"] = remote_ip
+                if new_name:
+                    target["name"] = new_name
+                return True
+            return False
+
+        update_clients_data(_persist_client_seen)
     return None
 
 
@@ -2518,6 +2610,7 @@ def system_events_stream():
     sse_dev_id = getattr(request, "_device_id", "default_device")
     sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")
     sse_ip = request.remote_addr
+    connect_gen = runtime_state.get_device_generation(sse_dev_id)
 
     def event_stream():
         runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
@@ -2541,10 +2634,22 @@ def system_events_stream():
             yield f"data: {json.dumps(snapshot)}\n\n"
 
             while True:
+                if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                    while True:
+                        try:
+                            pending_msg = client_queue.get_nowait()
+                            yield f"data: {pending_msg}\n\n"
+                        except queue.Empty:
+                            break
+                    break
                 try:
                     raw_msg = client_queue.get(timeout=15.0)
                     yield f"data: {raw_msg}\n\n"
+                    if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        break
                 except queue.Empty:
+                    if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        break
                     yield ": keep-alive\n\n"
         finally:
             runtime_state.decrement_sse_client(sse_dev_id)
@@ -2629,17 +2734,23 @@ def pair_device():
     role = "admin" if is_admin else "guest"
     dev_token = secrets.token_hex(16)
     now = time.time()
-    devices[dev_id] = {
-        "device_id": dev_id,
-        "name": dev_name,
-        "role": role,
-        "token": dev_token,
-        "paired_at": now,
-        "last_seen": now,
-        "last_ip": request.remote_addr,
-    }
-    cdata["devices"] = devices
-    save_clients_data(cdata)
+    remote_ip = request.remote_addr
+
+    def _pair_mutator(live_cdata):
+        live_devices = live_cdata.setdefault("devices", {})
+        live_revoked = live_cdata.setdefault("revoked_devices", {})
+        live_revoked.pop(dev_id, None)
+        live_devices[dev_id] = {
+            "device_id": dev_id,
+            "name": dev_name,
+            "role": role,
+            "token": dev_token,
+            "paired_at": now,
+            "last_seen": now,
+            "last_ip": remote_ip,
+        }
+
+    update_clients_data(_pair_mutator)
     record_client_activity(dev_id, dev_name, request.remote_addr)
 
     broadcast_system_event(
@@ -2692,24 +2803,27 @@ def revoke_client_by_id(target_id, source_device_id=None):
     if not target_id:
         return None
 
-    cdata = load_clients_data()
-    devices = cdata.get("devices", {})
+    def _revoke_mutator(cdata):
+        devices = cdata.setdefault("devices", {})
+        revoked_devices = cdata.setdefault("revoked_devices", {})
+        found = None
+        if target_id in devices:
+            found = target_id
+        else:
+            for did, dinfo in devices.items():
+                if did.lower() == target_id.lower() or dinfo.get("name", "").lower() == target_id.lower():
+                    found = did
+                    break
 
-    found_key = None
-    if target_id in devices:
-        found_key = target_id
-    else:
-        for did, dinfo in devices.items():
-            if did.lower() == target_id.lower() or dinfo.get("name", "").lower() == target_id.lower():
-                found_key = did
-                break
+        if found:
+            removed = devices.pop(found)
+            revoked_devices[found] = time.time()
+            return found, removed.get("name", found)
+        return None, None
 
-    device_name = target_id
-    if found_key:
-        removed = devices.pop(found_key)
-        device_name = removed.get("name", found_key)
-        cdata["devices"] = devices
-        save_clients_data(cdata)
+    found_key, device_name = update_clients_data(_revoke_mutator)
+    if not device_name:
+        device_name = target_id
 
     act = runtime_state.pop_active_client(found_key or target_id)
     if act:
@@ -2717,12 +2831,19 @@ def revoke_client_by_id(target_id, source_device_id=None):
         if not found_key:
             found_key = target_id
 
+            def _record_active_revoke(cdata):
+                cdata.setdefault("revoked_devices", {})[found_key] = time.time()
+
+            update_clients_data(_record_active_revoke)
+
     if found_key:
+        runtime_state.bump_device_generation(found_key)
         broadcast_system_event(
             "client_revoked",
             {"device_id": found_key, "name": device_name},
             source_device_id=source_device_id,
         )
+        vlc_event_broker.wake_all_subscribers()
         logger.info("[Pairing] Revoked access for device '%s' (%s).", device_name, found_key)
         return found_key
     return None
@@ -2914,15 +3035,24 @@ def vlc_proxy_events():
     sse_dev_id = getattr(request, "_device_id", "default_device")
     sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")
     sse_ip = request.remote_addr
+    connect_gen = runtime_state.get_device_generation(sse_dev_id)
 
     def event_stream():
         runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
         try:
             while True:
+                if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                    break
                 try:
                     payload_str = client_queue.get(timeout=15.0)
+                    if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        break
+                    if payload_str is None:
+                        continue
                     yield f"data: {payload_str}\n\n"
                 except queue.Empty:
+                    if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        break
                     yield ": keep-alive\n\n"
         finally:
             runtime_state.decrement_sse_client(sse_dev_id)
@@ -4053,6 +4183,7 @@ function renderClients(clients) {
 
     const tdAction = document.createElement('td');
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'btn btn-danger btn-sm';
     btn.textContent = 'Revoke';
     btn.addEventListener('click', () => revokeClient(c.device_id));
@@ -4222,14 +4353,30 @@ async function shutdownServer() {
 
 async function revokeClient(devId) {
   if (!confirm('Revoke access for this device?')) return;
-  const res = await fetch('/api/web/clients/revoke', {
-    method: 'POST',
-    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ device_id: devId })
-  });
-  if (res.ok) {
-    fetchState();
-    showToast('Device access revoked.');
+  try {
+    const res = await fetch('/api/web/clients/revoke', {
+      method: 'POST',
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ device_id: devId })
+    });
+    if (res.ok) {
+      await fetchState();
+      showToast('Device access revoked.');
+    } else {
+      let errMsg = 'Failed to revoke device.';
+      try {
+        const data = await res.json();
+        if (data && data.error) errMsg = data.error;
+      } catch (_) {}
+      if (res.status === 403 && errMsg.toLowerCase().includes('csrf')) {
+        showToast('Dashboard session expired — reloading...', true);
+        setTimeout(() => window.location.reload(), 800);
+        return;
+      }
+      showToast(errMsg, true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
   }
 }
 

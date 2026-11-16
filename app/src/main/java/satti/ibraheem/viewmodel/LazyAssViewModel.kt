@@ -588,7 +588,12 @@ class LazyAssViewModel(
                     isCheckingConnection = false,
                     lastCheckedTimestamp = System.currentTimeMillis(),
                     modeMismatchWarning = modeMismatch,
-                    deviceRole = if (online) statusResult.deviceRole else it.deviceRole,
+                    deviceRole = when {
+                        online -> statusResult.deviceRole
+                        statusResult.isAuthRejected -> "guest"
+                        else -> it.deviceRole
+                    },
+                    connectedClients = if (statusResult.isAuthRejected) emptyList() else it.connectedClients,
                     stateVersion = statusResult.stateVersion,
                     isSseConnected = if (online) it.isSseConnected else false,
                     connectionError = if (!online && !vlcRes.isConnected) {
@@ -597,6 +602,11 @@ class LazyAssViewModel(
                         modeMismatch
                     }
                 )
+            }
+
+            if (statusResult.isRevoked && profile.authToken.isNotBlank()) {
+                handleCurrentDeviceRevoked(profile, modeMismatch)
+                return@launch
             }
 
             vlcPlaybackRepo.updateStatus(vlcRes)
@@ -1121,15 +1131,72 @@ class LazyAssViewModel(
 
     private fun handleRejectionError(rawMessage: String?) {
         val msg = rawMessage ?: return
-        if (msg.contains("Mismatch", ignoreCase = true) ||
+        val isRevoked = msg.contains("revoked", ignoreCase = true)
+        val isAuthFail = isRevoked ||
+            msg.contains("Authentication required", ignoreCase = true) ||
+            msg.contains("Unauthorized", ignoreCase = true)
+        if (isAuthFail ||
+            msg.contains("Mismatch", ignoreCase = true) ||
             msg.contains("Forbidden", ignoreCase = true) ||
-            msg.contains("Unauthorized", ignoreCase = true) ||
             msg.contains("TLS certificate changed", ignoreCase = true)
         ) {
-            _uiState.update { it.copy(modeMismatchWarning = msg) }
+            if (isRevoked) {
+                val profile = _uiState.value.selectedProfile
+                if (profile != null) {
+                    viewModelScope.launch {
+                        handleCurrentDeviceRevoked(profile, msg)
+                    }
+                    return
+                }
+            }
+            if (isAuthFail) {
+                stopSystemEventStream()
+                stopVlcEventStream()
+            }
+            _uiState.update {
+                it.copy(
+                    modeMismatchWarning = msg,
+                    isCompanionOnline = if (isAuthFail) false else it.isCompanionOnline,
+                    isSseConnected = if (isAuthFail) false else it.isSseConnected,
+                    isVlcOnline = if (isAuthFail) false else it.isVlcOnline,
+                    deviceRole = if (isAuthFail) "guest" else it.deviceRole,
+                    connectedClients = if (isAuthFail) emptyList() else it.connectedClients
+                )
+            }
             triggerErrorHaptic()
             showNotification("⚠️ Server Rejection: $msg", isError = true)
         }
+    }
+
+    private suspend fun handleCurrentDeviceRevoked(profile: PcProfile, customMessage: String? = null) {
+        val msg = customMessage?.takeIf { it.isNotBlank() }
+            ?: "Access revoked: This device was revoked by the PC host. Re-pair with 4-digit PIN or QR code to reconnect."
+        stopSystemEventStream()
+        stopVlcEventStream()
+        prefsRepo.setDeviceRole("guest")
+        prefsRepo.setDeviceToken("")
+        val revokedProfile = if (profile.authToken.isNotBlank() || !profile.role.equals("guest", ignoreCase = true)) {
+            val cleared = profile.copy(authToken = "", role = "guest")
+            dao.updateProfile(PcProfileEntity.fromDomain(cleared))
+            cleared
+        } else {
+            profile
+        }
+        vlcPlaybackRepo.setActiveProfile(revokedProfile, _uiState.value.isSimulatedMode)
+        _uiState.update {
+            it.copy(
+                selectedProfile = if (it.selectedProfile?.id == revokedProfile.id) revokedProfile else it.selectedProfile,
+                isCompanionOnline = false,
+                isVlcOnline = false,
+                isSseConnected = false,
+                deviceRole = "guest",
+                connectedClients = emptyList(),
+                modeMismatchWarning = msg,
+                connectionError = msg
+            )
+        }
+        triggerErrorHaptic()
+        showNotification("⚠️ $msg", isError = true)
     }
 
     fun dismissModeMismatchWarning() {
@@ -1169,6 +1236,14 @@ class LazyAssViewModel(
                     }
                 }
                 .collect { event ->
+                    if (event.event == "auth_rejected") {
+                        handleCurrentDeviceRevoked(profile, event.powerAction)
+                        return@collect
+                    }
+                    if (event.event == "client_revoked" && event.targetDeviceId == devId) {
+                        handleCurrentDeviceRevoked(profile)
+                        return@collect
+                    }
                     _uiState.update { it.copy(isSseConnected = true) }
                     if (event.version >= lastKnownStateVersion) {
                         lastKnownStateVersion = event.version
@@ -1338,9 +1413,13 @@ class LazyAssViewModel(
         clientsJob = viewModelScope.launch {
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
-            systemRepo.getClients(profile, devId, devName).onSuccess { clients ->
-                _uiState.update { it.copy(connectedClients = clients) }
-            }
+            systemRepo.getClients(profile, devId, devName)
+                .onSuccess { clients ->
+                    _uiState.update { it.copy(connectedClients = clients) }
+                }
+                .onFailure { err ->
+                    handleRejectionError(err.message)
+                }
         }
     }
 
