@@ -3291,7 +3291,7 @@ h1 {
 
 /* Main Grid */
 .grid { display: grid; grid-template-columns: 1fr 1.08fr; gap: 20px; align-items: start; }
-.col-stack { display: flex; flex-direction: column; gap: 20px; }
+.col-stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
 
 .card {
@@ -3303,9 +3303,9 @@ h1 {
   padding: 22px;
   box-shadow: var(--shadow-card);
   transition: border-color 0.2s ease;
+  min-width: 0;
 }
 .card:hover { border-color: var(--border-strong); }
-.card-full { margin-top: 20px; }
 
 .card-header {
   display: flex;
@@ -3898,37 +3898,36 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
           </ol>
         </details>
       </div>
-    </div>
-  </div>
-
-  <div class="card card-full">
-    <div class="card-header">
-      <div class="card-title-row">
-        <div class="card-icon" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Paired Mobile Devices</div>
+              <div class="card-subtitle">Authorized clients paired via PIN or QR scan</div>
+            </div>
+          </div>
         </div>
-        <div>
-          <div class="card-title">Paired Mobile Devices</div>
-          <div class="card-subtitle">Authorized clients paired via PIN or QR scan</div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>Role</th>
+                <th>IP Address</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTableBody">
+              <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
-    </div>
-
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Device</th>
-            <th>Role</th>
-            <th>IP Address</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody id="devicesTableBody">
-          <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>
-        </tbody>
-      </table>
     </div>
   </div>
 </div>
