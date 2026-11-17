@@ -391,10 +391,7 @@ def _vlc_stream_signature(data):
                 sig.append(
                     (
                         k,
-                        v.get("Type"),
-                        v.get("Language"),
-                        v.get("Decoded format"),
-                        v.get("selected"),
+                        tuple(sorted((str(sk), str(sv)) for sk, sv in v.items())),
                     )
                 )
     return tuple(sig)

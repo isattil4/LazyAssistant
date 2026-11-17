@@ -477,6 +477,26 @@ class ServerIntegrationTests(unittest.TestCase):
             after_count = len(_web_event_subscribers)
         self.assertEqual(after_count, before_count)
 
+    def test_vlc_stream_signature_detects_case_insensitive_stream_selection_changes(self):
+        before = {
+            "information": {
+                "category": {
+                    "Stream 2": {"Type": "Subtitle", "Language": "English"}
+                }
+            }
+        }
+        after = {
+            "information": {
+                "category": {
+                    "Stream 2": {"Type": "Subtitle", "Language": "English", "Selected": "Yes"}
+                }
+            }
+        }
+        self.assertNotEqual(
+            server_vlc._vlc_stream_signature(before),
+            server_vlc._vlc_stream_signature(after),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

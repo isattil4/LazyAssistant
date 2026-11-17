@@ -32,7 +32,23 @@ class AppLoggerTest {
     }
 
     @Test
+    fun log_capturesNothingWhenDebugModeIsOff() {
+        AppLogger.setDebugMode(false)
+        AppLogger.setMinLogLevel(LogLevel.VERBOSE, pruneBuffered = true)
+
+        AppLogger.v("Tag", "verbose msg")
+        AppLogger.d("Tag", "debug msg")
+        AppLogger.i("Tag", "info msg")
+        AppLogger.w("Tag", "warn msg")
+        AppLogger.e("Tag", "error msg")
+        AppLogger.clear()
+
+        assertTrue(AppLogger.logs.value.isEmpty())
+    }
+
+    @Test
     fun log_filtersOutEntriesBelowSelectedMinLevel() {
+        AppLogger.setDebugMode(true)
         AppLogger.setMinLogLevel(LogLevel.WARN, pruneBuffered = true)
 
         AppLogger.v("Tag", "verbose msg")
@@ -47,6 +63,7 @@ class AppLoggerTest {
 
     @Test
     fun setMinLogLevel_withPruneBuffered_removesLowerPriorityLogsAndRespectsErrorOnly() {
+        AppLogger.setDebugMode(true)
         AppLogger.setMinLogLevel(LogLevel.VERBOSE, pruneBuffered = true)
         AppLogger.v("Tag", "v")
         AppLogger.d("Tag", "d")
@@ -67,6 +84,11 @@ class AppLoggerTest {
         assertTrue(AppLogger.logs.value.isEmpty())
 
         AppLogger.e("Tag", "kept error")
+        assertEquals(listOf("kept error"), AppLogger.logs.value.map { it.message })
+
+        // Turning debug mode back off immediately stops capturing new logs including errors
+        AppLogger.setDebugMode(false)
+        AppLogger.e("Tag", "ignored error when debug mode off")
         assertEquals(listOf("kept error"), AppLogger.logs.value.map { it.message })
     }
 }

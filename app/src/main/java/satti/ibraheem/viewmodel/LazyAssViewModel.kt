@@ -709,7 +709,9 @@ class LazyAssViewModel(
         viewModelScope.launch {
             prefsRepo.setDebugMode(enabled)
             AppLogger.setDebugMode(enabled)
-            AppLogger.i("Settings", "Debug mode set to $enabled")
+            if (enabled) {
+                AppLogger.i("Settings", "Debug mode enabled")
+            }
         }
     }
 

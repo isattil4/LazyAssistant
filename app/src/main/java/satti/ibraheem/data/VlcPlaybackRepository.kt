@@ -165,7 +165,8 @@ class VlcPlaybackRepository internal constructor(
     fun updateStatus(status: VlcStatus) {
         val previous = lastNotifiedStatus
         val current = _vlcStatus.value
-        val sameMedia = current.isConnected && status.isConnected &&
+        val hasMediaIdentity = current.title.isNotBlank() || current.filename.isNotBlank() || current.lengthSeconds > 0L
+        val sameMedia = status.isConnected && (current.isConnected || hasMediaIdentity) &&
             current.title == status.title &&
             current.filename == status.filename &&
             current.lengthSeconds == status.lengthSeconds

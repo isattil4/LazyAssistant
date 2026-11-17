@@ -117,7 +117,17 @@ fun VlcTrackSelectorSheet(
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val isNoneSelected = vlc.currentSubtitleTrackId == -1
+                    val isNoneSelected = vlc.hasReportedSubtitleTrack && vlc.currentSubtitleTrackId == -1
+                    val isSubtitleStateUnreported = !vlc.hasReportedSubtitleTrack && vlc.currentSubtitleTrackId == -1
+                    if (isSubtitleStateUnreported) {
+                        Text(
+                            text = "Active subtitle state is not reported by VLC — tap a track or Disable Subtitles to sync",
+                            style = MaterialTheme.typography.bodySmall.copy(color = PulseAmber),
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .testTag("vlc_subtitle_unreported_hint")
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

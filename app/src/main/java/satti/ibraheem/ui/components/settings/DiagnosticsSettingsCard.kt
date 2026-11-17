@@ -87,7 +87,11 @@ internal fun DiagnosticsSettingsSection(
                     )
                 )
                 Text(
-                    text = "Capture detailed network requests, pairing events, and heartbeat telemetry",
+                    text = if (state.isDebugMode) {
+                        "Capturing network requests, pairing events, and heartbeat telemetry"
+                    } else {
+                        "Paused — enable Debug Mode to capture new app & network logs"
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
             }

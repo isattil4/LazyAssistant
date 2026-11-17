@@ -268,6 +268,60 @@ class VlcPlaybackSyncTest {
     }
 
     @Test
+    fun vlcClient_parsesCaseInsensitiveSelectedAndDecodedSubtitleFlags() {
+        val client = fakeHttpClient()
+        val vlcClient = VlcClient(client = client, sseClient = client)
+
+        val selectedYesJson = """
+            {
+              "state": "playing",
+              "information": {
+                "category": {
+                  "Stream 2": {"Type": "Subtitle", "Language": "English", "Selected": "Yes"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "French"}
+                }
+              }
+            }
+        """.trimIndent()
+        val status1 = vlcClient.parseVlcStatusJson(selectedYesJson)
+        assertTrue(status1.hasReportedSubtitleTrack)
+        assertEquals(2, status1.currentSubtitleTrackId)
+        assertTrue(status1.subtitleTracks.first { it.id == 2 }.isSelected)
+
+        val decodedJson = """
+            {
+              "state": "playing",
+              "information": {
+                "category": {
+                  "Stream 2": {"Type": "Subtitle", "Language": "English"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "Spanish", "Decoded blocks": 14}
+                }
+              }
+            }
+        """.trimIndent()
+        val status2 = vlcClient.parseVlcStatusJson(decodedJson)
+        assertTrue(status2.hasReportedSubtitleTrack)
+        assertEquals(3, status2.currentSubtitleTrackId)
+        assertTrue(status2.subtitleTracks.first { it.id == 3 }.isSelected)
+
+        val explicitDisabledJson = """
+            {
+              "state": "playing",
+              "subtitle_track": -1,
+              "information": {
+                "category": {
+                  "Stream 2": {"Type": "Subtitle", "Language": "English"}
+                }
+              }
+            }
+        """.trimIndent()
+        val status3 = vlcClient.parseVlcStatusJson(explicitDisabledJson)
+        assertTrue(status3.hasReportedSubtitleTrack)
+        assertEquals(-1, status3.currentSubtitleTrackId)
+        assertFalse(status3.subtitleTracks.first { it.id == 2 }.isSelected)
+    }
+
+    @Test
     fun vlcPlaybackRepository_preservesSelectedSubtitleTrack_andDispatchesScaleCommands() = runBlocking {
         // Server returns status.json WITHOUT subtitle_track key for same movie (simulating stock VLC 3.0 response)
         val partialVlcJson = """

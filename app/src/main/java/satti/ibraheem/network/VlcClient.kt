@@ -187,6 +187,11 @@ class VlcClient(
                 "subtitles",
                 "spu_es",
                 "spu-es",
+                "spu",
+                "sub_track",
+                "sub-track",
+                "subtitle",
+                "currentsubtitle",
                 "current_subtitle_track"
             )
             val reportedSubtitleScale = optIntAnyKey(
@@ -238,10 +243,8 @@ class VlcClient(
                     val lang = streamObj.optString("Language", "")
                     val codec = streamObj.optString("Codec", "")
                     val desc = streamObj.optString("Description", "")
-                    val isExplicitSelected = streamObj.optBoolean("selected", false) ||
-                        streamObj.optInt("selected", 0) == 1 ||
-                        streamObj.optBoolean("active", false)
-                    val isDecoded = streamObj.has("Decoded format") || streamObj.has("Decoded blocks")
+                    val isExplicitSelected = isTruthyStreamFlag(streamObj, "selected", "active")
+                    val isDecoded = hasDecodedStreamMarker(streamObj)
 
                     val label = buildString {
                         if (lang.isNotBlank()) append(lang)
@@ -343,6 +346,42 @@ class VlcClient(
                 errorMessage = "Failed to parse VLC status: ${e.message}"
             )
         }
+    }
+
+    private fun isTruthyStreamFlag(obj: JSONObject, vararg keys: String): Boolean {
+        val iterator = obj.keys()
+        while (iterator.hasNext()) {
+            val actualKey = iterator.next()
+            if (keys.any { it.equals(actualKey, ignoreCase = true) }) {
+                when (val raw = obj.opt(actualKey)) {
+                    is Boolean -> if (raw) return true
+                    is Number -> if (raw.toInt() == 1) return true
+                    is String -> {
+                        val normalized = raw.trim().lowercase()
+                        if (normalized == "true" || normalized == "yes" || normalized == "1" ||
+                            normalized == "active" || normalized == "selected"
+                        ) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun hasDecodedStreamMarker(obj: JSONObject): Boolean {
+        val iterator = obj.keys()
+        while (iterator.hasNext()) {
+            val actualKey = iterator.next()
+            if (actualKey.startsWith("Decoded", ignoreCase = true) && !obj.isNull(actualKey)) {
+                val raw = obj.opt(actualKey)?.toString()?.trim().orEmpty()
+                if (raw.isNotEmpty() && raw != "0") {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun optIntAnyKey(json: JSONObject, vararg keys: String): Int? {

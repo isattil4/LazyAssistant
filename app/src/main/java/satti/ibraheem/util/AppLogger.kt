@@ -34,7 +34,7 @@ object AppLogger {
     }
 
     fun log(level: LogLevel, tag: String, message: String, details: String? = null) {
-        if (level.priority < _minLevel.value.priority) {
+        if (!_isDebugMode.value || level.priority < _minLevel.value.priority) {
             return
         }
 
