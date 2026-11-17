@@ -30,10 +30,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentPaste
@@ -63,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -193,7 +197,9 @@ fun QrScanDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -340,22 +346,34 @@ fun QrScanDialog(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        modifier = Modifier.weight(1f).testTag("pick_qr_from_gallery_button"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_qr_from_gallery_button"),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("From Gallery", color = PulseCyan, fontSize = 11.sp, maxLines = 1)
+                        Text("From Gallery", color = PulseCyan, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     OutlinedButton(
                         onClick = { showManualPasteInput = !showManualPasteInput },
-                        modifier = Modifier.weight(1f).testTag("toggle_manual_paste_button"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_manual_paste_button"),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (showManualPasteInput) "Use Camera" else "Paste Code", color = PulseCyan, fontSize = 11.sp, maxLines = 1)
+                        Text(
+                            if (showManualPasteInput) "Use Camera" else "Paste Code",
+                            color = PulseCyan,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

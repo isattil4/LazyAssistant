@@ -6,15 +6,22 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +53,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -61,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -124,53 +133,65 @@ fun ProfileExportImportDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Card(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .heightIn(max = 680.dp)
-                .testTag("profile_backup_dialog"),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-            border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(PulseBorder))
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Card(
                 modifier = Modifier
+                    .widthIn(max = 600.dp)
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .heightIn(max = (maxHeight * 0.94f).coerceAtMost(680.dp))
+                    .testTag("profile_backup_dialog"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(PulseBorder))
             ) {
-                // Header Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
                 ) {
-                    Column {
-                        Text(
-                            text = "PROFILE BACKUP & RESTORE",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = PulseCyan,
-                                letterSpacing = 1.sp
-                            )
-                        )
-                        Text(
-                            text = "Export and import your configured PC setups via JSON",
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                    // Header Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close Dialog",
-                            tint = TextMutedDark
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "PROFILE BACKUP & RESTORE",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = PulseCyan,
+                                    letterSpacing = 1.sp
+                                )
+                            )
+                            Text(
+                                text = "Export and import your configured PC setups via JSON",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close Dialog",
+                                tint = TextMutedDark
+                            )
+                        }
                     }
-                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -239,7 +260,8 @@ fun ProfileExportImportDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 140.dp, max = 260.dp)
+                                .weight(1f, fill = false)
+                                .heightIn(min = 80.dp, max = 260.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(PulseCardBgElevated)
                                 .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
@@ -255,49 +277,60 @@ fun ProfileExportImportDialog(
                                 )
                             )
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { copyExportJson() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("copy_backup_json_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan)
                         ) {
-                            OutlinedButton(
-                                onClick = { copyExportJson() },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("copy_backup_json_button"),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan)
-                            ) {
-                                Icon(
-                                    imageVector = if (copiedToClipboard) Icons.Default.Check else Icons.Default.ContentCopy,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (copiedToClipboard) "Copied!" else "Copy JSON")
-                            }
+                            Icon(
+                                imageVector = if (copiedToClipboard) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (copiedToClipboard) "Copied!" else "Copy JSON",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                            Button(
-                                onClick = { shareExportJson() },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("share_backup_json_button"),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PulseCyan,
-                                    contentColor = Color.Black
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Share Backup", fontWeight = FontWeight.Bold)
-                            }
+                        Button(
+                            onClick = { shareExportJson() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("share_backup_json_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PulseCyan,
+                                contentColor = Color.Black
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Share Backup",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -501,38 +534,42 @@ fun ProfileExportImportDialog(
                                 )
                             }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                        val isValid = parseResult?.isSuccess == true
-                        Button(
-                            onClick = {
-                                val list = parseResult?.getOrNull() ?: return@Button
-                                onImportProfiles(list, replaceAllExisting)
-                                onDismiss()
-                            },
-                            enabled = isValid,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("confirm_import_profiles_button"),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (replaceAllExisting) PulseRose else PulseCyan,
-                                contentColor = Color.Black,
-                                disabledContainerColor = PulseCardBgElevated,
-                                disabledContentColor = TextMutedDark
-                            )
-                        ) {
-                            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isValid) "Restore ${parseResult.getOrNull()?.size ?: 0} Profiles" else "Paste Valid Backup to Restore",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    val isValid = parseResult?.isSuccess == true
+                    Button(
+                        onClick = {
+                            val list = parseResult?.getOrNull() ?: return@Button
+                            onImportProfiles(list, replaceAllExisting)
+                            onDismiss()
+                        },
+                        enabled = isValid,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_import_profiles_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (replaceAllExisting) PulseRose else PulseCyan,
+                            contentColor = Color.Black,
+                            disabledContainerColor = PulseCardBgElevated,
+                            disabledContentColor = TextMutedDark
+                        )
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isValid) "Restore ${parseResult.getOrNull()?.size ?: 0} Profiles" else "Paste Valid Backup to Restore",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
+        }
         }
     }
 }
