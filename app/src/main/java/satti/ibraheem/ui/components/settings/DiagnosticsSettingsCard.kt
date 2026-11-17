@@ -6,10 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,6 +52,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
 import satti.ibraheem.viewmodel.LazyAssUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiagnosticsSettingsSection(
     state: LazyAssUiState,
@@ -91,7 +97,7 @@ internal fun DiagnosticsSettingsSection(
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "LOGGING VERBOSITY LEVEL",
                 style = MaterialTheme.typography.labelSmall.copy(
@@ -105,9 +111,10 @@ internal fun DiagnosticsSettingsSection(
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 LogLevel.entries.forEach { level ->
                     val isSelected = state.logLevel == level
@@ -121,7 +128,7 @@ internal fun DiagnosticsSettingsSection(
 
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .defaultMinSize(minWidth = 54.dp, minHeight = 36.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) chipColor.copy(alpha = 0.25f) else PulseCardBg)
                             .border(
@@ -130,16 +137,17 @@ internal fun DiagnosticsSettingsSection(
                                 RoundedCornerShape(8.dp)
                             )
                             .clickable { onSetLogLevel(level) }
-                            .padding(vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = level.label.take(4),
+                            text = level.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (isSelected) chipColor else TextSecondaryDark,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 10.sp
-                            )
+                                fontSize = 11.sp
+                            ),
+                            maxLines = 1
                         )
                     }
                 }
@@ -152,24 +160,26 @@ internal fun DiagnosticsSettingsSection(
             onClick = onViewLogs,
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .testTag("view_logs_button"),
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = PulseCyan,
                 contentColor = Color.White
             ),
-            contentPadding = PaddingValues(vertical = 10.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Icon(
                 Icons.Default.History,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(18.dp),
                 tint = Color.White
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "View App & System Messages (${logs.size})",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                textAlign = TextAlign.Center
             )
         }
     }

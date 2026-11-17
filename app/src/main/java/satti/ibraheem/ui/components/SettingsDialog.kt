@@ -1,22 +1,26 @@
 package satti.ibraheem.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -53,8 +57,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.components.settings.AppearanceSettingsSection
@@ -94,6 +96,11 @@ fun SettingsDialog(
     var showLoggingDialog by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
     val dialogSnackbarHostState = remember { SnackbarHostState() }
+    val scrollState = rememberScrollState()
+
+    BackHandler(enabled = true) {
+        onDismiss()
+    }
 
     LaunchedEffect(state.lastNotification) {
         state.lastNotification?.let { notif ->
@@ -101,28 +108,46 @@ fun SettingsDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true
-        )
+    LaunchedEffect(selectedCategory) {
+        scrollState.scrollTo(0)
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
     ) {
-        BoxWithConstraints(
+        val isWideScreen = maxWidth >= 680.dp
+        val wideMaxHeight = maxHeight * 0.9f
+        if (isWideScreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            )
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center
         ) {
-            val isWideScreen = maxWidth >= 680.dp
             val containerModifier = if (isWideScreen) {
                 Modifier
                     .padding(horizontal = 24.dp, vertical = 24.dp)
                     .widthIn(max = 720.dp)
-                    .heightIn(max = maxHeight * 0.9f)
+                    .heightIn(max = wideMaxHeight)
                     .fillMaxWidth()
             } else {
                 Modifier.fillMaxSize()
@@ -252,8 +277,8 @@ fun SettingsDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                            .verticalScroll(scrollState)
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.THEME) {
