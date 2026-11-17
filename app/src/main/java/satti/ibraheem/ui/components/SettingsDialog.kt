@@ -98,7 +98,7 @@ fun SettingsDialog(
     val dialogSnackbarHostState = remember { SnackbarHostState() }
     val scrollState = rememberScrollState()
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !showLoggingDialog) {
         onDismiss()
     }
 
@@ -112,10 +112,11 @@ fun SettingsDialog(
         scrollState.scrollTo(0)
     }
 
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
         val isWideScreen = maxWidth >= 680.dp
         val wideMaxHeight = maxHeight * 0.9f
         if (isWideScreen) {
@@ -437,5 +438,6 @@ fun SettingsDialog(
             onClearLogs = actions.onClearLogs,
             onDismiss = { showLoggingDialog = false }
         )
+    }
     }
 }

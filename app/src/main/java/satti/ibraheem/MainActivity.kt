@@ -309,8 +309,9 @@ class MainActivity : ComponentActivity() {
                 val showDevicesBadge = state.profiles.isEmpty() && !state.isSimulatedMode
                 val tabStateHolder = rememberSaveableStateHolder()
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val useNavRail = maxWidth >= 600.dp
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val useNavRail = maxWidth >= 600.dp
 
                     Row(modifier = Modifier.fillMaxSize()) {
                         if (useNavRail) {
@@ -440,6 +441,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onDismiss = { showDashboardQrScan = false }
                     )
+                }
                 }
             }
         }
