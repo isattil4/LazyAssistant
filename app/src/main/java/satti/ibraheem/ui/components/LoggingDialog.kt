@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClearAll
@@ -80,14 +82,13 @@ import satti.ibraheem.util.ClipboardUtil
 fun LoggingDialog(
     logs: List<AppLogEntry>,
     currentLogLevel: LogLevel,
-    onSetLogLevel: (LogLevel) -> Unit,
     onClearLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
-    var selectedFilterLevel by remember { mutableStateOf<LogLevel?>(null) }
+    var selectedFilterLevel by remember(currentLogLevel) { mutableStateOf<LogLevel?>(currentLogLevel) }
     var searchQuery by remember { mutableStateOf("") }
     var autoScroll by remember { mutableStateOf(true) }
 
@@ -239,7 +240,9 @@ fun LoggingDialog(
 
                 // Log Level Filter Chips Row
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -276,7 +279,6 @@ fun LoggingDialog(
                             color = chipColor,
                             onClick = {
                                 selectedFilterLevel = if (isSelected) null else level
-                                onSetLogLevel(level)
                             }
                         )
                     }

@@ -136,6 +136,8 @@ class LazyAssViewModel(
             val id = prefsRepo.getDeviceId()
             val name = prefsRepo.getDeviceName()
             val settings = prefsRepo.getSettings()
+            AppLogger.setDebugMode(settings.isDebugMode)
+            AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
             CompanionHttpHelper.setDefaultDeviceIdentity(id, name)
             vlcPlaybackRepo.setDeviceIdentity(id, name)
             _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
@@ -147,7 +149,7 @@ class LazyAssViewModel(
         viewModelScope.launch {
             prefsRepo.settingsFlow.collectLatest { settings ->
                 AppLogger.setDebugMode(settings.isDebugMode)
-                AppLogger.setMinLogLevel(settings.logLevel)
+                AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
                 _uiState.update { current ->
                     current.copy(
                         hapticEnabled = settings.hapticEnabled,
@@ -713,8 +715,8 @@ class LazyAssViewModel(
 
     fun setLogLevel(level: LogLevel) {
         viewModelScope.launch {
+            AppLogger.setMinLogLevel(level, pruneBuffered = true)
             prefsRepo.setLogLevel(level)
-            AppLogger.setMinLogLevel(level)
             AppLogger.i("Settings", "Log level set to ${level.label}")
         }
     }

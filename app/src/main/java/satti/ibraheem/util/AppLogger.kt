@@ -17,21 +17,27 @@ object AppLogger {
     private val _minLevel = MutableStateFlow(LogLevel.DEBUG)
     val minLevel: StateFlow<LogLevel> = _minLevel.asStateFlow()
 
-    private val _isDebugMode = MutableStateFlow(true)
+    private val _isDebugMode = MutableStateFlow(false)
     val isDebugMode: StateFlow<Boolean> = _isDebugMode.asStateFlow()
 
     fun setDebugMode(enabled: Boolean) {
         _isDebugMode.value = enabled
-        if (enabled && _minLevel.value.priority > LogLevel.DEBUG.priority) {
-            _minLevel.value = LogLevel.DEBUG
+    }
+
+    fun setMinLogLevel(level: LogLevel, pruneBuffered: Boolean = false) {
+        _minLevel.value = level
+        if (pruneBuffered) {
+            _logs.update { current ->
+                current.filter { it.level.priority >= level.priority }
+            }
         }
     }
 
-    fun setMinLogLevel(level: LogLevel) {
-        _minLevel.value = level
-    }
-
     fun log(level: LogLevel, tag: String, message: String, details: String? = null) {
+        if (level.priority < _minLevel.value.priority) {
+            return
+        }
+
         val entry = AppLogEntry(
             level = level,
             tag = tag,

@@ -434,7 +434,6 @@ fun SettingsDialog(
         LoggingDialog(
             logs = appLogs,
             currentLogLevel = state.logLevel,
-            onSetLogLevel = actions.onSetLogLevel,
             onClearLogs = actions.onClearLogs,
             onDismiss = { showLoggingDialog = false }
         )
