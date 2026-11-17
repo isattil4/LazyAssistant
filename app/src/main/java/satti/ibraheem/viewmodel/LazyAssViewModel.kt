@@ -4,34 +4,35 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
-import satti.ibraheem.util.AppLogger
-import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.network.CompanionHttpHelper
+import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.VlcMediaNotificationManager
-import satti.ibraheem.util.CompanionScriptConstants
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
+import satti.ibraheem.util.ProfileBackupUtil
+import satti.ibraheem.util.QrConnectionPayload
 
 class LazyAssViewModel(
     application: Application,
@@ -56,30 +57,77 @@ class LazyAssViewModel(
     private val _uiState = MutableStateFlow(LazyAssUiState())
     val uiState: StateFlow<LazyAssUiState> = _uiState.asStateFlow()
 
-    private val _isVlcScreenActive = MutableStateFlow(false)
+    private val _isAppInForeground = MutableStateFlow(true)
 
-    private var pingJob: Job? = null
-    private var timerJob: Job? = null
-    private var heartbeatJob: Job? = null
-    private var volumeJob: Job? = null
-    private var brightnessJob: Job? = null
-    private var sseEventsJob: Job? = null
-    private var lastKnownStateVersion: Long = 0L
+    private val connectionCoordinator = ConnectionCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        isAppInForeground = _isAppInForeground.asStateFlow(),
+        prefsRepo = prefsRepo,
+        systemRepo = systemRepo,
+        vlcPlaybackRepo = vlcPlaybackRepo,
+        vlcMediaRepo = vlcMediaRepo,
+        dao = dao,
+        onTriggerClickHaptic = ::triggerClickHaptic,
+        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+        onTriggerErrorHaptic = ::triggerErrorHaptic,
+        onShowNotification = ::showNotification
+    )
+
+    private val systemControlCoordinator = SystemControlCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        systemRepo = systemRepo,
+        onIncrementStateVersion = { connectionCoordinator.incrementStateVersion() },
+        onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
+        onTriggerClickHaptic = ::triggerClickHaptic,
+        onTriggerPowerHaptic = ::triggerPowerHaptic,
+        onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
+        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+        onTriggerErrorHaptic = ::triggerErrorHaptic,
+        onShowNotification = ::showNotification
+    )
 
     init {
+        NetworkClientProvider.init(application)
+        observeVlcTargetSync()
         observeSettings()
         observeProfiles()
         observePlaybackState()
-        observeLogs()
         initDeviceIdentity()
-        startHeartbeat()
+        connectionCoordinator.startHeartbeat()
     }
 
-    private fun observeLogs() {
+    private fun observeVlcTargetSync() {
         viewModelScope.launch {
-            satti.ibraheem.util.AppLogger.logs.collectLatest { logs ->
-                _uiState.update { it.copy(appLogs = logs) }
+            _uiState
+                .map { it.selectedProfile to it.isSimulatedMode }
+                .distinctUntilChanged()
+                .collect { (profile, simulated) ->
+                    vlcPlaybackRepo.setActiveProfile(profile, simulated)
+                }
+        }
+        viewModelScope.launch {
+            vlcPlaybackRepo.commandErrors.collect { errMsg ->
+                triggerErrorHaptic()
+                connectionCoordinator.handleRejectionError(errMsg)
+                showNotification(errMsg, isError = true)
             }
+        }
+    }
+
+    fun setForegroundState(inForeground: Boolean) {
+        if (_isAppInForeground.value == inForeground) return
+        _isAppInForeground.value = inForeground
+        if (inForeground) {
+            AppLogger.d("Lifecycle", "App entered foreground - resuming monitoring")
+            connectionCoordinator.startHeartbeat()
+            if (!_uiState.value.isSimulatedMode && _uiState.value.selectedProfile != null) {
+                refreshConnectionStatus(isManual = false)
+            }
+        } else {
+            AppLogger.d("Lifecycle", "App entered background - pausing heartbeat and SSE listeners")
+            connectionCoordinator.pauseMonitoring()
         }
     }
 
@@ -88,16 +136,20 @@ class LazyAssViewModel(
             val id = prefsRepo.getDeviceId()
             val name = prefsRepo.getDeviceName()
             val settings = prefsRepo.getSettings()
+            AppLogger.setDebugMode(settings.isDebugMode)
+            AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
+            CompanionHttpHelper.setDefaultDeviceIdentity(id, name)
+            vlcPlaybackRepo.setDeviceIdentity(id, name)
             _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
-            satti.ibraheem.util.AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
+            AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
         }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
             prefsRepo.settingsFlow.collectLatest { settings ->
-                satti.ibraheem.util.AppLogger.setDebugMode(settings.isDebugMode)
-                satti.ibraheem.util.AppLogger.setMinLogLevel(settings.logLevel)
+                AppLogger.setDebugMode(settings.isDebugMode)
+                AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
                 _uiState.update { current ->
                     current.copy(
                         hapticEnabled = settings.hapticEnabled,
@@ -112,6 +164,7 @@ class LazyAssViewModel(
                         demoModeUserExplicitlyEnabled = settings.demoModeUserExplicitlyEnabled,
                         themeMode = settings.themeMode,
                         isAmoledDark = settings.isAmoledDark,
+                        isDynamicColor = settings.isDynamicColor,
                         isPortraitLocked = settings.isPortraitLocked,
                         quickTilesRequireUnlock = settings.quickTilesRequireUnlock,
                         quickTilesShutdownDelaySeconds = settings.quickTilesShutdownDelaySeconds,
@@ -122,6 +175,10 @@ class LazyAssViewModel(
                     )
                 }
                 vlcPlaybackRepo.setSeekSeconds(settings.vlcSeekSeconds)
+                vlcPlaybackRepo.setActiveProfile(
+                    _uiState.value.selectedProfile,
+                    settings.demoModeUserExplicitlyEnabled
+                )
             }
         }
     }
@@ -136,7 +193,7 @@ class LazyAssViewModel(
                         host = "192.168.1.100",
                         agentPort = 5000,
                         vlcPort = 8080,
-                        vlcPassword = "admin",
+                        vlcPassword = "",
                         macAddress = "00:11:22:33:44:55",
                         osType = "WINDOWS",
                         isDefault = true
@@ -144,7 +201,6 @@ class LazyAssViewModel(
                     dao.insertProfile(defaultProfile)
                     prefsRepo.markProfilesInitialized()
                 } else if (entities.isEmpty()) {
-                    // User has deleted all profiles: state must reflect no profiles
                     _uiState.update {
                         it.copy(
                             profiles = emptyList(),
@@ -152,7 +208,8 @@ class LazyAssViewModel(
                         )
                     }
                     vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
-                    sseEventsJob?.cancel()
+                    connectionCoordinator.stopSystemEventStream()
+                    connectionCoordinator.stopVlcEventStream()
                 } else {
                     val domainProfiles = entities.map { it.toDomain() }
                     val currentSelected = _uiState.value.selectedProfile
@@ -164,11 +221,12 @@ class LazyAssViewModel(
                     val profileChanged = currentSelected == null ||
                         currentSelected.id != selected?.id ||
                         currentSelected.host != selected?.host ||
-                        currentSelected.vlcPort != selected?.vlcPort ||
                         currentSelected.agentPort != selected?.agentPort ||
-                        currentSelected.vlcPassword != selected?.vlcPassword ||
-                        currentSelected.encryptionKey != selected?.encryptionKey ||
+                        currentSelected.useHttps != selected?.useHttps ||
                         currentSelected.authToken != selected?.authToken
+
+                    val repoOutOfSync = vlcPlaybackRepo.activeProfile != selected ||
+                        vlcPlaybackRepo.isSimulatedMode != isSimulated
 
                     _uiState.update {
                         it.copy(
@@ -178,10 +236,15 @@ class LazyAssViewModel(
                         )
                     }
 
-                    if (profileChanged) {
+                    if (profileChanged || repoOutOfSync) {
                         vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
-                        refreshConnectionStatus(isManual = false)
-                        startVlcEventStream(selected)
+                    }
+
+                    if (profileChanged) {
+                        connectionCoordinator.resetTrackingForProfileSwitch()
+                        if (_isAppInForeground.value) {
+                            refreshConnectionStatus(isManual = false)
+                        }
                     }
                 }
             }
@@ -290,7 +353,7 @@ class LazyAssViewModel(
     fun setAutoHeartbeatEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoHeartbeatEnabled(enabled) }
         triggerClickHaptic()
-        if (enabled) {
+        if (enabled && _isAppInForeground.value) {
             refreshConnectionStatus(isManual = false)
         }
     }
@@ -299,7 +362,9 @@ class LazyAssViewModel(
         val clamped = seconds.coerceIn(1, 120)
         viewModelScope.launch { prefsRepo.setHeartbeatIntervalSeconds(clamped) }
         triggerClickHaptic()
-        startHeartbeat()
+        if (_isAppInForeground.value) {
+            connectionCoordinator.startHeartbeat()
+        }
     }
 
     fun setVlcSeekSeconds(seconds: Int) {
@@ -309,10 +374,20 @@ class LazyAssViewModel(
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                isSimulatedMode = enabled,
+                demoModeUserExplicitlyEnabled = enabled
+            )
+        }
         viewModelScope.launch { prefsRepo.setDemoModeExplicit(enabled) }
         triggerClickHaptic()
+        if (enabled) {
+            connectionCoordinator.stopSystemEventStream()
+            connectionCoordinator.stopVlcEventStream()
+        }
         vlcPlaybackRepo.setActiveProfile(_uiState.value.selectedProfile, enabled)
-        if (!enabled) {
+        if (!enabled && _isAppInForeground.value) {
             refreshConnectionStatus(isManual = false)
         }
     }
@@ -327,9 +402,9 @@ class LazyAssViewModel(
         triggerClickHaptic()
     }
 
-    fun toggleThemeMode(isCurrentlyDark: Boolean) {
-        val nextMode = if (isCurrentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK
-        setThemeMode(nextMode)
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
+        triggerClickHaptic()
     }
 
     fun setPortraitLocked(locked: Boolean) {
@@ -385,455 +460,68 @@ class LazyAssViewModel(
         triggerClickHaptic()
     }
 
-    // --- CONNECTION MONITORING & PROFILES ---
+    // --- CONNECTION MONITORING & PAIRING DELEGATES ---
 
-    private fun startHeartbeat() {
-        heartbeatJob?.cancel()
-        heartbeatJob = viewModelScope.launch {
-            while (isActive) {
-                val interval = _uiState.value.heartbeatIntervalSeconds.coerceAtLeast(1)
-                delay(interval * 1000L)
-                if (_uiState.value.autoHeartbeatEnabled && !_uiState.value.isSimulatedMode) {
-                    refreshConnectionStatus(isManual = false)
-                }
-            }
-        }
-    }
-
-    fun selectProfile(profile: PcProfile) {
-        triggerClickHaptic()
-        _uiState.update { it.copy(selectedProfile = profile, deviceRole = profile.role) }
-        viewModelScope.launch {
-            prefsRepo.setDeviceRole(profile.role)
-        }
-        vlcPlaybackRepo.setActiveProfile(profile, _uiState.value.isSimulatedMode)
-        refreshConnectionStatus(isManual = true)
-        startVlcEventStream(profile)
-    }
+    fun selectProfile(profile: PcProfile) = connectionCoordinator.selectProfile(profile)
 
     fun toggleSimulatedMode() {
         triggerClickHaptic()
-        val next = !_uiState.value.isSimulatedMode
-        setDemoModeEnabled(next)
+        setDemoModeEnabled(!_uiState.value.isSimulatedMode)
     }
 
-    fun refreshConnectionStatus(isManual: Boolean = false) {
-        val profile = _uiState.value.selectedProfile ?: return
-        pingJob?.cancel()
+    fun retrustCurrentHostCert() = connectionCoordinator.retrustCurrentHostCert()
 
-        if (isManual) {
-            vlcPlaybackRepo.resetReconnection()
-        }
+    fun refreshConnectionStatus(isManual: Boolean = false) =
+        connectionCoordinator.refreshConnectionStatus(isManual)
 
-        pingJob = viewModelScope.launch {
-            _uiState.update { it.copy(isCheckingConnection = true) }
-
-            if (_uiState.value.isSimulatedMode) {
-                delay(250)
-                _uiState.update {
-                    it.copy(
-                        isCompanionOnline = true,
-                        companionLatencyMs = 8L,
-                        isVlcOnline = true,
-                        vlcLatencyMs = 12L,
-                        isCheckingConnection = false,
-                        lastCheckedTimestamp = System.currentTimeMillis(),
-                        connectionError = null,
-                        displayBrightnessState = satti.ibraheem.model.DisplayBrightnessState(
-                            isSupported = true,
-                            currentBrightness = 80,
-                            selectedMonitorId = null,
-                            monitors = listOf(
-                                satti.ibraheem.model.DisplayMonitor("0", "LG UltraWide 34\"", 80),
-                                satti.ibraheem.model.DisplayMonitor("1", "Dell 27\" 4K", 65)
-                            )
-                        )
-                    )
-                }
-                if (isManual) {
-                    triggerSuccessHaptic()
-                    showNotification("Connection active: 8ms latency [Simulator]")
-                }
-                return@launch
-            }
-
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            val statusResult = systemRepo.checkStatus(profile, devId, devName)
-            val online = statusResult.isOnline
-            val latency = statusResult.latencyMs
-            val modeMismatch = statusResult.modeMismatchWarning
-            val vlcRes = vlcMediaRepo.getStatus(profile)
-
-            if (statusResult.stateVersion > lastKnownStateVersion) {
-                lastKnownStateVersion = statusResult.stateVersion
-            }
-
-            _uiState.update {
-                it.copy(
-                    isCompanionOnline = online,
-                    companionLatencyMs = latency,
-                    isVlcOnline = vlcRes.isConnected,
-                    vlcLatencyMs = vlcRes.latencyMs,
-                    vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(isConnected = false),
-                    isCheckingConnection = false,
-                    lastCheckedTimestamp = System.currentTimeMillis(),
-                    modeMismatchWarning = modeMismatch,
-                    deviceRole = statusResult.deviceRole,
-                    stateVersion = statusResult.stateVersion,
-                    connectionError = if (!online && !vlcRes.isConnected) {
-                        modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
-                    } else modeMismatch
-                )
-            }
-
-            vlcPlaybackRepo.updateStatus(vlcRes)
-            if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != profile.role) {
-                val updatedProfile = profile.copy(role = statusResult.deviceRole)
-                dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
-                _uiState.update { it.copy(selectedProfile = updatedProfile) }
-            }
-
-            if (modeMismatch != null) {
-                if (statusResult.isE2eeEnabled && !profile.useHttps && profile.encryptionKey.isNotBlank() && !profile.isE2eeEnabled) {
-                    val healed = profile.copy(isE2eeEnabled = true)
-                    dao.updateProfile(PcProfileEntity.fromDomain(healed))
-                    _uiState.update { it.copy(selectedProfile = healed, modeMismatchWarning = null) }
-                } else {
-                    triggerErrorHaptic()
-                    showNotification("⚠️ Server Rejection: $modeMismatch", isError = true)
-                }
-            }
-
-            if (online) {
-                systemRepo.getSystemAudio(profile).onSuccess { audio ->
-                    _uiState.update { it.copy(systemAudio = audio) }
-                }.onFailure { err ->
-                    handleRejectionError(err.message)
-                }
-                systemRepo.getDisplayBrightnessStatus(profile).onSuccess { brightnessState ->
-                    _uiState.update {
-                        it.copy(
-                            displayBrightnessState = brightnessState,
-                            displayBrightness = brightnessState.effectiveBrightness
-                        )
-                    }
-                }.onFailure { err ->
-                    handleRejectionError(err.message)
-                }
-                refreshConnectedClients()
-                startSystemEventStream(profile)
-            }
-
-            if (vlcRes.isConnected) {
-                startVlcEventStream(profile)
-            } else {
-                vlcPlaybackRepo.stopStream()
-            }
-
-            if (isManual) {
-                if (modeMismatch != null) {
-                    triggerErrorHaptic()
-                    showNotification("⚠️ Connection Mode Mismatch: $modeMismatch", isError = true)
-                } else if (online || vlcRes.isConnected) {
-                    triggerSuccessHaptic()
-                    showNotification("Connected to ${profile.name} (${latency ?: vlcRes.latencyMs ?: 0}ms)")
-                } else {
-                    triggerErrorHaptic()
-                    showNotification("Connection failed: PC is unreachable at ${profile.host}", isError = true)
-                }
-            }
-        }
+    fun dismissModeMismatchWarning() {
+        _uiState.update { it.copy(modeMismatchWarning = null) }
     }
 
-    private fun startVlcEventStream(profile: PcProfile?) {
-        if (profile == null) return
-        vlcPlaybackRepo.startStream(
-            profile = profile,
-            onStatus = { status ->
-                _uiState.update { it.copy(isVlcOnline = true, vlcStatus = status) }
-            },
-            onError = { errMsg ->
-                _uiState.update { it.copy(isVlcOnline = false, vlcStatus = it.vlcStatus.copy(isConnected = false)) }
-                AppLogger.w("VlcStream", errMsg)
-            }
-        )
-    }
+    fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) =
+        connectionCoordinator.startSystemEventStream(profile, forceRestart)
 
-    // --- SYSTEM CONTROLS (VOLUME, BRIGHTNESS, POWER, WOL) ---
+    fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) =
+        connectionCoordinator.pairDevice(pin, requestedRole, sig, ts)
 
-    fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) {
-        val profile = _uiState.value.selectedProfile ?: return
-        val delaySec = delayMinutes * 60
-        triggerPowerHaptic()
+    fun connectFromQrPayload(payload: QrConnectionPayload) =
+        connectionCoordinator.connectFromQrPayload(payload)
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isExecutingAction = true) }
+    fun revokeClient(targetDeviceId: String) = connectionCoordinator.revokeClient(targetDeviceId)
 
-            if (_uiState.value.isSimulatedMode) {
-                delay(500)
-                _uiState.update { it.copy(isExecutingAction = false) }
-                triggerSuccessHaptic()
-                if (delaySec > 0) {
-                    startShutdownTimer(delaySec)
-                    showNotification("${action.title} scheduled in $delayMinutes minute(s) [Simulated]")
-                } else {
-                    showNotification("${action.title} executed successfully! [Simulated]")
-                }
-                return@launch
-            }
+    fun updateDeviceName(newName: String) = connectionCoordinator.updateDeviceName(newName)
 
-            val result = systemRepo.executePowerAction(profile, action, delaySec)
-            _uiState.update { it.copy(isExecutingAction = false) }
+    fun refreshConnectedClients() = connectionCoordinator.refreshConnectedClients()
 
-            result.onSuccess { msg ->
-                triggerSuccessHaptic()
-                if (delaySec > 0) startShutdownTimer(delaySec)
-                showNotification(msg)
-            }.onFailure { err ->
-                triggerErrorHaptic()
-                handleRejectionError(err.message)
-                showNotification("${action.title} failed: ${err.message ?: "Could not reach PC companion"}", isError = true)
-            }
-        }
-    }
+    // --- SYSTEM CONTROLS DELEGATES ---
 
-    fun cancelScheduledShutdown() {
-        val profile = _uiState.value.selectedProfile ?: return
-        triggerClickHaptic()
-        timerJob?.cancel()
-        _uiState.update { it.copy(scheduledShutdownSecondsRemaining = null) }
+    fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) =
+        systemControlCoordinator.executePowerAction(action, delayMinutes)
 
-        viewModelScope.launch {
-            if (_uiState.value.isSimulatedMode) {
-                triggerSuccessHaptic()
-                showNotification("Scheduled shutdown cancelled [Simulated]")
-                return@launch
-            }
-            val res = systemRepo.cancelScheduledShutdown(profile)
-            res.onSuccess { msg ->
-                triggerSuccessHaptic()
-                showNotification(msg)
-            }.onFailure { err ->
-                triggerErrorHaptic()
-                handleRejectionError(err.message)
-                showNotification("Cancel failed: ${err.message}", isError = true)
-            }
-        }
-    }
+    fun cancelScheduledShutdown() = systemControlCoordinator.cancelScheduledShutdown()
 
-    private fun startShutdownTimer(initialSeconds: Int) {
-        timerJob?.cancel()
-        _uiState.update { it.copy(scheduledShutdownSecondsRemaining = initialSeconds) }
-        timerJob = viewModelScope.launch {
-            var remaining = initialSeconds
-            while (remaining > 0 && isActive) {
-                delay(1000)
-                remaining -= 1
-                _uiState.update { it.copy(scheduledShutdownSecondsRemaining = remaining) }
-            }
-            if (remaining <= 0) {
-                _uiState.update { it.copy(scheduledShutdownSecondsRemaining = null) }
-                showNotification("Shutdown timer expired - PC powering down")
-            }
-        }
-    }
+    fun setSystemVolume(newVolume: Int) = systemControlCoordinator.setSystemVolume(newVolume)
 
-    fun setSystemVolume(newVolume: Int) {
-        val clamped = newVolume.coerceIn(0, 100)
-        lastKnownStateVersion++
-        triggerSliderTickHaptic()
-        _uiState.update { it.copy(systemAudio = it.systemAudio.copy(volume = clamped, isMuted = false)) }
+    fun stepSystemVolume(delta: Int) = systemControlCoordinator.stepSystemVolume(delta)
 
-        val profile = _uiState.value.selectedProfile ?: return
-        if (_uiState.value.isSimulatedMode) return
+    fun toggleSystemMute() = systemControlCoordinator.toggleSystemMute()
 
-        volumeJob?.cancel()
-        volumeJob = viewModelScope.launch {
-            delay(50)
-            systemRepo.setSystemVolume(profile, clamped).onFailure { err ->
-                triggerErrorHaptic()
-                handleRejectionError(err.message)
-                showNotification("System volume error: ${err.message ?: "Could not reach PC"}", isError = true)
-            }
-        }
-    }
+    fun selectBrightnessMonitor(monitorId: String?) =
+        systemControlCoordinator.selectBrightnessMonitor(monitorId)
 
-    fun stepSystemVolume(delta: Int) {
-        triggerClickHaptic()
-        setSystemVolume(_uiState.value.systemAudio.volume + delta)
-    }
+    fun setDisplayBrightness(newBrightness: Int) =
+        systemControlCoordinator.setDisplayBrightness(newBrightness)
 
-    fun toggleSystemMute() {
-        triggerClickHaptic()
-        lastKnownStateVersion++
-        val newMute = !_uiState.value.systemAudio.isMuted
-        _uiState.update { it.copy(systemAudio = it.systemAudio.copy(isMuted = newMute)) }
+    fun stepDisplayBrightness(delta: Int) = systemControlCoordinator.stepDisplayBrightness(delta)
 
-        val profile = _uiState.value.selectedProfile ?: return
-        if (_uiState.value.isSimulatedMode) return
+    fun sendWakeOnLan() = systemControlCoordinator.sendWakeOnLan()
 
-        viewModelScope.launch {
-            systemRepo.toggleMute(profile, newMute).onFailure { err ->
-                triggerErrorHaptic()
-                handleRejectionError(err.message)
-                showNotification("Mute toggle error: ${err.message ?: "Could not reach PC"}", isError = true)
-            }
-        }
-    }
-
-    fun selectBrightnessMonitor(monitorId: String?) {
-        triggerClickHaptic()
-        _uiState.update { current ->
-            val updatedState = current.displayBrightnessState.copy(selectedMonitorId = monitorId)
-            current.copy(
-                displayBrightnessState = updatedState,
-                displayBrightness = updatedState.effectiveBrightness
-            )
-        }
-    }
-
-    fun setDisplayBrightness(newBrightness: Int) {
-        val clamped = newBrightness.coerceIn(0, 100)
-        lastKnownStateVersion++
-        triggerSliderTickHaptic()
-
-        val selectedMonId = _uiState.value.displayBrightnessState.selectedMonitorId
-        _uiState.update { current ->
-            val updatedMonitors = if (selectedMonId != null) {
-                current.displayBrightnessState.monitors.map { m ->
-                    if (m.id == selectedMonId) m.copy(brightness = clamped) else m
-                }
-            } else {
-                current.displayBrightnessState.monitors.map { it.copy(brightness = clamped) }
-            }
-            val nextBrightnessState = current.displayBrightnessState.copy(
-                currentBrightness = clamped,
-                monitors = updatedMonitors
-            )
-            current.copy(
-                displayBrightness = clamped,
-                displayBrightnessState = nextBrightnessState
-            )
-        }
-
-        val profile = _uiState.value.selectedProfile ?: return
-        if (_uiState.value.isSimulatedMode) return
-
-        brightnessJob?.cancel()
-        brightnessJob = viewModelScope.launch {
-            delay(50)
-            systemRepo.setDisplayBrightness(profile, clamped, selectedMonId).onFailure { err ->
-                triggerErrorHaptic()
-                handleRejectionError(err.message)
-                showNotification("Display brightness error: ${err.message ?: "Could not reach PC"}", isError = true)
-            }
-        }
-    }
-
-    fun stepDisplayBrightness(delta: Int) {
-        triggerClickHaptic()
-        val currentVal = _uiState.value.displayBrightnessState.effectiveBrightness
-        setDisplayBrightness(currentVal + delta)
-    }
-
-    fun exportProfilesJson(): String {
-        return satti.ibraheem.util.ProfileBackupUtil.exportToJson(_uiState.value.profiles)
-    }
-
-    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (replaceExisting) {
-                    dao.deleteAllProfiles()
-                }
-                var hasDefault = false
-                val entities = imported.mapIndexed { idx, p ->
-                    val makeDefault = if (!hasDefault && (p.isDefault || (idx == 0 && replaceExisting))) {
-                        hasDefault = true
-                        true
-                    } else {
-                        false
-                    }
-                    PcProfileEntity.fromDomain(p.copy(id = 0, isDefault = makeDefault))
-                }
-                dao.insertAll(entities)
-                triggerSuccessHaptic()
-                showNotification("Successfully imported ${imported.size} PC profile(s)!")
-            } catch (e: Exception) {
-                triggerErrorHaptic()
-                showNotification("Failed to import profiles: ${e.localizedMessage ?: "Database error"}", isError = true)
-            }
-        }
-    }
-
-    fun sendWakeOnLan() {
-        val profile = _uiState.value.selectedProfile ?: return
-        triggerPowerHaptic()
-
-        if (!profile.isWolEnabled) {
-            triggerErrorHaptic()
-            showNotification("Wake-on-LAN is disabled for this PC in configurations", isError = true)
-            return
-        }
-
-        if (profile.macAddress.isBlank()) {
-            triggerErrorHaptic()
-            showNotification("Please set MAC address in Profile settings to use Wake-on-LAN", isError = true)
-            return
-        }
-
-        viewModelScope.launch {
-            if (_uiState.value.isSimulatedMode) {
-                triggerSuccessHaptic()
-                showNotification("Wake-on-LAN magic packet sent to ${profile.macAddress} [Simulated]")
-                return@launch
-            }
-            systemRepo.sendWakeOnLan(profile.macAddress).onSuccess {
-                triggerSuccessHaptic()
-                showNotification(it)
-            }.onFailure {
-                triggerErrorHaptic()
-                showNotification("WOL error: ${it.message}", isError = true)
-            }
-        }
-    }
-
-    fun executeSystemMediaAction(action: SystemMediaAction) {
-        val profile = _uiState.value.selectedProfile
-        triggerClickHaptic()
-
-        if (_uiState.value.isSimulatedMode || profile == null) {
-            triggerSuccessHaptic()
-            showNotification("${action.displayName} simulated (Spotify/YouTube/Media)")
-            return
-        }
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isExecutingAction = true) }
-            val result = systemRepo.executeSystemMediaAction(profile, action)
-            _uiState.update { it.copy(isExecutingAction = false) }
-
-            result.onSuccess {
-                triggerSuccessHaptic()
-                showNotification("Media: ${action.displayName}")
-            }.onFailure { err ->
-                triggerErrorHaptic()
-                handleRejectionError(err.message)
-                showNotification("Media action failed: ${err.message}", isError = true)
-            }
-        }
-    }
+    fun executeSystemMediaAction(action: SystemMediaAction) =
+        systemControlCoordinator.executeSystemMediaAction(action)
 
     // --- VLC PLAYER DELEGATES ---
 
-    fun setVlcScreenActive(active: Boolean) {
-        _isVlcScreenActive.value = active
-    }
-
-    fun syncVlcNotification() {
-        vlcPlaybackRepo.syncNotification()
-    }
+    fun syncVlcNotification() = vlcPlaybackRepo.syncNotification()
 
     fun vlcTogglePlayPause() {
         triggerClickHaptic()
@@ -880,9 +568,7 @@ class LazyAssViewModel(
         vlcPlaybackRepo.setPlaybackRate(rate)
     }
 
-    fun fetchVlcPlaylist() {
-        vlcPlaybackRepo.fetchPlaylist()
-    }
+    fun fetchVlcPlaylist() = vlcPlaybackRepo.fetchPlaylist()
 
     fun playVlcPlaylistItem(itemId: String) {
         triggerClickHaptic()
@@ -893,17 +579,71 @@ class LazyAssViewModel(
         triggerClickHaptic()
         _uiState.update { it.copy(selectedAudioTrackId = trackId) }
         vlcPlaybackRepo.setAudioTrack(trackId)
-        showNotification("Audio track changed")
+        val trackName = _uiState.value.vlcStatus.audioTracks.find { it.id == trackId }?.name
+        showNotification(if (trackName != null) "Audio: $trackName" else "Audio track changed")
     }
 
     fun setVlcSubtitleTrack(trackId: Int) {
         triggerClickHaptic()
         _uiState.update { it.copy(selectedSubtitleTrackId = trackId) }
         vlcPlaybackRepo.setSubtitleTrack(trackId)
-        showNotification(if (trackId < 0) "Subtitles disabled" else "Subtitle track changed")
+        val trackName = _uiState.value.vlcStatus.subtitleTracks.find { it.id == trackId }?.name
+        showNotification(
+            when {
+                trackId < 0 -> "Subtitles disabled"
+                trackName != null -> "Subtitles: $trackName"
+                else -> "Subtitle track changed"
+            }
+        )
     }
 
-    // --- PROFILE CRUD ---
+    fun setVlcSubtitleScale(scalePercent: Int) {
+        triggerClickHaptic()
+        val clamped = scalePercent.coerceIn(10, 500)
+        vlcPlaybackRepo.setSubtitleScale(clamped)
+        showNotification("Subtitle scale: $clamped%")
+    }
+
+    fun stepVlcSubtitleScale(deltaPercent: Int) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.stepSubtitleScale(deltaPercent)
+    }
+
+    fun resetVlcSubtitleScale() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.resetSubtitleScale()
+        showNotification("Subtitle scale reset to 100%")
+    }
+
+    // --- PROFILE CRUD & BACKUP ---
+
+    fun exportProfilesJson(): String = ProfileBackupUtil.exportToJson(_uiState.value.profiles)
+
+    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (replaceExisting) {
+                    dao.deleteAllProfiles()
+                }
+                var hasDefault = false
+                val entities = imported.mapIndexed { idx, p ->
+                    val makeDefault = if (!hasDefault && (p.isDefault || (idx == 0 && replaceExisting))) {
+                        hasDefault = true
+                        true
+                    } else {
+                        false
+                    }
+                    PcProfileEntity.fromDomain(p.copy(id = 0, isDefault = makeDefault))
+                }
+                dao.insertAll(entities)
+                triggerSuccessHaptic()
+                showNotification("Successfully imported ${imported.size} PC profile(s)!")
+            } catch (e: Exception) {
+                triggerErrorHaptic()
+                showNotification("Failed to import profiles: ${e.localizedMessage ?: "Database error"}", isError = true)
+            }
+        }
+    }
 
     fun saveProfile(profile: PcProfile) {
         triggerClickHaptic()
@@ -948,199 +688,7 @@ class LazyAssViewModel(
         }
     }
 
-    private fun handleRejectionError(rawMessage: String?) {
-        val msg = rawMessage ?: return
-        if (msg.contains("Mismatch", ignoreCase = true) ||
-            msg.contains("Forbidden", ignoreCase = true) ||
-            msg.contains("Unauthorized", ignoreCase = true) ||
-            msg.contains("Decryption failed", ignoreCase = true) ||
-            msg.contains("E2EE", ignoreCase = true)
-        ) {
-            _uiState.update { it.copy(modeMismatchWarning = msg) }
-            triggerErrorHaptic()
-            showNotification("⚠️ Server Rejection: $msg", isError = true)
-        }
-    }
-
-    fun dismissModeMismatchWarning() {
-        _uiState.update { it.copy(modeMismatchWarning = null) }
-    }
-
-    fun startSystemEventStream(profile: PcProfile?) {
-        if (profile == null || _uiState.value.isSimulatedMode) return
-        sseEventsJob?.cancel()
-        sseEventsJob = viewModelScope.launch {
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            systemRepo.streamSystemEvents(profile, devId, devName).collect { event ->
-                if (event.version >= lastKnownStateVersion) {
-                    lastKnownStateVersion = event.version
-                    _uiState.update { current ->
-                        var updatedAudio = current.systemAudio
-                        if (event.volume != null) {
-                            updatedAudio = updatedAudio.copy(volume = event.volume, isMuted = event.muted ?: false)
-                        } else if (event.muted != null) {
-                            updatedAudio = updatedAudio.copy(isMuted = event.muted)
-                        }
-                        var updatedBrightness = current.displayBrightness
-                        var updatedBrightnessState = current.displayBrightnessState
-                        if (event.brightness != null) {
-                            updatedBrightness = event.brightness
-                            updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
-                        }
-                        current.copy(
-                            systemAudio = updatedAudio,
-                            displayBrightness = updatedBrightness,
-                            displayBrightnessState = updatedBrightnessState,
-                            stateVersion = event.version,
-                            isSseConnected = true
-                        )
-                    }
-                    if (event.event == "client_paired" || event.event == "client_revoked") {
-                        refreshConnectedClients()
-                    }
-                }
-            }
-        }
-    }
-
-    fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) {
-        val profile = _uiState.value.selectedProfile ?: return
-        triggerClickHaptic()
-        viewModelScope.launch {
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            _uiState.update { it.copy(isExecutingAction = true) }
-            val res = systemRepo.pairDevice(profile, pin, devId, devName, requestedRole, sig, ts)
-            _uiState.update { it.copy(isExecutingAction = false) }
-            res.onSuccess { pairRes ->
-                triggerSuccessHaptic()
-                prefsRepo.setDeviceRole(pairRes.role)
-                val newAuthToken = pairRes.token.ifBlank { profile.authToken }
-                if (pairRes.token.isNotBlank()) {
-                    prefsRepo.setDeviceToken(pairRes.token)
-                }
-                val updatedKey = if (!pairRes.e2eeKey.isNullOrBlank() && !profile.useHttps) {
-                    pairRes.e2eeKey
-                } else {
-                    profile.encryptionKey
-                }
-                val effectiveE2ee = if (profile.useHttps) false else (profile.isE2eeEnabled || updatedKey.isNotBlank())
-                val updatedProfile = profile.copy(
-                    authToken = newAuthToken,
-                    encryptionKey = updatedKey,
-                    isE2eeEnabled = effectiveE2ee,
-                    role = pairRes.role
-                )
-                dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
-                _uiState.update {
-                    it.copy(
-                        selectedProfile = updatedProfile,
-                        deviceRole = pairRes.role,
-                        modeMismatchWarning = null
-                    )
-                }
-                showNotification("Paired with ${profile.name} as ${pairRes.role.uppercase()}")
-                refreshConnectedClients()
-                refreshConnectionStatus(isManual = false)
-            }.onFailure { err ->
-                triggerErrorHaptic()
-                showNotification("Pairing failed: ${err.message}", isError = true)
-            }
-        }
-    }
-
-    fun connectFromQrPayload(payload: QrConnectionPayload) {
-        viewModelScope.launch {
-            triggerSuccessHaptic()
-            val existingList = dao.getAllProfiles().first()
-            val baseDomain = payload.toDomainProfile()
-            // Always create a new profile when scanning QR. If a profile with the same name exists, append role/counter
-            val nameCount = existingList.count { it.name.startsWith(baseDomain.name) }
-            val uniqueName = if (nameCount > 0) {
-                "${baseDomain.name} (${payload.role.replaceFirstChar { it.uppercase() }}${if (nameCount > 1) " $nameCount" else ""})"
-            } else {
-                baseDomain.name
-            }
-            val effectiveE2ee = !payload.useHttps && (payload.isE2eeEnabled || payload.encryptionKey.isNotBlank())
-            val effectiveKey = if (payload.useHttps) "" else payload.encryptionKey
-            val profileToSave = baseDomain.copy(
-                id = 0L,
-                name = uniqueName,
-                isDefault = existingList.isEmpty(),
-                isE2eeEnabled = effectiveE2ee,
-                encryptionKey = effectiveKey,
-                useHttps = payload.useHttps,
-                role = payload.role
-            )
-            val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
-            val finalProfile = profileToSave.copy(id = newId)
-
-            _uiState.update {
-                it.copy(
-                    selectedProfile = finalProfile,
-                    deviceRole = payload.role,
-                    isSimulatedMode = false,
-                    modeMismatchWarning = null
-                )
-            }
-            prefsRepo.setDeviceRole(payload.role)
-            if (payload.token.isNotBlank()) {
-                prefsRepo.setDeviceToken(payload.token)
-            }
-
-            showNotification("Added & connected to ${finalProfile.name} as ${payload.role.uppercase()}")
-
-            // Always pair or sync if token is missing, pin was provided, sig provided, or if E2EE key is missing on HTTP
-            val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
-            if (payload.token.isBlank() || payload.pin.isNotBlank() || (!payload.useHttps && finalProfile.encryptionKey.isBlank()) || payload.sig.isNotBlank()) {
-                pairDevice(pairPin, requestedRole = payload.role, sig = payload.sig, ts = payload.ts)
-            } else {
-                refreshConnectionStatus(isManual = true)
-            }
-        }
-    }
-
-    fun revokeClient(targetDeviceId: String) {
-        val profile = _uiState.value.selectedProfile ?: return
-        triggerClickHaptic()
-        viewModelScope.launch {
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            systemRepo.revokeClient(profile, targetDeviceId, devId, devName)
-                .onSuccess {
-                    triggerSuccessHaptic()
-                    showNotification("Revoked device remote access")
-                    refreshConnectedClients()
-                }
-                .onFailure { err ->
-                    triggerErrorHaptic()
-                    showNotification("Revoke failed: ${err.message}", isError = true)
-                }
-        }
-    }
-
-    fun updateDeviceName(newName: String) {
-        triggerClickHaptic()
-        viewModelScope.launch {
-            prefsRepo.setDeviceName(newName)
-            _uiState.update { it.copy(deviceName = newName) }
-            showNotification("Device name updated to '$newName'")
-            refreshConnectedClients()
-        }
-    }
-
-    fun refreshConnectedClients() {
-        val profile = _uiState.value.selectedProfile ?: return
-        if (_uiState.value.isSimulatedMode) return
-        viewModelScope.launch {
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            systemRepo.getClients(profile, devId, devName).onSuccess { clients ->
-                _uiState.update { it.copy(connectedClients = clients) }
-            }
-        }
-    }
+    // --- NOTIFICATIONS, LOGGING & NAVIGATION ---
 
     fun clearNotification() {
         _uiState.update { it.copy(lastNotification = null) }
@@ -1148,9 +696,9 @@ class LazyAssViewModel(
 
     private fun showNotification(message: String, isError: Boolean = false) {
         if (isError) {
-            satti.ibraheem.util.AppLogger.e("Notification", message)
+            AppLogger.e("Notification", message)
         } else {
-            satti.ibraheem.util.AppLogger.i("Notification", message)
+            AppLogger.i("Notification", message)
         }
         _uiState.update {
             it.copy(lastNotification = UiNotification(message = message, isError = isError))
@@ -1160,38 +708,36 @@ class LazyAssViewModel(
     fun setDebugMode(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setDebugMode(enabled)
-            satti.ibraheem.util.AppLogger.setDebugMode(enabled)
-            satti.ibraheem.util.AppLogger.i("Settings", "Debug mode set to $enabled")
+            AppLogger.setDebugMode(enabled)
+            if (enabled) {
+                AppLogger.i("Settings", "Debug mode enabled")
+            }
         }
     }
 
-    fun setLogLevel(level: satti.ibraheem.model.LogLevel) {
+    fun setLogLevel(level: LogLevel) {
         viewModelScope.launch {
+            AppLogger.setMinLogLevel(level, pruneBuffered = true)
             prefsRepo.setLogLevel(level)
-            satti.ibraheem.util.AppLogger.setMinLogLevel(level)
-            satti.ibraheem.util.AppLogger.i("Settings", "Log level set to ${level.label}")
+            AppLogger.i("Settings", "Log level set to ${level.label}")
         }
     }
 
     fun clearLogs() {
-        satti.ibraheem.util.AppLogger.clear()
+        AppLogger.clear()
         showNotification("Application logs cleared")
+    }
+
+    fun setCurrentTabName(tabName: String) {
+        if (_uiState.value.currentTabName == tabName) return
+        _uiState.update { it.copy(currentTabName = tabName) }
     }
 
     override fun onCleared() {
         super.onCleared()
         VlcMediaNotificationManager.cancelNotification(getApplication())
         vlcPlaybackRepo.stopStream()
-        sseEventsJob?.cancel()
-        pingJob?.cancel()
-        timerJob?.cancel()
-        heartbeatJob?.cancel()
-        volumeJob?.cancel()
-        brightnessJob?.cancel()
-    }
-
-    companion object {
-        val PYTHON_COMPANION_SCRIPT =
-            CompanionScriptConstants.PYTHON_COMPANION_SCRIPT
+        connectionCoordinator.onCleared()
+        systemControlCoordinator.onCleared()
     }
 }

@@ -1,0 +1,726 @@
+import copy
+import datetime
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import sys
+import threading
+import time
+
+from server.config import (
+    BASE_DIR,
+    CERT_RENEW_BEFORE_DAYS,
+    DISCOVERY_PORT,
+    IDLE_RESTART_THRESHOLD,
+    OS_NAME,
+    _check_output_quiet,
+    _run_cmd_quiet,
+    cli_args,
+    load_settings,
+    logger,
+    notify_web_subscribers,
+    runtime_state,
+    save_settings,
+)
+
+
+def parse_port_from_argv(default_port=5000):
+    port = default_port
+    try:
+        for idx, arg in enumerate(sys.argv):
+            if arg in ("--port", "-p") and idx + 1 < len(sys.argv):
+                port = int(sys.argv[idx + 1])
+                break
+            if arg.startswith("--port="):
+                port = int(arg.split("=", 1)[1])
+                break
+        else:
+            port = int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", str(default_port))))
+    except Exception:
+        port = default_port
+    return max(1, min(65535, port))
+
+
+def open_dashboard_and_exit(port, reason=None, no_browser=None):
+    if no_browser is None:
+        no_browser = "--no-browser" in sys.argv
+    msg = reason or f"Lazy Assistant Companion Server is already active on port {port}."
+    if sys.stdout is not None:
+        try:
+            print("=" * 60)
+            print(f" [Launcher] {msg}")
+            print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
+            print("=" * 60)
+        except Exception:
+            pass
+    if not no_browser:
+        try:
+            import webbrowser
+
+            webbrowser.open(f"http://localhost:{port}")
+        except Exception:
+            pass
+    sys.exit(0)
+
+
+def check_already_running_early():
+    """Detect before heavy imports if an instance is already listening on the configured port."""
+    port = parse_port_from_argv(5000)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                open_dashboard_and_exit(
+                    port,
+                    reason=f"Lazy Assistant Companion Server is already active on port {port}.",
+                )
+    except SystemExit:
+        raise
+    except Exception:
+        pass
+
+
+# =============================================================================
+# Network Adapter Discovery (Cached + shell=False)
+# =============================================================================
+
+class AdapterManager:
+    """Detects and ranks IPv4 network adapters with a short TTL cache."""
+
+    def __init__(self, ttl_seconds=8.0):
+        self.ttl_seconds = ttl_seconds
+        self._lock = threading.Lock()
+        self._cache = []
+        self._last_scan = 0.0
+
+    @staticmethod
+    def _is_wifi_name(name_lower):
+        if any(k in name_lower for k in ("wi-fi", "wifi", "wireless", "wlan", "802.11", "airport")):
+            return True
+        return name_lower.startswith(("wl", "wlan", "wlp", "wlo", "wlx"))
+
+    @staticmethod
+    def _is_virtual_adapter(ad):
+        name = (ad.get("name") or "").lower()
+        virtual_keywords = (
+            "vethernet",
+            "hyper-v",
+            "virtual",
+            "vmware",
+            "vmnet",
+            "vbox",
+            "wsl",
+            "loopback",
+            "pseudo",
+            "teredo",
+            "isatap",
+            "docker",
+            "tailscale",
+            "zerotier",
+            "wireguard",
+            "openvpn",
+            "nordlynx",
+            "protonvpn",
+            "mullvad",
+            "cloudflare",
+            "warp",
+            "anyconnect",
+            "pangp",
+            "globalprotect",
+            "fortinet",
+            "hamachi",
+            "radmin",
+            "softether",
+            "bluetooth",
+            "npcap",
+            "wi-fi direct",
+            "hosted network",
+            "wintun",
+            "tap-windows",
+            "tun-windows",
+            "tunnel",
+            "virbr",
+            "br-",
+            "veth",
+            "utun",
+        )
+        if any(v in name for v in virtual_keywords):
+            return True
+        if name.startswith(("local area connection*", "tun", "tap", "wg", "zt", "awdl", "llw", "feth")):
+            return True
+        if re.search(r"\b(tun|tap|wg|zt|veth|virbr)\d*\b", name):
+            return True
+        return False
+
+    @classmethod
+    def _adapter_rank(cls, ad):
+        name = ad["name"].lower()
+        ip = ad["ip"]
+        score = 100
+
+        if cls._is_virtual_adapter(ad):
+            score -= 120
+        elif cls._is_wifi_name(name):
+            score += 100
+        elif "ethernet" in name or re.search(r"\blan\b", name) or name.startswith(("eth", "enp", "eno", "ens", "en")):
+            score += 25
+
+        if ip.startswith("169.254."):
+            score -= 150
+        elif ip.startswith("192.168."):
+            score += 15
+        elif ip.startswith("10.") or re.match(r"^172\.(1[6-9]|2\d|3[0-1])\.", ip):
+            score += 10
+        return -score
+
+    def _scan_adapters(self):
+        adapters = []
+        try:
+            import psutil
+
+            for iface_name, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    if addr.family == socket.AF_INET and addr.address != "127.0.0.1":
+                        bcast = addr.broadcast or "255.255.255.255"
+                        adapters.append({"name": iface_name, "ip": addr.address, "broadcast": bcast})
+            if adapters:
+                return self._finalize(adapters)
+        except Exception:
+            pass
+
+        if "windows" in OS_NAME:
+            try:
+                raw = _check_output_quiet(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "Get-NetIPAddress -AddressFamily IPv4 | Select-Object -Property InterfaceAlias, IPAddress, PrefixLength | ConvertTo-Json",
+                    ],
+                    timeout=3.0,
+                ).strip()
+                if raw:
+                    items = json.loads(raw)
+                    if isinstance(items, dict):
+                        items = [items]
+                    for item in items:
+                        ip = item.get("IPAddress")
+                        alias = item.get("InterfaceAlias", "Adapter")
+                        prefix = item.get("PrefixLength", 24)
+                        if ip and ip != "127.0.0.1" and "loopback" not in alias.lower():
+                            try:
+                                net = ipaddress.IPv4Network(f"{ip}/{prefix}", strict=False)
+                                bcast = str(net.broadcast_address)
+                            except Exception:
+                                bcast = "255.255.255.255"
+                            adapters.append({"name": alias, "ip": ip, "broadcast": bcast})
+            except Exception:
+                pass
+
+            if not adapters:
+                try:
+                    out = _check_output_quiet(["ipconfig", "/all"], timeout=3.0)
+                    current_adapter = "Ethernet/Wi-Fi"
+                    current_ip = None
+                    current_mask = "255.255.255.0"
+                    for line in out.splitlines():
+                        line_s = line.strip()
+                        if line and not line.startswith(" ") and ":" in line:
+                            current_adapter = line.split(":")[0].strip()
+                            current_ip = None
+                        elif "IPv4 Address" in line_s or "IP Address" in line_s:
+                            m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line_s)
+                            if m:
+                                current_ip = m.group(1)
+                        elif "Subnet Mask" in line_s:
+                            m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line_s)
+                            if m:
+                                current_mask = m.group(1)
+                        if current_ip and current_ip != "127.0.0.1":
+                            try:
+                                net = ipaddress.IPv4Network(f"{current_ip}/{current_mask}", strict=False)
+                                bcast = str(net.broadcast_address)
+                            except Exception:
+                                bcast = "255.255.255.255"
+                            adapters.append({"name": current_adapter, "ip": current_ip, "broadcast": bcast})
+                            current_ip = None
+                except Exception:
+                    pass
+
+        elif "darwin" in OS_NAME:
+            try:
+                out = _check_output_quiet(["ifconfig"], timeout=3.0)
+                current_iface = "en0"
+                for line in out.splitlines():
+                    if line and not line.startswith("\t") and not line.startswith(" "):
+                        current_iface = line.split(":")[0]
+                    elif "inet " in line:
+                        parts = line.strip().split()
+                        if len(parts) >= 2:
+                            ip = parts[1]
+                            bcast = "255.255.255.255"
+                            if "broadcast" in parts and parts.index("broadcast") + 1 < len(parts):
+                                bcast = parts[parts.index("broadcast") + 1]
+                            if ip != "127.0.0.1":
+                                adapters.append({"name": current_iface, "ip": ip, "broadcast": bcast})
+            except Exception:
+                pass
+
+        else:
+            try:
+                out = _check_output_quiet(["ip", "-4", "-o", "addr", "show"], timeout=3.0)
+                for line in out.splitlines():
+                    parts = line.strip().split()
+                    if len(parts) >= 4:
+                        iface = parts[1]
+                        ip = parts[3].split("/")[0]
+                        bcast = "255.255.255.255"
+                        if "brd" in parts and parts.index("brd") + 1 < len(parts):
+                            bcast = parts[parts.index("brd") + 1]
+                        if iface != "lo" and ip != "127.0.0.1":
+                            adapters.append({"name": iface, "ip": ip, "broadcast": bcast})
+            except Exception:
+                pass
+
+        if not adapters:
+            try:
+                host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
+                for i, ip in enumerate(host_ips):
+                    if ip != "127.0.0.1":
+                        adapters.append({"name": f"Interface {i + 1}", "ip": ip, "broadcast": "255.255.255.255"})
+            except Exception:
+                pass
+
+        return self._finalize(adapters)
+
+    def _finalize(self, adapters):
+        seen_ips = set()
+        filtered = []
+        for ad in adapters:
+            if ad["ip"] in seen_ips:
+                continue
+            seen_ips.add(ad["ip"])
+            if not self._is_virtual_adapter(ad):
+                filtered.append(ad)
+        filtered.sort(key=self._adapter_rank)
+        return filtered
+
+    def get_adapters(self, force=False):
+        with self._lock:
+            now = time.monotonic()
+            if not force and self._cache and (now - self._last_scan) < self.ttl_seconds:
+                return copy.deepcopy(self._cache)
+            scanned = self._scan_adapters()
+            self._cache = scanned
+            self._last_scan = now
+            return copy.deepcopy(scanned)
+
+
+adapter_manager = AdapterManager(ttl_seconds=8.0)
+
+
+def detect_adapters(force=False):
+    return adapter_manager.get_adapters(force=force)
+
+
+def select_network_adapter():
+    adapters = detect_adapters(force=True)
+    st = load_settings()
+    saved_ip = st.get("selected_adapter_ip", "")
+    if saved_ip:
+        for ad in adapters:
+            if ad["ip"] == saved_ip:
+                return ad
+    cli_ad = (
+        cli_args.adapter
+        or os.environ.get("LAZY_ASSISTANT_BROADCAST_ADAPTER", os.environ.get("LAZYASS_BROADCAST_ADAPTER", ""))
+    ).strip()
+    if cli_ad:
+        for ad in adapters:
+            if cli_ad.lower() in ad["name"].lower() or cli_ad == ad["ip"]:
+                return ad
+    return adapters[0] if adapters else None
+
+
+# =============================================================================
+# Self-Signed TLS Certificate Manager (with Expiry Renewal)
+# =============================================================================
+
+class TlsCertManager:
+    """Manages self-signed TLS SAN certificate generation and expiration renewal."""
+
+    @staticmethod
+    def _resolve_paths(cert_path=None, key_path=None):
+        resolved_cert = os.path.join(BASE_DIR, "cert.pem") if (not cert_path or cert_path == "cert.pem") else cert_path
+        resolved_key = os.path.join(BASE_DIR, "key.pem") if (not key_path or key_path == "key.pem") else key_path
+        return resolved_cert, resolved_key
+
+    @staticmethod
+    def _is_cert_valid(cert_path):
+        try:
+            from cryptography import x509
+
+            with open(cert_path, "rb") as f:
+                cert = x509.load_pem_x509_certificate(f.read())
+            now = datetime.datetime.now(datetime.timezone.utc)
+            not_after = getattr(cert, "not_valid_after_utc", None)
+            if not_after is None:
+                not_after = cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+            remaining = not_after - now
+            if remaining < datetime.timedelta(days=CERT_RENEW_BEFORE_DAYS):
+                logger.info("[HTTPS] Existing certificate expired or expiring soon; regenerating.")
+                return False
+            return True
+        except ImportError:
+            return os.path.getsize(cert_path) > 0
+        except Exception as e:
+            logger.warning("[HTTPS] Could not validate existing cert.pem (%s); regenerating.", e)
+            return False
+
+    @classmethod
+    def ensure_self_signed_cert(cls, cert_path=None, key_path=None):
+        cert_path, key_path = cls._resolve_paths(cert_path, key_path)
+        if os.path.exists(cert_path) and os.path.exists(key_path) and cls._is_cert_valid(cert_path):
+            return cert_path, key_path
+
+        logger.info("[HTTPS] Creating self-signed TLS certificate (%s, %s)...", cert_path, key_path)
+        san_dns = ["localhost"]
+        try:
+            hname = socket.gethostname()
+            if hname and hname not in san_dns:
+                san_dns.append(hname)
+        except Exception:
+            pass
+
+        seen_ips = {"127.0.0.1"}
+        try:
+            for ad in detect_adapters():
+                a_ip = ad.get("ip")
+                if a_ip:
+                    seen_ips.add(a_ip)
+        except Exception:
+            pass
+        try:
+            local_ip = socket.gethostbyname(socket.gethostname())
+            if local_ip:
+                seen_ips.add(local_ip)
+        except Exception:
+            pass
+
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+            from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            subject = issuer = x509.Name(
+                [
+                    x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
+                    x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Lazy Assistant"),
+                    x509.NameAttribute(NameOID.COMMON_NAME, "LazyAssistant"),
+                ]
+            )
+            san_list = [x509.DNSName(d) for d in san_dns]
+            for ip in seen_ips:
+                try:
+                    san_list.append(x509.IPAddress(ipaddress.IPv4Address(ip)))
+                except Exception:
+                    pass
+
+            now = datetime.datetime.now(datetime.timezone.utc)
+            cert = (
+                x509.CertificateBuilder()
+                .subject_name(subject)
+                .issuer_name(issuer)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=365))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                .add_extension(
+                    x509.KeyUsage(
+                        digital_signature=True,
+                        key_encipherment=True,
+                        key_cert_sign=True,
+                        content_commitment=False,
+                        data_encipherment=False,
+                        key_agreement=False,
+                        crl_sign=False,
+                        encipher_only=False,
+                        decipher_only=False,
+                    ),
+                    critical=True,
+                )
+                .add_extension(x509.SubjectAlternativeName(san_list), critical=False)
+                .sign(key, hashes.SHA256())
+            )
+
+            key_bytes = key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+            fd = os.open(key_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(key_bytes)
+            with open(cert_path, "wb") as f:
+                f.write(cert.public_bytes(serialization.Encoding.PEM))
+            logger.info("[HTTPS] Self-signed certificate created successfully: %s", cert_path)
+            return cert_path, key_path
+        except Exception as e:
+            try:
+                san_entries = [f"DNS:{d}" for d in san_dns] + [f"IP:{ip}" for ip in seen_ips]
+                cmd = [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-out",
+                    cert_path,
+                    "-keyout",
+                    key_path,
+                    "-days",
+                    "365",
+                    "-subj",
+                    "/CN=LazyAssistant",
+                    "-addext",
+                    f"subjectAltName={','.join(san_entries)}",
+                ]
+                _run_cmd_quiet(cmd, timeout=10.0)
+                if os.name == "posix":
+                    try:
+                        os.chmod(key_path, 0o600)
+                    except Exception:
+                        pass
+                logger.info("[HTTPS] OpenSSL CLI generated certificate successfully: %s", cert_path)
+                return cert_path, key_path
+            except Exception as sub_err:
+                logger.warning("[HTTPS Warning] Could not auto-generate certificate (%s / %s).", e, sub_err)
+                return None, None
+
+
+def ensure_self_signed_cert(cert_path=None, key_path=None):
+    return TlsCertManager.ensure_self_signed_cert(cert_path, key_path)
+
+
+# =============================================================================
+# Network Discovery Service (Monitor Worker & UDP Auto-Discovery Beacon)
+# =============================================================================
+
+class NetworkDiscoveryService:
+    """Keeps active network interface current and broadcasts UDP discovery beacons when idle."""
+
+    @staticmethod
+    def start_network_monitoring():
+        def monitor_worker():
+            while True:
+                time.sleep(8.0)
+                try:
+                    # Uses AdapterManager cache when fresh instead of spawning subprocesses every 4s
+                    adapters = detect_adapters(force=False)
+                    if not adapters:
+                        continue
+                    st = load_settings()
+                    sel_ip = st.get("selected_adapter_ip", "")
+                    net = runtime_state.get_network_snapshot()
+
+                    found = None
+                    if sel_ip:
+                        found = next((ad for ad in adapters if ad["ip"] == sel_ip), None)
+                    if not found and net["adapter_name"]:
+                        found = next((ad for ad in adapters if ad["name"] == net["adapter_name"]), None)
+                    if not found:
+                        found = adapters[0]
+
+                    if found:
+                        new_ip = found["ip"]
+                        notify_shift = False
+                        with runtime_state._lock:
+                            prev_ip = runtime_state.current_active_ip
+                            if prev_ip and new_ip != prev_ip:
+                                runtime_state.ip_changed = True
+                                runtime_state.new_detected_ip = new_ip
+                                runtime_state.set_adapter(found)
+                                logger.info("[Network Shift] Detected IP change: %s -> %s", prev_ip, new_ip)
+                                st["selected_adapter_ip"] = new_ip
+                                save_settings(st)
+                                notify_shift = True
+                            elif not prev_ip:
+                                runtime_state.set_adapter(found)
+                                notify_shift = True
+                        if notify_shift:
+                            notify_web_subscribers("network_change", {"active_ip": new_ip})
+                except Exception:
+                    pass
+
+        threading.Thread(target=monitor_worker, daemon=True).start()
+
+    @staticmethod
+    def start_discovery_beacon(initial_adapter=None):
+        def beacon_worker():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            except Exception:
+                pass
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except Exception:
+                pass
+
+            bound = False
+            try:
+                sock.bind(("", DISCOVERY_PORT))
+                bound = True
+            except Exception as e:
+                logger.warning("[Discovery Warning] Could not bind UDP socket to port %s: %s", DISCOVERY_PORT, e)
+
+            sock.settimeout(1.0)
+            last_broadcast_time = 0.0
+
+            while True:
+                now = time.time()
+                net = runtime_state.get_network_snapshot()
+                ad = net["selected_adapter"]
+
+                if ad and ad.get("broadcast"):
+                    broadcast_targets = [ad["broadcast"]]
+                    if ad["broadcast"] != "255.255.255.255":
+                        broadcast_targets.append("255.255.255.255")
+                    adapter_ip = ad.get("ip", "")
+                else:
+                    broadcast_targets = ["255.255.255.255", "<broadcast>"]
+                    cached_ads = detect_adapters()
+                    adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
+
+                restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
+                if restarted and idle_sec > 0:
+                    logger.info(
+                        "[Auto-Discovery] No connection activity for %.1f hours. Restarting UDP beacon.",
+                        idle_sec / 3600.0,
+                    )
+
+                with runtime_state._lock:
+                    port = runtime_state.port
+
+                payload_dict = {"service": "lazyass", "port": port}
+                if adapter_ip:
+                    payload_dict["ip"] = adapter_ip
+                payload_bytes = json.dumps(payload_dict).encode("utf-8")
+
+                if not runtime_state.is_beacon_suppressed():
+                    if now - last_broadcast_time >= 3.0:
+                        for target_ip in broadcast_targets:
+                            try:
+                                sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
+                            except Exception:
+                                pass
+                        last_broadcast_time = now
+
+                if bound:
+                    try:
+                        data, addr = sock.recvfrom(2048)
+                        if data:
+                            sock.sendto(payload_bytes, addr)
+                    except socket.timeout:
+                        pass
+                    except Exception:
+                        time.sleep(0.2)
+                else:
+                    time.sleep(1.0)
+
+        threading.Thread(target=beacon_worker, daemon=True).start()
+        target_desc = (
+            f"{initial_adapter['name']} ({initial_adapter['ip']}) -> {initial_adapter['broadcast']}"
+            if initial_adapter
+            else "All Interfaces (255.255.255.255)"
+        )
+        logger.info("[Discovery] UDP auto-discovery beacon running on port %s [%s]", DISCOVERY_PORT, target_desc)
+
+
+# =============================================================================
+# Dual HTTP/HTTPS WSGI Server (Worker-Thread TLS Peek)
+# =============================================================================
+
+def auto_open_browser(port):
+    if getattr(cli_args, "no_browser", False):
+        return
+
+    def opener():
+        time.sleep(1.2)
+        try:
+            import webbrowser
+
+            url = f"http://localhost:{port}"
+            logger.info("[Dashboard] Opening Web Management Dashboard: %s", url)
+            webbrowser.open(url)
+        except Exception as e:
+            logger.warning("[Dashboard] Could not auto-open browser: %s", e)
+
+    threading.Thread(target=opener, daemon=True).start()
+
+
+def run_dual_server(flask_app, host, port, ssl_ctx=None):
+    try:
+        from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
+
+        class CustomWSGIRequestHandler(WSGIRequestHandler):
+            def get_environ(self):
+                env = super().get_environ()
+                if isinstance(self.connection, ssl.SSLSocket):
+                    env["wsgi.url_scheme"] = "https"
+                return env
+
+        class DualProtocolWSGIServer(ThreadedWSGIServer):
+            def __init__(self, server_address, app_arg, tls_context=None):
+                self._tls_context = tls_context
+                super().__init__(
+                    server_address[0],
+                    server_address[1],
+                    app_arg,
+                    handler=CustomWSGIRequestHandler,
+                )
+
+            def process_request_thread(self, client_socket, client_address):
+                active_sock = client_socket
+                if self._tls_context is not None:
+                    try:
+                        active_sock.settimeout(2.0)
+                        peek = active_sock.recv(1, socket.MSG_PEEK)
+                        active_sock.settimeout(None)
+                        if peek == b"\x16":
+                            active_sock = self._tls_context.wrap_socket(active_sock, server_side=True)
+                    except Exception:
+                        try:
+                            active_sock.close()
+                        except Exception:
+                            pass
+                        return
+                super().process_request_thread(active_sock, client_address)
+
+        server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)
+        logger.info("[Server] Companion server active on %s:%s (PID: %s). Press Ctrl+C to stop.", host, port, os.getpid())
+        server.serve_forever()
+    except OSError as e:
+        if getattr(e, "errno", None) in (98, 10048) or "address already in use" in str(e).lower():
+            open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")
+        raise
+    except Exception as e:
+        logger.warning("[Server Warning] Dual WSGI server fallback (%s); launching standard runner.", e)
+        try:
+            if ssl_ctx:
+                flask_app.run(host=host, port=port, ssl_context=ssl_ctx, threaded=True)
+            else:
+                flask_app.run(host=host, port=port, threaded=True)
+        except OSError as e2:
+            if getattr(e2, "errno", None) in (98, 10048) or "address already in use" in str(e2).lower():
+                open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")
+            raise

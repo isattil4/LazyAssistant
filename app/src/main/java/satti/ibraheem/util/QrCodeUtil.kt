@@ -2,7 +2,8 @@ package satti.ibraheem.util
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.EncodeHintType
@@ -22,7 +23,7 @@ data class QrConnectionPayload(
     val host: String,
     val port: Int = 5000,
     val vlcPort: Int = 8080,
-    val useHttps: Boolean = false,
+    val useHttps: Boolean = true,
     val role: String = "guest", // "guest" or "admin"
     val token: String = "",
     val pin: String = "",
@@ -48,8 +49,6 @@ data class QrConnectionPayload(
             put("role", role)
             if (token.isNotBlank()) put("token", token)
             if (pin.isNotBlank()) put("pin", pin)
-            if (encryptionKey.isNotBlank()) put("e2ee_key", encryptionKey)
-            if (isE2eeEnabled) put("e2ee", true)
             if (vlcPassword.isNotBlank()) put("vlc_pwd", vlcPassword)
             if (macAddress.isNotBlank()) put("mac", macAddress)
             put("os", osType)
@@ -64,17 +63,15 @@ data class QrConnectionPayload(
         } catch (_: Exception) {
             OsType.WINDOWS
         }
-        val effectiveE2ee = if (useHttps) false else (isE2eeEnabled || encryptionKey.isNotBlank())
-        val effectiveKey = if (useHttps) "" else encryptionKey
         return PcProfile(
             name = name,
             host = host,
             agentPort = port,
             vlcPort = if (vlcPort > 0) vlcPort else port,
-            useHttps = useHttps,
+            useHttps = true,
             authToken = token,
-            encryptionKey = effectiveKey,
-            isE2eeEnabled = effectiveE2ee,
+            encryptionKey = "",
+            isE2eeEnabled = false,
             vlcPassword = vlcPassword,
             macAddress = macAddress,
             isWolEnabled = macAddress.isNotBlank(),
@@ -92,10 +89,8 @@ data class QrConnectionPayload(
 
         fun fromProfile(profile: PcProfile, role: String, pin: String = ""): QrConnectionPayload {
             val isAdmin = role.equals("admin", ignoreCase = true)
-            val effectiveE2ee = if (profile.useHttps) false else (profile.isE2eeEnabled || profile.encryptionKey.isNotBlank())
-            val effectiveKey = if (profile.useHttps) "" else profile.encryptionKey
             val ts = System.currentTimeMillis()
-            val signingSecret = profile.authToken.ifBlank { profile.encryptionKey }.ifBlank { pin }
+            val signingSecret = profile.authToken.ifBlank { pin }
             val calculatedSig = if (signingSecret.isNotBlank()) {
                 computeQrSignature(profile.host, profile.agentPort, if (isAdmin) "admin" else "guest", ts, signingSecret)
             } else ""
@@ -104,17 +99,15 @@ data class QrConnectionPayload(
                 name = profile.name,
                 host = profile.host,
                 port = profile.agentPort,
-                // Strip VLC port and password for guest (Issue 2)
-                vlcPort = if (isAdmin) profile.vlcPort else 0,
-                useHttps = profile.useHttps,
+                vlcPort = 0,
+                useHttps = true,
                 role = if (isAdmin) "admin" else "guest",
                 // Provide token or pin only if admin (Option C)
                 token = if (isAdmin) profile.authToken else "",
                 pin = if (isAdmin) pin else "",
-                encryptionKey = effectiveKey,
-                isE2eeEnabled = effectiveE2ee,
-                // Strip sensitive credentials for guest (Issue 2)
-                vlcPassword = if (isAdmin) profile.vlcPassword else "",
+                encryptionKey = "",
+                isE2eeEnabled = false,
+                vlcPassword = "",
                 macAddress = if (isAdmin) profile.macAddress else "",
                 osType = profile.osType.name,
                 ts = ts,
@@ -129,11 +122,7 @@ data class QrConnectionPayload(
                     val json = JSONObject(trimmed)
                     val host = json.optString("host", "")
                     if (host.isBlank()) return null
-                    val useHttps = json.optBoolean("https", false)
-                    val e2eeKey = json.optString("e2ee_key", "")
-                    val e2eeFlag = json.optBoolean("e2ee", false)
-                    val effectiveE2ee = if (useHttps) false else (e2eeFlag || e2eeKey.isNotBlank())
-                    val effectiveKey = if (useHttps) "" else e2eeKey
+                    val useHttps = json.optBoolean("https", true)
                     QrConnectionPayload(
                         name = json.optString("name", "Remote PC"),
                         host = host,
@@ -143,25 +132,29 @@ data class QrConnectionPayload(
                         role = json.optString("role", "guest"),
                         token = json.optString("token", ""),
                         pin = json.optString("pin", ""),
-                        encryptionKey = effectiveKey,
-                        isE2eeEnabled = effectiveE2ee,
+                        encryptionKey = "",
+                        isE2eeEnabled = false,
                         vlcPassword = json.optString("vlc_pwd", ""),
                         macAddress = json.optString("mac", ""),
                         osType = json.optString("os", "WINDOWS"),
                         ts = json.optLong("ts", 0L),
                         sig = json.optString("sig", "")
                     )
-                } else if (trimmed.startsWith("lazyass://") || trimmed.startsWith("deskpulse://")) {
-                    val uri = Uri.parse(trimmed)
-                    val host = uri.host ?: uri.getQueryParameter("host") ?: return null
-                    val port = uri.port.takeIf { it > 0 }
-                        ?: uri.getQueryParameter("port")?.toIntOrNull()
+                } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
+                    val uri = trimmed.toUri()
+                    val queryHost = uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }
+                    val host = queryHost
+                        ?: uri.host?.takeIf { it.isNotBlank() && it != "connect" && it != "pair" }
+                        ?: return null
+                    val port = uri.getQueryParameter("port")?.toIntOrNull()
+                        ?: uri.port.takeIf { it > 0 }
                         ?: 5000
-                    val useHttps = uri.getQueryParameter("https")?.toBooleanStrictOrNull() ?: false
-                    val e2eeKey = uri.getQueryParameter("e2ee_key") ?: ""
-                    val e2eeFlag = uri.getQueryParameter("e2ee")?.toBooleanStrictOrNull() ?: false
-                    val effectiveE2ee = if (useHttps) false else (e2eeFlag || e2eeKey.isNotBlank())
-                    val effectiveKey = if (useHttps) "" else e2eeKey
+                    val httpsParam = uri.getQueryParameter("https")
+                    val useHttps = if (httpsParam != null) {
+                        httpsParam == "1" || httpsParam.equals("true", ignoreCase = true)
+                    } else {
+                        uri.scheme?.equals("https", ignoreCase = true) ?: true
+                    }
                     QrConnectionPayload(
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
@@ -171,10 +164,11 @@ data class QrConnectionPayload(
                         role = uri.getQueryParameter("role") ?: "guest",
                         token = uri.getQueryParameter("token") ?: "",
                         pin = uri.getQueryParameter("pin") ?: "",
-                        encryptionKey = effectiveKey,
-                        isE2eeEnabled = effectiveE2ee,
+                        encryptionKey = "",
+                        isE2eeEnabled = false,
                         vlcPassword = uri.getQueryParameter("vlc_pwd") ?: "",
                         macAddress = uri.getQueryParameter("mac") ?: "",
+                        osType = uri.getQueryParameter("os") ?: "WINDOWS",
                         ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,
                         sig = uri.getQueryParameter("sig") ?: ""
                     )
@@ -211,7 +205,7 @@ object QrCodeUtil {
                 pixels[offset + x] = if (bitMatrix.get(x, y)) foregroundColor else backgroundColor
             }
         }
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height)
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
         return bitmap
     }
@@ -223,9 +217,34 @@ object QrCodeUtil {
             val pixels = IntArray(width * height)
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
             val source = RGBLuminanceSource(width, height, pixels)
-            val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
-            val reader = MultiFormatReader()
-            reader.decode(binaryBitmap).text
+            val hints = mapOf<com.google.zxing.DecodeHintType, Any>(
+                com.google.zxing.DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                com.google.zxing.DecodeHintType.TRY_HARDER to true,
+                com.google.zxing.DecodeHintType.CHARACTER_SET to "UTF-8"
+            )
+            val reader = MultiFormatReader().apply { setHints(hints) }
+
+            // 1. Standard HybridBinarizer
+            try {
+                return reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            // 2. GlobalHistogramBinarizer (superior for computer monitor scanning and screen glare)
+            try {
+                return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            // 3. Inverted HybridBinarizer
+            try {
+                return reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            // 4. Inverted GlobalHistogramBinarizer
+            try {
+                return reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(source.invert()))).text
+            } catch (_: Exception) {} finally { reader.reset() }
+
+            null
         } catch (_: Exception) {
             null
         }

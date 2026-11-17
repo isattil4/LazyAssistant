@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,10 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -25,6 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -45,6 +53,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
@@ -54,38 +63,59 @@ fun PowerControlGrid(
     onActionSelected: (PowerAction) -> Unit
 ) {
     val enabled = !isGuest
+    var guestExpanded by remember(isGuest) { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (isGuest) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { guestExpanded = !guestExpanded }
                     .testTag("power_restricted_guest_banner"),
                 shape = RoundedCornerShape(10.dp),
                 color = PulseRose.copy(alpha = 0.12f),
                 border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.35f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = PulseRose,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Power Controls Disabled (Admin access required)",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = PulseRose
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = PulseRose,
+                            modifier = Modifier.size(16.dp)
                         )
+                        Text(
+                            text = "Power Controls Disabled (Admin access required)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = PulseRose
+                            )
+                        )
+                    }
+                    Icon(
+                        imageVector = if (guestExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (guestExpanded) "Hide locked controls" else "Show locked controls",
+                        tint = PulseRose,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
+
+        AnimatedVisibility(visible = !isGuest || guestExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
         // Big primary actions: Shutdown & Hibernate
         Row(
@@ -155,6 +185,8 @@ fun PowerControlGrid(
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
             )
         }
+            }
+        }
     }
 }
 
@@ -168,8 +200,8 @@ private fun PowerActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val cardAlpha = if (enabled) 1.0f else 0.4f
-    val effectiveAccent = if (enabled) accentColor else Color(0xFF64748B)
+    val cardAlpha = if (enabled) 1.0f else 0.45f
+    val effectiveAccent = if (enabled) accentColor else TextMutedDark
 
     Card(
         modifier = modifier
@@ -256,8 +288,8 @@ private fun CompactPowerButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val cardAlpha = if (enabled) 1.0f else 0.4f
-    val effectiveAccent = if (enabled) accentColor else Color(0xFF64748B)
+    val cardAlpha = if (enabled) 1.0f else 0.45f
+    val effectiveAccent = if (enabled) accentColor else TextMutedDark
 
     Card(
         modifier = modifier

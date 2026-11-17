@@ -199,4 +199,29 @@ class DiscoveryTest {
         assertFalse(discovered.isAuthenticated)
         assertFalse(discovered.isE2eeEnabled)
     }
+
+    @Test
+    fun testParseGuestAndAdminStandardQrPayloads() {
+        val guestJson = """{"type":"lazyass_connection","v":1,"name":"IT09","host":"192.168.100.17","port":5000,"https":true,"role":"guest","os":"WINDOWS","ts":1794479834209,"sig":"7a78e70bb442447b3547757ddc4f3c94d60fa243b9d5b25565553aeabfd0a8df"}"""
+        val guestPayload = satti.ibraheem.util.QrConnectionPayload.fromString(guestJson)
+        org.junit.Assert.assertNotNull(guestPayload)
+        assertEquals("IT09", guestPayload!!.name)
+        assertEquals("192.168.100.17", guestPayload.host)
+        assertEquals(5000, guestPayload.port)
+        assertEquals("guest", guestPayload.role)
+        assertTrue(guestPayload.useHttps)
+        assertEquals("WINDOWS", guestPayload.osType)
+        assertFalse(guestPayload.isAdmin)
+
+        val adminJson = """{"type":"lazyass_connection","v":1,"name":"IT09","host":"192.168.100.17","port":5000,"vlc_port":8080,"https":true,"role":"admin","token":"9728deaef6b78923ea5f6cff48731daf6869761ddcb3d333","os":"WINDOWS","ts":1794479854644,"sig":"03191d69f94a40fa9222f3e6f138f92a97dc554a73310bed5e4924d71144142b"}"""
+        val adminPayload = satti.ibraheem.util.QrConnectionPayload.fromString(adminJson)
+        org.junit.Assert.assertNotNull(adminPayload)
+        assertEquals("IT09", adminPayload!!.name)
+        assertEquals("192.168.100.17", adminPayload.host)
+        assertEquals(5000, adminPayload.port)
+        assertEquals(8080, adminPayload.vlcPort)
+        assertEquals("admin", adminPayload.role)
+        assertEquals("9728deaef6b78923ea5f6cff48731daf6869761ddcb3d333", adminPayload.token)
+        assertTrue(adminPayload.isAdmin)
+    }
 }

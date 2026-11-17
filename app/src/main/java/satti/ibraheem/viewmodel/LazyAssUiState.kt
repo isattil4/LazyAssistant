@@ -60,9 +60,10 @@ data class LazyAssUiState(
     val heartbeatIntervalSeconds: Int = 5,
     // VLC Settings
     val vlcSeekSeconds: Int = 10,
-    // Theme Mode & AMOLED Pure Black
+    // Theme Mode, AMOLED Pure Black & Material You Dynamic Color
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isAmoledDark: Boolean = false,
+    val isDynamicColor: Boolean = false,
     // Screen Orientation
     val isPortraitLocked: Boolean = false,
     // Quick Settings Tiles Preferences
@@ -81,7 +82,8 @@ data class LazyAssUiState(
     // Debug Mode & Logging
     val isDebugMode: Boolean = false,
     val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG,
-    val appLogs: List<satti.ibraheem.model.AppLogEntry> = emptyList()
+    // Active Navigation Tab
+    val currentTabName: String = "DASHBOARD"
 ) {
     val overallStatus: OverallConnectionStatus
         get() = when {

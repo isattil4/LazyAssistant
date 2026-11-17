@@ -1,0 +1,329 @@
+package satti.ibraheem.network
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.util.CryptoUtil
+import javax.net.ssl.SSLPeerUnverifiedException
+
+internal object CompanionHttpHelper {
+
+    val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    @Volatile
+    var defaultDeviceId: String = ""
+        private set
+
+    @Volatile
+    var defaultDeviceName: String = ""
+        private set
+
+    fun setDefaultDeviceIdentity(id: String, name: String) {
+        if (id.isNotBlank()) defaultDeviceId = id
+        if (name.isNotBlank()) defaultDeviceName = name
+    }
+
+    fun clearDefaultDeviceIdentity() {
+        defaultDeviceId = ""
+        defaultDeviceName = ""
+    }
+
+    fun buildBaseUrl(host: String, port: Int, useHttps: Boolean = true): String {
+        val scheme = if (useHttps) "https" else "http"
+        return "$scheme://$host:$port"
+    }
+
+    fun buildUrlWithQuery(
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        queryParams: Map<String, String> = emptyMap()
+    ): HttpUrl? {
+        val base = buildBaseUrl(host, port, useHttps) + path
+        val parsed = base.toHttpUrlOrNull() ?: return null
+        if (queryParams.isEmpty()) return parsed
+        return parsed.newBuilder().apply {
+            queryParams.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+    }
+
+    fun applySecurityHeaders(
+        builder: Request.Builder,
+        method: String,
+        path: String,
+        bodyString: String = "",
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = ""
+    ) {
+        val timestamp = System.currentTimeMillis()
+        builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
+
+        val resolvedDeviceId = deviceId.ifBlank { defaultDeviceId }
+        val resolvedDeviceName = deviceName.ifBlank { defaultDeviceName }
+        if (resolvedDeviceId.isNotBlank()) {
+            builder.header("X-Device-Id", resolvedDeviceId)
+        }
+        if (resolvedDeviceName.isNotBlank()) {
+            builder.header("X-Device-Name", resolvedDeviceName)
+        }
+
+        if (authToken.isNotBlank()) {
+            builder.header("Authorization", "Bearer $authToken")
+            builder.header("X-LazyAssistant-Token", authToken)
+            val signaturePayload =
+                CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
+            val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
+            builder.header("X-LazyAssistant-Signature", signature)
+        }
+    }
+
+    fun applyProfileHeaders(
+        builder: Request.Builder,
+        profile: PcProfile,
+        method: String,
+        path: String,
+        bodyString: String = "",
+        deviceId: String = "",
+        deviceName: String = ""
+    ) {
+        applySecurityHeaders(
+            builder = builder,
+            method = method,
+            path = path,
+            bodyString = bodyString,
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+    }
+
+    fun extractErrorMessage(
+        response: Response,
+        badGatewayMessage: String = "Upstream service unavailable"
+    ): String {
+        val rawBody = try {
+            response.body?.string()
+        } catch (_: Exception) {
+            null
+        }
+        if (!rawBody.isNullOrBlank()) {
+            try {
+                val json = JSONObject(rawBody)
+                val err = json.optString("error", "")
+                if (err.isNotBlank()) return err
+                val msg = json.optString("message", "")
+                if (msg.isNotBlank()) return msg
+            } catch (_: Exception) {
+                return rawBody.take(150)
+            }
+        }
+        return when (response.code) {
+            401 -> "Unauthorized: Server requires a valid authentication token or device PIN"
+            403 -> "Forbidden: Server rejected request (invalid signature or Admin role required)"
+            502 -> badGatewayMessage
+            else -> "HTTP ${response.code}"
+        }
+    }
+
+    fun formatConnectionException(e: Exception, host: String): String {
+        return if (e is SSLPeerUnverifiedException) {
+            "TLS certificate changed for $host. Re-scan the PC QR code to verify & re-trust."
+        } else {
+            e.localizedMessage ?: "Connection error"
+        }
+    }
+
+    class HttpResponseException(
+        val code: Int,
+        override val message: String
+    ) : Exception(message)
+
+    class ConnectionRequestException(
+        override val message: String,
+        override val cause: Throwable? = null
+    ) : Exception(message, cause)
+
+    inline fun <T> executeGet(
+        client: OkHttpClient,
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        badGatewayMessage: String = "Upstream service unavailable",
+        onSuccess: (Response, Long) -> T
+    ): Result<T> {
+        val url = buildUrlWithQuery(host, port, useHttps, path, queryParams)
+            ?: return Result.failure(IllegalArgumentException("Invalid host or URL"))
+        val reqBuilder = Request.Builder().url(url)
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "GET",
+            path = path,
+            authToken = authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        val start = System.currentTimeMillis()
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                val elapsed = System.currentTimeMillis() - start
+                if (response.isSuccessful) {
+                    Result.success(onSuccess(response, elapsed))
+                } else {
+                    Result.failure(
+                        HttpResponseException(
+                            code = response.code,
+                            message = extractErrorMessage(response, badGatewayMessage)
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(
+                ConnectionRequestException(
+                    message = formatConnectionException(e, host),
+                    cause = e
+                )
+            )
+        }
+    }
+
+    inline fun <T> executePost(
+        client: OkHttpClient,
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        jsonBody: String,
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        onSuccess: (Response) -> T
+    ): Result<T> {
+        val url = "${buildBaseUrl(host, port, useHttps)}$path"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+
+        applySecurityHeaders(
+            builder = reqBuilder,
+            method = "POST",
+            path = path,
+            bodyString = jsonBody,
+            authToken = authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (response.isSuccessful) {
+                    Result.success(onSuccess(response))
+                } else {
+                    Result.failure(Exception(extractErrorMessage(response)))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception(formatConnectionException(e, host), e))
+        }
+    }
+
+    fun <T> streamSse(
+        sseClient: OkHttpClient,
+        profile: PcProfile,
+        path: String,
+        deviceId: String = "",
+        deviceName: String = "",
+        parseData: (String) -> T?,
+        onFailure: ((String) -> T?)? = null
+    ): Flow<T> = flow {
+        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Accept", "text/event-stream")
+
+        applyProfileHeaders(
+            builder = reqBuilder,
+            profile = profile,
+            method = "GET",
+            path = path,
+            deviceId = deviceId,
+            deviceName = deviceName
+        )
+
+        val call = sseClient.newCall(reqBuilder.build())
+        val cancelHandle: DisposableHandle? = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                call.cancel()
+            }
+        }
+
+        val response = try {
+            call.execute()
+        } catch (e: Exception) {
+            cancelHandle?.dispose()
+            if (currentCoroutineContext().isActive) {
+                onFailure?.invoke(formatConnectionException(e, profile.host))?.let { emit(it) }
+            }
+            return@flow
+        }
+
+        try {
+            if (!response.isSuccessful) {
+                val err = extractErrorMessage(response, "VLC Player is not running on PC")
+                onFailure?.invoke(err)?.let { emit(it) }
+                return@flow
+            }
+            val source = response.body?.source() ?: return@flow
+            while (currentCoroutineContext().isActive) {
+                val line = try {
+                    if (source.exhausted()) break
+                    source.readUtf8Line() ?: break
+                } catch (_: Exception) {
+                    break
+                }
+                if (line.startsWith("data:")) {
+                    val rawData = line.removePrefix("data:").trim()
+                    if (rawData.isNotBlank()) {
+                        val parsed = try {
+                            parseData(rawData)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (parsed != null) {
+                            emit(parsed)
+                        }
+                    }
+                }
+            }
+        } finally {
+            cancelHandle?.dispose()
+            try {
+                response.close()
+            } catch (_: Exception) {
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+}

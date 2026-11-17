@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -227,7 +228,9 @@ fun VlcPlayerControls(
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable { onSetSeekSeconds?.invoke(sec) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .heightIn(min = 36.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "${sec}s",
@@ -347,7 +350,8 @@ fun VlcPlayerControls(
                                     localVolume = newVol.toFloat()
                                     onSetVlcVolume(newVol)
                                 }
-                                .padding(vertical = 6.dp),
+                                .heightIn(min = 40.dp)
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -389,6 +393,7 @@ fun VlcPlayerControls(
                                     localVolume = vol.toFloat()
                                     onSetVlcVolume(vol)
                                 }
+                                .heightIn(min = 40.dp)
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -451,6 +456,7 @@ fun VlcPlayerControls(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
                                 .clickable { onSetPlaybackRate(rate) }
+                                .heightIn(min = 40.dp)
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {

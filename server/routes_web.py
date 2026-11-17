@@ -1,0 +1,286 @@
+import html
+import json
+import os
+import platform
+import queue
+import secrets
+import threading
+import time
+
+from flask import Response, jsonify, request, stream_with_context
+
+from server.auth import _serialize_clients, compute_qr_hmac, revoke_client_by_id
+from server.config import (
+    OS_NAME,
+    _web_event_subscribers,
+    _web_subscribers_lock,
+    broadcast_system_event,
+    get_active_clients,
+    load_clients_data,
+    load_settings,
+    logger,
+    notify_web_subscribers,
+    runtime_state,
+    save_clients_data,
+    save_settings,
+)
+from server.dashboard_ui import DASHBOARD_HTML_TEMPLATE, FAVICON_SVG
+from server.network import detect_adapters
+from server.vlc import (
+    autoconfig_vlc_lua_http,
+    check_vlc_http_running,
+    check_vlc_installed,
+)
+
+
+def register_web_routes(app):
+    """Register localhost-only web management dashboard HTML, push SSE, and admin APIs."""
+
+    @app.route("/favicon.ico", methods=["GET"])
+    def favicon():
+        return Response(
+            FAVICON_SVG,
+            status=200,
+            mimetype="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.route("/", methods=["GET"])
+    def web_dashboard_index():
+        with runtime_state._lock:
+            cur_pin = runtime_state.admin_pin
+            cur_token = runtime_state.auth_token
+        rendered = (
+            DASHBOARD_HTML_TEMPLATE
+            .replace("__CSRF_TOKEN__", runtime_state.dashboard_csrf_token)
+            .replace("__INITIAL_PIN__", html.escape(cur_pin or "", quote=True))
+            .replace("__INITIAL_TOKEN__", html.escape(cur_token or "", quote=True))
+        )
+        return Response(
+            rendered,
+            mimetype="text/html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
+
+    @app.route("/api/web/events", methods=["GET"])
+    def api_web_events():
+        sub_queue = queue.Queue(maxsize=32)
+        with _web_subscribers_lock:
+            _web_event_subscribers.append(sub_queue)
+
+        def event_stream():
+            try:
+                init_payload = json.dumps({"event": "connected", "timestamp": time.time()})
+                yield f"data: {init_payload}\n\n"
+                while True:
+                    try:
+                        raw_msg = sub_queue.get(timeout=15.0)
+                        yield f"data: {raw_msg}\n\n"
+                    except queue.Empty:
+                        yield ": keep-alive\n\n"
+            finally:
+                with _web_subscribers_lock:
+                    if sub_queue in _web_event_subscribers:
+                        _web_event_subscribers.remove(sub_queue)
+
+        return Response(
+            stream_with_context(event_stream()),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+
+    @app.route("/api/web/state", methods=["GET"])
+    def api_web_state():
+        adapters = detect_adapters()
+        st = load_settings()
+        vlc_port, vlc_pass = runtime_state.get_vlc_config()
+        vlc_inst = check_vlc_installed()
+        vlc_run = check_vlc_http_running(vlc_port)
+        cdata = load_clients_data()
+        net = runtime_state.get_network_snapshot()
+
+        active_ip = net["active_ip"]
+        if not active_ip and adapters:
+            active_ip = adapters[0]["ip"]
+
+        force_qr = request.args.get("refresh_qr") == "1"
+        ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr)
+
+        with runtime_state._lock:
+            server_port = runtime_state.port
+            auth_token = runtime_state.auth_token
+            admin_pin = runtime_state.admin_pin
+
+        secret = auth_token or admin_pin
+        admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, secret)
+        guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, secret)
+
+        admin_payload = {
+            "type": "lazyass_connection",
+            "v": 1,
+            "name": platform.node() or "PC",
+            "host": active_ip,
+            "port": server_port,
+            "vlc_port": vlc_port,
+            "https": True,
+            "role": "admin",
+            "token": auth_token,
+            "os": OS_NAME.upper(),
+            "ts": ts_now,
+            "sig": admin_sig,
+        }
+        guest_payload = {
+            "type": "lazyass_connection",
+            "v": 1,
+            "name": platform.node() or "PC",
+            "host": active_ip,
+            "port": server_port,
+            "https": True,
+            "role": "guest",
+            "os": OS_NAME.upper(),
+            "ts": ts_now,
+            "sig": guest_sig,
+        }
+
+        resp = jsonify(
+            {
+                "hostname": platform.node(),
+                "os": OS_NAME,
+                "port": server_port,
+                "active_ip": active_ip,
+                "active_adapter": net["adapter_name"],
+                "adapters": adapters,
+                "ip_changed": net["ip_changed"],
+                "new_ip": net["new_detected_ip"],
+                "vlc": {
+                    "installed": vlc_inst,
+                    "running": vlc_run,
+                    "skipped": st.get("vlc_skipped", False),
+                    "port": vlc_port,
+                    "has_password": bool(vlc_pass),
+                    "password": vlc_pass,
+                },
+                "admin_pin": admin_pin,
+                "auth_token": auth_token,
+                "admin_qr": json.dumps(admin_payload, separators=(",", ":")),
+                "guest_qr": json.dumps(guest_payload, separators=(",", ":")),
+                "clients": _serialize_clients(cdata.get("devices", {})),
+                "active_clients_count": len(get_active_clients()),
+            }
+        )
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return resp
+
+    @app.route("/api/web/adapter", methods=["POST"])
+    def api_web_adapter():
+        data = request.get_json(silent=True) or {}
+        chosen_ip = str(data.get("ip", "")).strip()
+        matched = next((ad for ad in detect_adapters(force=True) if ad["ip"] == chosen_ip), None)
+        if matched:
+            runtime_state.set_adapter(matched)
+            st = load_settings()
+            st["selected_adapter_ip"] = matched["ip"]
+            save_settings(st)
+            notify_web_subscribers("adapter_changed", {"ip": matched["ip"]})
+            return jsonify({"status": "ok", "adapter": matched})
+        return jsonify({"error": "Adapter not found"}), 400
+
+    @app.route("/api/web/token/rotate", methods=["POST"])
+    def api_web_rotate_token():
+        new_token = secrets.token_hex(24)
+        runtime_state.set_auth_token(new_token)
+        st = load_settings()
+        st["master_token"] = new_token
+        save_settings(st)
+        broadcast_system_event("token_rotated", {"timestamp": time.time()})
+        logger.info("[Security] Master Auth Token rotated via Web Dashboard.")
+        return jsonify({"status": "ok", "token": new_token})
+
+    @app.route("/api/web/pin/randomize", methods=["POST"])
+    def api_web_randomize_pin():
+        new_pin = f"{secrets.randbelow(9000) + 1000}"
+        runtime_state.set_admin_pin(new_pin)
+        cdata = load_clients_data()
+        cdata["admin_pin"] = new_pin
+        save_clients_data(cdata)
+        notify_web_subscribers("pin_randomized", {"timestamp": time.time()})
+        logger.info("[Security] Admin PIN randomized to [%s] via Web Dashboard.", new_pin)
+        return jsonify({"status": "ok", "pin": new_pin})
+
+    @app.route("/api/web/clients/revoke", methods=["POST"])
+    def api_web_revoke_client():
+        data = request.get_json(silent=True) or {}
+        target_id = str(data.get("device_id", "")).strip()
+        found_key = revoke_client_by_id(target_id, source_device_id="web_dashboard")
+        if found_key:
+            return jsonify({"status": "revoked", "device_id": found_key})
+        return jsonify({"error": "Device not found"}), 404
+
+    @app.route("/api/web/vlc/skip", methods=["POST"])
+    def api_web_vlc_skip():
+        st = load_settings()
+        st["vlc_skipped"] = True
+        save_settings(st)
+        notify_web_subscribers("vlc_changed", {"skipped": True})
+        return jsonify({"status": "ok", "vlc_skipped": True})
+
+    @app.route("/api/web/vlc/config", methods=["POST"])
+    def api_web_vlc_config():
+        data = request.get_json(silent=True) or {}
+        cur_port, cur_pass = runtime_state.get_vlc_config()
+        v_port = max(1, min(65535, int(data.get("port", cur_port))))
+        v_pwd = str(data.get("password", cur_pass)).strip()
+        runtime_state.set_vlc_config(v_port, v_pwd)
+        st = load_settings()
+        st["vlc_port"] = v_port
+        st["vlc_password"] = v_pwd
+        st["vlc_skipped"] = False
+        save_settings(st)
+        notify_web_subscribers("vlc_changed", {"port": v_port})
+        return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
+
+    @app.route("/api/web/vlc/autoconfig", methods=["POST"])
+    def api_web_vlc_autoconfig():
+        try:
+            data = request.get_json(silent=True) or {}
+            cur_port, _ = runtime_state.get_vlc_config()
+            port = int(data.get("port", cur_port or 8080))
+            pwd, v_port, v_path, v_running = autoconfig_vlc_lua_http(port=port)
+            msg = f"VLC Lua HTTP successfully configured with password [{pwd}]."
+            if v_running:
+                msg += " Note: VLC is currently running. Please restart VLC for new settings to take effect."
+            logger.info("[VLC Autoconfig] %s", msg)
+            notify_web_subscribers("vlc_changed", {"port": v_port})
+            return jsonify(
+                {
+                    "status": "ok",
+                    "password": pwd,
+                    "port": v_port,
+                    "vlcrc_path": v_path,
+                    "vlc_running": v_running,
+                    "message": msg,
+                }
+            )
+        except Exception as e:
+            return jsonify({"error": f"Failed to configure VLC: {e}"}), 500
+
+    @app.route("/api/web/dismiss-ip-alert", methods=["POST"])
+    def api_web_dismiss_ip():
+        with runtime_state._lock:
+            runtime_state.ip_changed = False
+        notify_web_subscribers("ip_alert_dismissed")
+        return jsonify({"status": "ok"})
+
+    @app.route("/api/web/shutdown", methods=["POST"])
+    def api_web_shutdown():
+        def do_exit():
+            time.sleep(0.5)
+            logger.info("[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
+            os._exit(0)
+
+        threading.Thread(target=do_exit, daemon=True).start()
+        return jsonify({"status": "shutting_down", "message": "Server is shutting down safely."})

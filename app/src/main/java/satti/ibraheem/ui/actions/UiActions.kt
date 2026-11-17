@@ -1,0 +1,100 @@
+package satti.ibraheem.ui.actions
+
+import androidx.compose.runtime.Immutable
+import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.model.LogLevel
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.util.HapticIntensity
+import satti.ibraheem.util.QrConnectionPayload
+
+@Immutable
+data class DashboardActions(
+    val onExecutePowerAction: (PowerAction, Int) -> Unit,
+    val onCancelShutdown: () -> Unit,
+    val onSetVolume: (Int) -> Unit,
+    val onStepVolume: (Int) -> Unit,
+    val onToggleMute: () -> Unit,
+    val onSetBrightness: (Int) -> Unit,
+    val onStepBrightness: (Int) -> Unit,
+    val onSelectBrightnessMonitor: (String?) -> Unit = {},
+    val onVlcTogglePlayPause: () -> Unit,
+    val onVlcStop: () -> Unit,
+    val onVlcNext: () -> Unit,
+    val onVlcPrevious: () -> Unit,
+    val onVlcSeekDelta: (Int) -> Unit,
+    val onSystemMediaAction: (SystemMediaAction) -> Unit = {},
+    val onSendWakeOnLan: () -> Unit,
+    val onRefreshConnection: () -> Unit,
+    val onOpenConnectionDetails: () -> Unit,
+    val onNavigateToVlc: () -> Unit,
+    val onNavigateToProfiles: () -> Unit,
+    val onOpenQrScan: () -> Unit = {},
+    val onReorderControls: (Int, Int) -> Unit = { _, _ -> },
+    val onMoveControl: (DashboardControlElement, Int) -> Unit = { _, _ -> },
+    val onResetControlOrder: () -> Unit = {}
+)
+
+@Immutable
+data class VlcActions(
+    val onTogglePlayPause: () -> Unit,
+    val onStop: () -> Unit,
+    val onNext: () -> Unit,
+    val onPrevious: () -> Unit,
+    val onSeekDelta: (Int) -> Unit,
+    val onSeekPosition: (Float) -> Unit,
+    val onSetVlcVolume: (Int) -> Unit,
+    val onToggleFullscreen: () -> Unit,
+    val onSetPlaybackRate: (Float) -> Unit = {},
+    val onOpenConnectionDetails: () -> Unit = {},
+    val onFetchPlaylist: () -> Unit,
+    val onPlayPlaylistItem: (String) -> Unit,
+    val onSetAudioTrack: (Int) -> Unit,
+    val onSetSubtitleTrack: (Int) -> Unit,
+    val onSetSubtitleScale: (Int) -> Unit = {},
+    val onStepSubtitleScale: (Int) -> Unit = {},
+    val onResetSubtitleScale: () -> Unit = {},
+    val onRefreshConnection: () -> Unit,
+    val onSetSeekSeconds: ((Int) -> Unit)? = null
+)
+
+@Immutable
+data class ProfileActions(
+    val onSelectProfile: (PcProfile) -> Unit,
+    val onSaveProfile: (PcProfile) -> Unit,
+    val onDeleteProfile: (PcProfile) -> Unit,
+    val onSetDefaultProfile: (PcProfile) -> Unit,
+    val onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> },
+    val onScanQr: (QrConnectionPayload) -> Unit = {}
+)
+
+@Immutable
+data class SettingsActions(
+    val onSetThemeMode: (AppThemeMode) -> Unit,
+    val onSetAmoledDark: (Boolean) -> Unit,
+    val onSetDynamicColor: (Boolean) -> Unit = {},
+    val onSetPortraitLocked: (Boolean) -> Unit = {},
+    val onSetHapticEnabled: (Boolean) -> Unit,
+    val onSetHapticIntensity: (HapticIntensity) -> Unit,
+    val onSetHapticOnButtons: (Boolean) -> Unit,
+    val onSetHapticOnSliders: (Boolean) -> Unit,
+    val onSetHapticOnPowerActions: (Boolean) -> Unit,
+    val onTestHaptic: (HapticIntensity) -> Unit,
+    val onSetAutoHeartbeat: (Boolean) -> Unit,
+    val onSetHeartbeatInterval: (Int) -> Unit,
+    val onSetVlcSeekSeconds: (Int) -> Unit,
+    val onSetQuickTilesRequireUnlock: (Boolean) -> Unit = {},
+    val onSetQuickTilesShutdownDelay: (Int) -> Unit = {},
+    val onSetQuickTilesRestartDelay: (Int) -> Unit = {},
+    val onToggleSimulator: () -> Unit,
+    val onPairWithPin: (String) -> Unit = {},
+    val onRevokeClient: (String) -> Unit = {},
+    val onUpdateDeviceName: (String) -> Unit = {},
+    val onRefreshClients: () -> Unit = {},
+    val onScanQr: (QrConnectionPayload) -> Unit = {},
+    val onToggleDebugMode: (Boolean) -> Unit = {},
+    val onSetLogLevel: (LogLevel) -> Unit = {},
+    val onClearLogs: () -> Unit = {}
+)

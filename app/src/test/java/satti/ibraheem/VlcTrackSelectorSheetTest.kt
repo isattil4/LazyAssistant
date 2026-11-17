@@ -1,0 +1,117 @@
+package satti.ibraheem
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.ui.screens.vlc.VlcTrackSelectorSheet
+import satti.ibraheem.ui.theme.LazyAssTheme
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class VlcTrackSelectorSheetTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun unreportedSubtitleState_doesNotShowDisableSubtitlesAsSelected() {
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            subtitleTracks = listOf(
+                VlcTrackInfo(id = 2, name = "English", isSelected = false),
+                VlcTrackInfo(id = 3, name = "Arabic", isSelected = false)
+            ),
+            currentSubtitleTrackId = -1,
+            hasReportedSubtitleTrack = false
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcTrackSelectorSheet(
+                    show = true,
+                    vlc = status,
+                    onDismiss = {},
+                    onSetAudioTrack = {},
+                    onSetSubtitleTrack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_subtitle_unreported_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_subtitle_disable").assertIsDisplayed()
+        composeRule.onNodeWithText("English").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Selected").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun explicitlyDisabledSubtitles_marksDisableSubtitlesAsSelected() {
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            subtitleTracks = listOf(
+                VlcTrackInfo(id = 2, name = "English", isSelected = false)
+            ),
+            currentSubtitleTrackId = -1,
+            hasReportedSubtitleTrack = true
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcTrackSelectorSheet(
+                    show = true,
+                    vlc = status,
+                    onDismiss = {},
+                    onSetAudioTrack = {},
+                    onSetSubtitleTrack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_subtitle_unreported_hint").assertDoesNotExist()
+        assertEquals(1, composeRule.onAllNodesWithContentDescription("Selected").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun activeSubtitleTrack_marksOnlyMatchingTrackAsSelected() {
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            subtitleTracks = listOf(
+                VlcTrackInfo(id = 2, name = "English", isSelected = true),
+                VlcTrackInfo(id = 3, name = "Arabic", isSelected = false)
+            ),
+            currentSubtitleTrackId = 2,
+            hasReportedSubtitleTrack = true
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcTrackSelectorSheet(
+                    show = true,
+                    vlc = status,
+                    onDismiss = {},
+                    onSetAudioTrack = {},
+                    onSetSubtitleTrack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_subtitle_unreported_hint").assertDoesNotExist()
+        assertEquals(1, composeRule.onAllNodesWithContentDescription("Selected").fetchSemanticsNodes().size)
+    }
+}

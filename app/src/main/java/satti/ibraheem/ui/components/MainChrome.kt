@@ -1,0 +1,412 @@
+package satti.ibraheem.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.OndemandVideo
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailDefaults
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.TextMutedDark
+import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.viewmodel.LazyAssUiState
+import satti.ibraheem.viewmodel.OverallConnectionStatus
+
+enum class LazyAssNavTab(
+    val title: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    DASHBOARD("Control", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    VLC("VLC", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
+    PROFILES("Devices", Icons.Filled.Devices, Icons.Outlined.Devices),
+    GUIDE(
+        "Guide",
+        Icons.AutoMirrored.Filled.HelpOutline,
+        Icons.AutoMirrored.Outlined.HelpOutline
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LazyAssTopBar(
+    state: LazyAssUiState,
+    onSelectProfile: (PcProfile) -> Unit,
+    onOpenConnectionStatus: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenProfiles: () -> Unit
+) {
+    var expandedDropdown by rememberSaveable { mutableStateOf(false) }
+
+    TopAppBar(
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PulseCyan.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Computer,
+                        contentDescription = "Lazy Assistant Logo",
+                        tint = PulseCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { expandedDropdown = true }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Lazy Assistant",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimaryDark,
+                            letterSpacing = 0.5.sp
+                        ),
+                        maxLines = 1
+                    )
+                    Box {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = state.selectedProfile?.name ?: "Select PC",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseCyan,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = "Choose PC",
+                                tint = PulseCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = expandedDropdown,
+                            onDismissRequest = { expandedDropdown = false },
+                            modifier = Modifier.background(PulseCardBgElevated)
+                        ) {
+                            state.profiles.forEach { profile ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                profile.name,
+                                                color = TextPrimaryDark,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                profile.host,
+                                                color = TextSecondaryDark,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        onSelectProfile(profile)
+                                        expandedDropdown = false
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "+ Manage Computers",
+                                        color = PulseCyan,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                onClick = {
+                                    expandedDropdown = false
+                                    onOpenProfiles()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        actions = {
+            val (statusColor, statusText) = when (state.overallStatus) {
+                OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, "Demo")
+                OverallConnectionStatus.ONLINE -> Pair(
+                    PulseEmerald,
+                    "${state.primaryLatencyMs ?: 8}ms"
+                )
+                OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, "Partial")
+                OverallConnectionStatus.OFFLINE -> Pair(PulseRose, "Offline")
+            }
+
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClick = onOpenConnectionStatus)
+                    .testTag("top_bar_connection_pill"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(statusColor.copy(alpha = 0.15f))
+                        .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(statusColor)
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("top_bar_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Settings",
+                    tint = TextSecondaryDark,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = PulseCardBg,
+            titleContentColor = TextPrimaryDark
+        )
+    )
+}
+
+@Composable
+private fun NavTabIconWithBadge(
+    tab: LazyAssNavTab,
+    isSelected: Boolean,
+    showDevicesBadge: Boolean
+) {
+    val badgeColor = when (tab) {
+        LazyAssNavTab.PROFILES -> if (showDevicesBadge) PulseCyan else null
+        else -> null
+    }
+    val iconComposable: @Composable () -> Unit = {
+        Icon(
+            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+            contentDescription = tab.title,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+
+    if (badgeColor != null) {
+        BadgedBox(
+            badge = {
+                Badge(
+                    containerColor = badgeColor,
+                    modifier = Modifier.size(7.dp)
+                )
+            }
+        ) {
+            iconComposable()
+        }
+    } else {
+        iconComposable()
+    }
+}
+
+@Composable
+fun LazyAssNavRail(
+    currentTab: LazyAssNavTab,
+    showDevicesBadge: Boolean,
+    onSelectTab: (LazyAssNavTab) -> Unit
+) {
+    Row(modifier = Modifier.fillMaxHeight()) {
+        NavigationRail(
+            containerColor = PulseCardBg,
+            contentColor = TextPrimaryDark,
+            windowInsets = NavigationRailDefaults.windowInsets,
+            modifier = Modifier
+                .fillMaxHeight()
+                .testTag("lazyass_navigation_rail")
+        ) {
+            Spacer(modifier = Modifier.weight(1f))
+            LazyAssNavTab.entries.forEach { tab ->
+                val isSelected = currentTab == tab
+                NavigationRailItem(
+                    selected = isSelected,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        NavTabIconWithBadge(
+                            tab = tab,
+                            isSelected = isSelected,
+                            showDevicesBadge = showDevicesBadge
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = PulseCyan,
+                        selectedTextColor = PulseCyan,
+                        indicatorColor = PulseCyan.copy(alpha = 0.16f),
+                        unselectedIconColor = TextSecondaryDark,
+                        unselectedTextColor = TextMutedDark
+                    ),
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        VerticalDivider(color = PulseBorder, thickness = 1.dp)
+    }
+}
+
+@Composable
+fun LazyAssBottomNav(
+    currentTab: LazyAssNavTab,
+    showDevicesBadge: Boolean,
+    onSelectTab: (LazyAssNavTab) -> Unit
+) {
+    Column {
+        HorizontalDivider(color = PulseBorder, thickness = 1.dp)
+        NavigationBar(
+            containerColor = PulseCardBg,
+            contentColor = TextPrimaryDark,
+            tonalElevation = 0.dp,
+            modifier = Modifier.testTag("lazyass_bottom_navigation")
+        ) {
+            LazyAssNavTab.entries.forEach { tab ->
+                val isSelected = currentTab == tab
+
+                NavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        NavTabIconWithBadge(
+                            tab = tab,
+                            isSelected = isSelected,
+                            showDevicesBadge = showDevicesBadge
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = PulseCyan,
+                        selectedTextColor = PulseCyan,
+                        indicatorColor = PulseCyan.copy(alpha = 0.16f),
+                        unselectedIconColor = TextSecondaryDark,
+                        unselectedTextColor = TextMutedDark
+                    ),
+                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                )
+            }
+        }
+    }
+}

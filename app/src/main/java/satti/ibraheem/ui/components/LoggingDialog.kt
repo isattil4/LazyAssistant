@@ -1,25 +1,38 @@
 package satti.ibraheem.ui.components
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClearAll
@@ -44,6 +57,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,16 +68,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import satti.ibraheem.model.AppLogEntry
 import satti.ibraheem.model.LogLevel
 import satti.ibraheem.ui.theme.PulseAmber
@@ -76,20 +90,20 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.ClipboardUtil
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoggingDialog(
     logs: List<AppLogEntry>,
     currentLogLevel: LogLevel,
-    onSetLogLevel: (LogLevel) -> Unit,
     onClearLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
 
-    var selectedFilterLevel by remember { mutableStateOf<LogLevel?>(null) }
+    var selectedFilterLevel by remember(currentLogLevel) { mutableStateOf<LogLevel?>(currentLogLevel) }
     var searchQuery by remember { mutableStateOf("") }
     var autoScroll by remember { mutableStateOf(true) }
 
@@ -110,29 +124,52 @@ fun LoggingDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false
-        )
+    BackHandler(enabled = true) {
+        onDismiss()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f)
     ) {
-        Surface(
+        // Scrim blocking background touches while keeping dismissOnClickOutside = false
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp)
-                .testTag("app_logging_dialog"),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, PulseBorder)
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight)
+                    .fillMaxHeight()
+                    .testTag("app_logging_dialog"),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, PulseBorder)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                ) {
                 // Top Header Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -172,37 +209,41 @@ fun LoggingDialog(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                val allText = filteredLogs.joinToString("\n") {
-                                    "[${it.formattedTime}] [${it.level.label}] ${it.tag}: ${it.message}${if (it.details != null) " - ${it.details}" else ""}"
-                                }
-                                clipboardManager.setText(AnnotatedString(allText))
-                                Toast.makeText(context, "Copied ${filteredLogs.size} logs to clipboard", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.size(36.dp).testTag("copy_logs_button")
-                        ) {
-                            Icon(
-                                Icons.Default.ContentCopy,
-                                contentDescription = "Copy all logs",
-                                tint = PulseCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val allText = filteredLogs.joinToString("\n") {
+                                        "[${it.formattedTime}] [${it.level.label}] ${it.tag}: ${it.message}${if (it.details != null) " - ${it.details}" else ""}"
+                                    }
+                                    ClipboardUtil.copyText(context, "LazyAss Logs", allText)
+                                    Toast.makeText(context, "Copied ${filteredLogs.size} logs to clipboard", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("copy_logs_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "Copy all logs",
+                                    tint = PulseCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
 
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(36.dp).testTag("close_logs_button")
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = TextSecondaryDark,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("close_logs_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = TextSecondaryDark,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -233,7 +274,7 @@ fun LoggingDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("logs_search_input")
                 )
 
@@ -241,7 +282,9 @@ fun LoggingDialog(
 
                 // Log Level Filter Chips Row
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -278,7 +321,6 @@ fun LoggingDialog(
                             color = chipColor,
                             onClick = {
                                 selectedFilterLevel = if (isSelected) null else level
-                                onSetLogLevel(level)
                             }
                         )
                     }
@@ -325,61 +367,67 @@ fun LoggingDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Bottom Action Bar: Clear, Auto-scroll toggle, Close
-                Row(
+                // Bottom Action Bar: Clear, Auto-scroll toggle, Done
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onClearLogs,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseRose),
                         border = androidx.compose.foundation.BorderStroke(1.dp, PulseRose.copy(alpha = 0.5f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("clear_logs_button")
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_logs_button")
                     ) {
                         Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Clear Logs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Clear Logs", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    OutlinedButton(
+                        onClick = { autoScroll = !autoScroll },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (autoScroll) PulseCyan else TextSecondaryDark
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("logging_autoscroll_button")
                     ) {
-                        OutlinedButton(
-                            onClick = { autoScroll = !autoScroll },
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = if (autoScroll) PulseCyan else TextSecondaryDark
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                if (autoScroll) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                if (autoScroll) "Auto-scroll ON" else "Paused",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                        Icon(
+                            if (autoScroll) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            if (autoScroll) "Auto-scroll ON" else "Paused",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
 
-                        Button(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                        ) {
-                            Text("Done", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("logging_done_button")
+                    ) {
+                        Text("Done", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             }
+        }
         }
     }
 }
@@ -464,28 +512,25 @@ private fun LogEntryRow(entry: AppLogEntry) {
 
         // Tag & Message
         Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "${entry.tag}:",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimaryDark
-                    )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = TextPrimaryDark)) {
+                        append("${entry.tag}: ")
+                    }
+                    withStyle(
+                        SpanStyle(
+                            color = if (entry.level == LogLevel.ERROR) PulseRose else TextPrimaryDark
+                        )
+                    ) {
+                        append(entry.message)
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
                 )
-                Text(
-                    text = entry.message,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = if (entry.level == LogLevel.ERROR) PulseRose else TextPrimaryDark
-                    )
-                )
-            }
+            )
             if (!entry.details.isNullOrBlank()) {
                 Text(
                     text = entry.details,

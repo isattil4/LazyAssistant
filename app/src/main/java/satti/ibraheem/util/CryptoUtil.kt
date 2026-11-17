@@ -40,20 +40,72 @@ object CryptoUtil {
     private const val GCM_TAG_LENGTH_BITS = 128
     private val secureRandom = SecureRandom()
 
-    fun base64Encode(bytes: ByteArray): String {
-        return try {
-            java.util.Base64.getEncoder().encodeToString(bytes)
-        } catch (_: Throwable) {
-            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    private const val BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private val BASE64_DECODE_TABLE = IntArray(256) { -1 }.apply {
+        for (i in BASE64_ALPHABET.indices) {
+            this[BASE64_ALPHABET[i].code] = i
         }
     }
 
-    fun base64Decode(str: String): ByteArray {
-        return try {
-            java.util.Base64.getDecoder().decode(str.trim())
-        } catch (_: Throwable) {
-            android.util.Base64.decode(str.trim(), android.util.Base64.NO_WRAP)
+    fun base64Encode(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val hasB1 = i + 1 < bytes.size
+            val hasB2 = i + 2 < bytes.size
+            val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
+
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(BASE64_ALPHABET[(triple ushr 18) and 0x3F])
+            out.append(BASE64_ALPHABET[(triple ushr 12) and 0x3F])
+            out.append(if (hasB1) BASE64_ALPHABET[(triple ushr 6) and 0x3F] else '=')
+            out.append(if (hasB2) BASE64_ALPHABET[triple and 0x3F] else '=')
+            i += 3
         }
+        return out.toString()
+    }
+
+    fun base64Decode(str: String): ByteArray {
+        val clean = str.filterNot { it.isWhitespace() }
+        if (clean.isEmpty()) return ByteArray(0)
+        require(clean.length % 4 == 0) { "Invalid Base64 length" }
+        val padding = when {
+            clean.endsWith("==") -> 2
+            clean.endsWith("=") -> 1
+            else -> 0
+        }
+        val out = ByteArray((clean.length / 4) * 3 - padding)
+        var outIdx = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = decodeBase64Char(clean[i])
+            val c1 = decodeBase64Char(clean[i + 1])
+            val c2Char = clean[i + 2]
+            val c3Char = clean[i + 3]
+            val c2 = if (c2Char == '=') 0 else decodeBase64Char(c2Char)
+            val c3 = if (c3Char == '=') 0 else decodeBase64Char(c3Char)
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+
+            out[outIdx++] = ((triple ushr 16) and 0xFF).toByte()
+            if (c2Char != '=' && outIdx < out.size) {
+                out[outIdx++] = ((triple ushr 8) and 0xFF).toByte()
+            }
+            if (c3Char != '=' && outIdx < out.size) {
+                out[outIdx++] = (triple and 0xFF).toByte()
+            }
+            i += 4
+        }
+        return out
+    }
+
+    private fun decodeBase64Char(ch: Char): Int {
+        val code = ch.code
+        val value = if (code < BASE64_DECODE_TABLE.size) BASE64_DECODE_TABLE[code] else -1
+        require(value >= 0) { "Illegal Base64 character: $ch" }
+        return value
     }
 
     /**

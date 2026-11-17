@@ -98,8 +98,9 @@ fun LazyAssTheme(
     content: @Composable () -> Unit,
 ) {
     val isAmoled = darkTheme && amoledDark
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        useDynamic -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
@@ -109,10 +110,18 @@ fun LazyAssTheme(
         else -> LightColorScheme
     }
 
-    val customColors = when {
+    val baseCustomColors = when {
         isAmoled -> AmoledLazyAssColors
         darkTheme -> DarkLazyAssColors
         else -> LightLazyAssColors
+    }
+    val customColors = if (useDynamic) {
+        baseCustomColors.copy(
+            cyan = colorScheme.primary,
+            cyanGlow = colorScheme.secondary
+        )
+    } else {
+        baseCustomColors
     }
 
     CompositionLocalProvider(LocalLazyAssColors provides customColors) {

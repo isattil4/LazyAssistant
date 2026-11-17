@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
@@ -40,17 +43,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
 import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
 import satti.ibraheem.ui.screens.vlc.VlcTimelineScrubber
@@ -76,63 +83,42 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 fun VlcScreen(
     state: LazyAssUiState,
-    onTogglePlayPause: () -> Unit,
-    onStop: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onSeekDelta: (Int) -> Unit,
-    onSeekPosition: (Float) -> Unit,
-    onSetVlcVolume: (Int) -> Unit,
-    onToggleFullscreen: () -> Unit,
-    onSetPlaybackRate: (Float) -> Unit = {},
-    onOpenConnectionDetails: () -> Unit = {},
-    onFetchPlaylist: () -> Unit,
-    onPlayPlaylistItem: (String) -> Unit,
-    onSetAudioTrack: (Int) -> Unit,
-    onSetSubtitleTrack: (Int) -> Unit,
-    onRefreshConnection: () -> Unit,
-    onVlcScreenActive: (Boolean) -> Unit = {},
-    onSetSeekSeconds: ((Int) -> Unit)? = null,
+    actions: VlcActions,
     modifier: Modifier = Modifier
 ) {
-    DisposableEffect(Unit) {
-        onVlcScreenActive(true)
-        onDispose {
-            onVlcScreenActive(false)
-        }
-    }
-
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
 
-    var showPlaylistSheet by remember { mutableStateOf(false) }
-    var showTracksSheet by remember { mutableStateOf(false) }
+    var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
+    var showTracksSheet by rememberSaveable { mutableStateOf(false) }
 
-    // Vinyl rotation animation for active playback
-    val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "vinyl_angle"
-    )
+    val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
+        val lower = vlc.filename.lowercase()
+        val videoExts = listOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv")
+        vlc.isFullscreen || vlc.subtitleTracks.isNotEmpty() || videoExts.any { lower.endsWith(it) }
+    }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
+    val shouldSpinVinyl = isPlaying && !isVideoMedia
+    val vinylRotationState = rememberVinylRotationState(shouldSpin = shouldSpinVinyl)
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isCompactHeight = maxHeight < 680.dp
+        val artworkSize = if (isCompactHeight) 112.dp else 142.dp
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 16.dp)
+        ) {
         // Target Header Card
         item {
             VlcTargetHeader(
                 state = state,
-                onOpenDetails = onOpenConnectionDetails,
-                onRefresh = onRefreshConnection
+                onOpenDetails = actions.onOpenConnectionDetails,
+                onRefresh = actions.onRefreshConnection
             )
         }
 
@@ -141,7 +127,7 @@ fun VlcScreen(
             item {
                 VlcReconnectionBanner(
                     reconnectionState = state.reconnectionState,
-                    onRefresh = onRefreshConnection
+                    onRefresh = actions.onRefreshConnection
                 )
             }
         }
@@ -160,37 +146,73 @@ fun VlcScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(if (isCompactHeight) 16.dp else 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // Media Type Pill (Video vs Audio)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background((if (isVideoMedia) PulseCyan else PulseAmber).copy(alpha = 0.14f))
+                            .border(
+                                1.dp,
+                                (if (isVideoMedia) PulseCyan else PulseAmber).copy(alpha = 0.35f),
+                                RoundedCornerShape(20.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (isVideoMedia) "VIDEO STREAM" else "AUDIO TRACK",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (isVideoMedia) PulseCyan else PulseAmber,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.8.sp
+                            )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
+
                     // Artwork / Vinyl Graphic
                     Box(
                         modifier = Modifier
-                            .size(150.dp)
+                            .size(artworkSize)
                             .clip(CircleShape)
                             .background(PulseCardBgElevated)
-                            .border(2.dp, if (isPlaying) PulseAmber else PulseBorder, CircleShape)
-                            .rotate(if (isPlaying) rotation else 0f),
+                            .border(
+                                2.dp,
+                                if (isPlaying) (if (isVideoMedia) PulseCyan else PulseAmber) else PulseBorder,
+                                CircleShape
+                            )
+                            .graphicsLayer {
+                                rotationZ = if (shouldSpinVinyl) vinylRotationState.value else 0f
+                            },
                         contentAlignment = Alignment.Center
                     ) {
+                        val centerAccent = if (isVideoMedia) PulseCyan else PulseAmber
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(if (isCompactHeight) 44.dp else 52.dp)
                                 .clip(CircleShape)
-                                .background(PulseAmber.copy(alpha = 0.2f))
-                                .border(1.dp, PulseAmber, CircleShape),
+                                .background(centerAccent.copy(alpha = 0.2f))
+                                .border(1.dp, centerAccent, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
+                                imageVector = when {
+                                    isVideoMedia -> Icons.Default.Movie
+                                    isPlaying -> Icons.Default.GraphicEq
+                                    else -> Icons.Default.MusicNote
+                                },
                                 contentDescription = null,
-                                tint = PulseAmber,
-                                modifier = Modifier.size(26.dp)
+                                tint = centerAccent,
+                                modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
 
                     Text(
                         text = if (vlc.title.isNotBlank()) vlc.title else "No media loaded",
@@ -210,17 +232,20 @@ fun VlcScreen(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    // Media Action Chips: Streams / Subtitles / Playlist
+                    // Media Action Chips: Subtitles / Playlist (48dp touch height)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     ) {
                         FilledTonalButton(
                             onClick = { showTracksSheet = true },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vlc_subtitles_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Subtitles,
@@ -230,18 +255,19 @@ fun VlcScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = "Tracks",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                text = "Subtitles",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
 
                         FilledTonalButton(
                             onClick = {
-                                onFetchPlaylist()
+                                actions.onFetchPlaylist()
                                 showPlaylistSheet = true
                             },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.QueueMusic,
@@ -252,7 +278,7 @@ fun VlcScreen(
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
                                 text = "Playlist",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
                     }
@@ -264,7 +290,7 @@ fun VlcScreen(
         item {
             VlcTimelineScrubber(
                 vlc = vlc,
-                onSeekPosition = onSeekPosition
+                onSeekPosition = actions.onSeekPosition
             )
         }
 
@@ -273,17 +299,18 @@ fun VlcScreen(
             VlcPlayerControls(
                 vlc = vlc,
                 vlcSeekSeconds = state.vlcSeekSeconds,
-                onTogglePlayPause = onTogglePlayPause,
-                onStop = onStop,
-                onNext = onNext,
-                onPrevious = onPrevious,
-                onSeekDelta = onSeekDelta,
-                onSetVlcVolume = onSetVlcVolume,
-                onToggleFullscreen = onToggleFullscreen,
-                onSetPlaybackRate = onSetPlaybackRate,
-                onSetSeekSeconds = onSetSeekSeconds
+                onTogglePlayPause = actions.onTogglePlayPause,
+                onStop = actions.onStop,
+                onNext = actions.onNext,
+                onPrevious = actions.onPrevious,
+                onSeekDelta = actions.onSeekDelta,
+                onSetVlcVolume = actions.onSetVlcVolume,
+                onToggleFullscreen = actions.onToggleFullscreen,
+                onSetPlaybackRate = actions.onSetPlaybackRate,
+                onSetSeekSeconds = actions.onSetSeekSeconds
             )
         }
+    }
     }
 
     // Playlist Bottom Sheet
@@ -292,17 +319,37 @@ fun VlcScreen(
         playlist = state.vlcPlaylist,
         isLoading = state.isLoadingPlaylist,
         onDismiss = { showPlaylistSheet = false },
-        onRefresh = onFetchPlaylist,
-        onPlayItem = onPlayPlaylistItem
+        onRefresh = actions.onFetchPlaylist,
+        onPlayItem = actions.onPlayPlaylistItem
     )
 
-    // Tracks & Subtitles Bottom Sheet
+    // Subtitles & Audio Bottom Sheet
     VlcTrackSelectorSheet(
         show = showTracksSheet,
         vlc = vlc,
         onDismiss = { showTracksSheet = false },
-        onSetAudioTrack = onSetAudioTrack,
-        onSetSubtitleTrack = onSetSubtitleTrack
+        onSetAudioTrack = actions.onSetAudioTrack,
+        onSetSubtitleTrack = actions.onSetSubtitleTrack,
+        onSetSubtitleScale = actions.onSetSubtitleScale,
+        onStepSubtitleScale = actions.onStepSubtitleScale,
+        onResetSubtitleScale = actions.onResetSubtitleScale
+    )
+}
+
+@Composable
+private fun rememberVinylRotationState(shouldSpin: Boolean): State<Float> {
+    if (!shouldSpin) {
+        return remember { mutableFloatStateOf(0f) }
+    }
+    val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
+    return infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "vinyl_angle"
     )
 }
 
@@ -339,11 +386,13 @@ private fun VlcTargetHeader(
                     .background(if (isOnline) PulseAmber else PulseRose)
             )
             Text(
-                text = "VLC HTTP @ ${profile?.host ?: "127.0.0.1"}:${profile?.vlcPort ?: 8080}",
+                text = "VLC • ${profile?.name ?: (profile?.host ?: "127.0.0.1")}",
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondaryDark
-                )
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -373,7 +422,7 @@ private fun VlcTargetHeader(
             IconButton(
                 onClick = onRefresh,
                 modifier = Modifier
-                    .size(36.dp)
+                    .minimumInteractiveComponentSize()
                     .testTag("vlc_refresh_button")
             ) {
                 if (state.isCheckingConnection) {

@@ -2,15 +2,15 @@ package satti.ibraheem.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -30,10 +30,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentPaste
@@ -59,27 +62,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
-import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.ClipboardUtil
 import satti.ibraheem.util.QrCodeUtil
 import satti.ibraheem.util.QrConnectionPayload
 import java.util.concurrent.Executors
@@ -91,7 +89,6 @@ fun QrScanDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val clipboardManager = LocalClipboardManager.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -112,15 +109,15 @@ fun QrScanDialog(
     var manualPayloadText by remember { mutableStateOf("") }
     var scanErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Pick image from gallery fallback
+    // Zero-permission Android Photo Picker (Google Play policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             try {
                 val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val source = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
-                    android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                    val source = ImageDecoder.createSource(context.contentResolver, uri)
+                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
                         decoder.isMutableRequired = true
                     }
                 } else {
@@ -143,6 +140,13 @@ fun QrScanDialog(
             } catch (e: Exception) {
                 scanErrorMessage = "Failed to load image: ${e.message}"
             }
+        }
+    }
+
+    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) {
+        onDispose {
+            cameraExecutor.shutdown()
         }
     }
 
@@ -193,7 +197,9 @@ fun QrScanDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -215,116 +221,14 @@ fun QrScanDialog(
                 }
 
                 if (hasCameraPermission && !showManualPasteInput) {
-                    // CameraX Viewfinder with Laser Reticle
-                    Box(
-                        modifier = Modifier
-                            .size(260.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.Black)
-                            .border(2.dp, PulseCyan, RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val previewView = PreviewView(ctx)
-                                val cameraExecutor = Executors.newSingleThreadExecutor()
-                                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-
-                                cameraProviderFuture.addListener({
-                                    val cameraProvider = cameraProviderFuture.get()
-                                    val preview = Preview.Builder().build().also {
-                                        it.setSurfaceProvider(previewView.surfaceProvider)
-                                    }
-
-                                    val imageAnalysis = ImageAnalysis.Builder()
-                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                        .build()
-
-                                    val reader = MultiFormatReader()
-
-                                    imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                                        try {
-                                            val buffer = imageProxy.planes[0].buffer
-                                            val bytes = ByteArray(buffer.remaining())
-                                            buffer.get(bytes)
-                                            val source = PlanarYUVLuminanceSource(
-                                                bytes,
-                                                imageProxy.width,
-                                                imageProxy.height,
-                                                0, 0,
-                                                imageProxy.width,
-                                                imageProxy.height,
-                                                false
-                                            )
-                                            val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
-                                            val result = reader.decode(binaryBitmap)
-                                            val text = result.text
-                                            if (text.isNotBlank()) {
-                                                val payload = QrConnectionPayload.fromString(text)
-                                                if (payload != null) {
-                                                    previewView.post {
-                                                        onQrScanned(payload)
-                                                        onDismiss()
-                                                    }
-                                                }
-                                            }
-                                        } catch (_: Exception) {
-                                            // Frame didn't contain QR, continue analyzing
-                                        } finally {
-                                            imageProxy.close()
-                                        }
-                                    }
-
-                                    val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-                                    try {
-                                        cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
-                                            lifecycleOwner,
-                                            cameraSelector,
-                                            preview,
-                                            imageAnalysis
-                                        )
-                                    } catch (e: Exception) {
-                                        previewView.post {
-                                            scanErrorMessage = "Camera initialization failed: ${e.message}"
-                                        }
-                                    }
-                                }, ContextCompat.getMainExecutor(ctx))
-
-                                previewView
-                            },
-                            modifier = Modifier.fillMaxSize().testTag("camera_preview_view")
-                        )
-
-                        // Glowing Viewfinder Target Box Overlay
-                        val infiniteTransition = rememberInfiniteTransition(label = "scanner_laser")
-                        val laserOffset by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 180f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(1800, easing = LinearEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "laser_y"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .size(190.dp)
-                                .border(2.dp, PulseCyan.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-                        ) {
-                            // Animated Laser Line
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.dp)
-                                    .padding(top = laserOffset.dp)
-                                    .background(PulseCyan)
-                            )
-                        }
-                    }
+                    QrCameraScannerBox(
+                        lifecycleOwner = lifecycleOwner,
+                        cameraExecutor = cameraExecutor,
+                        onQrScanned = onQrScanned,
+                        onScanError = { scanErrorMessage = it },
+                        onDismiss = onDismiss
+                    )
                 } else if (!hasCameraPermission && !showManualPasteInput) {
-                    // Camera Permission Required Box
                     Box(
                         modifier = Modifier
                             .size(260.dp)
@@ -357,7 +261,7 @@ fun QrScanDialog(
                                     color = TextSecondaryDark,
                                     fontSize = 11.sp
                                 ),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                textAlign = TextAlign.Center
                             )
                             Button(
                                 onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
@@ -369,7 +273,6 @@ fun QrScanDialog(
                         }
                     }
                 } else {
-                    // Manual Payload Input Box
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -400,7 +303,7 @@ fun QrScanDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    val clip = clipboardManager.getText()?.text
+                                    val clip = ClipboardUtil.readText(context)
                                     if (!clip.isNullOrBlank()) {
                                         manualPayloadText = clip
                                     }
@@ -432,29 +335,45 @@ fun QrScanDialog(
                     }
                 }
 
-                // Alternative Actions Row: Pick Image from Gallery & Toggle Manual Input
+                // Alternative Actions Row: Android Photo Picker & Toggle Manual Input
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { photoPickerLauncher.launch("image/*") },
-                        modifier = Modifier.weight(1f).testTag("pick_qr_from_gallery_button"),
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_qr_from_gallery_button"),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("From Gallery", color = PulseCyan, fontSize = 11.sp, maxLines = 1)
+                        Text("From Gallery", color = PulseCyan, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     OutlinedButton(
                         onClick = { showManualPasteInput = !showManualPasteInput },
-                        modifier = Modifier.weight(1f).testTag("toggle_manual_paste_button"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_manual_paste_button"),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (showManualPasteInput) "Use Camera" else "Paste Code", color = PulseCyan, fontSize = 11.sp, maxLines = 1)
+                        Text(
+                            if (showManualPasteInput) "Use Camera" else "Paste Code",
+                            color = PulseCyan,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

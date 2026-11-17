@@ -1,0 +1,560 @@
+package satti.ibraheem
+
+import android.app.Application
+import android.os.Looper
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
+import okio.source
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import satti.ibraheem.data.AppDatabase
+import satti.ibraheem.data.LazyAssPreferencesRepository
+import satti.ibraheem.data.PcProfileDao
+import satti.ibraheem.data.PcProfileEntity
+import satti.ibraheem.data.PcSystemRepository
+import satti.ibraheem.data.VlcMediaRepository
+import satti.ibraheem.data.VlcPlaybackRepository
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.CompanionHttpHelper
+import satti.ibraheem.network.PcCompanionClient
+import satti.ibraheem.network.VlcClient
+import satti.ibraheem.util.HapticFeedbackManager
+import satti.ibraheem.util.QrConnectionPayload
+import satti.ibraheem.viewmodel.LazyAssViewModel
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class VlcPlaybackSyncTest {
+
+    private lateinit var app: Application
+    private lateinit var db: AppDatabase
+    private lateinit var dao: PcProfileDao
+    private lateinit var prefsRepo: LazyAssPreferencesRepository
+    private val recordedRequests = CopyOnWriteArrayList<Request>()
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = db.pcProfileDao()
+        prefsRepo = LazyAssPreferencesRepository.getInstance(app)
+        recordedRequests.clear()
+    }
+
+    @After
+    fun tearDown() {
+        CompanionHttpHelper.clearDefaultDeviceIdentity()
+        db.close()
+    }
+
+    private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun fakeHttpClient(
+        vlcResponseCode: Int = 200,
+        vlcBody: String = """{"state":"playing","time":10,"length":100,"volume":256,"information":{"category":{"meta":{"title":"Test Media"}}}}""",
+        pairToken: String = "paired_tok_999"
+    ): OkHttpClient {
+        return OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                val (code, body) = when {
+                    path == "/pair" -> 200 to """{"device_id":"dev-1","device_name":"Pixel","role":"admin","token":"$pairToken"}"""
+                    path == "/status" -> 200 to """{"status":"online","hostname":"TEST-PC","os":"windows","authenticated":true,"device_role":"admin","state_version":1}"""
+                    path == "/clients" -> 200 to """{"clients":[]}"""
+                    path == "/audio/status" -> 200 to """{"volume":50,"muted":false}"""
+                    path == "/display/brightness" -> 200 to """{"supported":true,"brightness":80,"monitors":[]}"""
+                    path.startsWith("/vlc/command") -> vlcResponseCode to vlcBody
+                    path.startsWith("/vlc/status") -> vlcResponseCode to vlcBody
+                    else -> 200 to "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code == 200) "OK" else "Error")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+    }
+
+    @Test
+    fun vlcPlaybackRepository_emitsErrorOnFailure_andIncludesDeviceHeaders() = runBlocking {
+        val client = fakeHttpClient(
+            vlcResponseCode = 401,
+            vlcBody = """{"error":"Unauthorized: stale token"}"""
+        )
+        val vlcRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcRepo)
+        playbackRepo.setDeviceIdentity("dev-abc", "Pixel Test")
+        playbackRepo.setActiveProfile(
+            PcProfile(
+                id = 1L,
+                name = "Office PC",
+                host = "192.168.1.50",
+                agentPort = 5000,
+                vlcPort = 8080,
+                authToken = "bad_token",
+                useHttps = false
+            ),
+            simulated = false
+        )
+
+        val errorDeferred = async { playbackRepo.commandErrors.first() }
+        playbackRepo.togglePlayPause()
+
+        val errMsg = errorDeferred.await()
+        assertTrue(errMsg.contains("Unauthorized", ignoreCase = true))
+
+        val sent = recordedRequests.firstOrNull { it.url.encodedPath == "/vlc/command" }
+        assertNotNull(sent)
+        assertEquals("pl_pause", sent!!.url.queryParameter("command"))
+        assertEquals("dev-abc", sent.header("X-Device-Id"))
+        assertEquals("Pixel Test", sent.header("X-Device-Name"))
+    }
+
+    @Test
+    fun qrOnboarding_andPairing_immediatelySyncVlcPlaybackRepository_withoutProfileSwitch() {
+        runBlocking {
+            val initialPc = PcProfile(
+                id = 1L,
+                name = "Old PC",
+                host = "192.168.1.10",
+                agentPort = 5000,
+                vlcPort = 8080,
+                authToken = "old_token",
+                useHttps = false,
+                isDefault = true
+            )
+            dao.insertProfile(PcProfileEntity.fromDomain(initialPc))
+            prefsRepo.markProfilesInitialized()
+            prefsRepo.setDemoModeExplicit(false)
+        }
+
+        val client = fakeHttpClient(pairToken = "fresh_paired_token")
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+
+        // Wait for initial DB load to bind Old PC
+        awaitCondition { playbackRepo.activeProfile?.host == "192.168.1.10" }
+        assertEquals("192.168.1.10", playbackRepo.activeProfile?.host)
+
+        // Simulate user enabling demo mode first, then onboarding a second PC via QR scan with a PIN
+        viewModel.setDemoModeEnabled(true)
+        awaitCondition {
+            playbackRepo.isSimulatedMode &&
+                viewModel.uiState.value.isSimulatedMode &&
+                runBlocking { prefsRepo.getSettings().demoModeUserExplicitlyEnabled }
+        }
+        assertTrue(playbackRepo.isSimulatedMode)
+
+        val qrPayload = QrConnectionPayload(
+            name = "Living Room PC",
+            host = "192.168.1.99",
+            port = 5000,
+            vlcPort = 8081,
+            useHttps = false,
+            role = "admin",
+            token = "",
+            pin = "1234"
+        )
+        viewModel.connectFromQrPayload(qrPayload)
+
+        // Wait for QR insert + pairing to complete without manually switching profiles
+        awaitCondition {
+            playbackRepo.activeProfile?.host == "192.168.1.99" &&
+                playbackRepo.activeProfile?.authToken == "fresh_paired_token" &&
+                !playbackRepo.isSimulatedMode
+        }
+
+        assertFalse("Simulated mode must be disabled after QR onboarding", playbackRepo.isSimulatedMode)
+        assertEquals("192.168.1.99", playbackRepo.activeProfile?.host)
+        assertEquals("fresh_paired_token", playbackRepo.activeProfile?.authToken)
+
+        // Dispatch a VLC command right away without switching profiles between computers
+        recordedRequests.clear()
+        viewModel.vlcTogglePlayPause()
+
+        awaitCondition { recordedRequests.any { it.url.encodedPath == "/vlc/command" } }
+
+        val vlcCmdReq = recordedRequests.firstOrNull { it.url.encodedPath == "/vlc/command" }
+        assertNotNull("VLC command must be dispatched to the newly onboarded PC immediately", vlcCmdReq)
+        assertEquals("192.168.1.99", vlcCmdReq!!.url.host)
+        assertEquals("Bearer fresh_paired_token", vlcCmdReq.header("Authorization"))
+        assertEquals("pl_pause", vlcCmdReq.url.queryParameter("command"))
+    }
+
+    @Test
+    fun vlcClient_parsesNumericStreamIds_activeTracks_andSubtitleScale() {
+        val client = fakeHttpClient()
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        val rawJson = """
+            {
+              "state": "playing",
+              "time": 42,
+              "length": 1800,
+              "volume": 256,
+              "audio_track": 2,
+              "subtitle_track": 10,
+              "sub_text_scale": 150,
+              "information": {
+                "category": {
+                  "meta": {"title": "Sample Movie", "filename": "sample.mkv"},
+                  "Stream 10": {"Type": "Subtitle", "Language": "Arabic", "Codec": "subt"},
+                  "Stream 0": {"Type": "Video", "Codec": "h264"},
+                  "Stream 2": {"Type": "Audio", "Language": "Japanese", "Codec": "aac"},
+                  "Stream 1": {"Type": "Audio", "Language": "English", "Codec": "ac3"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "English", "Codec": "subt"}
+                }
+              }
+            }
+        """.trimIndent()
+
+        val status = vlcClient.parseVlcStatusJson(rawJson)
+        assertEquals(listOf(1, 2), status.audioTracks.map { it.id })
+        assertEquals(listOf(3, 10), status.subtitleTracks.map { it.id })
+        assertEquals(2, status.currentAudioTrackId)
+        assertEquals(10, status.currentSubtitleTrackId)
+        assertEquals(150, status.subtitleScalePercent)
+        assertTrue(status.hasReportedAudioTrack)
+        assertTrue(status.hasReportedSubtitleTrack)
+        assertTrue(status.hasReportedSubtitleScale)
+        assertTrue(status.subtitleTracks.first { it.id == 10 }.isSelected)
+        assertFalse(status.subtitleTracks.first { it.id == 3 }.isSelected)
+    }
+
+    @Test
+    fun vlcClient_parsesCaseInsensitiveSelectedAndDecodedSubtitleFlags() {
+        val client = fakeHttpClient()
+        val vlcClient = VlcClient(client = client, sseClient = client)
+
+        val selectedYesJson = """
+            {
+              "state": "playing",
+              "information": {
+                "category": {
+                  "Stream 2": {"Type": "Subtitle", "Language": "English", "Selected": "Yes"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "French"}
+                }
+              }
+            }
+        """.trimIndent()
+        val status1 = vlcClient.parseVlcStatusJson(selectedYesJson)
+        assertTrue(status1.hasReportedSubtitleTrack)
+        assertEquals(2, status1.currentSubtitleTrackId)
+        assertTrue(status1.subtitleTracks.first { it.id == 2 }.isSelected)
+
+        val decodedJson = """
+            {
+              "state": "playing",
+              "information": {
+                "category": {
+                  "Stream 2": {"Type": "Subtitle", "Language": "English"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "Spanish", "Decoded blocks": 14}
+                }
+              }
+            }
+        """.trimIndent()
+        val status2 = vlcClient.parseVlcStatusJson(decodedJson)
+        assertTrue(status2.hasReportedSubtitleTrack)
+        assertEquals(3, status2.currentSubtitleTrackId)
+        assertTrue(status2.subtitleTracks.first { it.id == 3 }.isSelected)
+
+        val explicitDisabledJson = """
+            {
+              "state": "playing",
+              "subtitle_track": -1,
+              "information": {
+                "category": {
+                  "Stream 2": {"Type": "Subtitle", "Language": "English"}
+                }
+              }
+            }
+        """.trimIndent()
+        val status3 = vlcClient.parseVlcStatusJson(explicitDisabledJson)
+        assertTrue(status3.hasReportedSubtitleTrack)
+        assertEquals(-1, status3.currentSubtitleTrackId)
+        assertFalse(status3.subtitleTracks.first { it.id == 2 }.isSelected)
+    }
+
+    @Test
+    fun vlcPlaybackRepository_preservesSelectedSubtitleTrack_andDispatchesScaleCommands() = runBlocking {
+        // Server returns status.json WITHOUT subtitle_track key for same movie (simulating stock VLC 3.0 response)
+        val partialVlcJson = """
+            {
+              "state": "playing",
+              "time": 60,
+              "length": 1200,
+              "volume": 256,
+              "information": {
+                "category": {
+                  "meta": {"title": "Inception", "filename": "inception.mkv"},
+                  "Stream 0": {"Type": "Video", "Codec": "h264"},
+                  "Stream 1": {"Type": "Audio", "Language": "English", "Decoded format": "f32l"},
+                  "Stream 2": {"Type": "Subtitle", "Language": "English"},
+                  "Stream 3": {"Type": "Subtitle", "Language": "Spanish"}
+                }
+              }
+            }
+        """.trimIndent()
+
+        val client = fakeHttpClient(vlcResponseCode = 200, vlcBody = partialVlcJson)
+        val vlcRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcRepo)
+        val profile = PcProfile(
+            id = 1L,
+            name = "Home PC",
+            host = "192.168.1.40",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(vlcRepo.getStatus(profile))
+
+        assertEquals(1, playbackRepo.vlcStatus.value.currentAudioTrackId)
+        assertEquals(-1, playbackRepo.vlcStatus.value.currentSubtitleTrackId)
+
+        // Select Stream 3 subtitle track
+        recordedRequests.clear()
+        playbackRepo.setSubtitleTrack(3)
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" &&
+                    it.url.queryParameter("command") == "subtitle_track"
+            } && recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+        }
+
+        val subCmd = recordedRequests.first {
+            it.url.encodedPath == "/vlc/command" && it.url.queryParameter("command") == "subtitle_track"
+        }
+        assertEquals("3", subCmd.url.queryParameter("val"))
+        // Even after /vlc/status omitted subtitle_track for the same movie, selection must NOT revert to -1
+        assertEquals(3, playbackRepo.vlcStatus.value.currentSubtitleTrackId)
+
+        // Test subtitle scale preset, step, and reset
+        recordedRequests.clear()
+        playbackRepo.setSubtitleScale(150)
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" && it.url.queryParameter("command") == "subtitle_scale"
+            }
+        }
+        assertEquals(150, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        playbackRepo.stepSubtitleScale(10)
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" &&
+                    it.url.queryParameter("command") == "key" &&
+                    it.url.queryParameter("val") == "subtitle-text-scale-up"
+            }
+        }
+        assertEquals(160, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        playbackRepo.resetSubtitleScale()
+        awaitCondition {
+            recordedRequests.any {
+                it.url.encodedPath == "/vlc/command" &&
+                    it.url.queryParameter("command") == "key" &&
+                    it.url.queryParameter("val") == "subtitle-text-scale-normal"
+            }
+        }
+        assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+    }
+
+    @Test
+    fun companionRequests_omitVlcHeaders_andUseFallbackDeviceIdentity() = runBlocking {
+        CompanionHttpHelper.setDefaultDeviceIdentity("dev-fallback-uuid", "Galaxy S24")
+        val client = fakeHttpClient()
+        val pcClient = PcCompanionClient(client = client, sseClient = client)
+        val vlcClient = VlcClient(client = client, sseClient = client)
+
+        val profile = PcProfile(
+            id = 7L,
+            name = "Media PC",
+            host = "192.168.1.77",
+            agentPort = 5000,
+            vlcPort = 9090,
+            vlcPassword = "secret-vlc-password",
+            authToken = "agent-token",
+            useHttps = false
+        )
+
+        pcClient.getSystemAudio(profile)
+        pcClient.setSystemVolume(profile, 60)
+        vlcClient.sendCommand(profile, "pl_pause")
+
+        assertEquals(3, recordedRequests.size)
+        recordedRequests.forEach { req ->
+            assertNull("X-VLC-Port must not be sent from mobile", req.header("X-VLC-Port"))
+            assertNull("X-VLC-Password must not be sent from mobile", req.header("X-VLC-Password"))
+            assertEquals("dev-fallback-uuid", req.header("X-Device-Id"))
+            assertEquals("Galaxy S24", req.header("X-Device-Name"))
+        }
+
+        val exportedQr = QrConnectionPayload.fromProfile(profile, role = "admin")
+        assertEquals(0, exportedQr.vlcPort)
+        assertEquals("", exportedQr.vlcPassword)
+    }
+
+    @Test
+    fun heartbeat_skipsVlcStatusProbe_whenVlcEventStreamIsActive_andProbesOnManualRefresh() {
+        runBlocking {
+            val initialPc = PcProfile(
+                id = 10L,
+                name = "Cinema PC",
+                host = "192.168.1.88",
+                agentPort = 5000,
+                vlcPort = 8080,
+                authToken = "stream_tok",
+                useHttps = false,
+                isDefault = true
+            )
+            dao.insertProfile(PcProfileEntity.fromDomain(initialPc))
+            prefsRepo.markProfilesInitialized()
+            prefsRepo.setDemoModeExplicit(false)
+        }
+
+        val vlcPayload = """{"state":"playing","time":25,"length":200,"volume":256,"information":{"category":{"meta":{"title":"SSE Movie"}}}}"""
+        val openStreams = CopyOnWriteArrayList<java.io.PipedOutputStream>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/events" || path == "/events") {
+                    val out = java.io.PipedOutputStream()
+                    val inp = java.io.PipedInputStream(out)
+                    openStreams.add(out)
+                    val initialEvent = if (path == "/vlc/events") {
+                        "data: $vlcPayload\n\n"
+                    } else {
+                        "data: {\"version\":1,\"event\":\"initial_state\",\"data\":{\"volume\":50,\"muted\":false}}\n\n"
+                    }
+                    out.write(initialEvent.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    val body = object : okhttp3.ResponseBody() {
+                        override fun contentType() = "text/event-stream".toMediaType()
+                        override fun contentLength() = -1L
+                        override fun source() = inp.source().buffer()
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body)
+                        .build()
+                } else {
+                    val bodyStr = when {
+                        path == "/status" -> """{"status":"online","hostname":"CINEMA","os":"windows","authenticated":true,"device_role":"admin","state_version":1}"""
+                        path == "/clients" -> """{"clients":[]}"""
+                        path == "/audio/status" -> """{"volume":50,"muted":false}"""
+                        path == "/display/brightness" -> """{"supported":true,"brightness":70,"monitors":[]}"""
+                        path.startsWith("/vlc/status") -> vlcPayload
+                        else -> "{}"
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(bodyStr.toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+
+        try {
+            awaitCondition {
+                playbackRepo.isEventStreamActive() &&
+                    viewModel.uiState.value.isCompanionOnline &&
+                    viewModel.uiState.value.isVlcOnline
+            }
+            assertTrue("VLC SSE stream should be active", playbackRepo.isEventStreamActive())
+
+            // Non-manual heartbeat refresh should probe /status but skip redundant /vlc/status
+            recordedRequests.clear()
+            viewModel.refreshConnectionStatus(isManual = false)
+            awaitCondition { recordedRequests.any { it.url.encodedPath == "/status" } }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(100)
+            assertFalse(
+                "Heartbeat refresh must skip /vlc/status while VLC SSE stream is active",
+                recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+            )
+
+            // Manual refresh must still explicitly probe /vlc/status
+            recordedRequests.clear()
+            viewModel.refreshConnectionStatus(isManual = true)
+            awaitCondition {
+                recordedRequests.any { it.url.encodedPath == "/status" } &&
+                    recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+            }
+            assertTrue(recordedRequests.any { it.url.encodedPath == "/vlc/status" })
+        } finally {
+            openStreams.forEach { runCatching { it.close() } }
+        }
+    }
+}
+

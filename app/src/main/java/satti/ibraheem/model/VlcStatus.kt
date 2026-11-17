@@ -45,6 +45,10 @@ data class VlcStatus(
     val subtitleTracks: List<VlcTrackInfo> = emptyList(),
     val currentAudioTrackId: Int = -1,
     val currentSubtitleTrackId: Int = -1,
+    val subtitleScalePercent: Int = 100,
+    val hasReportedAudioTrack: Boolean = false,
+    val hasReportedSubtitleTrack: Boolean = false,
+    val hasReportedSubtitleScale: Boolean = false,
     val errorMessage: String? = null
 ) {
     val formattedTime: String
@@ -60,9 +64,9 @@ data class VlcStatus(
             val mins = (seconds % 3600) / 60
             val secs = seconds % 60
             return if (hrs > 0) {
-                String.format("%d:%02d:%02d", hrs, mins, secs)
+                String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
             } else {
-                String.format("%02d:%02d", mins, secs)
+                String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
             }
         }
     }
