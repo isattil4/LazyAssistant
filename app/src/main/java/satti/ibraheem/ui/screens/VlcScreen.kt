@@ -132,6 +132,23 @@ fun VlcScreen(
             }
         }
 
+        // Multiple VLC Windows / Orphaned HTTP Diagnostic Banner
+        if (!vlc.vlcInstanceWarning.isNullOrBlank() || vlc.vlcInstanceCount > 1) {
+            item {
+                val fallbackMsg = if (vlc.isConnected) {
+                    "${vlc.vlcInstanceCount} VLC windows open — controlling the first window (port ${vlc.vlcPort ?: state.selectedProfile?.vlcPort ?: 8080})."
+                } else {
+                    "${vlc.vlcInstanceCount} VLC windows open without an active HTTP listener."
+                }
+                VlcInstanceWarningBanner(
+                    instanceCount = vlc.vlcInstanceCount,
+                    isVlcHttpConnected = vlc.isConnected,
+                    message = vlc.vlcInstanceWarning ?: fallbackMsg,
+                    onRefresh = actions.onRefreshConnection
+                )
+            }
+        }
+
         // Animated Media Artwork & Track Info Card
         item {
             Card(
@@ -518,6 +535,70 @@ fun VlcReconnectionBanner(
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = if (reconnectionState.isReconnecting) PulseAmber else PulseRose
                 )
+            ) {
+                Text("Refresh", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun VlcInstanceWarningBanner(
+    instanceCount: Int,
+    isVlcHttpConnected: Boolean,
+    message: String,
+    onRefresh: () -> Unit
+) {
+    val accent = if (isVlcHttpConnected) PulseAmber else PulseRose
+    val title = when {
+        !isVlcHttpConnected && instanceCount > 1 ->
+            "VLC HTTP Offline ($instanceCount Windows Open)"
+        !isVlcHttpConnected && instanceCount == 1 ->
+            "VLC HTTP Interface Disabled"
+        instanceCount > 1 ->
+            "$instanceCount VLC Windows Open"
+        else ->
+            "VLC Instance Notice"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("vlc_instance_warning_banner")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = title,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextSecondaryDark)
+                )
+            }
+            TextButton(
+                onClick = onRefresh,
+                colors = ButtonDefaults.textButtonColors(contentColor = accent),
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Text("Refresh", fontWeight = FontWeight.Bold)
             }

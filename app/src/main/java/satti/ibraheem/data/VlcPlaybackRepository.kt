@@ -678,9 +678,9 @@ class VlcPlaybackRepository internal constructor(
 
                 try {
                     mediaRepo.streamVlcEvents(profile, devId, devName).collect { newStatus ->
-                        if (!newStatus.isConnected && !newStatus.errorMessage.isNullOrBlank()) {
+                        if (newStatus.isSseTransportError) {
                             streamFailed = true
-                            failureReason = newStatus.errorMessage
+                            failureReason = newStatus.errorMessage ?: "VLC stream disconnected"
                             updateStatus(_vlcStatus.value.copy(isConnected = false))
                             return@collect
                         } else {

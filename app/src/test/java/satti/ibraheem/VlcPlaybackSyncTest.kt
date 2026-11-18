@@ -556,5 +556,53 @@ class VlcPlaybackSyncTest {
             openStreams.forEach { runCatching { it.close() } }
         }
     }
+
+    @Test
+    fun vlcClient_parsesMultiInstanceAndOrphanedHttpWarnings() {
+        // 1. Live VLC 200 payload with multiple instances warning
+        val client = VlcClient(
+            client = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(502)
+                        .message("Bad Gateway")
+                        .body(
+                            """{"error":"2 VLC windows are open, but none is listening on HTTP port 8080.","vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows are open, but none is listening on HTTP port 8080."}"""
+                                .toResponseBody("application/json".toMediaType())
+                        )
+                        .build()
+                }
+                .build()
+        )
+
+        val liveMulti = client.parseVlcStatusJson(
+            """{"state":"playing","vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows detected — controlling the first window."}"""
+        )
+        assertTrue(liveMulti.isConnected)
+        assertEquals(2, liveMulti.vlcInstanceCount)
+        assertEquals(8080, liveMulti.vlcPort)
+        assertEquals("2 VLC windows detected — controlling the first window.", liveMulti.vlcInstanceWarning)
+        assertFalse(liveMulti.isSseTransportError)
+
+        // 2. SSE server-reported vlc_offline event preserves warning without flagging transport failure
+        val offlineEvent = client.parseVlcStatusJson(
+            """{"state":"stopped","vlc_offline":true,"vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows are open, but none is listening on HTTP port 8080."}"""
+        )
+        assertFalse(offlineEvent.isConnected)
+        assertFalse(offlineEvent.isSseTransportError)
+        assertEquals(2, offlineEvent.vlcInstanceCount)
+        assertTrue(offlineEvent.vlcInstanceWarning!!.contains("2 VLC windows"))
+
+        // 3. HTTP 502 /vlc/status extracts instance count and warning from JSON body
+        val profile = PcProfile(id = 1L, name = "Desktop", host = "192.168.1.50", agentPort = 5000, useHttps = false)
+        val polled = runBlocking { client.getStatus(profile) }
+        assertFalse(polled.isConnected)
+        assertEquals(2, polled.vlcInstanceCount)
+        assertEquals(8080, polled.vlcPort)
+        assertTrue(polled.vlcInstanceWarning!!.contains("none is listening on HTTP port 8080"))
+    }
 }
 

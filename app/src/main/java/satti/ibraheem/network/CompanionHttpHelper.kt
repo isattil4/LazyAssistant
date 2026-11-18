@@ -116,7 +116,12 @@ internal object CompanionHttpHelper {
     fun extractErrorMessage(
         response: Response,
         badGatewayMessage: String = "Upstream service unavailable"
-    ): String {
+    ): String = extractErrorDetails(response, badGatewayMessage).first
+
+    fun extractErrorDetails(
+        response: Response,
+        badGatewayMessage: String = "Upstream service unavailable"
+    ): Pair<String, String?> {
         val rawBody = try {
             response.body?.string()
         } catch (_: Exception) {
@@ -126,19 +131,20 @@ internal object CompanionHttpHelper {
             try {
                 val json = JSONObject(rawBody)
                 val err = json.optString("error", "")
-                if (err.isNotBlank()) return err
+                if (err.isNotBlank()) return err to rawBody
                 val msg = json.optString("message", "")
-                if (msg.isNotBlank()) return msg
+                if (msg.isNotBlank()) return msg to rawBody
             } catch (_: Exception) {
-                return rawBody.take(150)
+                return rawBody.take(150) to rawBody
             }
         }
-        return when (response.code) {
+        val fallback = when (response.code) {
             401 -> "Unauthorized: Server requires a valid authentication token or device PIN"
             403 -> "Forbidden: Server rejected request (invalid signature or Admin role required)"
             502 -> badGatewayMessage
             else -> "HTTP ${response.code}"
         }
+        return fallback to rawBody
     }
 
     fun formatConnectionException(e: Exception, host: String): String {
@@ -151,7 +157,8 @@ internal object CompanionHttpHelper {
 
     class HttpResponseException(
         val code: Int,
-        override val message: String
+        override val message: String,
+        val rawBody: String? = null
     ) : Exception(message)
 
     class ConnectionRequestException(
@@ -192,10 +199,12 @@ internal object CompanionHttpHelper {
                 if (response.isSuccessful) {
                     Result.success(onSuccess(response, elapsed))
                 } else {
+                    val (errMsg, rawBody) = extractErrorDetails(response, badGatewayMessage)
                     Result.failure(
                         HttpResponseException(
                             code = response.code,
-                            message = extractErrorMessage(response, badGatewayMessage)
+                            message = errMsg,
+                            rawBody = rawBody
                         )
                     )
                 }

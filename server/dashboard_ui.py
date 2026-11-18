@@ -984,7 +984,13 @@ async function fetchState(forceQr = false) {
       if (metricVlc) metricVlc.textContent = 'Not Installed';
     } else {
       vlcBanner.style.display = 'none';
-      if (data.vlc.running) {
+      if (data.vlc.instance_warning) {
+        vlcSubtitle.textContent = data.vlc.instance_warning;
+        vlcSubtitle.style.color = 'var(--amber)';
+        if (metricVlc) metricVlc.textContent = data.vlc.running
+          ? `${data.vlc.instance_count || 1} Windows :${data.vlc.port}`
+          : `No HTTP (${data.vlc.instance_count || 1} open)`;
+      } else if (data.vlc.running) {
         vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${data.vlc.port}`;
         vlcSubtitle.style.color = 'var(--emerald)';
         if (metricVlc) metricVlc.textContent = `Active :${data.vlc.port}`;

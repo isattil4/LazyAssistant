@@ -31,6 +31,7 @@ from server.vlc import (
     autoconfig_vlc_lua_http,
     check_vlc_http_running,
     check_vlc_installed,
+    get_vlc_instance_info,
 )
 
 
@@ -101,6 +102,7 @@ def register_web_routes(app):
         vlc_port, vlc_pass = runtime_state.get_vlc_config()
         vlc_inst = check_vlc_installed()
         vlc_run = check_vlc_http_running(vlc_port)
+        vlc_diag = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=vlc_run)
         cdata = load_clients_data()
         net = runtime_state.get_network_snapshot()
 
@@ -164,6 +166,9 @@ def register_web_routes(app):
                     "port": vlc_port,
                     "has_password": bool(vlc_pass),
                     "password": vlc_pass,
+                    "instance_count": vlc_diag["vlc_instance_count"],
+                    "http_owner_pid": vlc_diag["http_owner_pid"],
+                    "instance_warning": vlc_diag["vlc_instance_warning"],
                 },
                 "admin_pin": admin_pin,
                 "auth_token": auth_token,

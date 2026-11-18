@@ -114,4 +114,24 @@ class VlcTrackSelectorSheetTest {
         composeRule.onNodeWithTag("vlc_subtitle_unreported_hint").assertDoesNotExist()
         assertEquals(1, composeRule.onAllNodesWithContentDescription("Selected").fetchSemanticsNodes().size)
     }
+
+    @Test
+    fun vlcInstanceWarningBanner_displaysMultiWindowNoticeWhenReported() {
+        composeRule.setContent {
+            LazyAssTheme {
+                satti.ibraheem.ui.screens.VlcInstanceWarningBanner(
+                    instanceCount = 2,
+                    isVlcHttpConnected = true,
+                    message = "2 VLC windows detected — remote controls only apply to the first window on port 8080.",
+                    onRefresh = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_instance_warning_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("2 VLC Windows Open").assertIsDisplayed()
+        composeRule.onNodeWithText("2 VLC windows detected — remote controls only apply to the first window on port 8080.")
+            .assertIsDisplayed()
+    }
 }

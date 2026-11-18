@@ -45,14 +45,29 @@ class VlcClient(
         }.fold(
             onSuccess = { it },
             onFailure = { err ->
+                var instanceCount = 0
+                var instanceWarning: String? = null
+                var reportedPort: Int? = null
+                if (err is CompanionHttpHelper.HttpResponseException && !err.rawBody.isNullOrBlank()) {
+                    try {
+                        val errJson = JSONObject(err.rawBody)
+                        instanceCount = errJson.optInt("vlc_instance_count", 0).coerceAtLeast(0)
+                        instanceWarning = errJson.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
+                        reportedPort = errJson.optInt("vlc_port", 0).takeIf { it > 0 }
+                    } catch (_: Exception) {
+                    }
+                }
                 val message = when (err) {
                     is CompanionHttpHelper.ConnectionRequestException ->
                         "Cannot reach Lazy Assistant at ${profile.host}:${profile.agentPort} (${err.message})"
-                    else -> err.message ?: VLC_OFFLINE_MESSAGE
+                    else -> instanceWarning ?: err.message ?: VLC_OFFLINE_MESSAGE
                 }
                 VlcStatus(
                     isConnected = false,
                     latencyMs = null,
+                    vlcInstanceCount = instanceCount,
+                    vlcInstanceWarning = instanceWarning,
+                    vlcPort = reportedPort,
                     errorMessage = message
                 )
             }
@@ -124,7 +139,13 @@ class VlcClient(
         deviceId = deviceId,
         deviceName = deviceName,
         parseData = { rawData -> parseVlcStatusJson(rawData) },
-        onFailure = { errMsg -> VlcStatus(isConnected = false, errorMessage = errMsg) }
+        onFailure = { errMsg ->
+            VlcStatus(
+                isConnected = false,
+                isSseTransportError = true,
+                errorMessage = errMsg
+            )
+        }
     )
 
     private fun parsePlaylistJson(jsonString: String): List<VlcPlaylistItem> {
@@ -158,6 +179,25 @@ class VlcClient(
     internal fun parseVlcStatusJson(jsonString: String, latencyMs: Long? = null): VlcStatus {
         return try {
             val json = JSONObject(jsonString)
+            val vlcInstanceCount = json.optInt("vlc_instance_count", 0).coerceAtLeast(0)
+            val vlcInstanceWarning = json.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
+            val reportedVlcPort = json.optInt("vlc_port", 0).takeIf { it > 0 }
+            val isVlcOffline = json.optBoolean("vlc_offline", false)
+            val serverError = json.optString("error", "").takeIf { it.isNotBlank() }
+
+            if (isVlcOffline) {
+                return VlcStatus(
+                    isConnected = false,
+                    latencyMs = latencyMs,
+                    state = PlaybackState.STOPPED,
+                    vlcInstanceCount = vlcInstanceCount,
+                    vlcInstanceWarning = vlcInstanceWarning,
+                    vlcPort = reportedVlcPort,
+                    isSseTransportError = false,
+                    errorMessage = vlcInstanceWarning ?: serverError
+                )
+            }
+
             val state = when (json.optString("state", "stopped").lowercase()) {
                 "playing" -> PlaybackState.PLAYING
                 "paused" -> PlaybackState.PAUSED
@@ -337,6 +377,9 @@ class VlcClient(
                 hasReportedAudioTrack = reportedAudioId != null,
                 hasReportedSubtitleTrack = reportedSubtitleId != null,
                 hasReportedSubtitleScale = reportedSubtitleScale != null,
+                vlcInstanceCount = vlcInstanceCount,
+                vlcInstanceWarning = vlcInstanceWarning,
+                vlcPort = reportedVlcPort,
                 errorMessage = null
             )
         } catch (e: Exception) {

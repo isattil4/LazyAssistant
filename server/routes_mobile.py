@@ -44,6 +44,7 @@ from server.vlc import (
     _proxy_to_vlc,
     _record_vlc_command,
     _resolve_vlc_target,
+    attach_vlc_instance_metadata,
     vlc_event_broker,
 )
 
@@ -390,6 +391,11 @@ def register_mobile_routes(app):
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         if code == 200 and isinstance(data, dict):
             _apply_vlc_runtime_state(vlc_port, data)
+            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+        elif isinstance(data, dict):
+            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+            if data.get("vlc_instance_warning"):
+                data["error"] = data["vlc_instance_warning"]
         return jsonify(data), code
 
     @app.route("/vlc/command", methods=["GET", "POST"])
@@ -404,14 +410,21 @@ def register_mobile_routes(app):
         if cmd == "subtitle_scale":
             data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
             if code < 400:
+                if isinstance(data, dict):
+                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
                 vlc_event_broker.notify_command(vlc_port, vlc_pass)
+            elif isinstance(data, dict):
+                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
             return jsonify(data), code
 
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         if code == 200 and isinstance(data, dict):
             _record_vlc_command(vlc_port, req_params, data=data)
             _apply_vlc_runtime_state(vlc_port, data)
+            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
             vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        elif isinstance(data, dict):
+            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
         return jsonify(data), code
 
     @app.route("/vlc/playlist", methods=["GET"])

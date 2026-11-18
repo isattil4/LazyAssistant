@@ -49,6 +49,10 @@ data class VlcStatus(
     val hasReportedAudioTrack: Boolean = false,
     val hasReportedSubtitleTrack: Boolean = false,
     val hasReportedSubtitleScale: Boolean = false,
+    val vlcInstanceCount: Int = 0,
+    val vlcInstanceWarning: String? = null,
+    val vlcPort: Int? = null,
+    val isSseTransportError: Boolean = false,
     val errorMessage: String? = null
 ) {
     val formattedTime: String

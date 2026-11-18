@@ -262,6 +262,8 @@ class ServerIntegrationTests(unittest.TestCase):
         with runtime_state._lock:
             self._orig_auth_token = runtime_state.auth_token
             self._orig_admin_pin = runtime_state.admin_pin
+            self._orig_vlc_port = runtime_state.vlc_port
+            self._orig_vlc_password = runtime_state.vlc_password
             self._orig_active_clients = copy.deepcopy(runtime_state.active_clients)
             self._orig_active_sse_clients = copy.deepcopy(runtime_state.active_sse_clients)
             self._orig_device_generations = copy.deepcopy(runtime_state.device_generations)
@@ -269,6 +271,8 @@ class ServerIntegrationTests(unittest.TestCase):
 
             runtime_state.auth_token = "test_master_token_123456"
             runtime_state.admin_pin = "4242"
+            runtime_state.vlc_port = 8080
+            runtime_state.vlc_password = ""
             runtime_state.active_clients = {}
             runtime_state.active_sse_clients = {}
             runtime_state.device_generations = {}
@@ -309,6 +313,8 @@ class ServerIntegrationTests(unittest.TestCase):
         with runtime_state._lock:
             runtime_state.auth_token = self._orig_auth_token
             runtime_state.admin_pin = self._orig_admin_pin
+            runtime_state.vlc_port = self._orig_vlc_port
+            runtime_state.vlc_password = self._orig_vlc_password
             runtime_state.active_clients = self._orig_active_clients
             runtime_state.active_sse_clients = self._orig_active_sse_clients
             runtime_state.device_generations = self._orig_device_generations
@@ -624,6 +630,61 @@ class ServerIntegrationTests(unittest.TestCase):
 
         custom_cert, custom_key = TlsCertManager._resolve_paths("/tmp/custom_c.pem", "/tmp/custom_k.pem")
         self.assertEqual((custom_cert, custom_key), ("/tmp/custom_c.pem", "/tmp/custom_k.pem"))
+
+    def test_autoconfig_enables_one_instance_by_default(self):
+        vlcrc_path = os.path.join(self._tmpdir.name, "vlcrc")
+        with open(vlcrc_path, "w", encoding="utf-8") as f:
+            f.write("[core]\n#extraintf=\n#one-instance=0\n[lua]\n#http-password=\n#http-port=8080\n")
+
+        with patch("server.vlc.get_vlcrc_path", return_value=vlcrc_path), patch(
+            "server.vlc.is_vlc_process_running", return_value=False
+        ):
+            pwd, port, written_path, running = server_vlc.autoconfig_vlc_lua_http(
+                custom_password="vlcpass123", port=8085
+            )
+
+        self.assertEqual((pwd, port, written_path, running), ("vlcpass123", 8085, vlcrc_path, False))
+        with open(vlcrc_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("extraintf=http\n", content)
+        self.assertIn("http-password=vlcpass123\n", content)
+        self.assertIn("http-port=8085\n", content)
+        self.assertIn("one-instance=1\n", content)
+        self.assertIn("one-instance-when-started-from-file=1\n", content)
+
+    def test_vlc_status_reports_multiple_instances_and_orphaned_http_warning(self):
+        server_vlc._VLC_INSTANCE_CACHE.clear()
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "vlc-diag-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+
+        with patch("server.vlc._count_vlc_processes_and_owner", return_value=(2, 4321)):
+            with patch(
+                "server.routes_mobile._fetch_vlc_http",
+                return_value=({"state": "playing", "time": 10, "length": 100, "volume": 256}, 200),
+            ):
+                resp_ok = self.client.get("/vlc/status", headers=auth_headers, environ_base={"REMOTE_ADDR": "192.168.1.30"})
+                self.assertEqual(resp_ok.status_code, 200)
+                ok_json = resp_ok.get_json()
+                self.assertEqual(ok_json["vlc_instance_count"], 2)
+                self.assertEqual(ok_json["vlc_port"], 8080)
+                self.assertIn("2 VLC windows detected", ok_json["vlc_instance_warning"])
+                self.assertIn("PID 4321", ok_json["vlc_instance_warning"])
+
+            with patch(
+                "server.routes_mobile._fetch_vlc_http",
+                return_value=({"error": "Cannot reach VLC at 127.0.0.1:8080"}, 502),
+            ):
+                resp_down = self.client.get(
+                    "/vlc/status", headers=auth_headers, environ_base={"REMOTE_ADDR": "192.168.1.30"}
+                )
+                self.assertEqual(resp_down.status_code, 502)
+                down_json = resp_down.get_json()
+                self.assertEqual(down_json["vlc_instance_count"], 2)
+                self.assertIn("none is listening on HTTP port 8080", down_json["vlc_instance_warning"])
+                self.assertEqual(down_json["error"], down_json["vlc_instance_warning"])
 
 
 if __name__ == "__main__":

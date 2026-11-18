@@ -77,18 +77,128 @@ def get_vlcrc_path():
     return os.path.expanduser("~/.config/vlc/vlcrc")
 
 
-def is_vlc_process_running():
+def _count_vlc_processes_and_owner(vlc_port):
+    """Return (instance_count, http_owner_pid) using psutil when available, else OS CLI tools."""
+    target_port = int(vlc_port)
+    try:
+        import psutil  # type: ignore
+
+        pids = []
+        owner_pid = None
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                pname = (proc.info.get("name") or "").lower()
+                if pname in ("vlc.exe", "vlc"):
+                    pid = proc.info.get("pid")
+                    if pid is not None:
+                        pids.append(pid)
+                    if owner_pid is None:
+                        conn_fn = getattr(proc, "net_connections", None) or getattr(proc, "connections", None)
+                        if conn_fn is not None:
+                            for conn in conn_fn(kind="inet"):
+                                laddr = getattr(conn, "laddr", None)
+                                status = str(getattr(conn, "status", "")).upper()
+                                if laddr and getattr(laddr, "port", None) == target_port and status == "LISTEN":
+                                    owner_pid = pid
+                                    break
+            except Exception:
+                continue
+        return len(pids), owner_pid
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
     try:
         if "windows" in OS_NAME:
-            out = _check_output_quiet(["tasklist", "/FI", "IMAGENAME eq vlc.exe"], timeout=2.5)
-            return "vlc.exe" in out.lower()
+            out = _check_output_quiet(["tasklist", "/FI", "IMAGENAME eq vlc.exe", "/FO", "CSV", "/NH"], timeout=2.5)
+            count = sum(1 for line in out.splitlines() if "vlc.exe" in line.lower())
+            return count, None
         out = _check_output_quiet(["pgrep", "-x", "vlc"], timeout=2.5)
-        return bool(out.strip())
+        pids = [line.strip() for line in out.splitlines() if line.strip()]
+        return len(pids), None
     except Exception:
-        return False
+        return 0, None
 
 
-def autoconfig_vlc_lua_http(custom_password=None, port=8080):
+_VLC_INSTANCE_CACHE = {}
+_VLC_INSTANCE_LOCK = threading.Lock()
+_VLC_INSTANCE_CACHE_TTL = 2.5
+
+
+def get_vlc_instance_info(vlc_port=8080, http_reachable=None, force=False):
+    """Detect running VLC windows/processes and build multi-instance warning diagnostics."""
+    port_num = max(1, min(65535, int(vlc_port or 8080)))
+    now = time.monotonic()
+    with _VLC_INSTANCE_LOCK:
+        cached = _VLC_INSTANCE_CACHE.get(port_num)
+        if not force and cached is not None and (now - cached["ts"]) < _VLC_INSTANCE_CACHE_TTL:
+            count = cached["count"]
+            owner_pid = cached["owner_pid"]
+        else:
+            count, owner_pid = _count_vlc_processes_and_owner(port_num)
+            _VLC_INSTANCE_CACHE[port_num] = {
+                "count": count,
+                "owner_pid": owner_pid,
+                "ts": now,
+            }
+
+    if http_reachable is None:
+        http_reachable = check_vlc_http_running(port_num)
+
+    warning = ""
+    if http_reachable and count > 1:
+        if owner_pid is not None:
+            warning = (
+                f"{count} VLC windows detected — remote controls only apply to "
+                f"the first window (PID {owner_pid}) on port {port_num}."
+            )
+        else:
+            warning = (
+                f"{count} VLC windows detected — remote controls only apply to "
+                f"the first window on port {port_num}."
+            )
+    elif not http_reachable and count > 1:
+        warning = (
+            f"{count} VLC windows are open, but none is listening on HTTP port {port_num}. "
+            f"The first window (which owned port {port_num}) was likely closed — close extra "
+            f"VLC windows and reopen VLC."
+        )
+    elif not http_reachable and count == 1:
+        warning = (
+            f"VLC is running, but its HTTP interface is not listening on port {port_num}. "
+            f"Run VLC HTTP auto-config in the PC dashboard or restart VLC."
+        )
+
+    return {
+        "vlc_instance_count": count,
+        "http_owner_pid": owner_pid,
+        "vlc_port": port_num,
+        "vlc_http_reachable": bool(http_reachable),
+        "vlc_instance_warning": warning,
+    }
+
+
+def attach_vlc_instance_metadata(payload, vlc_port=8080, http_reachable=True, force=False):
+    """Attach vlc_instance_count, vlc_port, and any multi-instance warning to a JSON payload."""
+    if not isinstance(payload, dict):
+        return payload
+    info = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=http_reachable, force=force)
+    payload["vlc_instance_count"] = info["vlc_instance_count"]
+    payload["vlc_port"] = info["vlc_port"]
+    if info["vlc_instance_warning"]:
+        payload["vlc_instance_warning"] = info["vlc_instance_warning"]
+    else:
+        payload.pop("vlc_instance_warning", None)
+    return payload
+
+
+def is_vlc_process_running():
+    count, _ = _count_vlc_processes_and_owner(8080)
+    return count > 0
+
+
+def autoconfig_vlc_lua_http(custom_password=None, port=8080, one_instance=True):
     port = max(1, min(65535, int(port)))
     password = custom_password or secrets.token_hex(6)
     vlcrc_path = get_vlcrc_path()
@@ -105,6 +215,8 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080):
     has_extraintf = False
     has_password = False
     has_port = False
+    has_one_instance = False
+    has_one_instance_file = False
     new_lines = []
 
     for line in lines:
@@ -118,17 +230,35 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080):
         elif re.match(r"^#?\s*http-port\s*=", stripped, re.IGNORECASE):
             new_lines.append(f"http-port={port}\n")
             has_port = True
+        elif one_instance and re.match(r"^#?\s*one-instance\s*=", stripped, re.IGNORECASE):
+            new_lines.append("one-instance=1\n")
+            has_one_instance = True
+        elif one_instance and re.match(r"^#?\s*one-instance-when-started-from-file\s*=", stripped, re.IGNORECASE):
+            new_lines.append("one-instance-when-started-from-file=1\n")
+            has_one_instance_file = True
         else:
             new_lines.append(line)
 
-    if not has_extraintf or not has_password or not has_port:
+    missing_core = (
+        (not has_extraintf)
+        or (not has_password)
+        or (not has_port)
+        or (one_instance and (not has_one_instance or not has_one_instance_file))
+    )
+    if missing_core:
         new_lines.append("\n# --- Added automatically by Lazy Assistant Universal Server ---\n")
+        if any(re.match(r"^\s*\[.+\]\s*$", ln) for ln in new_lines):
+            new_lines.append("[core]\n")
         if not has_extraintf:
             new_lines.append("extraintf=http\n")
         if not has_password:
             new_lines.append(f"http-password={password}\n")
         if not has_port:
             new_lines.append(f"http-port={port}\n")
+        if one_instance and not has_one_instance:
+            new_lines.append("one-instance=1\n")
+        if one_instance and not has_one_instance_file:
+            new_lines.append("one-instance-when-started-from-file=1\n")
 
     with open(vlcrc_path, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
@@ -568,6 +698,8 @@ class VlcEventBroker:
         last_sub = None
         last_sub_scale = None
         last_stream_sig = None
+        last_instance_count = None
+        last_instance_warning = None
         last_push_time = 0.0
         conn = None
 
@@ -591,6 +723,7 @@ class VlcEventBroker:
 
                 if code == 200 and isinstance(data, dict):
                     _apply_vlc_runtime_state(vlc_port, data)
+                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
                     curr_state = data.get("state")
                     curr_title = (
                         data.get("information", {}).get("category", {}).get("meta", {}).get("title")
@@ -603,6 +736,8 @@ class VlcEventBroker:
                     curr_sub = data.get("subtitle_track")
                     curr_sub_scale = data.get("sub_text_scale")
                     curr_stream_sig = _vlc_stream_signature(data)
+                    curr_instance_count = data.get("vlc_instance_count", 0)
+                    curr_instance_warning = data.get("vlc_instance_warning", "")
 
                     elapsed = now - last_push_time if last_push_time > 0 else 0
                     expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
@@ -617,9 +752,21 @@ class VlcEventBroker:
                         or curr_sub_scale != last_sub_scale
                         or curr_stream_sig != last_stream_sig
                     )
+                    instances_changed = (
+                        curr_instance_count != last_instance_count
+                        or curr_instance_warning != last_instance_warning
+                    )
                     first_push = last_push_time == 0.0
 
-                    if first_push or state_changed or track_changed or vol_changed or streams_changed or time_jump:
+                    if (
+                        first_push
+                        or state_changed
+                        or track_changed
+                        or vol_changed
+                        or streams_changed
+                        or instances_changed
+                        or time_jump
+                    ):
                         last_state = curr_state
                         last_title = curr_title
                         last_length = curr_length
@@ -629,12 +776,23 @@ class VlcEventBroker:
                         last_sub = curr_sub
                         last_sub_scale = curr_sub_scale
                         last_stream_sig = curr_stream_sig
+                        last_instance_count = curr_instance_count
+                        last_instance_warning = curr_instance_warning
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data))
                 else:
-                    if last_state != "offline":
+                    inst_info = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=False)
+                    curr_instance_count = inst_info["vlc_instance_count"]
+                    curr_instance_warning = inst_info["vlc_instance_warning"]
+                    if (
+                        last_state != "offline"
+                        or curr_instance_count != last_instance_count
+                        or curr_instance_warning != last_instance_warning
+                    ):
                         last_state = "offline"
                         last_time = -1
+                        last_instance_count = curr_instance_count
+                        last_instance_warning = curr_instance_warning
                         last_push_time = now
                         err_msg = data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"
                         err_dict = {
@@ -642,8 +800,13 @@ class VlcEventBroker:
                             "time": 0,
                             "length": 0,
                             "volume": 0,
-                            "error": err_msg,
+                            "vlc_offline": True,
+                            "vlc_port": inst_info["vlc_port"],
+                            "vlc_instance_count": curr_instance_count,
+                            "error": curr_instance_warning or err_msg,
                         }
+                        if curr_instance_warning:
+                            err_dict["vlc_instance_warning"] = curr_instance_warning
                         self._broadcast(ch, json.dumps(err_dict))
 
                 ch["wake_event"].wait(timeout=0.5)
