@@ -8,6 +8,7 @@ import os
 import platform
 import queue
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,11 +43,76 @@ REPLAY_WINDOW_SECONDS = 300.0
 CLIENT_ACTIVE_TTL_SECONDS = 120.0
 CERT_RENEW_BEFORE_DAYS = 7
 
-CLIENTS_FILE = os.path.join(BASE_DIR, "clients.json")
-SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
+
+def parse_cli_args():
+    parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
+    parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard")
+    parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
+    parser.add_argument("--pin", default="", help="4-digit pairing PIN (defaults to auto-generated or clients.json)")
+    parser.add_argument(
+        "--port",
+        "-p",
+        type=int,
+        default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))),
+        help="Server port (default: 5000)",
+    )
+    parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
+    parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem in user data dir)")
+    parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem in user data dir)")
+    parser.add_argument("--data-dir", default="", help="Override user data directory for settings, paired clients, certs, and logs")
+    parser.add_argument("--vlc-port", type=int, default=None, help="VLC media player HTTP port (default: 8080)")
+    parser.add_argument("--vlc-password", "--vlc-pass", default=None, help="VLC media player HTTP password")
+    parsed, _ = parser.parse_known_args()
+    parsed.port = max(1, min(65535, int(parsed.port)))
+    if parsed.vlc_port is not None:
+        parsed.vlc_port = max(1, min(65535, int(parsed.vlc_port)))
+    return parsed
 
 
-def setup_logging(base_dir):
+cli_args = parse_cli_args()
+
+
+def get_user_data_dir(app_name="LazyAssistant", os_name=None, env=None, explicit_dir=None):
+    """Resolve the OS-standard per-user data directory for mutable server state."""
+    env = os.environ if env is None else env
+    override = (
+        explicit_dir
+        or env.get("LAZY_ASSISTANT_DATA_DIR")
+        or env.get("LAZYASS_DATA_DIR")
+        or ""
+    ).strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+
+    plat = (platform.system() if os_name is None else os_name).lower()
+    home = os.path.expanduser("~")
+    if "windows" in plat or (os_name is None and os.name == "nt"):
+        base = env.get("LOCALAPPDATA") or env.get("APPDATA") or os.path.join(home, "AppData", "Local")
+        return os.path.join(base, app_name)
+    if "darwin" in plat:
+        return os.path.join(home, "Library", "Application Support", app_name)
+    xdg_data = env.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    return os.path.join(xdg_data, "lazy-assistant")
+
+
+def _resolve_writable_data_dir():
+    candidate = get_user_data_dir(explicit_dir=getattr(cli_args, "data_dir", ""))
+    try:
+        os.makedirs(candidate, exist_ok=True)
+        return candidate
+    except OSError:
+        return BASE_DIR
+
+
+USER_DATA_DIR = _resolve_writable_data_dir()
+CLIENTS_FILE = os.path.join(USER_DATA_DIR, "clients.json")
+SETTINGS_FILE = os.path.join(USER_DATA_DIR, "settings.json")
+CERT_FILE = os.path.join(USER_DATA_DIR, "cert.pem")
+KEY_FILE = os.path.join(USER_DATA_DIR, "key.pem")
+LOG_FILE = os.path.join(USER_DATA_DIR, "lazy_assistant_server.log")
+
+
+def setup_logging(log_dir):
     log = logging.getLogger("lazy_assistant")
     if log.handlers:
         return log
@@ -55,9 +121,9 @@ def setup_logging(base_dir):
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 
     try:
-        os.makedirs(base_dir, exist_ok=True)
+        os.makedirs(log_dir, exist_ok=True)
         file_handler = RotatingFileHandler(
-            os.path.join(base_dir, "lazy_assistant_server.log"),
+            os.path.join(log_dir, "lazy_assistant_server.log"),
             maxBytes=1_000_000,
             backupCount=3,
             encoding="utf-8",
@@ -80,7 +146,98 @@ def setup_logging(base_dir):
     return log
 
 
-logger = setup_logging(BASE_DIR)
+logger = setup_logging(USER_DATA_DIR)
+
+
+def _copy_file_atomic(src, dst, private_perms=False):
+    target_dir = os.path.dirname(dst)
+    os.makedirs(target_dir, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".mig_", dir=target_dir)
+    try:
+        with os.fdopen(fd, "wb") as out_f:
+            with open(src, "rb") as in_f:
+                shutil.copyfileobj(in_f, out_f)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+        if private_perms and os.name == "posix":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except Exception:
+                pass
+        os.replace(tmp_path, dst)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except Exception:
+            pass
+        raise
+
+
+def migrate_legacy_user_files(legacy_dir=BASE_DIR, target_dir=USER_DATA_DIR, remove_legacy=None):
+    """One-time migration of mutable state from legacy binary directory to OS user data directory."""
+    if not legacy_dir or not target_dir:
+        return []
+    if os.path.abspath(legacy_dir) == os.path.abspath(target_dir):
+        return []
+    if remove_legacy is None:
+        remove_legacy = getattr(sys, "frozen", False)
+
+    migrated = []
+    os.makedirs(target_dir, exist_ok=True)
+
+    # Single JSON config files
+    for filename, is_private in (("settings.json", False), ("clients.json", True)):
+        src = os.path.join(legacy_dir, filename)
+        dst = os.path.join(target_dir, filename)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            try:
+                _copy_file_atomic(src, dst, private_perms=is_private)
+                migrated.append(filename)
+                if remove_legacy:
+                    try:
+                        os.unlink(src)
+                    except OSError:
+                        pass
+            except Exception as e:
+                logger.warning("[Migration] Could not migrate %s to %s: %s", src, target_dir, e)
+
+    # Migrate TLS cert.pem + key.pem together as an atomic pair
+    src_cert = os.path.join(legacy_dir, "cert.pem")
+    src_key = os.path.join(legacy_dir, "key.pem")
+    dst_cert = os.path.join(target_dir, "cert.pem")
+    dst_key = os.path.join(target_dir, "key.pem")
+    if (
+        os.path.isfile(src_cert)
+        and os.path.isfile(src_key)
+        and not os.path.exists(dst_cert)
+        and not os.path.exists(dst_key)
+    ):
+        try:
+            _copy_file_atomic(src_key, dst_key, private_perms=True)
+            _copy_file_atomic(src_cert, dst_cert, private_perms=False)
+            migrated.extend(["cert.pem", "key.pem"])
+            if remove_legacy:
+                for p in (src_cert, src_key):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+        except Exception as e:
+            for p in (dst_cert, dst_key):
+                try:
+                    if os.path.exists(p):
+                        os.unlink(p)
+                except OSError:
+                    pass
+            logger.warning("[Migration] Could not migrate TLS certificate pair to %s: %s", target_dir, e)
+
+    if migrated:
+        logger.info("[Migration] Migrated %s from %s -> %s", ", ".join(migrated), legacy_dir, target_dir)
+    return migrated
+
+
+migrate_legacy_user_files()
 
 
 def _subprocess_kwargs():
@@ -111,33 +268,6 @@ def _check_output_quiet(args, timeout=3.0):
         timeout=timeout,
         **_subprocess_kwargs(),
     )
-
-
-def parse_cli_args():
-    parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
-    parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard")
-    parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
-    parser.add_argument("--pin", default="", help="4-digit pairing PIN (defaults to auto-generated or clients.json)")
-    parser.add_argument(
-        "--port",
-        "-p",
-        type=int,
-        default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))),
-        help="Server port (default: 5000)",
-    )
-    parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
-    parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem)")
-    parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem)")
-    parser.add_argument("--vlc-port", type=int, default=None, help="VLC media player HTTP port (default: 8080)")
-    parser.add_argument("--vlc-password", "--vlc-pass", default=None, help="VLC media player HTTP password")
-    parsed, _ = parser.parse_known_args()
-    parsed.port = max(1, min(65535, int(parsed.port)))
-    if parsed.vlc_port is not None:
-        parsed.vlc_port = max(1, min(65535, int(parsed.vlc_port)))
-    return parsed
-
-
-cli_args = parse_cli_args()
 
 
 # =============================================================================
@@ -173,7 +303,7 @@ class ConfigStore:
 
     @staticmethod
     def _atomic_write_json(path, data, private_perms=False):
-        directory = os.path.dirname(path) or BASE_DIR
+        directory = os.path.dirname(path) or USER_DATA_DIR
         os.makedirs(directory, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
         try:

@@ -69,10 +69,14 @@ from server.auth import (  # noqa: F401 (re-exported for compatibility & tests)
 )
 from server.config import (  # noqa: F401
     BASE_DIR,
+    CERT_FILE,
     CLIENTS_FILE,
     DISCOVERY_PORT,
+    KEY_FILE,
+    LOG_FILE,
     OS_NAME,
     SETTINGS_FILE,
+    USER_DATA_DIR,
     cli_args,
     config_store,
     load_clients_data,
@@ -197,6 +201,7 @@ def main():
         logger.info(" Selected Adapter: All Network Interfaces (Global Broadcast)")
     logger.info(" Web Dashboard: http://localhost:%s (Localhost Only)", server_port)
     logger.info(" Mobile API Gateway: %s://0.0.0.0:%s", protocol_str, server_port)
+    logger.info(" User Data Dir: %s", USER_DATA_DIR)
     logger.info("=" * 60)
 
     NetworkDiscoveryService.start_network_monitoring()

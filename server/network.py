@@ -12,11 +12,13 @@ import threading
 import time
 
 from server.config import (
-    BASE_DIR,
+    CERT_FILE,
     CERT_RENEW_BEFORE_DAYS,
     DISCOVERY_PORT,
     IDLE_RESTART_THRESHOLD,
+    KEY_FILE,
     OS_NAME,
+    USER_DATA_DIR,
     _check_output_quiet,
     _run_cmd_quiet,
     cli_args,
@@ -356,8 +358,8 @@ class TlsCertManager:
 
     @staticmethod
     def _resolve_paths(cert_path=None, key_path=None):
-        resolved_cert = os.path.join(BASE_DIR, "cert.pem") if (not cert_path or cert_path == "cert.pem") else cert_path
-        resolved_key = os.path.join(BASE_DIR, "key.pem") if (not key_path or key_path == "key.pem") else key_path
+        resolved_cert = CERT_FILE if (not cert_path or cert_path == "cert.pem") else cert_path
+        resolved_key = KEY_FILE if (not key_path or key_path == "key.pem") else key_path
         return resolved_cert, resolved_key
 
     @staticmethod
@@ -387,6 +389,11 @@ class TlsCertManager:
         cert_path, key_path = cls._resolve_paths(cert_path, key_path)
         if os.path.exists(cert_path) and os.path.exists(key_path) and cls._is_cert_valid(cert_path):
             return cert_path, key_path
+
+        for path in (cert_path, key_path):
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
 
         logger.info("[HTTPS] Creating self-signed TLS certificate (%s, %s)...", cert_path, key_path)
         san_dns = ["localhost"]
