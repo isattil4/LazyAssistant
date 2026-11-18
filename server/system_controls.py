@@ -462,7 +462,7 @@ def _dispatch_power_action(action, delay=0):
 
     if action == "sleep":
         if "windows" in OS_NAME:
-            _delayed_exec(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], 1.5)
+            _delayed_exec(["powershell.exe","-WindowStyle", "Hidden","-Command","Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"], 1.5)
         elif "darwin" in OS_NAME:
             _delayed_exec(["pmset", "sleepnow"], 1.5)
         else:
