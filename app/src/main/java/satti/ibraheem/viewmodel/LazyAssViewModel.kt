@@ -186,26 +186,27 @@ class LazyAssViewModel(
     private fun observeProfiles() {
         viewModelScope.launch {
             dao.getAllProfiles().collectLatest { entities ->
-                val alreadyInitialized = prefsRepo.hasInitializedProfiles()
-                if (entities.isEmpty() && !alreadyInitialized) {
-                    val defaultProfile = PcProfileEntity(
-                        name = "My Desktop PC",
-                        host = "192.168.1.100",
-                        agentPort = 5000,
-                        vlcPort = 8080,
-                        vlcPassword = "",
-                        macAddress = "00:11:22:33:44:55",
-                        osType = "WINDOWS",
-                        isDefault = true
-                    )
-                    dao.insertProfile(defaultProfile)
+                if (!prefsRepo.hasInitializedProfiles()) {
                     prefsRepo.markProfilesInitialized()
-                } else if (entities.isEmpty()) {
-                    _uiState.update {
-                        it.copy(
-                            profiles = emptyList(),
-                            selectedProfile = null
-                        )
+                }
+                if (entities.isEmpty()) {
+                    _uiState.update { current ->
+                        if (current.demoModeUserExplicitlyEnabled) {
+                            current.copy(
+                                profiles = emptyList(),
+                                selectedProfile = null
+                            )
+                        } else {
+                            current.copy(
+                                profiles = emptyList(),
+                                selectedProfile = null,
+                                isCompanionOnline = false,
+                                companionLatencyMs = null,
+                                isSseConnected = false,
+                                connectionError = null,
+                                scheduledShutdownSecondsRemaining = null
+                            )
+                        }
                     }
                     vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
                     connectionCoordinator.stopSystemEventStream()

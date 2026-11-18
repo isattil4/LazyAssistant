@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import html
+import threading
 import time
 import urllib.parse
 from functools import wraps
@@ -398,7 +399,7 @@ def register_auth_hooks(app):
         if sig and ts:
             if not _validate_hmac_timestamp(ts):
                 return jsonify({"error": "Forbidden: Request timestamp expired or outside replay window."}), 403
-            body_str = request.get_data(as_text=True)
+            body_str = request.get_data(as_text=True) if request.content_length else ""
             payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
             effective_key = token if is_valid_device_token else master_token
             if effective_key:
@@ -435,6 +436,13 @@ def register_auth_hooks(app):
         if need_persist:
             now = time.time()
             remote_ip = request.remote_addr
+            if device_id in known_devices:
+                # Optimistically update in-memory snapshot immediately so concurrent polls don't duplicate disk writes
+                dinfo_mem = known_devices[device_id]
+                dinfo_mem["last_seen"] = now
+                dinfo_mem["last_ip"] = remote_ip
+                if raw_device_name:
+                    dinfo_mem["name"] = raw_device_name
 
             def _persist_client_seen(live_cdata):
                 live_devices = live_cdata.setdefault("devices", {})
@@ -455,5 +463,12 @@ def register_auth_hooks(app):
                     return True
                 return False
 
-            update_clients_data(_persist_client_seen)
+            if auto_register_alias:
+                update_clients_data(_persist_client_seen)
+            else:
+                threading.Thread(
+                    target=update_clients_data,
+                    args=(_persist_client_seen,),
+                    daemon=True,
+                ).start()
         return None

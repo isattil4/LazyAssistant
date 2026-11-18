@@ -685,6 +685,7 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
 
         class CustomWSGIRequestHandler(WSGIRequestHandler):
             protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
 
             def setup(self):
                 try:
@@ -692,6 +693,12 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                 except Exception:
                     pass
                 super().setup()
+
+            def log_request(self, code="-", size="-"):
+                path = getattr(self, "path", "") or ""
+                if str(code) == "200" and path.startswith(("/status", "/vlc/status", "/audio/status")):
+                    return
+                super().log_request(code, size)
 
             def get_environ(self):
                 env = super().get_environ()
