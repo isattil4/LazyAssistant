@@ -1,3 +1,4 @@
+# Embedded HTML/CSS/JS template and inline SVG favicon for the localhost PC companion web dashboard.
 """Embedded web dashboard HTML template and inline SVG favicon."""
 
 FAVICON_SVG = (

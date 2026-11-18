@@ -1,3 +1,4 @@
+# Network adapter detection, self-signed TLS certificate management, UDP LAN auto-discovery, and dual HTTP/HTTPS WSGI server.
 import copy
 import datetime
 import ipaddress
@@ -414,10 +415,15 @@ class TlsCertManager:
         try:
             from cryptography import x509
             from cryptography.hazmat.primitives import hashes, serialization
-            from cryptography.hazmat.primitives.asymmetric import rsa
+            from cryptography.hazmat.primitives.asymmetric import ec, rsa
             from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            try:
+                key = ec.generate_private_key(ec.SECP256R1())
+                is_rsa = False
+            except Exception:
+                key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                is_rsa = True
             subject = issuer = x509.Name(
                 [
                     x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
@@ -446,7 +452,7 @@ class TlsCertManager:
                 .add_extension(
                     x509.KeyUsage(
                         digital_signature=True,
-                        key_encipherment=True,
+                        key_encipherment=is_rsa,
                         key_cert_sign=True,
                         content_commitment=False,
                         data_encipherment=False,
@@ -461,9 +467,14 @@ class TlsCertManager:
                 .sign(key, hashes.SHA256())
             )
 
+            key_format = (
+                serialization.PrivateFormat.TraditionalOpenSSL
+                if is_rsa
+                else serialization.PrivateFormat.PKCS8
+            )
             key_bytes = key.private_bytes(
                 encoding=serialization.Encoding.PEM,
-                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                format=key_format,
                 encryption_algorithm=serialization.NoEncryption(),
             )
             fd = os.open(key_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
@@ -673,6 +684,15 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
         from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
         class CustomWSGIRequestHandler(WSGIRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def setup(self):
+                try:
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except Exception:
+                    pass
+                super().setup()
+
             def get_environ(self):
                 env = super().get_environ()
                 if isinstance(self.connection, ssl.SSLSocket):
@@ -680,6 +700,10 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                 return env
 
         class DualProtocolWSGIServer(ThreadedWSGIServer):
+            allow_reuse_address = True
+            daemon_threads = True
+            request_queue_size = 64
+
             def __init__(self, server_address, app_arg, tls_context=None):
                 self._tls_context = tls_context
                 super().__init__(
@@ -691,6 +715,10 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
 
             def process_request_thread(self, client_socket, client_address):
                 active_sock = client_socket
+                try:
+                    active_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except Exception:
+                    pass
                 if self._tls_context is not None:
                     try:
                         active_sock.settimeout(2.0)

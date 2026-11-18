@@ -1,3 +1,4 @@
+# Cross-platform PC hardware controls for system audio volume/mute, monitor brightness, media keys, and power actions.
 import re
 import shutil
 import threading

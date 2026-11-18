@@ -4,7 +4,6 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +20,7 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.network.PcCompanionClient
+import satti.ibraheem.util.AppToast
 
 /**
  * Shared base class for all Quick Settings tiles:
@@ -100,7 +100,7 @@ abstract class BasePcTileService : TileService() {
 
     protected fun runWithLockProtection(block: () -> Unit) {
         if (cachedRequireUnlock && isLocked) {
-            Toast.makeText(applicationContext, "Unlock device to control PC", Toast.LENGTH_SHORT).show()
+            AppToast.show(applicationContext, "Unlock device to control PC")
             unlockAndRun { block() }
         } else {
             block()
@@ -120,11 +120,10 @@ abstract class BasePcTileService : TileService() {
 
                 if (profile == null) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(
+                        AppToast.show(
                             applicationContext,
-                            "No default PC profile configured in Lazy Assistant",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                            "No default PC profile configured in Lazy Assistant"
+                        )
                     }
                     return@launch
                 }
@@ -148,7 +147,7 @@ abstract class BasePcTileService : TileService() {
                         onSuccess = { it },
                         onFailure = { err -> "$tileLabel failed: ${err.message ?: "Failed"}" }
                     )
-                    Toast.makeText(applicationContext, toastMsg, Toast.LENGTH_SHORT).show()
+                    AppToast.show(applicationContext, toastMsg, isError = result.isFailure)
                     tile.state = Tile.STATE_INACTIVE
                     tile.updateTile()
                 }

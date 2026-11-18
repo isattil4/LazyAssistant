@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Entry point for the Lazy Assistant PC Companion Server; initializes Flask, TLS, discovery, and WSGI serving.
 """
 Lazy Assistant Universal PC Companion Server
 --------------------------------------------
@@ -164,6 +165,8 @@ def main():
         try:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            if hasattr(ssl, "OP_NO_TICKET"):
+                ctx.options &= ~ssl.OP_NO_TICKET
             ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
             ssl_context = ctx
             runtime_state.active_use_https = True

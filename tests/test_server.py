@@ -1,3 +1,4 @@
+# Unit and integration tests for server pairing, revocation, web security guards, SSE streams, and VLC proxy behavior.
 import copy
 import importlib.util
 import io
@@ -496,6 +497,52 @@ class ServerIntegrationTests(unittest.TestCase):
             server_vlc._vlc_stream_signature(before),
             server_vlc._vlc_stream_signature(after),
         )
+
+    def test_get_clients_snapshot_updates_on_save(self):
+        snap1 = config_store.get_clients_snapshot()
+        self.assertEqual(snap1["devices"], {})
+
+        updated = copy.deepcopy(snap1)
+        updated["devices"]["dev-snap-1"] = {"token": "tok-1", "role": "admin", "name": "SnapPhone"}
+        config_store.save_clients(updated)
+
+        snap2 = config_store.get_clients_snapshot()
+        self.assertIn("dev-snap-1", snap2["devices"])
+
+    def test_fetch_vlc_http_reuses_pooled_connection_and_recovers_stale(self):
+        with server_vlc._VLC_POOL_LOCK:
+            server_vlc._VLC_CONN_POOLS.clear()
+
+        conn1 = MagicMock()
+        resp1 = _FakeHttpResponse(200, {"state": "playing"})
+        resp1.will_close = False
+        resp2 = _FakeHttpResponse(200, {"state": "paused"})
+        resp2.will_close = False
+        conn1.getresponse.side_effect = [resp1, resp2]
+
+        with patch("server.vlc.http.client.HTTPConnection", return_value=conn1) as mock_http_cls:
+            d1, c1 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
+            d2, c2 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
+
+        self.assertEqual((c1, d1["state"]), (200, "playing"))
+        self.assertEqual((c2, d2["state"]), (200, "paused"))
+        mock_http_cls.assert_called_once_with("127.0.0.1", 18080, timeout=3.5)
+        self.assertEqual(conn1.request.call_count, 2)
+        conn1.close.assert_not_called()
+
+        # Simulate stale pooled socket failing on request -> transparent reconnect
+        conn1.request.side_effect = OSError("broken pipe")
+        conn_fresh = MagicMock()
+        resp3 = _FakeHttpResponse(200, {"state": "stopped"})
+        resp3.will_close = True
+        conn_fresh.getresponse.return_value = resp3
+
+        with patch("server.vlc.http.client.HTTPConnection", return_value=conn_fresh):
+            d3, c3 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
+
+        self.assertEqual((c3, d3["state"]), (200, "stopped"))
+        conn1.close.assert_called_once()
+        conn_fresh.close.assert_called_once()
 
 
 if __name__ == "__main__":

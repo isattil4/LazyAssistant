@@ -1,6 +1,5 @@
 package satti.ibraheem.ui.components
 
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +59,7 @@ import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.AppToast
 import satti.ibraheem.util.ClipboardUtil
 import satti.ibraheem.util.QrCodeUtil
 import satti.ibraheem.util.QrConnectionPayload
@@ -356,7 +356,7 @@ fun QrShareDialog(
                 OutlinedButton(
                     onClick = {
                         ClipboardUtil.copyText(context, "LazyAss Connection Payload", payload)
-                        Toast.makeText(context, "Connection payload copied to clipboard", Toast.LENGTH_SHORT).show()
+                        AppToast.show(context, "Connection payload copied to clipboard")
                     },
                     modifier = Modifier.fillMaxWidth().testTag("copy_qr_payload_button"),
                     shape = RoundedCornerShape(8.dp)

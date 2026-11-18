@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +61,7 @@ import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.ProfilesScreen
 import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.util.AppToast
 import satti.ibraheem.viewmodel.LazyAssViewModel
 
 class MainActivity : ComponentActivity() {
@@ -149,7 +148,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 val currentTab = LazyAssNavTab.entries.find { it.name == state.currentTabName }
                     ?: LazyAssNavTab.DASHBOARD
-                val snackbarHostState = remember { SnackbarHostState() }
 
                 var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
                 var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
@@ -298,10 +296,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Show snackbars when notifications arrive
+                // Show toast notifications on top of any active activity, dialog, or overlay
                 LaunchedEffect(state.lastNotification) {
                     state.lastNotification?.let { notif ->
-                        snackbarHostState.showSnackbar(notif.message)
+                        AppToast.show(context, notif.message, isError = notif.isError)
                         viewModel.clearNotification()
                     }
                 }
@@ -359,7 +357,6 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
                             containerColor = MaterialTheme.colorScheme.background
                         ) { innerPadding ->
                             Box(

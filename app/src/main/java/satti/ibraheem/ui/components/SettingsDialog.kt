@@ -39,8 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,17 +93,10 @@ fun SettingsDialog(
     var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
     var showLoggingDialog by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
-    val dialogSnackbarHostState = remember { SnackbarHostState() }
     val scrollState = rememberScrollState()
 
     BackHandler(enabled = !showLoggingDialog) {
         onDismiss()
-    }
-
-    LaunchedEffect(state.lastNotification) {
-        state.lastNotification?.let { notif ->
-            dialogSnackbarHostState.showSnackbar(notif.message)
-        }
     }
 
     LaunchedEffect(selectedCategory) {
@@ -351,12 +342,6 @@ fun SettingsDialog(
                 }
             }
 
-            SnackbarHost(
-                hostState = dialogSnackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
-            )
         }
     }
 

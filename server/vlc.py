@@ -1,3 +1,4 @@
+# VLC Media Player local HTTP proxy, connection pooling, runtime track/scale state, and shared SSE polling broker.
 import base64
 import http.client
 import json
@@ -168,6 +169,50 @@ def _resolve_vlc_target(params=None, port=None, password=None):
     return vlc_port, str(vlc_pass or "")
 
 
+_VLC_POOL_LOCK = threading.Lock()
+_VLC_CONN_POOLS = {}
+_VLC_POOL_MAX_PER_PORT = 4
+
+
+def _set_tcp_nodelay(conn):
+    sock = getattr(conn, "sock", None)
+    if sock is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+
+
+def _borrow_vlc_conn(vlc_port):
+    port_key = int(vlc_port)
+    with _VLC_POOL_LOCK:
+        q = _VLC_CONN_POOLS.get(port_key)
+        if q is not None:
+            try:
+                return q.get_nowait()
+            except queue.Empty:
+                pass
+    return http.client.HTTPConnection("127.0.0.1", port_key, timeout=3.5)
+
+
+def _return_vlc_conn(vlc_port, conn):
+    port_key = int(vlc_port)
+    with _VLC_POOL_LOCK:
+        q = _VLC_CONN_POOLS.get(port_key)
+        if q is None:
+            q = queue.LifoQueue(maxsize=_VLC_POOL_MAX_PER_PORT)
+            _VLC_CONN_POOLS[port_key] = q
+        try:
+            q.put_nowait(conn)
+            return
+        except queue.Full:
+            pass
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
 def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
     query = ""
     if params:
@@ -175,39 +220,78 @@ def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None)
         if filtered:
             query = "?" + urllib.parse.urlencode(filtered)
 
-    headers = {}
+    headers = {"Connection": "keep-alive"}
     if vlc_pass:
         auth_bytes = f":{vlc_pass}".encode("utf-8")
         headers["Authorization"] = f"Basic {base64.b64encode(auth_bytes).decode('ascii')}"
 
     path = f"/requests/{subpath}{query}"
     own_conn = conn is None
-    try:
-        if own_conn:
-            conn = http.client.HTTPConnection("127.0.0.1", vlc_port, timeout=3.5)
-        conn.request("GET", path, headers=headers)
-        resp = conn.getresponse()
+
+    def _run_once(active_conn):
+        if getattr(active_conn, "sock", None) is None:
+            active_conn.connect()
+            _set_tcp_nodelay(active_conn)
+        active_conn.request("GET", path, headers=headers)
+        _set_tcp_nodelay(active_conn)
+        resp = active_conn.getresponse()
         status = resp.status
         body = resp.read().decode("utf-8", errors="replace")
-        if status >= 400:
-            return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
+        will_close = bool(getattr(resp, "will_close", True))
+        return status, body, will_close
+
+    if not own_conn:
         try:
-            return json.loads(body), status
-        except Exception:
-            return {"raw": body}, status
-    except Exception as e:
-        if conn is not None:
+            status, body, _ = _run_once(conn)
+            if status >= 400:
+                return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
             try:
-                conn.close()
+                return json.loads(body), status
+            except Exception:
+                return {"raw": body}, status
+        except Exception as e:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({e})"}, 502
+
+    last_err = None
+    for attempt in range(2):
+        pooled_conn = _borrow_vlc_conn(vlc_port)
+        try:
+            status, body, will_close = _run_once(pooled_conn)
+            if will_close:
+                try:
+                    pooled_conn.close()
+                except Exception:
+                    pass
+            else:
+                _return_vlc_conn(vlc_port, pooled_conn)
+
+            if status >= 400:
+                return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
+            try:
+                return json.loads(body), status
+            except Exception:
+                return {"raw": body}, status
+        except (http.client.HTTPException, OSError) as e:
+            last_err = e
+            try:
+                pooled_conn.close()
             except Exception:
                 pass
-        return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({e})"}, 502
-    finally:
-        if own_conn and conn is not None:
+            if attempt == 0:
+                continue
+        except Exception as e:
+            last_err = e
             try:
-                conn.close()
+                pooled_conn.close()
             except Exception:
                 pass
+            break
+    return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({last_err})"}, 502
 
 
 def _proxy_to_vlc(subpath, params=None, port=None, password=None):

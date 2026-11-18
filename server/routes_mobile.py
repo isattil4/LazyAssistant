@@ -1,6 +1,6 @@
+# REST and SSE API routes consumed by the Lazy Assistant Android app (status, pairing, audio, brightness, power, VLC).
 import hmac
 import json
-import platform
 import queue
 import secrets
 import time
@@ -14,11 +14,14 @@ from server.auth import (
     verify_qr_signature,
 )
 from server.config import (
+    HOST_NAME,
     OS_NAME,
+    OS_PLATFORM,
     _subscribers_lock,
     _system_event_subscribers,
     broadcast_system_event,
     get_active_clients,
+    get_clients_snapshot,
     load_clients_data,
     logger,
     record_client_activity,
@@ -60,14 +63,16 @@ def register_mobile_routes(app):
 
     @app.route("/status", methods=["GET"])
     def status():
-        cdata = load_clients_data()
+        paired_count = getattr(request, "_paired_clients_count", None)
+        if paired_count is None:
+            paired_count = len(get_clients_snapshot().get("devices", {}))
         return jsonify(
             {
                 "status": "online",
                 "app": "Lazy Assistant",
-                "hostname": platform.node(),
+                "hostname": HOST_NAME,
                 "os": OS_NAME,
-                "platform": platform.platform(),
+                "platform": OS_PLATFORM,
                 "authenticated": True,
                 "e2ee_enabled": False,
                 "only_e2ee": False,
@@ -76,7 +81,7 @@ def register_mobile_routes(app):
                 "device_role": getattr(request, "_client_role", "admin"),
                 "device_id": getattr(request, "_device_id", "default_device"),
                 "active_clients": len(get_active_clients()),
-                "paired_clients": len(cdata.get("devices", {})),
+                "paired_clients": paired_count,
             }
         )
 

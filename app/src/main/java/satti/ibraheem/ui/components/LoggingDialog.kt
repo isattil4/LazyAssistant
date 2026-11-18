@@ -1,6 +1,5 @@
 package satti.ibraheem.ui.components
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,6 +89,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.AppToast
 import satti.ibraheem.util.ClipboardUtil
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -216,7 +216,7 @@ fun LoggingDialog(
                                         "[${it.formattedTime}] [${it.level.label}] ${it.tag}: ${it.message}${if (it.details != null) " - ${it.details}" else ""}"
                                     }
                                     ClipboardUtil.copyText(context, "LazyAss Logs", allText)
-                                    Toast.makeText(context, "Copied ${filteredLogs.size} logs to clipboard", Toast.LENGTH_SHORT).show()
+                                    AppToast.show(context, "Copied ${filteredLogs.size} logs to clipboard")
                                 },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()

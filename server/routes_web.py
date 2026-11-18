@@ -1,3 +1,4 @@
+# Localhost-only web dashboard HTML serving, CSRF-protected management API endpoints, and web SSE stream.
 import html
 import json
 import os

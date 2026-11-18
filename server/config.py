@@ -1,3 +1,4 @@
+# Central configuration, CLI parsing, thread-safe runtime state, and cached JSON config storage for clients and settings.
 import argparse
 import copy
 import json
@@ -32,6 +33,8 @@ DEFAULT_VLC_PORT = 8080
 DEFAULT_VLC_PASSWORD = ""
 DISCOVERY_PORT = 5001
 OS_NAME = platform.system().lower()
+HOST_NAME = platform.node()
+OS_PLATFORM = platform.platform()
 IDLE_RESTART_THRESHOLD = int(
     os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600))
 )
@@ -192,30 +195,37 @@ class ConfigStore:
                 pass
             raise
 
+    def _load_clients_cached_unlocked(self):
+        if os.path.exists(self.clients_file):
+            try:
+                mtime = os.path.getmtime(self.clients_file)
+                if self._clients_cache is not None and mtime == self._clients_mtime:
+                    return self._clients_cache
+                with open(self.clients_file, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    loaded = self._default_clients()
+                loaded.setdefault("admin_pin", "")
+                if not isinstance(loaded.get("devices"), dict):
+                    loaded["devices"] = {}
+                if not isinstance(loaded.get("revoked_devices"), dict):
+                    loaded["revoked_devices"] = {}
+                self._clients_cache = loaded
+                self._clients_mtime = mtime
+                return self._clients_cache
+            except Exception as e:
+                logger.warning("Could not read clients.json: %s", e)
+                if self._clients_cache is not None:
+                    return self._clients_cache
+        return self._default_clients()
+
+    def get_clients_snapshot(self):
+        with self._clients_lock:
+            return self._load_clients_cached_unlocked()
+
     def load_clients(self):
         with self._clients_lock:
-            if os.path.exists(self.clients_file):
-                try:
-                    mtime = os.path.getmtime(self.clients_file)
-                    if self._clients_cache is not None and mtime == self._clients_mtime:
-                        return copy.deepcopy(self._clients_cache)
-                    with open(self.clients_file, "r", encoding="utf-8") as f:
-                        loaded = json.load(f)
-                    if not isinstance(loaded, dict):
-                        loaded = self._default_clients()
-                    loaded.setdefault("admin_pin", "")
-                    if not isinstance(loaded.get("devices"), dict):
-                        loaded["devices"] = {}
-                    if not isinstance(loaded.get("revoked_devices"), dict):
-                        loaded["revoked_devices"] = {}
-                    self._clients_cache = loaded
-                    self._clients_mtime = mtime
-                    return copy.deepcopy(loaded)
-                except Exception as e:
-                    logger.warning("Could not read clients.json: %s", e)
-                    if self._clients_cache is not None:
-                        return copy.deepcopy(self._clients_cache)
-            return self._default_clients()
+            return copy.deepcopy(self._load_clients_cached_unlocked())
 
     def save_clients(self, data):
         with self._clients_lock:
@@ -274,6 +284,10 @@ class ConfigStore:
 
 
 config_store = ConfigStore(CLIENTS_FILE, SETTINGS_FILE)
+
+
+def get_clients_snapshot():
+    return config_store.get_clients_snapshot()
 
 
 def load_clients_data():
@@ -668,8 +682,9 @@ def get_active_clients():
     return runtime_state.get_active_clients()
 
 
-def get_device_role(device_id, provided_token=""):
-    cdata = load_clients_data()
+def get_device_role(device_id, provided_token="", cdata=None):
+    if cdata is None:
+        cdata = get_clients_snapshot()
     if device_id and device_id != "default_device" and device_id in cdata.get("revoked_devices", {}):
         return "guest"
     with runtime_state._lock:

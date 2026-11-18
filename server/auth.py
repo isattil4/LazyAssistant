@@ -1,3 +1,4 @@
+# Request authentication, HMAC-SHA256 verification, QR pairing signature validation, and role-based access control hooks.
 import hashlib
 import hmac
 import html
@@ -10,6 +11,7 @@ from flask import Response, has_request_context, jsonify, request
 from server.config import (
     CLIENT_ACTIVE_TTL_SECONDS,
     REPLAY_WINDOW_SECONDS,
+    get_clients_snapshot,
     get_device_role,
     load_clients_data,
     logger,
@@ -302,7 +304,7 @@ def register_auth_hooks(app):
         with runtime_state._lock:
             master_token = runtime_state.auth_token
 
-        cdata = load_clients_data()
+        cdata = get_clients_snapshot()
         known_devices = cdata.get("devices", {})
         revoked_devices = cdata.get("revoked_devices", {})
         is_valid_device_token = False
@@ -416,7 +418,8 @@ def register_auth_hooks(app):
         record_client_activity(device_id, device_name, request.remote_addr)
         request._device_id = device_id
         request._device_name = device_name
-        request._client_role = get_device_role(device_id, provided_token=token)
+        request._client_role = get_device_role(device_id, provided_token=token, cdata=cdata)
+        request._paired_clients_count = len(known_devices)
 
         need_persist = auto_register_alias
         if not need_persist and device_id in known_devices:

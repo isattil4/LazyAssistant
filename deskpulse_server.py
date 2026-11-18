@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Backward-compatibility launcher that forwards execution to lazy_assistant_server.py.
 """
 DeskPulse Compatibility Wrapper -> Lazy Assistant Server
 ---------------------------------------------------------
