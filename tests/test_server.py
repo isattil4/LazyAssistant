@@ -149,6 +149,9 @@ def _install_flask_test_shim_if_missing():
         def post(self, path, **kwargs):
             return self.open(path, method="POST", **kwargs)
 
+        def delete(self, path, **kwargs):
+            return self.open(path, method="DELETE", **kwargs)
+
     def json_err(msg):
         return json.dumps({"error": msg})
 
@@ -224,6 +227,8 @@ def _install_flask_test_shim_if_missing():
 _install_flask_test_shim_if_missing()
 
 import lazy_assistant_server  # noqa: E402
+from server import autostart as server_autostart  # noqa: E402
+from server import tray as server_tray  # noqa: E402
 from server import vlc as server_vlc  # noqa: E402
 from server.config import (  # noqa: E402
     CERT_FILE,
@@ -303,6 +308,23 @@ class ServerIntegrationTests(unittest.TestCase):
         self.client = lazy_assistant_server.app.test_client()
 
     def tearDown(self):
+        with server_vlc._vlc_end_action_lock:
+            server_vlc._vlc_end_countdown_gen += 1
+            server_vlc._vlc_end_action_state.update(
+                {
+                    "armed": False,
+                    "action": None,
+                    "mode": None,
+                    "grace_seconds": 30,
+                    "countdown_remaining": None,
+                    "warning": "",
+                    "armed_by": None,
+                    "vlc_port": None,
+                    "vlc_pass": "",
+                    "target_media_key": None,
+                    "saw_active_playback": False,
+                }
+            )
         config_store.clients_file = self._orig_clients_file
         config_store.settings_file = self._orig_settings_file
         config_store._clients_cache = self._orig_clients_cache
@@ -685,6 +707,252 @@ class ServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(down_json["vlc_instance_count"], 2)
                 self.assertIn("none is listening on HTTP port 8080", down_json["vlc_instance_warning"])
                 self.assertEqual(down_json["error"], down_json["vlc_instance_warning"])
+
+    def test_autostart_linux_macos_and_windows_registry(self):
+        with tempfile.TemporaryDirectory() as home_dir:
+            xdg_dir = os.path.join(home_dir, ".config")
+
+            # Linux XDG .desktop enable & disable
+            res_on = server_autostart.set_autostart_enabled(
+                True, os_name="linux", home_dir=home_dir, xdg_config_home=xdg_dir, notify=False
+            )
+            self.assertTrue(res_on["supported"])
+            self.assertTrue(res_on["enabled"])
+            self.assertTrue(os.path.isfile(res_on["path"]))
+            with open(res_on["path"], "r", encoding="utf-8") as f:
+                desktop_txt = f.read()
+            self.assertIn("--no-browser", desktop_txt)
+            self.assertIn("Terminal=false", desktop_txt)
+
+            res_off = server_autostart.set_autostart_enabled(
+                False, os_name="linux", home_dir=home_dir, xdg_config_home=xdg_dir, notify=False
+            )
+            self.assertFalse(res_off["enabled"])
+            self.assertFalse(os.path.exists(res_on["path"]))
+
+            # macOS LaunchAgent .plist enable & disable
+            mac_on = server_autostart.set_autostart_enabled(
+                True, os_name="darwin", home_dir=home_dir, notify=False
+            )
+            self.assertTrue(mac_on["enabled"])
+            self.assertTrue(os.path.isfile(mac_on["path"]))
+            with open(mac_on["path"], "r", encoding="utf-8") as f:
+                plist_txt = f.read()
+            self.assertIn("<key>RunAtLoad</key>", plist_txt)
+            self.assertIn("--no-browser", plist_txt)
+
+            mac_off = server_autostart.set_autostart_enabled(
+                False, os_name="darwin", home_dir=home_dir, notify=False
+            )
+            self.assertFalse(mac_off["enabled"])
+            self.assertFalse(os.path.exists(mac_on["path"]))
+
+            # Mocked Windows Registry HKCU Run key enable & disable
+            reg_store = {}
+
+            class _FakeReg:
+                HKEY_CURRENT_USER = "HKCU"
+                KEY_READ = 1
+                KEY_SET_VALUE = 2
+                REG_SZ = 1
+
+                @staticmethod
+                def OpenKey(_root, subkey, _res=0, _access=0):
+                    return subkey
+
+                @staticmethod
+                def CreateKeyEx(_root, subkey, _res=0, _access=0):
+                    return subkey
+
+                @staticmethod
+                def QueryValueEx(subkey, name):
+                    key = (subkey, name)
+                    if key not in reg_store:
+                        raise FileNotFoundError(name)
+                    return reg_store[key], 1
+
+                @staticmethod
+                def SetValueEx(subkey, name, _res, _typ, value):
+                    reg_store[(subkey, name)] = value
+
+                @staticmethod
+                def DeleteValue(subkey, name):
+                    key = (subkey, name)
+                    if key not in reg_store:
+                        raise FileNotFoundError(name)
+                    del reg_store[key]
+
+                @staticmethod
+                def CloseKey(_key):
+                    pass
+
+            win_on = server_autostart.set_autostart_enabled(
+                True, os_name="windows", winreg_module=_FakeReg, notify=False
+            )
+            self.assertTrue(win_on["enabled"])
+            stored = reg_store[(server_autostart.AUTOSTART_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)]
+            self.assertIn("--no-browser", stored)
+
+            win_off = server_autostart.set_autostart_enabled(
+                False, os_name="windows", winreg_module=_FakeReg, notify=False
+            )
+            self.assertFalse(win_off["enabled"])
+            self.assertEqual(reg_store, {})
+
+    def test_tray_should_run_respects_no_tray_and_headless_linux(self):
+        no_tray_args = types.SimpleNamespace(no_tray=True)
+        tray_args = types.SimpleNamespace(no_tray=False)
+
+        self.assertFalse(server_tray.should_run_tray(args=no_tray_args, os_name="windows", env={}))
+        self.assertFalse(server_tray.should_run_tray(args=tray_args, os_name="linux", env={}))
+        with patch("server.tray.is_tray_dependencies_available", return_value=True):
+            self.assertTrue(server_tray.should_run_tray(args=tray_args, os_name="linux", env={"DISPLAY": ":0"}))
+            self.assertTrue(server_tray.should_run_tray(args=tray_args, os_name="windows", env={}))
+
+    def test_web_state_and_autostart_toggle_endpoint(self):
+        state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(state_resp.status_code, 200)
+        state_json = state_resp.get_json()
+        self.assertIn("autostart", state_json)
+        self.assertIn("vlc_end_action", state_json)
+
+        with patch(
+            "server.routes_web.set_autostart_enabled",
+            return_value={"enabled": True, "supported": True, "platform": "windows", "path": "HKCU", "command": "cmd"},
+        ) as mock_set:
+            post_resp = self.client.post(
+                "/api/web/autostart",
+                json={"enabled": True},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(post_resp.status_code, 200)
+            mock_set.assert_called_once_with(True)
+            self.assertTrue(post_resp.get_json()["autostart"]["enabled"])
+
+    def test_vlc_end_action_modes_repeat_warning_and_triggers(self):
+        # 1. after_track warns when Repeat One is on and triggers + pauses on track change
+        track_one = {
+            "state": "playing",
+            "length": 120,
+            "repeat": True,
+            "loop": False,
+            "information": {"category": {"meta": {"title": "Episode 1", "filename": "ep1.mkv"}}},
+        }
+        snap = server_vlc.arm_vlc_end_action(
+            action="sleep",
+            mode="after_track",
+            vlc_port=8080,
+            vlc_pass="",
+            grace_seconds=30,
+            current_data=track_one,
+            start_watcher=False,
+        )
+        self.assertTrue(snap["armed"])
+        self.assertEqual(snap["action"], "sleep")
+        self.assertEqual(snap["mode"], "after_track")
+        self.assertIn("Repeat One", snap["warning"])
+
+        # Same track continuing playback must NOT trigger
+        self.assertFalse(server_vlc._evaluate_vlc_end_action(8080, "", track_one, 200, dispatch_countdown=False))
+
+        # Switching to Episode 2 under after_track must trigger and send pl_pause
+        track_two = {
+            "state": "playing",
+            "length": 135,
+            "repeat": False,
+            "loop": False,
+            "information": {"category": {"meta": {"title": "Episode 2", "filename": "ep2.mkv"}}},
+        }
+        with patch("server.vlc._fetch_vlc_http", return_value=({"state": "paused"}, 200)) as mock_fetch:
+            self.assertTrue(server_vlc._evaluate_vlc_end_action(8080, "", track_two, 200, dispatch_countdown=False))
+            mock_fetch.assert_called_once_with(
+                "status.json", params={"command": "pl_pause"}, vlc_port=8080, vlc_pass=""
+            )
+        self.assertEqual(server_vlc.get_vlc_end_action_state()["countdown_remaining"], 30)
+
+        # 2. after_playlist must NOT trigger on track change, only when playback stops
+        server_vlc.cancel_vlc_end_action()
+        server_vlc.arm_vlc_end_action(
+            action="shutdown",
+            mode="after_playlist",
+            vlc_port=8080,
+            vlc_pass="",
+            grace_seconds=25,
+            current_data=track_one,
+            start_watcher=False,
+        )
+        self.assertFalse(server_vlc._evaluate_vlc_end_action(8080, "", track_two, 200, dispatch_countdown=False))
+        stopped_payload = {"state": "stopped", "length": 0}
+        self.assertTrue(server_vlc._evaluate_vlc_end_action(8080, "", stopped_payload, 200, dispatch_countdown=False))
+        self.assertEqual(server_vlc.get_vlc_end_action_state()["countdown_remaining"], 25)
+
+    def test_vlc_end_action_mobile_and_web_routes_admin_guard(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["guest-dev-1"] = {
+            "device_id": "guest-dev-1",
+            "name": "Guest Phone",
+            "role": "guest",
+            "token": "guest_tok_abc",
+            "paired_at": 1.0,
+        }
+        cdata["devices"]["admin-dev-1"] = {
+            "device_id": "admin-dev-1",
+            "name": "Admin Phone",
+            "role": "admin",
+            "token": "admin_tok_xyz",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+
+        guest_headers = {
+            "Authorization": "Bearer guest_tok_abc",
+            "X-LazyAssistant-Device-Id": "guest-dev-1",
+            "X-LazyAssistant-Device-Name": "Guest Phone",
+        }
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_xyz",
+            "X-LazyAssistant-Device-Id": "admin-dev-1",
+            "X-LazyAssistant-Device-Name": "Admin Phone",
+        }
+
+        guest_resp = self.client.post(
+            "/vlc/end-action",
+            json={"action": "sleep", "mode": "after_playlist"},
+            headers=guest_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(guest_resp.status_code, 403)
+
+        with patch(
+            "server.vlc._fetch_vlc_http",
+            return_value=(
+                {"state": "playing", "length": 300, "information": {"category": {"meta": {"title": "Movie"}}}},
+                200,
+            ),
+        ), patch.object(server_vlc.vlc_event_broker, "ensure_watching"):
+            arm_resp = self.client.post(
+                "/vlc/end-action",
+                json={"action": "sleep", "mode": "after_track", "grace_seconds": 30},
+                headers=admin_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(arm_resp.status_code, 200)
+        self.assertTrue(arm_resp.get_json()["end_action"]["armed"])
+
+        get_resp = self.client.get(
+            "/vlc/end-action", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+        )
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(get_resp.get_json()["action"], "sleep")
+
+        web_cancel = self.client.post(
+            "/api/web/vlc/end-action/cancel",
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(web_cancel.status_code, 200)
+        self.assertFalse(web_cancel.get_json()["vlc_end_action"]["armed"])
 
 
 if __name__ == "__main__":

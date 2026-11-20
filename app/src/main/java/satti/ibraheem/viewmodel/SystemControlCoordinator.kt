@@ -4,10 +4,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.PcSystemRepository
+import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
 
@@ -15,6 +16,7 @@ internal class SystemControlCoordinator(
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<LazyAssUiState>,
     private val systemRepo: PcSystemRepository,
+    private val powerScheduleRepo: PowerScheduleRepository,
     private val onIncrementStateVersion: () -> Unit,
     private val onHandleRejectionError: (String?) -> Unit,
     private val onTriggerClickHaptic: () -> Unit,
@@ -24,9 +26,21 @@ internal class SystemControlCoordinator(
     private val onTriggerErrorHaptic: () -> Unit,
     private val onShowNotification: (String, Boolean) -> Unit
 ) {
-    private var timerJob: Job? = null
     private var volumeJob: Job? = null
     private var brightnessJob: Job? = null
+
+    init {
+        scope.launch {
+            powerScheduleRepo.scheduledState.collectLatest { sched ->
+                uiState.update {
+                    it.copy(
+                        scheduledShutdownSecondsRemaining = sched.secondsRemaining,
+                        scheduledPowerAction = sched.action
+                    )
+                }
+            }
+        }
+    }
 
     fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) {
         val profile = uiState.value.selectedProfile ?: return
@@ -41,7 +55,7 @@ internal class SystemControlCoordinator(
                 uiState.update { it.copy(isExecutingAction = false) }
                 onTriggerSuccessHaptic()
                 if (delaySec > 0) {
-                    startShutdownTimer(delaySec)
+                    startShutdownTimer(action, delaySec)
                     onShowNotification("${action.title} scheduled in $delayMinutes minute(s) [Simulated]", false)
                 } else {
                     onShowNotification("${action.title} executed successfully! [Simulated]", false)
@@ -54,7 +68,7 @@ internal class SystemControlCoordinator(
 
             result.onSuccess { msg ->
                 onTriggerSuccessHaptic()
-                if (delaySec > 0) startShutdownTimer(delaySec)
+                if (delaySec > 0) startShutdownTimer(action, delaySec)
                 onShowNotification(msg, false)
             }.onFailure { err ->
                 onTriggerErrorHaptic()
@@ -69,17 +83,11 @@ internal class SystemControlCoordinator(
 
     fun cancelScheduledShutdown() {
         val profile = uiState.value.selectedProfile ?: return
+        val isSimulated = uiState.value.isSimulatedMode
         onTriggerClickHaptic()
-        timerJob?.cancel()
-        uiState.update { it.copy(scheduledShutdownSecondsRemaining = null) }
 
         scope.launch {
-            if (uiState.value.isSimulatedMode) {
-                onTriggerSuccessHaptic()
-                onShowNotification("Scheduled shutdown cancelled [Simulated]", false)
-                return@launch
-            }
-            val res = systemRepo.cancelScheduledShutdown(profile)
+            val res = powerScheduleRepo.cancelFromUi(profile, isSimulated)
             res.onSuccess { msg ->
                 onTriggerSuccessHaptic()
                 onShowNotification(msg, false)
@@ -91,20 +99,33 @@ internal class SystemControlCoordinator(
         }
     }
 
-    private fun startShutdownTimer(initialSeconds: Int) {
-        timerJob?.cancel()
-        uiState.update { it.copy(scheduledShutdownSecondsRemaining = initialSeconds) }
-        timerJob = scope.launch {
-            var remaining = initialSeconds
-            while (remaining > 0 && isActive) {
-                delay(1000)
-                remaining -= 1
-                uiState.update { it.copy(scheduledShutdownSecondsRemaining = remaining) }
-            }
-            if (remaining <= 0) {
-                uiState.update { it.copy(scheduledShutdownSecondsRemaining = null) }
-                onShowNotification("Shutdown timer expired - PC powering down", false)
-            }
+    fun syncScheduledTimerFromSse(action: PowerAction, delaySeconds: Int) {
+        if (delaySeconds <= 0) return
+        val profile = uiState.value.selectedProfile
+        powerScheduleRepo.startScheduledTimer(
+            action = action,
+            initialSeconds = delaySeconds,
+            profile = profile,
+            isSimulated = uiState.value.isSimulatedMode
+        ) {
+            onShowNotification("${action.title} timer expired - PC powering down", false)
+        }
+    }
+
+    fun clearLocalTimer() {
+        powerScheduleRepo.clearLocalTimer()
+    }
+
+    private fun startShutdownTimer(action: PowerAction, initialSeconds: Int) {
+        val profile = uiState.value.selectedProfile
+        val isSimulated = uiState.value.isSimulatedMode
+        powerScheduleRepo.startScheduledTimer(
+            action = action,
+            initialSeconds = initialSeconds,
+            profile = profile,
+            isSimulated = isSimulated
+        ) {
+            onShowNotification("${action.title} timer expired - PC powering down", false)
         }
     }
 
@@ -265,7 +286,6 @@ internal class SystemControlCoordinator(
     }
 
     fun onCleared() {
-        timerJob?.cancel()
         volumeJob?.cancel()
         brightnessJob?.cancel()
     }

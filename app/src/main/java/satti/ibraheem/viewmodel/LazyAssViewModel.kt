@@ -17,6 +17,7 @@ import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
 import satti.ibraheem.data.PcSystemRepository
+import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.AppThemeMode
@@ -25,6 +26,7 @@ import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.VlcMediaNotificationManager
@@ -41,7 +43,8 @@ class LazyAssViewModel(
     private val vlcPlaybackRepo: VlcPlaybackRepository,
     private val vlcMediaRepo: VlcMediaRepository,
     private val hapticManager: HapticFeedbackManager,
-    private val dao: PcProfileDao
+    private val dao: PcProfileDao,
+    private val powerScheduleRepo: PowerScheduleRepository = PowerScheduleRepository.getInstance(application)
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -51,13 +54,16 @@ class LazyAssViewModel(
         vlcPlaybackRepo = VlcPlaybackRepository.getInstance(application),
         vlcMediaRepo = VlcMediaRepository(),
         hapticManager = HapticFeedbackManager(application),
-        dao = AppDatabase.getInstance(application).pcProfileDao()
+        dao = AppDatabase.getInstance(application).pcProfileDao(),
+        powerScheduleRepo = PowerScheduleRepository.getInstance(application)
     )
 
     private val _uiState = MutableStateFlow(LazyAssUiState())
     val uiState: StateFlow<LazyAssUiState> = _uiState.asStateFlow()
 
     private val _isAppInForeground = MutableStateFlow(true)
+
+    private lateinit var systemControlCoordinator: SystemControlCoordinator
 
     private val connectionCoordinator = ConnectionCoordinator(
         scope = viewModelScope,
@@ -71,24 +77,30 @@ class LazyAssViewModel(
         onTriggerClickHaptic = ::triggerClickHaptic,
         onTriggerSuccessHaptic = ::triggerSuccessHaptic,
         onTriggerErrorHaptic = ::triggerErrorHaptic,
-        onShowNotification = ::showNotification
-    )
-
-    private val systemControlCoordinator = SystemControlCoordinator(
-        scope = viewModelScope,
-        uiState = _uiState,
-        systemRepo = systemRepo,
-        onIncrementStateVersion = { connectionCoordinator.incrementStateVersion() },
-        onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
-        onTriggerClickHaptic = ::triggerClickHaptic,
-        onTriggerPowerHaptic = ::triggerPowerHaptic,
-        onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
-        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
-        onTriggerErrorHaptic = ::triggerErrorHaptic,
-        onShowNotification = ::showNotification
+        onShowNotification = ::showNotification,
+        onPowerTimerScheduled = { action, delaySec ->
+            systemControlCoordinator.syncScheduledTimerFromSse(action, delaySec)
+        },
+        onPowerTimerCancelled = {
+            systemControlCoordinator.clearLocalTimer()
+        }
     )
 
     init {
+        systemControlCoordinator = SystemControlCoordinator(
+            scope = viewModelScope,
+            uiState = _uiState,
+            systemRepo = systemRepo,
+            powerScheduleRepo = powerScheduleRepo,
+            onIncrementStateVersion = { connectionCoordinator.incrementStateVersion() },
+            onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
+            onTriggerClickHaptic = ::triggerClickHaptic,
+            onTriggerPowerHaptic = ::triggerPowerHaptic,
+            onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
+            onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+            onTriggerErrorHaptic = ::triggerErrorHaptic,
+            onShowNotification = ::showNotification
+        )
         NetworkClientProvider.init(application)
         observeVlcTargetSync()
         observeSettings()
@@ -207,6 +219,9 @@ class LazyAssViewModel(
                                 scheduledShutdownSecondsRemaining = null
                             )
                         }
+                    }
+                    if (!_uiState.value.demoModeUserExplicitlyEnabled) {
+                        powerScheduleRepo.clearLocalTimer()
                     }
                     vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
                     connectionCoordinator.stopSystemEventStream()
@@ -614,6 +629,38 @@ class LazyAssViewModel(
         triggerClickHaptic()
         vlcPlaybackRepo.resetSubtitleScale()
         showNotification("Subtitle scale reset to 100%")
+    }
+
+    fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
+        val state = _uiState.value
+        if (!state.isSimulatedMode && !state.deviceRole.equals("admin", ignoreCase = true)) {
+            triggerErrorHaptic()
+            showNotification("Admin role required to schedule PC power actions.", isError = true)
+            return
+        }
+        triggerPowerHaptic()
+        vlcPlaybackRepo.armEndAction(action, mode) { success, message ->
+            if (success) {
+                triggerSuccessHaptic()
+                showNotification(message, isError = false)
+            } else {
+                triggerErrorHaptic()
+                showNotification(message, isError = true)
+            }
+        }
+    }
+
+    fun cancelVlcEndAction() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.cancelEndAction { success, message ->
+            if (success) {
+                triggerSuccessHaptic()
+                showNotification(message, isError = false)
+            } else {
+                triggerErrorHaptic()
+                showNotification(message, isError = true)
+            }
+        }
     }
 
     // --- PROFILE CRUD & BACKUP ---

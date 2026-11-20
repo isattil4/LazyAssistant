@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -64,7 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
 import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
 import satti.ibraheem.ui.screens.vlc.VlcTimelineScrubber
@@ -80,6 +85,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VlcScreen(
     state: LazyAssUiState,
@@ -91,6 +97,7 @@ fun VlcScreen(
 
     var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showTracksSheet by rememberSaveable { mutableStateOf(false) }
+    var showEndActionSheet by rememberSaveable { mutableStateOf(false) }
 
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
@@ -145,6 +152,17 @@ fun VlcScreen(
                     isVlcHttpConnected = vlc.isConnected,
                     message = vlc.vlcInstanceWarning ?: fallbackMsg,
                     onRefresh = actions.onRefreshConnection
+                )
+            }
+        }
+
+        // VLC End-of-Playback Sleep/Shutdown Banner
+        if (vlc.endAction.armed) {
+            item {
+                VlcEndActionBanner(
+                    endAction = vlc.endAction,
+                    onOpenSheet = { showEndActionSheet = true },
+                    onCancel = actions.onCancelEndAction
                 )
             }
         }
@@ -251,10 +269,11 @@ fun VlcScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Media Action Chips: Subtitles / Playlist (48dp touch height)
-                    Row(
+                    // Media Action Chips: Subtitles / Playlist / On Finish (48dp touch height)
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
                             onClick = { showTracksSheet = true },
@@ -295,6 +314,39 @@ fun VlcScreen(
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
                                 text = "Playlist",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = { showEndActionSheet = true },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = if (vlc.endAction.armed) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = PulseAmber.copy(alpha = 0.22f),
+                                    contentColor = PulseAmber
+                                )
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vlc_end_action_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Timer,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = PulseAmber
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = if (vlc.endAction.armed) {
+                                    "${vlc.endAction.action?.title ?: "Timer"} On"
+                                } else {
+                                    "On Finish"
+                                },
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
@@ -350,6 +402,17 @@ fun VlcScreen(
         onSetSubtitleScale = actions.onSetSubtitleScale,
         onStepSubtitleScale = actions.onStepSubtitleScale,
         onResetSubtitleScale = actions.onResetSubtitleScale
+    )
+
+    // Sleep / Shutdown on VLC Finish Bottom Sheet
+    VlcEndActionSheet(
+        show = showEndActionSheet,
+        vlc = vlc,
+        isAdmin = state.deviceRole.equals("admin", ignoreCase = true),
+        isSimulatedMode = state.isSimulatedMode,
+        onDismiss = { showEndActionSheet = false },
+        onArmEndAction = actions.onArmEndAction,
+        onCancelEndAction = actions.onCancelEndAction
     )
 }
 
@@ -601,6 +664,76 @@ fun VlcInstanceWarningBanner(
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Text("Refresh", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun VlcEndActionBanner(
+    endAction: VlcEndActionState,
+    onOpenSheet: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val actionTitle = endAction.action?.title ?: "Power Action"
+    val modeLabel = endAction.mode?.label ?: "When VLC finishes"
+    val isCountingDown = endAction.countdownSecondsRemaining != null
+    val accent = if (isCountingDown) PulseRose else PulseAmber
+
+    val headline = if (isCountingDown) {
+        "$actionTitle in ${endAction.countdownSecondsRemaining}s"
+    } else {
+        "On Finish: $actionTitle Armed"
+    }
+    val subtitle = when {
+        isCountingDown -> "Playback finished ($modeLabel). Tap Cancel to abort."
+        !endAction.warning.isNullOrBlank() -> "${endAction.warning}"
+        else -> "$modeLabel • ${endAction.graceSeconds}s grace countdown"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.44f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenSheet)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("vlc_end_action_banner")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Timer,
+                contentDescription = headline,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextSecondaryDark)
+                )
+            }
+            TextButton(
+                onClick = onCancel,
+                colors = ButtonDefaults.textButtonColors(contentColor = accent),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("vlc_end_action_cancel_button")
+            ) {
+                Text("Cancel", fontWeight = FontWeight.Bold)
             }
         }
     }

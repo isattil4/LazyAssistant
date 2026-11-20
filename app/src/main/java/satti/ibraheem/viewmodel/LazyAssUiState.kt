@@ -5,6 +5,7 @@ import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.VlcPlaylistItem
@@ -47,6 +48,7 @@ data class LazyAssUiState(
     val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled
     val demoModeUserExplicitlyEnabled: Boolean = false,
     val scheduledShutdownSecondsRemaining: Int? = null,
+    val scheduledPowerAction: PowerAction = PowerAction.SHUTDOWN,
     val isExecutingAction: Boolean = false,
     val lastNotification: UiNotification? = null,
     // Haptic settings

@@ -25,12 +25,15 @@ from server.config import (
     save_clients_data,
     save_settings,
 )
+from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import DASHBOARD_HTML_TEMPLATE, FAVICON_SVG
 from server.network import detect_adapters
 from server.vlc import (
     autoconfig_vlc_lua_http,
+    cancel_vlc_end_action,
     check_vlc_http_running,
     check_vlc_installed,
+    get_vlc_end_action_state,
     get_vlc_instance_info,
 )
 
@@ -176,6 +179,8 @@ def register_web_routes(app):
                 "guest_qr": json.dumps(guest_payload, separators=(",", ":")),
                 "clients": _serialize_clients(cdata.get("devices", {})),
                 "active_clients_count": len(get_active_clients()),
+                "autostart": get_autostart_status(),
+                "vlc_end_action": get_vlc_end_action_state(),
             }
         )
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -281,11 +286,29 @@ def register_web_routes(app):
         notify_web_subscribers("ip_alert_dismissed")
         return jsonify({"status": "ok"})
 
+    @app.route("/api/web/autostart", methods=["POST"])
+    def api_web_autostart():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or "enabled" not in data:
+            return jsonify({"error": "Missing 'enabled' boolean field"}), 400
+        try:
+            res = set_autostart_enabled(bool(data.get("enabled")))
+            return jsonify({"status": "ok", "autostart": res})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.route("/api/web/vlc/end-action/cancel", methods=["POST"])
+    def api_web_cancel_vlc_end_action():
+        snap = cancel_vlc_end_action(source_device_id="web_dashboard")
+        return jsonify({"status": "cancelled", "vlc_end_action": snap})
+
     @app.route("/api/web/shutdown", methods=["POST"])
     def api_web_shutdown():
         def do_exit():
-            time.sleep(0.5)
+            time.sleep(0.35)
             logger.info("[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
+            runtime_state.request_server_shutdown()
+            time.sleep(0.15)
             os._exit(0)
 
         threading.Thread(target=do_exit, daemon=True).start()

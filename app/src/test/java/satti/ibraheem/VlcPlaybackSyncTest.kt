@@ -36,6 +36,8 @@ import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.VlcClient
@@ -603,6 +605,85 @@ class VlcPlaybackSyncTest {
         assertEquals(2, polled.vlcInstanceCount)
         assertEquals(8080, polled.vlcPort)
         assertTrue(polled.vlcInstanceWarning!!.contains("none is listening on HTTP port 8080"))
+    }
+
+    @Test
+    fun vlcClient_andRepository_handleEndActionRepeatLoopAndCancel() = runBlocking {
+        val statusPayload = """
+            {
+              "state": "playing",
+              "time": 120,
+              "length": 600,
+              "repeat": true,
+              "loop": false,
+              "end_action": {
+                "armed": true,
+                "action": "sleep",
+                "mode": "after_track",
+                "grace_seconds": 30,
+                "countdown_remaining": 14,
+                "warning": "Repeat One is enabled in VLC — the current track will loop instead of finishing."
+              },
+              "information": {"category": {"meta": {"title": "Night Movie"}}}
+            }
+        """.trimIndent()
+        val armedResponse = """{"status":"armed","end_action":{"armed":true,"action":"sleep","mode":"after_track","grace_seconds":30,"countdown_remaining":null,"warning":"Repeat One warning"}}"""
+        val cancelledResponse = """{"status":"cancelled","end_action":{"armed":false,"action":null,"mode":null,"grace_seconds":30,"countdown_remaining":null,"warning":""}}"""
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val body = when (req.url.encodedPath) {
+                    "/vlc/status" -> statusPayload
+                    "/vlc/end-action" -> armedResponse
+                    "/vlc/end-action/cancel" -> cancelledResponse
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        val parsed = vlcClient.parseVlcStatusJson(statusPayload)
+        assertTrue(parsed.repeatEnabled)
+        assertFalse(parsed.loopEnabled)
+        assertTrue(parsed.endAction.armed)
+        assertEquals(PowerAction.SLEEP, parsed.endAction.action)
+        assertEquals(VlcEndActionMode.AFTER_TRACK, parsed.endAction.mode)
+        assertEquals(14, parsed.endAction.countdownSecondsRemaining)
+        assertTrue(parsed.endAction.warning!!.contains("Repeat One"))
+
+        val profile = PcProfile(
+            id = 5L,
+            name = "Bedroom PC",
+            host = "192.168.1.90",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "admin_tok",
+            useHttps = false
+        )
+        val mediaRepo = VlcMediaRepository(vlcClient)
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        playbackRepo.setDeviceIdentity("dev-99", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        recordedRequests.clear()
+        playbackRepo.armEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_TRACK)
+        awaitCondition { recordedRequests.any { it.url.encodedPath == "/vlc/end-action" } }
+        assertTrue(playbackRepo.vlcStatus.value.endAction.armed)
+        assertEquals(PowerAction.SLEEP, playbackRepo.vlcStatus.value.endAction.action)
+        assertEquals(VlcEndActionMode.AFTER_TRACK, playbackRepo.vlcStatus.value.endAction.mode)
+
+        playbackRepo.cancelEndAction()
+        awaitCondition { recordedRequests.any { it.url.encodedPath == "/vlc/end-action/cancel" } }
+        assertFalse(playbackRepo.vlcStatus.value.endAction.armed)
     }
 }
 

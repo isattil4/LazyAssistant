@@ -539,8 +539,7 @@ class NetworkDiscoveryService:
     @staticmethod
     def start_network_monitoring():
         def monitor_worker():
-            while True:
-                time.sleep(8.0)
+            while not runtime_state.shutdown_event.wait(timeout=8.0):
                 try:
                     # Uses AdapterManager cache when fresh instead of spawning subprocesses every 4s
                     adapters = detect_adapters(force=False)
@@ -604,56 +603,63 @@ class NetworkDiscoveryService:
             sock.settimeout(1.0)
             last_broadcast_time = 0.0
 
-            while True:
-                now = time.time()
-                net = runtime_state.get_network_snapshot()
-                ad = net["selected_adapter"]
+            try:
+                while not runtime_state.shutdown_event.is_set():
+                    now = time.time()
+                    net = runtime_state.get_network_snapshot()
+                    ad = net["selected_adapter"]
 
-                if ad and ad.get("broadcast"):
-                    broadcast_targets = [ad["broadcast"]]
-                    if ad["broadcast"] != "255.255.255.255":
-                        broadcast_targets.append("255.255.255.255")
-                    adapter_ip = ad.get("ip", "")
-                else:
-                    broadcast_targets = ["255.255.255.255", "<broadcast>"]
-                    cached_ads = detect_adapters()
-                    adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
+                    if ad and ad.get("broadcast"):
+                        broadcast_targets = [ad["broadcast"]]
+                        if ad["broadcast"] != "255.255.255.255":
+                            broadcast_targets.append("255.255.255.255")
+                        adapter_ip = ad.get("ip", "")
+                    else:
+                        broadcast_targets = ["255.255.255.255", "<broadcast>"]
+                        cached_ads = detect_adapters()
+                        adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
 
-                restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
-                if restarted and idle_sec > 0:
-                    logger.info(
-                        "[Auto-Discovery] No connection activity for %.1f hours. Restarting UDP beacon.",
-                        idle_sec / 3600.0,
-                    )
+                    restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
+                    if restarted and idle_sec > 0:
+                        logger.info(
+                            "[Auto-Discovery] No connection activity for %.1f hours. Restarting UDP beacon.",
+                            idle_sec / 3600.0,
+                        )
 
-                with runtime_state._lock:
-                    port = runtime_state.port
+                    with runtime_state._lock:
+                        port = runtime_state.port
 
-                payload_dict = {"service": "lazyass", "port": port}
-                if adapter_ip:
-                    payload_dict["ip"] = adapter_ip
-                payload_bytes = json.dumps(payload_dict).encode("utf-8")
+                    payload_dict = {"service": "lazyass", "port": port}
+                    if adapter_ip:
+                        payload_dict["ip"] = adapter_ip
+                    payload_bytes = json.dumps(payload_dict).encode("utf-8")
 
-                if not runtime_state.is_beacon_suppressed():
-                    if now - last_broadcast_time >= 3.0:
-                        for target_ip in broadcast_targets:
-                            try:
-                                sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
-                            except Exception:
-                                pass
-                        last_broadcast_time = now
+                    if not runtime_state.is_beacon_suppressed():
+                        if now - last_broadcast_time >= 3.0:
+                            for target_ip in broadcast_targets:
+                                try:
+                                    sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
+                                except Exception:
+                                    pass
+                            last_broadcast_time = now
 
-                if bound:
-                    try:
-                        data, addr = sock.recvfrom(2048)
-                        if data:
-                            sock.sendto(payload_bytes, addr)
-                    except socket.timeout:
-                        pass
-                    except Exception:
-                        time.sleep(0.2)
-                else:
-                    time.sleep(1.0)
+                    if bound:
+                        try:
+                            data, addr = sock.recvfrom(2048)
+                            if data:
+                                sock.sendto(payload_bytes, addr)
+                        except socket.timeout:
+                            pass
+                        except Exception:
+                            time.sleep(0.2)
+                    else:
+                        if runtime_state.shutdown_event.wait(timeout=1.0):
+                            break
+            finally:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
 
         threading.Thread(target=beacon_worker, daemon=True).start()
         target_desc = (
@@ -749,8 +755,12 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                 super().process_request_thread(active_sock, client_address)
 
         server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)
+        runtime_state.set_wsgi_server(server)
         logger.info("[Server] Companion server active on %s:%s (PID: %s). Press Ctrl+C to stop.", host, port, os.getpid())
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            runtime_state.set_wsgi_server(None)
     except OSError as e:
         if getattr(e, "errno", None) in (98, 10048) or "address already in use" in str(e).lower():
             open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")

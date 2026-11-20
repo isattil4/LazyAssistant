@@ -204,6 +204,25 @@ h1 {
   min-width: 0;
 }
 .card:hover { border-color: var(--border-strong); }
+.card.card-highlight {
+  border-color: var(--primary-bright);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.25), var(--shadow-card);
+}
+.autostart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-top: 14px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  background: rgba(11, 19, 34, 0.72);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.autostart-title { font-size: 13px; font-weight: 700; color: #f8fafc; }
+.autostart-sub { font-size: 12px; color: var(--text-sub); margin-top: 2px; }
 
 .card-header {
   display: flex;
@@ -601,6 +620,19 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
     </div>
   </div>
 
+  <div id="vlcEndActionBanner" class="banner banner-amber" style="display:none;">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <div>
+        <strong id="vlcEndActionTitle">VLC Finish Timer Active:</strong>
+        <span id="vlcEndActionText">Monitoring VLC playback...</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <button class="btn btn-danger btn-sm" onclick="cancelWebVlcEndAction()">Cancel Finish Timer</button>
+    </div>
+  </div>
+
   <div id="vlcAlertBanner" class="banner banner-rose" style="display:none;">
     <div class="banner-content">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -618,7 +650,7 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
 
   <div class="grid">
     <div class="col-stack">
-      <div class="card">
+      <div class="card" id="pairingCard">
         <div class="card-header">
           <div class="card-title-row">
             <div class="card-icon" aria-hidden="true">
@@ -730,6 +762,14 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
             <button class="btn btn-secondary btn-sm" onclick="copyFieldValue('tokenInput', 'Master Token')">Copy</button>
             <button class="btn btn-primary btn-sm" onclick="rotateToken()">Rotate Token</button>
           </div>
+        </div>
+
+        <div class="autostart-row">
+          <div>
+            <div class="autostart-title">Launch at Login</div>
+            <div class="autostart-sub" id="autostartSubtitle">Checking startup registration...</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnToggleAutostart" onclick="toggleWebAutostart()">Checking...</button>
         </div>
 
         <div style="font-size: 12px; color: var(--text-muted);">
@@ -1002,6 +1042,48 @@ async function fetchState(forceQr = false) {
         vlcSubtitle.textContent = 'VLC Setup Skipped';
         vlcSubtitle.style.color = 'var(--text-muted)';
         if (metricVlc) metricVlc.textContent = 'Skipped';
+      }
+    }
+
+    const vlcEndBanner = document.getElementById('vlcEndActionBanner');
+    const vlcEndTitle = document.getElementById('vlcEndActionTitle');
+    const vlcEndText = document.getElementById('vlcEndActionText');
+    const endAct = data.vlc_end_action;
+    if (vlcEndBanner && endAct && endAct.armed) {
+      const actionMap = { sleep: 'Sleep', shutdown: 'Shutdown', hibernate: 'Hibernate', lock: 'Lock PC' };
+      const modeMap = { after_track: 'After Current Track', after_playlist: 'After Playlist Ends' };
+      const actionLabel = actionMap[endAct.action] || (endAct.action || 'Action');
+      const modeLabel = modeMap[endAct.mode] || (endAct.mode || '');
+      if (endAct.countdown_remaining !== null && endAct.countdown_remaining !== undefined) {
+        vlcEndTitle.textContent = `${actionLabel} in ${endAct.countdown_remaining}s:`;
+        vlcEndText.textContent = `VLC finished (${modeLabel}). Click Cancel to abort.`;
+      } else {
+        vlcEndTitle.textContent = `On VLC Finish: ${actionLabel} Armed`;
+        vlcEndText.textContent = endAct.warning
+          ? `${modeLabel} — ${endAct.warning}`
+          : `Waiting for ${modeLabel.toLowerCase()} (${endAct.grace_seconds || 30}s grace timer).`;
+      }
+      vlcEndBanner.style.display = 'flex';
+    } else if (vlcEndBanner) {
+      vlcEndBanner.style.display = 'none';
+    }
+
+    const autostartBtn = document.getElementById('btnToggleAutostart');
+    const autostartSub = document.getElementById('autostartSubtitle');
+    if (autostartBtn && autostartSub && data.autostart) {
+      if (!data.autostart.supported) {
+        autostartBtn.disabled = true;
+        autostartBtn.textContent = 'Unsupported';
+        autostartBtn.className = 'btn btn-secondary btn-sm';
+        autostartSub.textContent = 'Not supported on this platform.';
+      } else {
+        autostartBtn.disabled = false;
+        const enabled = Boolean(data.autostart.enabled);
+        autostartBtn.textContent = enabled ? 'Enabled (Turn Off)' : 'Enable Startup';
+        autostartBtn.className = enabled ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+        autostartSub.textContent = enabled
+          ? 'Starts automatically in background (--no-browser) at login.'
+          : 'Start Lazy Assistant automatically when you sign in.';
       }
     }
 
@@ -1299,6 +1381,56 @@ async function revokeClient(devId) {
   }
 }
 
+async function toggleWebAutostart() {
+  const btn = document.getElementById('btnToggleAutostart');
+  const nextEnabled = !(currentState && currentState.autostart && currentState.autostart.enabled);
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/web/autostart', {
+      method: 'POST',
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ enabled: nextEnabled })
+    });
+    const result = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(nextEnabled ? 'Launch at login enabled.' : 'Launch at login disabled.');
+      await fetchState();
+    } else {
+      showToast(result.error || 'Failed to update launch at login.', true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function cancelWebVlcEndAction() {
+  try {
+    const res = await fetch('/api/web/vlc/end-action/cancel', {
+      method: 'POST',
+      headers: csrfHeaders()
+    });
+    if (res.ok) {
+      showToast('VLC finish timer cancelled.');
+      await fetchState();
+    } else {
+      showToast('Failed to cancel VLC finish timer.', true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
+  }
+}
+
+function highlightPairingCardFromHash() {
+  if (window.location.hash !== '#pairing') return;
+  const card = document.getElementById('pairingCard');
+  if (!card) return;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.add('card-highlight');
+  setTimeout(() => card.classList.remove('card-highlight'), 2400);
+}
+
 function startWebEventStream() {
   if (typeof EventSource === 'undefined') return;
   if (webEventSource) {
@@ -1321,6 +1453,8 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) fetchState();
 });
 
+window.addEventListener('hashchange', highlightPairingCardFromHash);
+
 window.addEventListener('beforeunload', () => {
   if (webEventSource) {
     try { webEventSource.close(); } catch (_) {}
@@ -1331,6 +1465,7 @@ window.addEventListener('beforeunload', () => {
 fetchState();
 startWebEventStream();
 startPolling();
+setTimeout(highlightPairingCardFromHash, 150);
 </script>
 </body>
 </html>

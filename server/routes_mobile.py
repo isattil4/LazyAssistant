@@ -44,7 +44,11 @@ from server.vlc import (
     _proxy_to_vlc,
     _record_vlc_command,
     _resolve_vlc_target,
+    arm_vlc_end_action,
+    attach_vlc_end_action_metadata,
     attach_vlc_instance_metadata,
+    cancel_vlc_end_action,
+    get_vlc_end_action_state,
     vlc_event_broker,
 )
 
@@ -114,6 +118,7 @@ def register_mobile_routes(app):
                         "monitors": b_info.get("monitors", []),
                         "active_clients": len(get_active_clients()),
                         "role": client_role,
+                        "vlc_end_action": get_vlc_end_action_state(),
                     },
                     "timestamp": time.time(),
                 }
@@ -392,8 +397,10 @@ def register_mobile_routes(app):
         if code == 200 and isinstance(data, dict):
             _apply_vlc_runtime_state(vlc_port, data)
             attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+            attach_vlc_end_action_metadata(data)
         elif isinstance(data, dict):
             attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+            attach_vlc_end_action_metadata(data)
             if data.get("vlc_instance_warning"):
                 data["error"] = data["vlc_instance_warning"]
         return jsonify(data), code
@@ -412,9 +419,11 @@ def register_mobile_routes(app):
             if code < 400:
                 if isinstance(data, dict):
                     attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+                    attach_vlc_end_action_metadata(data)
                 vlc_event_broker.notify_command(vlc_port, vlc_pass)
             elif isinstance(data, dict):
                 attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+                attach_vlc_end_action_metadata(data)
             return jsonify(data), code
 
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
@@ -422,15 +431,55 @@ def register_mobile_routes(app):
             _record_vlc_command(vlc_port, req_params, data=data)
             _apply_vlc_runtime_state(vlc_port, data)
             attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+            attach_vlc_end_action_metadata(data)
             vlc_event_broker.notify_command(vlc_port, vlc_pass)
         elif isinstance(data, dict):
             attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+            attach_vlc_end_action_metadata(data)
         return jsonify(data), code
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():
         data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
         return jsonify(data), code
+
+    @app.route("/vlc/end-action", methods=["GET"])
+    def get_vlc_end_action():
+        return jsonify(get_vlc_end_action_state())
+
+    @app.route("/vlc/end-action", methods=["POST"])
+    @require_admin("Scheduling power action when VLC finishes")
+    def set_vlc_end_action():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        action = str(data.get("action", "sleep") or "sleep").strip().lower()
+        mode = str(data.get("mode", "after_playlist") or "after_playlist").strip().lower()
+        grace_seconds = data.get("grace_seconds", 30)
+        dev_id = getattr(request, "_device_id", None)
+        vlc_port, vlc_pass = _resolve_vlc_target(params=data)
+        try:
+            snap = arm_vlc_end_action(
+                action=action,
+                mode=mode,
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+                grace_seconds=grace_seconds,
+                armed_by=dev_id,
+            )
+            return jsonify({"status": "armed", "end_action": snap})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except RuntimeError as re_err:
+            return jsonify({"error": str(re_err)}), 502
+
+    @app.route("/vlc/end-action/cancel", methods=["POST"])
+    @app.route("/vlc/end-action", methods=["DELETE"])
+    @require_admin("Cancelling VLC end-of-playback action")
+    def clear_vlc_end_action():
+        dev_id = getattr(request, "_device_id", None)
+        snap = cancel_vlc_end_action(source_device_id=dev_id)
+        return jsonify({"status": "cancelled", "end_action": snap})
 
     @app.route("/vlc/events", methods=["GET"])
     def vlc_proxy_events():
@@ -504,4 +553,6 @@ def register_mobile_routes(app):
     @app.route("/power/cancel", methods=["POST"])
     @require_admin("Power actions (Cancel)")
     def cancel_shutdown():
+        dev_id = getattr(request, "_device_id", None)
+        cancel_vlc_end_action(source_device_id=dev_id)
         return jsonify(_dispatch_power_action("cancel"))

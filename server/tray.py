@@ -1,0 +1,317 @@
+# Desktop system tray icon, quick actions menu, desktop notifications, and server lifecycle coordinator.
+import importlib.util
+import os
+import threading
+import webbrowser
+
+from server.autostart import is_autostart_enabled, is_autostart_supported, set_autostart_enabled
+from server.config import OS_NAME, cli_args, get_active_clients, logger, runtime_state
+
+_active_tray_lock = threading.Lock()
+_active_tray_controller = None
+
+
+def is_tray_dependencies_available():
+    """Return True if optional pystray and Pillow packages are installed."""
+    return (
+        importlib.util.find_spec("pystray") is not None
+        and importlib.util.find_spec("PIL") is not None
+    )
+
+
+def should_run_tray(args=None, os_name=None, env=None):
+    """Determine whether the desktop system tray should be started in the current environment."""
+    parsed = cli_args if args is None else args
+    if getattr(parsed, "no_tray", False):
+        return False
+    plat = (OS_NAME if os_name is None else os_name).lower()
+    environ = os.environ if env is None else env
+    if "linux" in plat and not (environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")):
+        return False
+    return is_tray_dependencies_available()
+
+
+def create_tray_icon_image(size=64, badge_color=None):
+    """Render the Lazy Assistant lightning-bolt icon programmatically via Pillow."""
+    from PIL import Image, ImageDraw  # type: ignore
+
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    # Rounded cyan-to-blue gradient card background matching FAVICON_SVG
+    radius = max(4, int(size * 0.25))
+    bg = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    bg_draw = ImageDraw.Draw(bg)
+    for y in range(size):
+        ratio = y / max(1, size - 1)
+        r = int(6 + (59 - 6) * ratio)
+        g = int(182 + (130 - 182) * ratio)
+        b = int(212 + (246 - 212) * ratio)
+        bg_draw.line([(0, y), (size, y)], fill=(r, g, b, 255))
+
+    mask = Image.new("L", (size, size), 0)
+    mask_draw = ImageDraw.Draw(mask)
+    mask_draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
+    img.paste(bg, (0, 0), mask)
+
+    # Crisp white lightning bolt scaled from 64x64 viewBox: M36 12 L18 36 h13 l-3 16 L46 28 H33 z
+    s = size / 64.0
+    bolt = [
+        (36 * s, 12 * s),
+        (18 * s, 36 * s),
+        (31 * s, 36 * s),
+        (28 * s, 52 * s),
+        (46 * s, 28 * s),
+        (33 * s, 28 * s),
+    ]
+    draw.polygon(bolt, fill=(255, 255, 255, 255))
+
+    if badge_color:
+        dot_r = max(4, int(size * 0.14))
+        pad = max(2, int(size * 0.05))
+        cx, cy = size - dot_r - pad, size - dot_r - pad
+        draw.ellipse(
+            [cx - dot_r - 1, cy - dot_r - 1, cx + dot_r + 1, cy + dot_r + 1],
+            fill=(15, 23, 42, 255),
+        )
+        draw.ellipse([cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r], fill=badge_color)
+
+    return img
+
+
+def notify_tray(title, message):
+    """Send a desktop notification via the active tray icon when available (no-op if headless)."""
+    with _active_tray_lock:
+        ctrl = _active_tray_controller
+    if ctrl is not None:
+        ctrl.notify(title, message)
+
+
+class TrayController:
+    """Manages the pystray icon, dynamic status labels, quick actions, and clean server quit."""
+
+    def __init__(self, server_port, shutdown_callback=None):
+        self.server_port = int(server_port)
+        self.shutdown_callback = shutdown_callback or runtime_state.request_server_shutdown
+        self._icon = None
+        self._stopping = False
+
+    def _status_header(self, _item=None):
+        net = runtime_state.get_network_snapshot()
+        ip = net.get("active_ip") or "127.0.0.1"
+        return f"Lazy Assistant • {ip}:{self.server_port}"
+
+    def _pin_and_clients_label(self, _item=None):
+        with runtime_state._lock:
+            pin = runtime_state.admin_pin or "----"
+        active_cnt = len(get_active_clients())
+        return f"Admin PIN: {pin} • {active_cnt} active"
+
+    def _vlc_status_label(self, _item=None):
+        from server.vlc import check_vlc_http_running, check_vlc_installed, get_vlc_instance_info
+
+        vlc_port, _ = runtime_state.get_vlc_config()
+        if not check_vlc_installed():
+            return "VLC: Not Installed"
+        running = check_vlc_http_running(vlc_port)
+        diag = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=running)
+        count = diag.get("vlc_instance_count", 0)
+        if running and count > 1:
+            return f"VLC: Active :{vlc_port} ({count} windows open)"
+        if running:
+            return f"VLC: Active on port {vlc_port}"
+        if count > 0:
+            return f"VLC: {count} window(s), HTTP off"
+        return f"VLC: Idle (port {vlc_port})"
+
+    def _vlc_end_action_label(self, _item=None):
+        from server.vlc import get_vlc_end_action_state
+
+        st = get_vlc_end_action_state()
+        if not st.get("armed"):
+            return "No Sleep/Shutdown Timer Armed"
+        action_name = (st.get("action") or "sleep").capitalize()
+        cd = st.get("countdown_remaining")
+        if cd is not None:
+            return f"Cancel {action_name} ({cd}s left)"
+        mode_lbl = "After Track" if st.get("mode") == "after_track" else "After Playlist"
+        return f"Cancel {action_name} ({mode_lbl})"
+
+    def _is_vlc_end_action_armed(self, _item=None):
+        from server.vlc import get_vlc_end_action_state
+
+        return bool(get_vlc_end_action_state().get("armed"))
+
+    def open_dashboard(self, _icon=None, _item=None, anchor=""):
+        url = f"http://localhost:{self.server_port}{anchor}"
+        try:
+            webbrowser.open(url)
+        except Exception as e:
+            logger.warning("[Tray] Could not open browser: %s", e)
+
+    def show_qr_and_pin(self, _icon=None, _item=None):
+        net = runtime_state.get_network_snapshot()
+        ip = net.get("active_ip") or "127.0.0.1"
+        with runtime_state._lock:
+            pin = runtime_state.admin_pin or "----"
+        self.open_dashboard(anchor="/#pairing")
+        self.notify(
+            "Lazy Assistant Pairing",
+            f"Host: {ip}:{self.server_port} | Admin PIN: {pin}",
+        )
+
+    def autoconfig_vlc(self, _icon=None, _item=None):
+        from server.vlc import autoconfig_vlc_lua_http
+
+        vlc_port, _ = runtime_state.get_vlc_config()
+        try:
+            _, port, _, vlc_running = autoconfig_vlc_lua_http(port=vlc_port)
+            msg = f"VLC Lua HTTP configured on port {port}."
+            if vlc_running:
+                msg += " Restart VLC to apply changes."
+            self.notify("VLC Auto-Configured", msg)
+        except Exception as e:
+            logger.warning("[Tray] VLC auto-config failed: %s", e)
+            self.notify("VLC Auto-Config Failed", str(e))
+
+    def cancel_vlc_end_action(self, _icon=None, _item=None):
+        from server.vlc import cancel_vlc_end_action
+
+        cancel_vlc_end_action(source_device_id="pc_tray")
+        self.notify("Lazy Assistant", "End-of-playback timer cancelled.")
+
+    def toggle_autostart(self, _icon=None, _item=None):
+        try:
+            current = is_autostart_enabled()
+            res = set_autostart_enabled(not current)
+            state_str = "enabled" if res.get("enabled") else "disabled"
+            self.notify("Launch at Login", f"Start with OS login {state_str}.")
+        except Exception as e:
+            logger.warning("[Tray] Autostart toggle failed: %s", e)
+            self.notify("Launch at Login Error", str(e))
+
+    def quit_app(self, icon=None, _item=None):
+        if self._stopping:
+            return
+        self._stopping = True
+        logger.info("[Tray] Quit requested from system tray. Shutting down safely...")
+        target_icon = icon or self._icon
+        if target_icon is not None:
+            try:
+                target_icon.stop()
+            except Exception:
+                pass
+        try:
+            self.shutdown_callback()
+        except Exception as e:
+            logger.warning("[Tray] Shutdown callback error: %s", e)
+
+    def notify(self, title, message):
+        if self._icon is None:
+            return
+        try:
+            self._icon.notify(str(message), str(title))
+        except Exception:
+            pass
+
+    def _build_menu(self):
+        import pystray  # type: ignore
+
+        Item = pystray.MenuItem
+        vlc_submenu = pystray.Menu(
+            Item(self._vlc_status_label, None, enabled=False),
+            Item("Auto-Configure VLC HTTP", self.autoconfig_vlc),
+            Item(
+                self._vlc_end_action_label,
+                self.cancel_vlc_end_action,
+                enabled=self._is_vlc_end_action_armed,
+                visible=self._is_vlc_end_action_armed,
+            ),
+        )
+
+        items = [
+            Item(self._status_header, None, enabled=False),
+            Item(self._pin_and_clients_label, None, enabled=False),
+            pystray.Menu.SEPARATOR,
+            Item("Open Dashboard", self.open_dashboard, default=True),
+            Item("Show QR & PIN", self.show_qr_and_pin),
+            Item("VLC Status", vlc_submenu),
+        ]
+        if is_autostart_supported():
+            items.append(
+                Item(
+                    "Launch at Login",
+                    self.toggle_autostart,
+                    checked=lambda _item: is_autostart_enabled(),
+                )
+            )
+        items.extend(
+            [
+                pystray.Menu.SEPARATOR,
+                Item("Quit", self.quit_app),
+            ]
+        )
+        return pystray.Menu(*items)
+
+    def run(self):
+        global _active_tray_controller
+        import pystray  # type: ignore
+
+        image = create_tray_icon_image(size=64)
+        self._icon = pystray.Icon(
+            "LazyAssistantCompanion",
+            image,
+            f"Lazy Assistant Companion (Port {self.server_port})",
+            menu=self._build_menu(),
+        )
+        with _active_tray_lock:
+            _active_tray_controller = self
+        try:
+            self._icon.run()
+        finally:
+            with _active_tray_lock:
+                if _active_tray_controller is self:
+                    _active_tray_controller = None
+            self._icon = None
+
+
+def start_tray_or_serve(run_server_fn, server_port):
+    """Run the tray on main thread + WSGI server in background when GUI tray is available; otherwise serve directly."""
+    if not should_run_tray():
+        if not getattr(cli_args, "no_tray", False) and not is_tray_dependencies_available():
+            logger.info("[Tray] pystray/Pillow not installed; running without system tray icon.")
+        run_server_fn()
+        return
+
+    server_exc = []
+
+    def _server_worker():
+        try:
+            run_server_fn()
+        except SystemExit:
+            pass
+        except Exception as exc:
+            server_exc.append(exc)
+            logger.error("[Server] Background WSGI server exited unexpectedly: %s", exc)
+        finally:
+            with _active_tray_lock:
+                ctrl = _active_tray_controller
+            if ctrl is not None and not ctrl._stopping:
+                ctrl.quit_app()
+
+    server_thread = threading.Thread(target=_server_worker, name="wsgi-server", daemon=True)
+    server_thread.start()
+
+    try:
+        controller = TrayController(server_port=server_port)
+        controller.run()
+    except KeyboardInterrupt:
+        runtime_state.request_server_shutdown()
+    except Exception as exc:
+        logger.warning("[Tray] System tray failed to start (%s); continuing headless on main thread.", exc)
+        server_thread.join()
+
+    if runtime_state.shutdown_event.is_set():
+        server_thread.join(timeout=2.5)
+    if server_exc:
+        raise server_exc[0]

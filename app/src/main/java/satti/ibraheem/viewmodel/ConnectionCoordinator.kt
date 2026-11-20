@@ -23,6 +23,7 @@ import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.DisplayMonitor
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.TofuCertStore
 import satti.ibraheem.util.AppLogger
@@ -40,7 +41,9 @@ internal class ConnectionCoordinator(
     private val onTriggerClickHaptic: () -> Unit,
     private val onTriggerSuccessHaptic: () -> Unit,
     private val onTriggerErrorHaptic: () -> Unit,
-    private val onShowNotification: (String, Boolean) -> Unit
+    private val onShowNotification: (String, Boolean) -> Unit,
+    private val onPowerTimerScheduled: (PowerAction, Int) -> Unit = { _, _ -> },
+    private val onPowerTimerCancelled: () -> Unit = {}
 ) {
     private var pingJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -452,6 +455,20 @@ internal class ConnectionCoordinator(
                                 stateVersion = event.version,
                                 isSseConnected = true
                             )
+                        }
+                        if (event.vlcEndAction != null) {
+                            vlcPlaybackRepo.updateEndActionFromSystemEvent(event.vlcEndAction)
+                        }
+                        if (event.event == "power_action") {
+                            when (event.powerAction?.lowercase()) {
+                                "cancel" -> onPowerTimerCancelled()
+                                "shutdown" -> if ((event.powerDelaySeconds ?: 0) > 0) {
+                                    onPowerTimerScheduled(PowerAction.SHUTDOWN, event.powerDelaySeconds!!)
+                                }
+                                "restart" -> if ((event.powerDelaySeconds ?: 0) > 0) {
+                                    onPowerTimerScheduled(PowerAction.RESTART, event.powerDelaySeconds!!)
+                                }
+                            }
                         }
                         if (event.event == "client_paired" || event.event == "client_revoked") {
                             refreshConnectedClients()

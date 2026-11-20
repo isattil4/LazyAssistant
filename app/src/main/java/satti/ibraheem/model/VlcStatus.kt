@@ -26,6 +26,28 @@ data class VlcPlaylistItem(
         get() = if (durationSeconds > 0) VlcStatus.formatDuration(durationSeconds) else ""
 }
 
+enum class VlcEndActionMode(val wireValue: String, val label: String) {
+    AFTER_TRACK("after_track", "After Current Track"),
+    AFTER_PLAYLIST("after_playlist", "After Playlist Ends");
+
+    companion object {
+        fun fromWire(value: String?): VlcEndActionMode? = when (value?.trim()?.lowercase()) {
+            AFTER_TRACK.wireValue -> AFTER_TRACK
+            AFTER_PLAYLIST.wireValue -> AFTER_PLAYLIST
+            else -> null
+        }
+    }
+}
+
+data class VlcEndActionState(
+    val armed: Boolean = false,
+    val action: PowerAction? = null,
+    val mode: VlcEndActionMode? = null,
+    val countdownSecondsRemaining: Int? = null,
+    val graceSeconds: Int = 30,
+    val warning: String? = null
+)
+
 data class VlcStatus(
     val isConnected: Boolean = false,
     val latencyMs: Long? = null,
@@ -49,6 +71,9 @@ data class VlcStatus(
     val hasReportedAudioTrack: Boolean = false,
     val hasReportedSubtitleTrack: Boolean = false,
     val hasReportedSubtitleScale: Boolean = false,
+    val repeatEnabled: Boolean = false,
+    val loopEnabled: Boolean = false,
+    val endAction: VlcEndActionState = VlcEndActionState(),
     val vlcInstanceCount: Int = 0,
     val vlcInstanceWarning: String? = null,
     val vlcPort: Int? = null,

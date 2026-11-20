@@ -2,6 +2,9 @@ package satti.ibraheem.data
 
 import kotlinx.coroutines.flow.Flow
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
+import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.VlcClient
@@ -32,6 +35,25 @@ class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
         deviceName: String = ""
     ): Result<List<VlcPlaylistItem>> {
         return vlcClient.getPlaylist(profile, deviceId, deviceName)
+    }
+
+    suspend fun setVlcEndAction(
+        profile: PcProfile,
+        action: PowerAction,
+        mode: VlcEndActionMode,
+        graceSeconds: Int = 30,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcEndActionState> {
+        return vlcClient.setVlcEndAction(profile, action, mode, graceSeconds, deviceId, deviceName)
+    }
+
+    suspend fun cancelVlcEndAction(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcEndActionState> {
+        return vlcClient.cancelVlcEndAction(profile, deviceId, deviceName)
     }
 
     fun streamVlcEvents(

@@ -507,14 +507,22 @@ class PcCompanionClient(
         deviceName = deviceName,
         parseData = { rawData ->
             val json = JSONObject(rawData)
+            val eventType = json.optString("event", "")
             val dataObj = json.optJSONObject("data")
+            val endActionObj = when {
+                eventType == "vlc_end_action" -> dataObj
+                dataObj?.has("vlc_end_action") == true -> dataObj.optJSONObject("vlc_end_action")
+                else -> null
+            }
             SystemBroadcastEvent(
                 version = json.optLong("version", 0L),
-                event = json.optString("event", ""),
+                event = eventType,
                 volume = if (dataObj?.has("volume") == true) dataObj.optInt("volume") else null,
                 muted = if (dataObj?.has("muted") == true) dataObj.optBoolean("muted") else null,
                 brightness = if (dataObj?.has("brightness") == true) dataObj.optInt("brightness") else null,
                 powerAction = dataObj?.optString("action")?.takeIf { it.isNotBlank() },
+                powerDelaySeconds = if (dataObj?.has("delay") == true) dataObj.optInt("delay") else null,
+                vlcEndAction = endActionObj?.let { VlcClient.parseEndActionState(it) },
                 sourceDeviceId = json.optString("source_device_id", ""),
                 targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() }
             )

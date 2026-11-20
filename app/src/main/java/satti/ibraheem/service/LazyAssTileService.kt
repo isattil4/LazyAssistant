@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import satti.ibraheem.R
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
+import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.data.UserSettings
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
@@ -165,7 +166,17 @@ abstract class BasePcTileService : TileService() {
             LazyAssPreferencesRepository.getInstance(applicationContext).getSettings()
         )
         return pcClient.executePowerAction(profile, action, delay).map {
-            if (delay > 0) "$actionVerb in ${delay}s on ${profile.name}" else "$actionVerb initiated on ${profile.name}"
+            if (delay > 0) {
+                PowerScheduleRepository.getInstance(applicationContext).startScheduledTimer(
+                    action = action,
+                    initialSeconds = delay,
+                    profile = profile,
+                    isSimulated = false
+                )
+                "$actionVerb in ${delay}s on ${profile.name}"
+            } else {
+                "$actionVerb initiated on ${profile.name}"
+            }
         }
     }
 }

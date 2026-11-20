@@ -7,6 +7,9 @@ import okhttp3.OkHttpClient
 import org.json.JSONObject
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
+import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
@@ -16,8 +19,36 @@ class VlcClient(
     private val sseClient: OkHttpClient = NetworkClientProvider.sharedSseClient
 ) {
 
-    private companion object {
-        const val VLC_OFFLINE_MESSAGE = "VLC Player is not running on PC or HTTP interface is disabled"
+    internal companion object {
+        private const val VLC_OFFLINE_MESSAGE = "VLC Player is not running on PC or HTTP interface is disabled"
+
+        internal fun parseEndActionState(obj: JSONObject?): VlcEndActionState {
+            if (obj == null) return VlcEndActionState()
+            val armed = obj.optBoolean("armed", false)
+            val action = when (obj.optString("action", "").trim().lowercase()) {
+                "sleep" -> PowerAction.SLEEP
+                "shutdown" -> PowerAction.SHUTDOWN
+                "hibernate" -> PowerAction.HIBERNATE
+                "lock" -> PowerAction.LOCK
+                else -> null
+            }
+            val mode = VlcEndActionMode.fromWire(obj.optString("mode", ""))
+            val countdown = if (obj.has("countdown_remaining") && !obj.isNull("countdown_remaining")) {
+                obj.optInt("countdown_remaining")
+            } else {
+                null
+            }
+            val grace = obj.optInt("grace_seconds", 30).coerceIn(0, 120)
+            val warning = obj.optString("warning", "").takeIf { it.isNotBlank() }
+            return VlcEndActionState(
+                armed = armed,
+                action = action,
+                mode = mode,
+                countdownSecondsRemaining = countdown,
+                graceSeconds = grace,
+                warning = warning
+            )
+        }
     }
 
     suspend fun getStatus(
@@ -48,12 +79,14 @@ class VlcClient(
                 var instanceCount = 0
                 var instanceWarning: String? = null
                 var reportedPort: Int? = null
+                var endActionState = VlcEndActionState()
                 if (err is CompanionHttpHelper.HttpResponseException && !err.rawBody.isNullOrBlank()) {
                     try {
                         val errJson = JSONObject(err.rawBody)
                         instanceCount = errJson.optInt("vlc_instance_count", 0).coerceAtLeast(0)
                         instanceWarning = errJson.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
                         reportedPort = errJson.optInt("vlc_port", 0).takeIf { it > 0 }
+                        endActionState = parseEndActionState(errJson.optJSONObject("end_action"))
                     } catch (_: Exception) {
                     }
                 }
@@ -65,6 +98,7 @@ class VlcClient(
                 VlcStatus(
                     isConnected = false,
                     latencyMs = null,
+                    endAction = endActionState,
                     vlcInstanceCount = instanceCount,
                     vlcInstanceWarning = instanceWarning,
                     vlcPort = reportedPort,
@@ -148,6 +182,67 @@ class VlcClient(
         }
     )
 
+    suspend fun setVlcEndAction(
+        profile: PcProfile,
+        action: PowerAction,
+        mode: VlcEndActionMode,
+        graceSeconds: Int = 30,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcEndActionState> = withContext(Dispatchers.IO) {
+        val wireAction = when (action) {
+            PowerAction.SLEEP -> "sleep"
+            PowerAction.SHUTDOWN -> "shutdown"
+            PowerAction.HIBERNATE -> "hibernate"
+            PowerAction.LOCK -> "lock"
+            else -> return@withContext Result.failure(
+                IllegalArgumentException("${action.title} is not supported for VLC finish timer")
+            )
+        }
+        val payload = JSONObject()
+            .put("action", wireAction)
+            .put("mode", mode.wireValue)
+            .put("grace_seconds", graceSeconds.coerceIn(0, 120))
+            .toString()
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/end-action",
+            jsonBody = payload,
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            parseEndActionState(root.optJSONObject("end_action") ?: root)
+        }
+    }
+
+    suspend fun cancelVlcEndAction(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcEndActionState> = withContext(Dispatchers.IO) {
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/end-action/cancel",
+            jsonBody = "{}",
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            parseEndActionState(root.optJSONObject("end_action") ?: root)
+        }
+    }
+
     private fun parsePlaylistJson(jsonString: String): List<VlcPlaylistItem> {
         val result = mutableListOf<VlcPlaylistItem>()
         try {
@@ -184,12 +279,18 @@ class VlcClient(
             val reportedVlcPort = json.optInt("vlc_port", 0).takeIf { it > 0 }
             val isVlcOffline = json.optBoolean("vlc_offline", false)
             val serverError = json.optString("error", "").takeIf { it.isNotBlank() }
+            val repeatEnabled = json.optBoolean("repeat", false)
+            val loopEnabled = json.optBoolean("loop", false)
+            val endActionState = parseEndActionState(json.optJSONObject("end_action"))
 
             if (isVlcOffline) {
                 return VlcStatus(
                     isConnected = false,
                     latencyMs = latencyMs,
                     state = PlaybackState.STOPPED,
+                    repeatEnabled = repeatEnabled,
+                    loopEnabled = loopEnabled,
+                    endAction = endActionState,
                     vlcInstanceCount = vlcInstanceCount,
                     vlcInstanceWarning = vlcInstanceWarning,
                     vlcPort = reportedVlcPort,
@@ -377,6 +478,9 @@ class VlcClient(
                 hasReportedAudioTrack = reportedAudioId != null,
                 hasReportedSubtitleTrack = reportedSubtitleId != null,
                 hasReportedSubtitleScale = reportedSubtitleScale != null,
+                repeatEnabled = repeatEnabled,
+                loopEnabled = loopEnabled,
+                endAction = endActionState,
                 vlcInstanceCount = vlcInstanceCount,
                 vlcInstanceWarning = vlcInstanceWarning,
                 vlcPort = reportedVlcPort,
@@ -390,6 +494,9 @@ class VlcClient(
             )
         }
     }
+
+    internal fun parseEndActionState(obj: JSONObject?): VlcEndActionState =
+        Companion.parseEndActionState(obj)
 
     private fun isTruthyStreamFlag(obj: JSONObject, vararg keys: String): Boolean {
         val iterator = obj.keys()

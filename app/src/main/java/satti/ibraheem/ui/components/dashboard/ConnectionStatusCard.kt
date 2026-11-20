@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.model.OsType
+import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -451,6 +452,7 @@ fun ConnectionStatusCard(
 @Composable
 fun ShutdownTimerBanner(
     secondsRemaining: Int,
+    action: PowerAction = PowerAction.SHUTDOWN,
     onCancel: () -> Unit
 ) {
     val mins = secondsRemaining / 60
@@ -493,14 +495,14 @@ fun ShutdownTimerBanner(
                 }
                 Column {
                     Text(
-                        text = "Shutdown Scheduled",
+                        text = "${action.title} Scheduled",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = PulseRose
                         )
                     )
                     Text(
-                        text = "Shutting down in $formattedTime",
+                        text = "Executing in $formattedTime",
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark

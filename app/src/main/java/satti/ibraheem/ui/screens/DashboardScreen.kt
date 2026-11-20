@@ -137,6 +137,7 @@ fun DashboardScreen(
                     item(key = "shutdown_timer_banner") {
                         ShutdownTimerBanner(
                             secondsRemaining = state.scheduledShutdownSecondsRemaining,
+                            action = state.scheduledPowerAction,
                             onCancel = actions.onCancelShutdown
                         )
                     }

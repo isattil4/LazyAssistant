@@ -17,7 +17,10 @@ from flask import has_request_context, request
 from server.config import (
     OS_NAME,
     _check_output_quiet,
+    broadcast_system_event,
     load_settings,
+    logger,
+    notify_web_subscribers,
     runtime_state,
     save_settings,
 )
@@ -611,6 +614,307 @@ def _vlc_stream_signature(data):
     return tuple(sig)
 
 
+VALID_VLC_END_ACTIONS = ("sleep", "shutdown", "hibernate", "lock")
+VALID_VLC_END_MODES = ("after_track", "after_playlist")
+
+_vlc_end_action_lock = threading.RLock()
+_vlc_end_countdown_gen = 0
+_vlc_end_action_state = {
+    "armed": False,
+    "action": None,
+    "mode": None,
+    "grace_seconds": 30,
+    "countdown_remaining": None,
+    "warning": "",
+    "armed_by": None,
+    "vlc_port": None,
+    "vlc_pass": "",
+    "target_media_key": None,
+    "saw_active_playback": False,
+}
+
+
+def _compute_repeat_loop_warning(mode, data):
+    if not isinstance(data, dict):
+        return ""
+    is_repeat = bool(data.get("repeat", False))
+    is_loop = bool(data.get("loop", False))
+    if mode == "after_track" and is_repeat:
+        return "Repeat One is enabled in VLC — the current track will loop instead of finishing."
+    if mode == "after_playlist" and (is_repeat or is_loop):
+        return "Repeat or Loop is enabled in VLC — playback will repeat instead of stopping."
+    return ""
+
+
+def get_vlc_end_action_state():
+    with _vlc_end_action_lock:
+        return {
+            "armed": bool(_vlc_end_action_state["armed"]),
+            "action": _vlc_end_action_state["action"],
+            "mode": _vlc_end_action_state["mode"],
+            "grace_seconds": int(_vlc_end_action_state["grace_seconds"]),
+            "countdown_remaining": _vlc_end_action_state["countdown_remaining"],
+            "warning": _vlc_end_action_state["warning"] or "",
+            "armed_by": _vlc_end_action_state["armed_by"],
+            "vlc_port": _vlc_end_action_state["vlc_port"],
+        }
+
+
+def is_vlc_end_action_armed_for_port(vlc_port):
+    with _vlc_end_action_lock:
+        if not _vlc_end_action_state["armed"]:
+            return False
+        armed_port = _vlc_end_action_state["vlc_port"]
+        return armed_port is None or int(armed_port) == int(vlc_port)
+
+
+def attach_vlc_end_action_metadata(payload):
+    if not isinstance(payload, dict):
+        return payload
+    payload["repeat"] = bool(payload.get("repeat", False))
+    payload["loop"] = bool(payload.get("loop", False))
+    payload["end_action"] = get_vlc_end_action_state()
+    return payload
+
+
+def _emit_vlc_end_action_update(status_label, source_device_id=None, vlc_port=None):
+    snapshot = get_vlc_end_action_state()
+    payload = dict(snapshot)
+    payload["status"] = status_label
+    broadcast_system_event("vlc_end_action", payload, source_device_id=source_device_id)
+    notify_web_subscribers("vlc_end_action", payload)
+    target_port = vlc_port or snapshot.get("vlc_port")
+    if target_port is not None:
+        vlc_event_broker.notify_command(target_port)
+    return snapshot
+
+
+def _execute_vlc_end_power_action(action):
+    from server.system_controls import _dispatch_power_action
+
+    logger.info("[VLC End-Action] Playback finish timer expired; executing OS action '%s'.", action)
+    try:
+        return _dispatch_power_action(action, delay=0)
+    except Exception as exc:
+        logger.warning("[VLC End-Action] Failed to execute '%s': %s", action, exc)
+        return None
+
+
+def _run_end_action_countdown(gen, action, mode, grace_seconds, vlc_port, vlc_pass):
+    from server.tray import notify_tray
+
+    action_label = str(action).capitalize()
+    notify_tray(
+        "Lazy Assistant • Playback Finished",
+        f"{action_label} in {grace_seconds}s. Open Tray or App to cancel.",
+    )
+    _emit_vlc_end_action_update("countdown", vlc_port=vlc_port)
+
+    remaining = int(grace_seconds)
+    while remaining > 0:
+        time.sleep(1.0)
+        with _vlc_end_action_lock:
+            if not _vlc_end_action_state["armed"] or _vlc_end_countdown_gen != gen:
+                return
+            remaining -= 1
+            if remaining > 0:
+                _vlc_end_action_state["countdown_remaining"] = remaining
+        if remaining > 0:
+            _emit_vlc_end_action_update("countdown", vlc_port=vlc_port)
+
+    with _vlc_end_action_lock:
+        if not _vlc_end_action_state["armed"] or _vlc_end_countdown_gen != gen:
+            return
+        _vlc_end_action_state.update(
+            {
+                "armed": False,
+                "action": None,
+                "mode": None,
+                "countdown_remaining": None,
+                "warning": "",
+                "armed_by": None,
+                "target_media_key": None,
+                "saw_active_playback": False,
+            }
+        )
+    _emit_vlc_end_action_update("executing", vlc_port=vlc_port)
+    _execute_vlc_end_power_action(action)
+
+
+def arm_vlc_end_action(
+    action,
+    mode="after_playlist",
+    vlc_port=None,
+    vlc_pass=None,
+    grace_seconds=30,
+    armed_by=None,
+    current_data=None,
+    start_watcher=True,
+):
+    global _vlc_end_countdown_gen
+    norm_action = str(action or "").strip().lower()
+    if norm_action == "lock":
+        norm_action = "lock"
+    if norm_action not in VALID_VLC_END_ACTIONS:
+        raise ValueError(f"Unsupported power action '{action}'. Choose sleep, shutdown, hibernate, or lock.")
+
+    norm_mode = str(mode or "after_playlist").strip().lower()
+    if norm_mode not in VALID_VLC_END_MODES:
+        raise ValueError(f"Unsupported mode '{mode}'. Choose after_track or after_playlist.")
+
+    try:
+        clamped_grace = max(0, min(120, int(grace_seconds)))
+    except Exception:
+        clamped_grace = 30
+
+    resolved_port, resolved_pass = _resolve_vlc_target(port=vlc_port, password=vlc_pass)
+    if current_data is None:
+        current_data, code = _fetch_vlc_http("status.json", vlc_port=resolved_port, vlc_pass=resolved_pass)
+        if code != 200 or not isinstance(current_data, dict):
+            raise RuntimeError(
+                f"VLC is not reachable on HTTP port {resolved_port}. Start VLC first before arming an end-of-playback action."
+            )
+
+    curr_state = str(current_data.get("state", "stopped") or "stopped").strip().lower()
+    if curr_state not in ("playing", "paused"):
+        raise ValueError("Start playing or pause media in VLC before arming an end-of-playback action.")
+
+    target_key = _vlc_media_key(current_data)
+    warning = _compute_repeat_loop_warning(norm_mode, current_data)
+
+    with _vlc_end_action_lock:
+        _vlc_end_countdown_gen += 1
+        _vlc_end_action_state.update(
+            {
+                "armed": True,
+                "action": norm_action,
+                "mode": norm_mode,
+                "grace_seconds": clamped_grace,
+                "countdown_remaining": None,
+                "warning": warning,
+                "armed_by": armed_by,
+                "vlc_port": resolved_port,
+                "vlc_pass": resolved_pass,
+                "target_media_key": target_key,
+                "saw_active_playback": True,
+            }
+        )
+
+    if start_watcher:
+        vlc_event_broker.ensure_watching(resolved_port, resolved_pass)
+    snapshot = _emit_vlc_end_action_update("armed", source_device_id=armed_by, vlc_port=resolved_port)
+    logger.info("[VLC End-Action] Armed %s (%s) on VLC port %s (grace=%ss)", norm_action, norm_mode, resolved_port, clamped_grace)
+    return snapshot
+
+
+def cancel_vlc_end_action(source_device_id=None):
+    global _vlc_end_countdown_gen
+    with _vlc_end_action_lock:
+        prev_port = _vlc_end_action_state.get("vlc_port")
+        was_armed = bool(_vlc_end_action_state["armed"])
+        _vlc_end_countdown_gen += 1
+        _vlc_end_action_state.update(
+            {
+                "armed": False,
+                "action": None,
+                "mode": None,
+                "countdown_remaining": None,
+                "warning": "",
+                "armed_by": None,
+                "target_media_key": None,
+                "saw_active_playback": False,
+            }
+        )
+    snapshot = _emit_vlc_end_action_update("cancelled", source_device_id=source_device_id, vlc_port=prev_port)
+    if prev_port is not None:
+        vlc_event_broker.cleanup_unsubscribed_for_port(prev_port)
+    if was_armed:
+        logger.info("[VLC End-Action] Cancelled by %s.", source_device_id or "user")
+    return snapshot
+
+
+def _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=True):
+    """Inspect latest VLC status snapshot and trigger end-of-playback action when conditions match."""
+    global _vlc_end_countdown_gen
+    if code != 200 or not isinstance(data, dict):
+        return False
+
+    pause_vlc_first = False
+    trigger_action = None
+    trigger_mode = None
+    trigger_grace = 30
+    trigger_gen = None
+
+    with _vlc_end_action_lock:
+        if not _vlc_end_action_state["armed"] or _vlc_end_action_state["countdown_remaining"] is not None:
+            return False
+        armed_port = _vlc_end_action_state.get("vlc_port")
+        if armed_port is not None and int(armed_port) != int(vlc_port):
+            return False
+
+        curr_state = str(data.get("state", "stopped") or "stopped").strip().lower()
+        curr_key = _vlc_media_key(data)
+        mode = _vlc_end_action_state["mode"]
+        target_key = _vlc_end_action_state["target_media_key"]
+        _vlc_end_action_state["warning"] = _compute_repeat_loop_warning(mode, data)
+
+        if curr_state in ("playing", "paused"):
+            _vlc_end_action_state["saw_active_playback"] = True
+
+        stopped_trigger = curr_state == "stopped" and bool(_vlc_end_action_state["saw_active_playback"])
+        next_track_trigger = (
+            mode == "after_track"
+            and target_key is not None
+            and curr_key != target_key
+            and curr_key != ("", "", 0)
+            and curr_state in ("playing", "paused")
+        )
+
+        if not stopped_trigger and not next_track_trigger:
+            return False
+
+        pause_vlc_first = next_track_trigger
+        trigger_action = _vlc_end_action_state["action"]
+        trigger_mode = mode
+        trigger_grace = int(_vlc_end_action_state["grace_seconds"])
+        _vlc_end_countdown_gen += 1
+        trigger_gen = _vlc_end_countdown_gen
+
+        if trigger_grace <= 0 and dispatch_countdown:
+            _vlc_end_action_state.update(
+                {
+                    "armed": False,
+                    "action": None,
+                    "mode": None,
+                    "countdown_remaining": None,
+                    "warning": "",
+                    "armed_by": None,
+                    "target_media_key": None,
+                    "saw_active_playback": False,
+                }
+            )
+        else:
+            _vlc_end_action_state["countdown_remaining"] = trigger_grace
+
+    if pause_vlc_first:
+        try:
+            _fetch_vlc_http("status.json", params={"command": "pl_pause"}, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        except Exception:
+            pass
+
+    if dispatch_countdown:
+        if trigger_grace <= 0:
+            _emit_vlc_end_action_update("executing", vlc_port=vlc_port)
+            _execute_vlc_end_power_action(trigger_action)
+        else:
+            threading.Thread(
+                target=_run_end_action_countdown,
+                args=(trigger_gen, trigger_action, trigger_mode, trigger_grace, vlc_port, vlc_pass),
+                daemon=True,
+            ).start()
+    return True
+
+
 class VlcEventBroker:
     """Shared VLC poller per (port, password) so N SSE clients share 1 persistent socket to VLC."""
 
@@ -618,22 +922,41 @@ class VlcEventBroker:
         self._lock = threading.Lock()
         self._channels = {}
 
-    def subscribe(self, vlc_port, vlc_pass):
+    def _ensure_channel_unlocked(self, vlc_port, vlc_pass):
         key = (int(vlc_port), str(vlc_pass or ""))
+        ch = self._channels.get(key)
+        if ch is None:
+            ch = {
+                "subscribers": [],
+                "last_snapshot": None,
+                "running": True,
+                "wake_event": threading.Event(),
+            }
+            self._channels[key] = ch
+            t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
+            ch["thread"] = t
+            t.start()
+        return key, ch
+
+    def ensure_watching(self, vlc_port, vlc_pass=""):
+        with self._lock:
+            _, ch = self._ensure_channel_unlocked(vlc_port, vlc_pass)
+            ch["wake_event"].set()
+
+    def cleanup_unsubscribed_for_port(self, vlc_port):
+        target_port = int(vlc_port)
+        with self._lock:
+            for (port, _), ch in list(self._channels.items()):
+                if port == target_port:
+                    if not ch["subscribers"] and not is_vlc_end_action_armed_for_port(port):
+                        ch["running"] = False
+                        self._channels.pop((port, _), None)
+                    ch["wake_event"].set()
+
+    def subscribe(self, vlc_port, vlc_pass):
         q = queue.Queue(maxsize=25)
         with self._lock:
-            ch = self._channels.get(key)
-            if ch is None:
-                ch = {
-                    "subscribers": [],
-                    "last_snapshot": None,
-                    "running": True,
-                    "wake_event": threading.Event(),
-                }
-                self._channels[key] = ch
-                t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
-                ch["thread"] = t
-                t.start()
+            key, ch = self._ensure_channel_unlocked(vlc_port, vlc_pass)
             ch["subscribers"].append(q)
             last_snap = ch.get("last_snapshot")
         if last_snap is not None:
@@ -650,7 +973,7 @@ class VlcEventBroker:
                 return
             if q in ch["subscribers"]:
                 ch["subscribers"].remove(q)
-            if not ch["subscribers"]:
+            if not ch["subscribers"] and not is_vlc_end_action_armed_for_port(key[0]):
                 ch["running"] = False
                 ch["wake_event"].set()
                 self._channels.pop(key, None)
@@ -700,13 +1023,19 @@ class VlcEventBroker:
         last_stream_sig = None
         last_instance_count = None
         last_instance_warning = None
+        last_repeat = None
+        last_loop = None
+        last_end_action_sig = None
         last_push_time = 0.0
         conn = None
 
         try:
-            while True:
+            while not runtime_state.shutdown_event.is_set():
                 with self._lock:
-                    if not ch["running"] or not ch["subscribers"]:
+                    keep_alive = bool(ch["subscribers"]) or is_vlc_end_action_armed_for_port(vlc_port)
+                    if not ch["running"] or not keep_alive:
+                        ch["running"] = False
+                        self._channels.pop(key, None)
                         break
 
                 if conn is None:
@@ -724,6 +1053,8 @@ class VlcEventBroker:
                 if code == 200 and isinstance(data, dict):
                     _apply_vlc_runtime_state(vlc_port, data)
                     attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+                    _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=True)
+                    attach_vlc_end_action_metadata(data)
                     curr_state = data.get("state")
                     curr_title = (
                         data.get("information", {}).get("category", {}).get("meta", {}).get("title")
@@ -738,6 +1069,16 @@ class VlcEventBroker:
                     curr_stream_sig = _vlc_stream_signature(data)
                     curr_instance_count = data.get("vlc_instance_count", 0)
                     curr_instance_warning = data.get("vlc_instance_warning", "")
+                    curr_repeat = bool(data.get("repeat", False))
+                    curr_loop = bool(data.get("loop", False))
+                    curr_end_action = data.get("end_action") or {}
+                    curr_end_action_sig = (
+                        curr_end_action.get("armed"),
+                        curr_end_action.get("action"),
+                        curr_end_action.get("mode"),
+                        curr_end_action.get("countdown_remaining"),
+                        curr_end_action.get("warning"),
+                    )
 
                     elapsed = now - last_push_time if last_push_time > 0 else 0
                     expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
@@ -756,6 +1097,11 @@ class VlcEventBroker:
                         curr_instance_count != last_instance_count
                         or curr_instance_warning != last_instance_warning
                     )
+                    end_action_changed = (
+                        curr_repeat != last_repeat
+                        or curr_loop != last_loop
+                        or curr_end_action_sig != last_end_action_sig
+                    )
                     first_push = last_push_time == 0.0
 
                     if (
@@ -765,6 +1111,7 @@ class VlcEventBroker:
                         or vol_changed
                         or streams_changed
                         or instances_changed
+                        or end_action_changed
                         or time_jump
                     ):
                         last_state = curr_state
@@ -778,21 +1125,34 @@ class VlcEventBroker:
                         last_stream_sig = curr_stream_sig
                         last_instance_count = curr_instance_count
                         last_instance_warning = curr_instance_warning
+                        last_repeat = curr_repeat
+                        last_loop = curr_loop
+                        last_end_action_sig = curr_end_action_sig
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data))
                 else:
                     inst_info = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=False)
                     curr_instance_count = inst_info["vlc_instance_count"]
                     curr_instance_warning = inst_info["vlc_instance_warning"]
+                    curr_end_action = get_vlc_end_action_state()
+                    curr_end_action_sig = (
+                        curr_end_action.get("armed"),
+                        curr_end_action.get("action"),
+                        curr_end_action.get("mode"),
+                        curr_end_action.get("countdown_remaining"),
+                        curr_end_action.get("warning"),
+                    )
                     if (
                         last_state != "offline"
                         or curr_instance_count != last_instance_count
                         or curr_instance_warning != last_instance_warning
+                        or curr_end_action_sig != last_end_action_sig
                     ):
                         last_state = "offline"
                         last_time = -1
                         last_instance_count = curr_instance_count
                         last_instance_warning = curr_instance_warning
+                        last_end_action_sig = curr_end_action_sig
                         last_push_time = now
                         err_msg = data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"
                         err_dict = {
@@ -803,6 +1163,7 @@ class VlcEventBroker:
                             "vlc_offline": True,
                             "vlc_port": inst_info["vlc_port"],
                             "vlc_instance_count": curr_instance_count,
+                            "end_action": curr_end_action,
                             "error": curr_instance_warning or err_msg,
                         }
                         if curr_instance_warning:

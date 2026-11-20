@@ -7,6 +7,7 @@ import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.util.HapticIntensity
 import satti.ibraheem.util.QrConnectionPayload
 
@@ -57,7 +58,9 @@ data class VlcActions(
     val onStepSubtitleScale: (Int) -> Unit = {},
     val onResetSubtitleScale: () -> Unit = {},
     val onRefreshConnection: () -> Unit,
-    val onSetSeekSeconds: ((Int) -> Unit)? = null
+    val onSetSeekSeconds: ((Int) -> Unit)? = null,
+    val onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit = { _, _ -> },
+    val onCancelEndAction: () -> Unit = {}
 )
 
 @Immutable

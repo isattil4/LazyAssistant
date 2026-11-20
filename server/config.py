@@ -47,6 +47,7 @@ CERT_RENEW_BEFORE_DAYS = 7
 def parse_cli_args():
     parser = argparse.ArgumentParser(description="Lazy Assistant Universal PC Companion Server")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard")
+    parser.add_argument("--no-tray", action="store_true", help="Disable desktop system tray icon and run headless")
     parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
     parser.add_argument("--pin", default="", help="4-digit pairing PIN (defaults to auto-generated or clients.json)")
     parser.add_argument(
@@ -538,6 +539,8 @@ class RuntimeState:
         self.active_clients = {}
         self.active_sse_clients = {}
         self.device_generations = {}
+        self._wsgi_server = None
+        self.shutdown_event = threading.Event()
 
     def next_state_version(self):
         with self._lock:
@@ -765,6 +768,25 @@ class RuntimeState:
     def get_vlc_config(self):
         with self._lock:
             return self.vlc_port, self.vlc_password
+
+    def set_wsgi_server(self, server):
+        with self._lock:
+            self._wsgi_server = server
+
+    def request_server_shutdown(self):
+        with self._lock:
+            srv = self._wsgi_server
+            self._wsgi_server = None
+        self.shutdown_event.set()
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            try:
+                srv.server_close()
+            except Exception:
+                pass
 
 
 runtime_state = RuntimeState(cli_args, config_store)

@@ -18,15 +18,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.ReconnectionState
+import satti.ibraheem.model.VlcEndActionMode
+import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
+import satti.ibraheem.service.PowerScheduleNotificationManager
 import satti.ibraheem.service.VlcMediaNotificationManager
 import satti.ibraheem.service.VlcMediaReceiver
 import satti.ibraheem.util.AppLogger
+import satti.ibraheem.util.AppToast
 import kotlin.math.abs
 
 class VlcPlaybackRepository internal constructor(
@@ -75,6 +80,7 @@ class VlcPlaybackRepository internal constructor(
 
     private var lastNotifiedStatus: VlcStatus? = null
     private var lastNotifiedSeekSeconds: Int = -1
+    private var lastNotifiedEndAction: VlcEndActionState? = null
 
     init {
         NetworkClientProvider.init(appContext)
@@ -149,6 +155,9 @@ class VlcPlaybackRepository internal constructor(
             if (wasSimulated) {
                 updateStatus(VlcStatus())
             } else {
+                if (profile == null) {
+                    syncEndActionNotification(VlcEndActionState())
+                }
                 ensureTickerState()
             }
         }
@@ -211,6 +220,7 @@ class VlcPlaybackRepository internal constructor(
 
         _vlcStatus.value = mergedStatus
         ensureTickerState()
+        syncEndActionNotification(mergedStatus.endAction)
 
         if (!mergedStatus.isConnected) {
             if (previous?.isConnected == true) {
@@ -234,6 +244,18 @@ class VlcPlaybackRepository internal constructor(
         if (shouldSyncNotification) {
             syncNotification()
         }
+    }
+
+    private fun syncEndActionNotification(endAction: VlcEndActionState) {
+        if (lastNotifiedEndAction == endAction) return
+        lastNotifiedEndAction = endAction
+        val pcName = activeProfile?.name ?: if (isSimulatedMode) "Simulated PC" else null
+        PowerScheduleNotificationManager.syncVlcEndActionNotification(appContext, endAction, pcName)
+    }
+
+    fun updateEndActionFromSystemEvent(endAction: VlcEndActionState) {
+        _vlcStatus.update { it.copy(endAction = endAction) }
+        syncEndActionNotification(endAction)
     }
 
     /**
@@ -649,6 +671,128 @@ class VlcPlaybackRepository internal constructor(
             params = mapOf("val" to "subtitle-text-scale-normal"),
             forceApplyStatus = true
         )
+    }
+
+    fun armEndAction(
+        action: PowerAction,
+        mode: VlcEndActionMode,
+        graceSeconds: Int = 30,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        if (isSimulatedMode) {
+            val warning = when {
+                mode == VlcEndActionMode.AFTER_TRACK && _vlcStatus.value.repeatEnabled ->
+                    "Repeat One is enabled in VLC — the current track will loop instead of finishing."
+                mode == VlcEndActionMode.AFTER_PLAYLIST &&
+                    (_vlcStatus.value.repeatEnabled || _vlcStatus.value.loopEnabled) ->
+                    "Repeat or Loop is enabled in VLC — playback will repeat instead of stopping."
+                else -> null
+            }
+                    val newEndState = VlcEndActionState(
+                        armed = true,
+                        action = action,
+                        mode = mode,
+                        graceSeconds = graceSeconds.coerceIn(0, 120),
+                        warning = warning
+                    )
+            _vlcStatus.update { it.copy(endAction = newEndState) }
+            syncEndActionNotification(newEndState)
+            onResult?.invoke(true, "${action.title} armed (${mode.label}) [Simulated]")
+            return
+        }
+
+        scope.launch {
+            val profile = resolveDefaultProfile()
+            if (profile == null) {
+                val msg = "No PC profile selected. Add or select a PC in Devices."
+                _commandErrors.tryEmit(msg)
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+            val (devId, devName) = ensureDeviceIdentity()
+            mediaRepo.setVlcEndAction(profile, action, mode, graceSeconds, devId, devName)
+                .onSuccess { newEndState ->
+                    _vlcStatus.update { it.copy(endAction = newEndState) }
+                    syncEndActionNotification(newEndState)
+                    onResult?.invoke(true, "${action.title} armed (${mode.label})")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to arm VLC finish action"
+                    _commandErrors.tryEmit(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
+    }
+
+    fun cancelEndAction(onResult: ((Boolean, String) -> Unit)? = null) {
+        if (isSimulatedMode) {
+            val cleared = VlcEndActionState()
+            _vlcStatus.update { it.copy(endAction = cleared) }
+            syncEndActionNotification(cleared)
+            onResult?.invoke(true, "VLC finish action cancelled [Simulated]")
+            return
+        }
+
+        scope.launch {
+            val profile = resolveDefaultProfile()
+            if (profile == null) {
+                val cleared = VlcEndActionState()
+                _vlcStatus.update { it.copy(endAction = cleared) }
+                syncEndActionNotification(cleared)
+                onResult?.invoke(false, "No PC profile selected.")
+                return@launch
+            }
+            val (devId, devName) = ensureDeviceIdentity()
+            mediaRepo.cancelVlcEndAction(profile, devId, devName)
+                .onSuccess { cancelled ->
+                    _vlcStatus.update { it.copy(endAction = cancelled) }
+                    syncEndActionNotification(cancelled)
+                    onResult?.invoke(true, "VLC finish action cancelled")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to cancel VLC finish action"
+                    _commandErrors.tryEmit(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
+    }
+
+    fun cancelEndActionFromNotification(onComplete: () -> Unit) {
+        if (isSimulatedMode) {
+            val cleared = VlcEndActionState()
+            _vlcStatus.update { it.copy(endAction = cleared) }
+            syncEndActionNotification(cleared)
+            AppToast.show(appContext, "VLC finish action cancelled [Simulated]")
+            onComplete()
+            return
+        }
+
+        scope.launch {
+            try {
+                val profile = resolveDefaultProfile()
+                if (profile == null) {
+                    val cleared = VlcEndActionState()
+                    _vlcStatus.update { it.copy(endAction = cleared) }
+                    syncEndActionNotification(cleared)
+                    AppToast.show(appContext, "No PC profile selected.", isError = true)
+                    return@launch
+                }
+                val (devId, devName) = ensureDeviceIdentity()
+                mediaRepo.cancelVlcEndAction(profile, devId, devName)
+                    .onSuccess { cancelled ->
+                        _vlcStatus.update { it.copy(endAction = cancelled) }
+                        syncEndActionNotification(cancelled)
+                        AppToast.show(appContext, "VLC finish action cancelled")
+                    }
+                    .onFailure { err ->
+                        val detail = err.message ?: "Failed to cancel VLC finish action"
+                        _commandErrors.tryEmit(detail)
+                        AppToast.show(appContext, detail, isError = true)
+                    }
+            } finally {
+                onComplete()
+            }
+        }
     }
 
     fun resetReconnection() {

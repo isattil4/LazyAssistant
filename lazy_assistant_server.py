@@ -102,6 +102,7 @@ from server.network import (  # noqa: F401
 )
 from server.routes_mobile import register_mobile_routes
 from server.routes_web import register_web_routes
+from server.tray import start_tray_or_serve
 from server.vlc import (  # noqa: F401
     VlcEventBroker,
     _apply_vlc_runtime_state,
@@ -109,6 +110,23 @@ from server.vlc import (  # noqa: F401
     _fetch_vlc_http,
     vlc_event_broker,
 )
+
+_WINDOWS_MUTEX_HANDLE = None
+
+
+def _acquire_windows_app_mutex():
+    """Register a named Windows mutex so Inno Setup upgrades/uninstalls can detect running instances."""
+    global _WINDOWS_MUTEX_HANDLE
+    if "windows" not in OS_NAME:
+        return
+    try:
+        import ctypes
+
+        _WINDOWS_MUTEX_HANDLE = ctypes.windll.kernel32.CreateMutexW(
+            None, False, "LazyAssistantSingleInstanceMutex"
+        )
+    except Exception:
+        pass
 
 
 def create_app():
@@ -123,6 +141,8 @@ app = create_app()
 
 
 def main():
+    _acquire_windows_app_mutex()
+
     try:
         import comtypes
 
@@ -208,7 +228,10 @@ def main():
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
     auto_open_browser(server_port)
 
-    run_dual_server(app, "0.0.0.0", server_port, ssl_context)
+    start_tray_or_serve(
+        lambda: run_dual_server(app, "0.0.0.0", server_port, ssl_context),
+        server_port,
+    )
 
 
 if __name__ == "__main__":

@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: LazyAssViewModel by viewModels()
     private val pendingNavigateToVlc = mutableStateOf(false)
+    private val pendingNavigateToDashboard = mutableStateOf(false)
 
     companion object {
         private const val KEY_CURRENT_TAB_NAME = "lazyass_current_tab_name"
@@ -78,6 +79,9 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra("navigate_to_vlc", false)) {
             pendingNavigateToVlc.value = true
+        }
+        if (intent.getBooleanExtra("navigate_to_dashboard", false)) {
+            pendingNavigateToDashboard.value = true
         }
     }
 
@@ -98,6 +102,9 @@ class MainActivity : ComponentActivity() {
 
         if (intent?.getBooleanExtra("navigate_to_vlc", false) == true) {
             pendingNavigateToVlc.value = true
+        }
+        if (intent?.getBooleanExtra("navigate_to_dashboard", false) == true) {
+            pendingNavigateToDashboard.value = true
         }
 
         setContent {
@@ -204,7 +211,9 @@ class MainActivity : ComponentActivity() {
                         onStepSubtitleScale = { viewModel.stepVlcSubtitleScale(it) },
                         onResetSubtitleScale = { viewModel.resetVlcSubtitleScale() },
                         onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
-                        onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) }
+                        onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
+                        onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
+                        onCancelEndAction = { viewModel.cancelVlcEndAction() }
                     )
                 }
 
@@ -274,11 +283,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Automatically switch to VLC tab when opened via VLC media notification
+                // Automatically switch to VLC or Dashboard tab when opened via notification
                 LaunchedEffect(pendingNavigateToVlc.value) {
                     if (pendingNavigateToVlc.value) {
                         viewModel.setCurrentTabName(LazyAssNavTab.VLC.name)
                         pendingNavigateToVlc.value = false
+                    }
+                }
+                LaunchedEffect(pendingNavigateToDashboard.value) {
+                    if (pendingNavigateToDashboard.value) {
+                        viewModel.setCurrentTabName(LazyAssNavTab.DASHBOARD.name)
+                        pendingNavigateToDashboard.value = false
                     }
                 }
 
