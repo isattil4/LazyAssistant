@@ -872,10 +872,22 @@ class ServerIntegrationTests(unittest.TestCase):
                 if setup is not None:
                     setup(self)
 
+        import inspect
+
+        def _strict_menu_item(text, action, checked=None, enabled=True, visible=True, default=False):
+            if callable(text) and len(inspect.signature(text).parameters) not in (0, 1):
+                raise ValueError(text)
+            if callable(action) and len(inspect.signature(action).parameters) not in (0, 1, 2):
+                raise ValueError(action)
+            for prop in (checked, enabled, visible):
+                if callable(prop) and len(inspect.signature(prop).parameters) not in (0, 1):
+                    raise ValueError(prop)
+            return (text, action, default)
+
         fake_pystray = types.SimpleNamespace(
             Icon=_FakeIcon,
             Menu=type("FakeMenu", (), {"SEPARATOR": object(), "__init__": lambda self, *a: None}),
-            MenuItem=lambda *a, **kw: (a, kw),
+            MenuItem=_strict_menu_item,
         )
         with patch.dict("sys.modules", {"pystray": fake_pystray}), patch(
             "server.tray.create_tray_icon_image", return_value=object()

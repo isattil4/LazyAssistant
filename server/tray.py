@@ -203,19 +203,22 @@ class TrayController:
 
         return bool(get_vlc_end_action_state().get("armed"))
 
-    def open_dashboard(self, _icon=None, _item=None, anchor=""):
+    def _launch_dashboard_url(self, anchor=""):
         url = f"http://localhost:{self.server_port}{anchor}"
         try:
             webbrowser.open(url)
         except Exception as e:
             logger.warning("[Tray] Could not open browser: %s", e)
 
+    def open_dashboard(self, _icon=None, _item=None):
+        self._launch_dashboard_url()
+
     def show_qr_and_pin(self, _icon=None, _item=None):
         net = runtime_state.get_network_snapshot()
         ip = net.get("active_ip") or "127.0.0.1"
         with runtime_state._lock:
             pin = runtime_state.admin_pin or "----"
-        self.open_dashboard(anchor="/#pairing")
+        self._launch_dashboard_url(anchor="/#pairing")
         self.notify(
             "Lazy Assistant Pairing",
             f"Host: {ip}:{self.server_port} | Admin PIN: {pin}",
