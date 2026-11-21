@@ -2,6 +2,7 @@
 import importlib.util
 import os
 import threading
+import time
 import webbrowser
 
 from server.autostart import is_autostart_enabled, is_autostart_supported, set_autostart_enabled
@@ -11,12 +12,72 @@ _active_tray_lock = threading.Lock()
 _active_tray_controller = None
 
 
-def is_tray_dependencies_available():
-    """Return True if optional pystray and Pillow packages are installed."""
-    return (
-        importlib.util.find_spec("pystray") is not None
-        and importlib.util.find_spec("PIL") is not None
-    )
+def _preload_tray_freeze_hints():
+    """Explicitly import dynamic pystray backends and Pillow plugins so PyInstaller bundles them."""
+    try:
+        import PIL  # noqa: F401
+        import PIL.BmpImagePlugin  # noqa: F401
+        import PIL.IcoImagePlugin  # noqa: F401
+        import PIL.Image  # noqa: F401
+        import PIL.ImageDraw  # noqa: F401
+        import PIL.PngImagePlugin  # noqa: F401
+        import pystray  # noqa: F401
+        import pystray._base  # noqa: F401
+        import pystray._util  # noqa: F401
+    except Exception:
+        pass
+
+    if "windows" in OS_NAME:
+        try:
+            import pystray._util.win32  # noqa: F401
+            import pystray._win32  # noqa: F401
+        except Exception:
+            pass
+    elif "darwin" in OS_NAME:
+        try:
+            import pystray._darwin  # noqa: F401
+        except Exception:
+            pass
+    else:
+        for _linux_mod in ("pystray._appindicator", "pystray._xorg", "pystray._gtk"):
+            try:
+                importlib.import_module(_linux_mod)
+            except Exception:
+                pass
+
+
+def _safe_find_spec(module_name):
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except Exception:
+        return False
+
+
+def get_missing_tray_dependencies(os_name=None):
+    """Return missing pystray/Pillow packages or OS backend submodules."""
+    missing = []
+    has_pystray = _safe_find_spec("pystray")
+    has_pil = _safe_find_spec("PIL")
+    if not has_pystray:
+        missing.append("pystray")
+    if not has_pil:
+        missing.append("PIL")
+
+    plat = (OS_NAME if os_name is None else os_name).lower()
+    if has_pystray and "windows" in plat:
+        for mod in ("pystray._win32", "pystray._util.win32"):
+            if not _safe_find_spec(mod):
+                missing.append(mod)
+    if has_pil:
+        for mod in ("PIL.Image", "PIL.ImageDraw", "PIL.IcoImagePlugin"):
+            if not _safe_find_spec(mod):
+                missing.append(mod)
+    return missing
+
+
+def is_tray_dependencies_available(os_name=None):
+    """Return True if optional pystray, Pillow, and required platform backends are installed."""
+    return len(get_missing_tray_dependencies(os_name=os_name)) == 0
 
 
 def should_run_tray(args=None, os_name=None, env=None):
@@ -28,7 +89,7 @@ def should_run_tray(args=None, os_name=None, env=None):
     environ = os.environ if env is None else env
     if "linux" in plat and not (environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")):
         return False
-    return is_tray_dependencies_available()
+    return is_tray_dependencies_available(os_name=plat)
 
 
 def create_tray_icon_image(size=64, badge_color=None):
@@ -253,10 +314,28 @@ class TrayController:
         )
         return pystray.Menu(*items)
 
+    def _on_tray_setup(self, icon):
+        for attempt in range(5):
+            if self._stopping:
+                return
+            try:
+                icon.visible = True
+                logger.info(
+                    "[Tray] System tray icon is active (on Windows 10/11, check the '^' Show hidden icons popup near the clock if not pinned)."
+                )
+                return
+            except Exception as exc:
+                if attempt == 4:
+                    logger.warning("[Tray] Could not make tray icon visible after retries: %s", exc)
+                else:
+                    time.sleep(1.5)
+
     def run(self):
         global _active_tray_controller
+        _preload_tray_freeze_hints()
         import pystray  # type: ignore
 
+        logger.info("[Tray] Initializing system tray icon...")
         image = create_tray_icon_image(size=64)
         self._icon = pystray.Icon(
             "LazyAssistantCompanion",
@@ -267,7 +346,7 @@ class TrayController:
         with _active_tray_lock:
             _active_tray_controller = self
         try:
-            self._icon.run()
+            self._icon.run(setup=self._on_tray_setup)
         finally:
             with _active_tray_lock:
                 if _active_tray_controller is self:
@@ -278,8 +357,14 @@ class TrayController:
 def start_tray_or_serve(run_server_fn, server_port):
     """Run the tray on main thread + WSGI server in background when GUI tray is available; otherwise serve directly."""
     if not should_run_tray():
-        if not getattr(cli_args, "no_tray", False) and not is_tray_dependencies_available():
-            logger.info("[Tray] pystray/Pillow not installed; running without system tray icon.")
+        if not getattr(cli_args, "no_tray", False):
+            missing = get_missing_tray_dependencies()
+            if missing:
+                logger.warning(
+                    "[Tray] Missing tray dependencies (%s); running without system tray icon. "
+                    "When building with PyInstaller, include --collect-submodules pystray --collect-submodules PIL.",
+                    ", ".join(missing),
+                )
         run_server_fn()
         return
 
@@ -308,7 +393,11 @@ def start_tray_or_serve(run_server_fn, server_port):
     except KeyboardInterrupt:
         runtime_state.request_server_shutdown()
     except Exception as exc:
-        logger.warning("[Tray] System tray failed to start (%s); continuing headless on main thread.", exc)
+        logger.warning(
+            "[Tray] System tray failed to start (%s); continuing headless on main thread.",
+            exc,
+            exc_info=True,
+        )
         server_thread.join()
 
     if runtime_state.shutdown_event.is_set():

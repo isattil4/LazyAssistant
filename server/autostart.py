@@ -9,9 +9,11 @@ from xml.sax.saxutils import escape as xml_escape
 from server.config import BASE_DIR, OS_NAME, logger, notify_web_subscribers
 
 AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_APPROVED_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 AUTOSTART_REG_VALUE = "LazyAssistantCompanion"
 MAC_PLIST_LABEL = "com.lazyassistant.server"
 LINUX_DESKTOP_FILENAME = "lazy-assistant.desktop"
+_STARTUP_APPROVED_ENABLED_BYTES = b"\x02" + b"\x00" * 11
 
 
 def _normalize_os(os_name=None):
@@ -52,8 +54,123 @@ def get_launch_command_str(os_name=None, entry_script=None, no_browser=True, fro
     )
     plat = _normalize_os(os_name)
     if "windows" in plat:
-        return subprocess.list2cmdline(args)
+        # Always double-quote executable/script paths in Windows Run registry entries
+        quoted = []
+        for idx, part in enumerate(args):
+            if idx == 0 or (not part.startswith("-") and (os.path.sep in part or "/" in part or ":" in part)):
+                quoted.append(f'"{part}"')
+            else:
+                quoted.append(subprocess.list2cmdline([part]))
+        return " ".join(quoted)
     return " ".join(shlex.quote(part) for part in args)
+
+
+def _extract_windows_target_path(command_str):
+    raw = str(command_str or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith('"'):
+        end = raw.find('"', 1)
+        if end > 1:
+            return raw[1:end].strip()
+    return raw.split(" ", 1)[0].strip()
+
+
+def _normalize_win_path_cmp(path_str):
+    return os.path.normcase(os.path.normpath(str(path_str or "").strip().strip('"')))
+
+
+def _is_windows_startup_approved(reg):
+    try:
+        key = reg.OpenKey(reg.HKEY_CURRENT_USER, AUTOSTART_APPROVED_REG_PATH, 0, reg.KEY_READ)
+        try:
+            raw, _ = reg.QueryValueEx(key, AUTOSTART_REG_VALUE)
+            if isinstance(raw, (bytes, bytearray)) and len(raw) >= 1:
+                # Windows StartupApproved binary flag: even byte (0x02/0x06) = enabled, odd (0x03/0x01/0x07) = disabled
+                return (raw[0] & 0x01) == 0
+            return True
+        except FileNotFoundError:
+            return True
+        finally:
+            reg.CloseKey(key)
+    except FileNotFoundError:
+        return True
+    except Exception:
+        return True
+
+
+def _set_windows_startup_approved(reg, enabled):
+    reg_binary = getattr(reg, "REG_BINARY", 3)
+    try:
+        key = reg.CreateKeyEx(
+            reg.HKEY_CURRENT_USER,
+            AUTOSTART_APPROVED_REG_PATH,
+            0,
+            reg.KEY_SET_VALUE | reg.KEY_READ,
+        )
+        try:
+            if enabled:
+                reg.SetValueEx(key, AUTOSTART_REG_VALUE, 0, reg_binary, _STARTUP_APPROVED_ENABLED_BYTES)
+            else:
+                try:
+                    reg.DeleteValue(key, AUTOSTART_REG_VALUE)
+                except FileNotFoundError:
+                    pass
+        finally:
+            reg.CloseKey(key)
+    except Exception:
+        pass
+
+
+def _inspect_windows_autostart(winreg_module=None, executable=None, frozen=None, entry_script=None):
+    details = {
+        "registered_command": "",
+        "approved": True,
+        "target_exists": False,
+        "path_matches_current": False,
+        "diagnostic": "",
+    }
+    try:
+        reg = winreg_module
+        if reg is None:
+            import winreg as reg  # type: ignore
+        key = reg.OpenKey(reg.HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, reg.KEY_READ)
+        try:
+            val, _ = reg.QueryValueEx(key, AUTOSTART_REG_VALUE)
+            details["registered_command"] = str(val or "").strip()
+        except FileNotFoundError:
+            details["registered_command"] = ""
+        finally:
+            reg.CloseKey(key)
+
+        if not details["registered_command"]:
+            return details
+
+        target_path = _extract_windows_target_path(details["registered_command"])
+        details["target_exists"] = bool(target_path and os.path.isfile(target_path))
+        details["approved"] = _is_windows_startup_approved(reg)
+
+        current_args = get_launch_args(entry_script=entry_script, no_browser=True, frozen=frozen, executable=executable)
+        if current_args and target_path:
+            details["path_matches_current"] = (
+                _normalize_win_path_cmp(target_path) == _normalize_win_path_cmp(current_args[0])
+            )
+
+        if not details["approved"]:
+            details["diagnostic"] = (
+                "Blocked in Windows Task Manager / Startup Settings. Re-enable Launch at Login to restore."
+            )
+        elif not details["target_exists"]:
+            details["diagnostic"] = (
+                f"Startup points to missing file ({target_path}). Click Enable Startup to update it."
+            )
+        elif not details["path_matches_current"]:
+            details["diagnostic"] = (
+                f"Startup currently points to a different build ({target_path}). Toggle off and on to update."
+            )
+    except Exception:
+        pass
+    return details
 
 
 def _get_autostart_path(os_name=None, home_dir=None, xdg_config_home=None):
@@ -77,20 +194,8 @@ def is_autostart_supported(os_name=None):
 def is_autostart_enabled(os_name=None, winreg_module=None, home_dir=None, xdg_config_home=None):
     plat = _normalize_os(os_name)
     if "windows" in plat:
-        try:
-            reg = winreg_module
-            if reg is None:
-                import winreg as reg  # type: ignore
-            key = reg.OpenKey(reg.HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, reg.KEY_READ)
-            try:
-                val, _ = reg.QueryValueEx(key, AUTOSTART_REG_VALUE)
-                return bool(str(val or "").strip())
-            except FileNotFoundError:
-                return False
-            finally:
-                reg.CloseKey(key)
-        except Exception:
-            return False
+        details = _inspect_windows_autostart(winreg_module=winreg_module)
+        return bool(details["registered_command"] and details["approved"] and details["target_exists"])
 
     target_path = _get_autostart_path(plat, home_dir=home_dir, xdg_config_home=xdg_config_home)
     if not target_path:
@@ -140,22 +245,32 @@ def _build_linux_desktop(cmd_str, working_dir):
 def get_autostart_status(os_name=None, winreg_module=None, home_dir=None, xdg_config_home=None):
     plat = _normalize_os(os_name)
     supported = is_autostart_supported(plat)
-    enabled = (
-        is_autostart_enabled(
-            os_name=plat,
-            winreg_module=winreg_module,
-            home_dir=home_dir,
-            xdg_config_home=xdg_config_home,
+    diagnostic = ""
+    registered_command = ""
+    if supported and "windows" in plat:
+        details = _inspect_windows_autostart(winreg_module=winreg_module)
+        enabled = bool(details["registered_command"] and details["approved"] and details["target_exists"])
+        diagnostic = details["diagnostic"]
+        registered_command = details["registered_command"]
+    else:
+        enabled = (
+            is_autostart_enabled(
+                os_name=plat,
+                winreg_module=winreg_module,
+                home_dir=home_dir,
+                xdg_config_home=xdg_config_home,
+            )
+            if supported
+            else False
         )
-        if supported
-        else False
-    )
     return {
         "enabled": bool(enabled),
         "supported": bool(supported),
         "platform": plat or platform.system().lower(),
         "path": _get_autostart_path(plat, home_dir=home_dir, xdg_config_home=xdg_config_home),
         "command": get_launch_command_str(os_name=plat),
+        "registered_command": registered_command,
+        "diagnostic": diagnostic,
     }
 
 
@@ -204,6 +319,7 @@ def set_autostart_enabled(
                     pass
         finally:
             reg.CloseKey(key)
+        _set_windows_startup_approved(reg, enable_flag)
     else:
         target_path = _get_autostart_path(plat, home_dir=home_dir, xdg_config_home=xdg_config_home)
         if enable_flag:
@@ -222,7 +338,12 @@ def set_autostart_enabled(
         home_dir=home_dir,
         xdg_config_home=xdg_config_home,
     )
-    logger.info("[Autostart] Launch at login %s (%s)", "enabled" if enable_flag else "disabled", status["path"])
+    logger.info(
+        "[Autostart] Launch at login %s (%s -> %s)",
+        "enabled" if enable_flag else "disabled",
+        status["path"],
+        cmd_str if enable_flag else "removed",
+    )
     if notify:
         notify_web_subscribers("autostart_changed", status)
     return status

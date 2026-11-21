@@ -755,6 +755,7 @@ class ServerIntegrationTests(unittest.TestCase):
                 KEY_READ = 1
                 KEY_SET_VALUE = 2
                 REG_SZ = 1
+                REG_BINARY = 3
 
                 @staticmethod
                 def OpenKey(_root, subkey, _res=0, _access=0):
@@ -792,6 +793,33 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertTrue(win_on["enabled"])
             stored = reg_store[(server_autostart.AUTOSTART_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)]
             self.assertIn("--no-browser", stored)
+            self.assertTrue(stored.startswith('"'))
+
+            # Simulate Windows Task Manager disabling startup via StartupApproved binary flag (0x03)
+            reg_store[(server_autostart.AUTOSTART_APPROVED_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)] = (
+                b"\x03" + b"\x00" * 11
+            )
+            blocked_status = server_autostart.get_autostart_status(os_name="windows", winreg_module=_FakeReg)
+            self.assertFalse(blocked_status["enabled"])
+            self.assertIn("Startup Settings", blocked_status["diagnostic"])
+
+            # Re-enabling via app must restore StartupApproved back to enabled (0x02)
+            restored = server_autostart.set_autostart_enabled(
+                True, os_name="windows", winreg_module=_FakeReg, notify=False
+            )
+            self.assertTrue(restored["enabled"])
+            self.assertEqual(
+                reg_store[(server_autostart.AUTOSTART_APPROVED_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)][0],
+                0x02,
+            )
+
+            # Stale path to missing .exe must report disabled + diagnostic instead of false positive
+            reg_store[(server_autostart.AUTOSTART_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)] = (
+                '"C:\\nonexistent_dir_12345\\LazyAssistantServer.exe" --no-browser'
+            )
+            stale_status = server_autostart.get_autostart_status(os_name="windows", winreg_module=_FakeReg)
+            self.assertFalse(stale_status["enabled"])
+            self.assertIn("missing file", stale_status["diagnostic"])
 
             win_off = server_autostart.set_autostart_enabled(
                 False, os_name="windows", winreg_module=_FakeReg, notify=False
@@ -808,6 +836,65 @@ class ServerIntegrationTests(unittest.TestCase):
         with patch("server.tray.is_tray_dependencies_available", return_value=True):
             self.assertTrue(server_tray.should_run_tray(args=tray_args, os_name="linux", env={"DISPLAY": ":0"}))
             self.assertTrue(server_tray.should_run_tray(args=tray_args, os_name="windows", env={}))
+
+    def test_tray_missing_windows_submodules_and_setup_visibility(self):
+        def _partial_find_spec(name):
+            # Simulate a broken PyInstaller bundle where top-level packages exist,
+            # but dynamic Windows backend and ICO encoder were omitted.
+            return name in {"pystray", "PIL", "PIL.Image", "PIL.ImageDraw"}
+
+        with patch("server.tray._safe_find_spec", side_effect=_partial_find_spec):
+            missing = server_tray.get_missing_tray_dependencies(os_name="windows")
+            self.assertIn("pystray._win32", missing)
+            self.assertIn("pystray._util.win32", missing)
+            self.assertIn("PIL.IcoImagePlugin", missing)
+            self.assertFalse(server_tray.is_tray_dependencies_available(os_name="windows"))
+
+        with patch("server.tray._safe_find_spec", return_value=True):
+            self.assertEqual(server_tray.get_missing_tray_dependencies(os_name="windows"), [])
+            self.assertTrue(server_tray.is_tray_dependencies_available(os_name="windows"))
+
+        # Verify TrayController.run wires setup callback and sets icon.visible = True
+        created_icons = []
+
+        class _FakeIcon:
+            def __init__(self, name, image, title, menu=None):
+                self.name = name
+                self.image = image
+                self.title = title
+                self.menu = menu
+                self.visible = False
+                self.setup_called = False
+                created_icons.append(self)
+
+            def run(self, setup=None):
+                self.setup_called = setup is not None
+                if setup is not None:
+                    setup(self)
+
+        fake_pystray = types.SimpleNamespace(
+            Icon=_FakeIcon,
+            Menu=type("FakeMenu", (), {"SEPARATOR": object(), "__init__": lambda self, *a: None}),
+            MenuItem=lambda *a, **kw: (a, kw),
+        )
+        with patch.dict("sys.modules", {"pystray": fake_pystray}), patch(
+            "server.tray.create_tray_icon_image", return_value=object()
+        ), patch("server.tray._preload_tray_freeze_hints"):
+            ctrl = server_tray.TrayController(server_port=5000)
+            ctrl.run()
+
+        self.assertEqual(len(created_icons), 1)
+        self.assertTrue(created_icons[0].setup_called)
+        self.assertTrue(created_icons[0].visible)
+
+        # Verify start_tray_or_serve logs actionable PyInstaller flag hint if deps are missing
+        served = []
+        with patch("server.tray.should_run_tray", return_value=False), patch(
+            "server.tray.get_missing_tray_dependencies", return_value=["pystray._win32", "PIL.IcoImagePlugin"]
+        ), patch.object(server_tray.logger, "warning") as mock_warn:
+            server_tray.start_tray_or_serve(lambda: served.append(True), 5000)
+        self.assertEqual(served, [True])
+        self.assertTrue(any("--collect-submodules pystray" in str(c) for c in mock_warn.call_args_list))
 
     def test_web_state_and_autostart_toggle_endpoint(self):
         state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})

@@ -1079,11 +1079,14 @@ async function fetchState(forceQr = false) {
       } else {
         autostartBtn.disabled = false;
         const enabled = Boolean(data.autostart.enabled);
+        const diag = data.autostart.diagnostic ? String(data.autostart.diagnostic) : '';
         autostartBtn.textContent = enabled ? 'Enabled (Turn Off)' : 'Enable Startup';
         autostartBtn.className = enabled ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
-        autostartSub.textContent = enabled
-          ? 'Starts automatically in background (--no-browser) at login.'
-          : 'Start Lazy Assistant automatically when you sign in.';
+        autostartSub.textContent = diag
+          ? diag
+          : (enabled
+              ? 'Starts automatically in background (--no-browser) at login.'
+              : 'Start Lazy Assistant automatically when you sign in.');
       }
     }
 

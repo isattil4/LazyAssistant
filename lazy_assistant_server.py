@@ -100,6 +100,7 @@ from server.network import (  # noqa: F401
     run_dual_server,
     select_network_adapter,
 )
+from server.autostart import get_autostart_status
 from server.routes_mobile import register_mobile_routes
 from server.routes_web import register_web_routes
 from server.tray import start_tray_or_serve
@@ -141,6 +142,11 @@ app = create_app()
 
 
 def main():
+    try:
+        if os.path.isdir(BASE_DIR):
+            os.chdir(BASE_DIR)
+    except Exception:
+        pass
     _acquire_windows_app_mutex()
 
     try:
@@ -222,6 +228,16 @@ def main():
     logger.info(" Web Dashboard: http://localhost:%s (Localhost Only)", server_port)
     logger.info(" Mobile API Gateway: %s://0.0.0.0:%s", protocol_str, server_port)
     logger.info(" User Data Dir: %s", USER_DATA_DIR)
+    try:
+        as_status = get_autostart_status()
+        if as_status.get("enabled"):
+            logger.info(" Launch at Login: Enabled (%s -> %s)", as_status.get("path"), as_status.get("registered_command") or as_status.get("command"))
+        elif as_status.get("diagnostic"):
+            logger.warning(" Launch at Login: Inactive (%s)", as_status.get("diagnostic"))
+        else:
+            logger.info(" Launch at Login: Disabled (%s)", as_status.get("path"))
+    except Exception:
+        pass
     logger.info("=" * 60)
 
     NetworkDiscoveryService.start_network_monitoring()

@@ -78,25 +78,31 @@ VSVersionInfo(
 ## 4. Build the Tray `.exe` with PyInstaller
 
 ### Option A: Directory Build (`--onedir` — Recommended for Inno Setup & Low AV Friction)
-`--onedir` avoids extracting binaries into `%TEMP%` on every launch and pairs directly with `installer.iss`. Use `--windowed` (equivalent to `--noconsole`) because the companion now lives cleanly in the system tray:
+`--onedir` avoids extracting binaries into `%TEMP%` on every launch and pairs directly with `installer.iss`. Use `--windowed` (equivalent to `--noconsole`) because the companion now lives cleanly in the system tray. Include `--collect-submodules pystray` and `--collect-submodules PIL` so PyInstaller bundles `pystray`'s dynamic Win32 backend (`pystray._win32`) and Pillow's ICO encoder (`PIL.IcoImagePlugin`):
 ```powershell
-pyinstaller --noconfirm --clean --noupx --onedir --windowed `
+python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
+  --collect-submodules pystray `
+  --collect-submodules PIL `
   --name LazyAssistantServer `
   lazy_assistant_server.py
 ```
 
 ### Option B: Standalone Single-File Build (`--onefile`)
 ```powershell
-pyinstaller --noconfirm --clean --noupx --onefile --windowed `
+python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
+  --collect-submodules pystray `
+  --collect-submodules PIL `
   --name LazyAssistantServer `
   lazy_assistant_server.py
 ```
 
 > **Important Flags & CLI Options:**
+> - Using `python -m PyInstaller` guarantees PyInstaller uses the **same** Python environment/venv where `pystray` and `pillow` were installed via `pip`.
+> - Always include `--collect-submodules pystray --collect-submodules PIL` so dynamic tray backends (`pystray._win32`) and `.ico` encoders (`PIL.IcoImagePlugin`) are never stripped in `--windowed` builds.
 > - Always include `--noupx`. UPX compression modifies PE section entropy and frequently triggers SmartScreen and Windows Defender heuristics even on signed executables.
 > - Use `--windowed` so no black console window stays open while the system tray icon runs.
 > - Runtime CLI flags supported by the `.exe`:
@@ -215,6 +221,31 @@ You can also right-click either `.exe` -> **Properties** -> **Digital Signatures
   ```powershell
   Unblock-File ".\LazyAssistantSetup.exe"
   ```
+
+### System Tray Icon Is Not Visible After Launching `.exe`
+1. **Check the Windows Overflow Tray (`^` near the clock):**
+   - Windows 10/11 automatically places new tray icons inside the **"Show hidden icons" (`^`)** popup next to the clock until you drag the Lazy Assistant icon onto the taskbar (or enable it under **Settings -> Personalization -> Taskbar -> Other system tray icons**).
+2. **Stop any existing server still running on port `5000`:**
+   - If you previously ran `python lazy_assistant_server.py` (or an older headless `.exe`), port `5000` is already bound. Launching the new `--windowed` `.exe` detects the active server, opens the browser dashboard, and exits immediately without creating a tray icon.
+   - End any existing `python.exe` / `LazyAssistantServer.exe` in **Task Manager** (or click **Shut Down** in the web dashboard header) and relaunch `LazyAssistantServer.exe`.
+3. **Inspect the Companion Log for `[Tray]` Errors:**
+   - Open `%LOCALAPPDATA%\LazyAssistant\lazy_assistant_server.log`:
+     - If you see `[Tray] Missing tray dependencies ...`, `pystray` or `pillow` (or `pystray._win32` / `PIL.IcoImagePlugin`) was missing from the PyInstaller environment. Run `python -m pip install pystray pillow pyinstaller` and rebuild using `python -m PyInstaller --clean ... --collect-submodules pystray --collect-submodules PIL`.
+     - If you see `[Tray] System tray icon is active`, the icon is running and Windows placed it in the `^` overflow menu.
+
+### PC Restarted and App Did Not Autostart
+1. **Verify Launch at Login was enabled (standalone PyInstaller `.exe` does not auto-enable it):**
+   - Standalone `.exe` builds from Section 4 do not modify the Windows Registry on their own. Right-click the tray icon -> **Launch at Login** (or click **Enable Startup** in the web dashboard at `http://localhost:5000`), or install via `LazyAssistantSetup.exe` (`installer.iss`) with **"Launch Lazy Assistant in the system tray at Windows sign-in"** checked.
+   - Check in PowerShell that the entry points to your current `.exe`:
+     ```powershell
+     Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name LazyAssistantCompanion -ErrorAction SilentlyContinue
+     ```
+2. **Check Windows Task Manager -> Startup apps (`StartupApproved`):**
+   - If you ever disabled the app in **Task Manager -> Startup apps** or **Settings -> Apps -> Startup**, Windows writes a block flag under `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` even if the `Run` key still exists. Re-enable it there or toggle **Enable Startup** in the dashboard.
+3. **Check if `--no-browser` actually started it silently in the background:**
+   - At login, the startup command passes `--no-browser`, so **no browser tab opens**. Check **Task Manager -> Details** for `LazyAssistantServer.exe`, check the **`^` (Show hidden icons)** tray popup, or visit `http://localhost:5000` and inspect `%LOCALAPPDATA%\LazyAssistant\lazy_assistant_server.log` for the latest timestamp.
+4. **Do NOT set "Run this program as administrator" on `LazyAssistantServer.exe`:**
+   - Windows Explorer runs non-elevated at sign-in and silently skips `HKCU\...\Run` entries for `.exe` files marked *Run as administrator* (Compatibility tab). Leave administrator elevation unchecked.
 
 ### Dashboard Still Shows Old Behavior or Existing Tray Instance Exits Immediately
 - `lazy_assistant_server.py` enforces a single running instance via both a Windows named mutex (`LazyAssistantSingleInstanceMutex`) and port check (`5000` by default). If a previous `.exe` process is still running in the tray, launching the new `.exe` detects the open port, opens the **existing** server's dashboard, and exits.
