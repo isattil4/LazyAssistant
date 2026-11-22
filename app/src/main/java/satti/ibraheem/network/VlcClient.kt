@@ -304,6 +304,38 @@ class VlcClient(
         }
     }
 
+    suspend fun removeRecentMedia(
+        profile: PcProfile,
+        target: String? = null,
+        mediaType: String? = null,
+        clearAll: Boolean = false,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<List<VlcRecentMediaItem>> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("clear_all", clearAll)
+        if (!target.isNullOrBlank()) {
+            payload.put("target", target)
+        }
+        if (!mediaType.isNullOrBlank()) {
+            payload.put("media_type", mediaType)
+        }
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/media/recent/remove",
+            jsonBody = payload.toString(),
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val obj = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            parseRecentMediaArray(obj.optJSONArray("recent"))
+        }
+    }
+
     suspend fun openMedia(
         profile: PcProfile,
         path: String? = null,
@@ -553,9 +585,14 @@ class VlcClient(
                 else -> "No Media Playing"
             }
 
-            val aspectRatio = json.optString("aspect_ratio", "")
-                .ifBlank { json.optString("aspectratio", "default") }
-                .ifBlank { "default" }
+            val rawAspect = json.optString("aspect_ratio", "")
+                .ifBlank { json.optString("aspectratio", "") }
+                .trim()
+            val aspectRatio = if (rawAspect.lowercase() in setOf("", "default", "reset", "none", "0:0")) {
+                "default"
+            } else {
+                rawAspect
+            }
             val cropRatio = json.optString("crop_ratio", "Default").ifBlank { "Default" }
 
             VlcStatus(
@@ -636,25 +673,7 @@ class VlcClient(
                 }
             }
         }
-        val recentArr = json.optJSONArray("recent")
-        val recent = buildList {
-            if (recentArr != null) {
-                for (i in 0 until recentArr.length()) {
-                    val obj = recentArr.optJSONObject(i) ?: continue
-                    val target = obj.optString("target", "")
-                    if (target.isNotBlank()) {
-                        add(
-                            VlcRecentMediaItem(
-                                target = target,
-                                name = obj.optString("name", target),
-                                mediaType = obj.optString("media_type", "stream"),
-                                playedAtSeconds = obj.optDouble("played_at", 0.0)
-                            )
-                        )
-                    }
-                }
-            }
-        }
+        val recent = parseRecentMediaArray(json.optJSONArray("recent"))
         return VlcMediaBrowseResult(
             currentFolder = json.optString("current_folder", "").takeIf { it.isNotBlank() && !json.isNull("current_folder") },
             rootFolder = json.optString("root_folder", "").takeIf { it.isNotBlank() && !json.isNull("root_folder") },
@@ -664,6 +683,27 @@ class VlcClient(
             recent = recent,
             vlcInstalled = json.optBoolean("vlc_installed", true)
         )
+    }
+
+    private fun parseRecentMediaArray(recentArr: org.json.JSONArray?): List<VlcRecentMediaItem> {
+        if (recentArr == null) return emptyList()
+        return buildList {
+            for (i in 0 until recentArr.length()) {
+                val obj = recentArr.optJSONObject(i) ?: continue
+                val target = obj.optString("target", "")
+                if (target.isNotBlank()) {
+                    add(
+                        VlcRecentMediaItem(
+                            target = target,
+                            name = obj.optString("name", target),
+                            mediaType = obj.optString("media_type", "stream"),
+                            playedAtSeconds = obj.optDouble("played_at", 0.0)
+                        )
+                    )
+                    if (size >= 4) break
+                }
+            }
+        }
     }
 
     internal fun parseEndActionState(obj: JSONObject?): VlcEndActionState =

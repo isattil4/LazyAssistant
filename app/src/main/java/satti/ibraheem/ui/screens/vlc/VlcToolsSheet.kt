@@ -68,7 +68,8 @@ fun VlcToolsSheet(
     onDismiss: () -> Unit,
     onSetAspectRatio: (String) -> Unit,
     onCycleAspectRatio: () -> Unit,
-    onCycleCrop: () -> Unit
+    onCycleCrop: () -> Unit,
+    onResetCrop: () -> Unit = {}
 ) {
     if (!show) return
 
@@ -240,29 +241,60 @@ fun VlcToolsSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            FilledTonalButton(
-                onClick = onCycleCrop,
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = PulseAmber.copy(alpha = 0.18f),
-                    contentColor = PulseAmber
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("vlc_crop_cycle_button")
+            val isDefaultCrop = vlc.cropRatio.equals("Default", ignoreCase = true)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Crop,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = "Cycle Crop (${vlc.cropRatio})",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isDefaultCrop) PulseAmber.copy(alpha = 0.16f) else PulseCardBgElevated)
+                        .border(
+                            1.dp,
+                            if (isDefaultCrop) PulseAmber else PulseBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable(onClick = onResetCrop)
+                        .testTag("vlc_crop_reset_button")
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Default",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = if (isDefaultCrop) PulseAmber else TextSecondaryDark,
+                            fontWeight = if (isDefaultCrop) FontWeight.Bold else FontWeight.SemiBold
+                        )
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onCycleCrop,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseAmber.copy(alpha = 0.18f),
+                        contentColor = PulseAmber
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_crop_cycle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Crop,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = "Cycle (${vlc.cropRatio})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
             }
         }
     }

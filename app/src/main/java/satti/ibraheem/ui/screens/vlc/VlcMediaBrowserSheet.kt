@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
@@ -43,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -84,7 +86,9 @@ fun VlcMediaBrowserSheet(
     onDismiss: () -> Unit,
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
-    onOpenStreamUrl: (String, Boolean) -> Unit
+    onOpenStreamUrl: (String, Boolean) -> Unit,
+    onRemoveRecent: (String, String) -> Unit = { _, _ -> },
+    onClearRecent: () -> Unit = {}
 ) {
     if (!show) return
 
@@ -226,7 +230,9 @@ fun VlcMediaBrowserSheet(
                                 onOpenMediaPath(target, enqueue)
                             }
                             if (!enqueue) onDismiss()
-                        }
+                        },
+                        onRemoveRecent = onRemoveRecent,
+                        onClearRecent = onClearRecent
                     )
                 }
 
@@ -513,9 +519,12 @@ private fun MediaEntryRow(
 @Composable
 private fun RecentTabContent(
     browse: VlcMediaBrowseResult,
-    onPlayOrQueue: (String, String, Boolean) -> Unit
+    onPlayOrQueue: (String, String, Boolean) -> Unit,
+    onRemoveRecent: (String, String) -> Unit,
+    onClearRecent: () -> Unit
 ) {
-    if (browse.recent.isEmpty()) {
+    val recentItems = browse.recent.take(4)
+    if (recentItems.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -542,7 +551,37 @@ private fun RecentTabContent(
         }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            browse.recent.forEachIndexed { idx, item ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "RECENT (${recentItems.size}/4)",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = PulseAmber,
+                        letterSpacing = 1.sp
+                    )
+                )
+                TextButton(
+                    onClick = onClearRecent,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_recent_clear_all")
+                ) {
+                    Text(
+                        text = "Clear all",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = TextSecondaryDark,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                }
+            }
+
+            recentItems.forEachIndexed { idx, item ->
                 val isStream = item.mediaType.equals("stream", ignoreCase = true)
                 Row(
                     modifier = Modifier
@@ -555,7 +594,7 @@ private fun RecentTabContent(
                         .testTag("vlc_recent_item_$idx")
                         .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = if (isStream) Icons.Default.Link else Icons.Default.Movie,
@@ -563,7 +602,11 @@ private fun RecentTabContent(
                         tint = if (isStream) PulseCyan else PulseAmber,
                         modifier = Modifier.size(20.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp)
+                    ) {
                         Text(
                             text = item.name,
                             style = MaterialTheme.typography.bodyMedium.copy(
@@ -590,6 +633,18 @@ private fun RecentTabContent(
                             imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
                             contentDescription = "Queue ${item.name} in VLC",
                             tint = PulseAmber
+                        )
+                    }
+                    IconButton(
+                        onClick = { onRemoveRecent(item.target, item.mediaType) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("vlc_recent_remove_$idx")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Remove ${item.name} from recent",
+                            tint = TextMutedDark
                         )
                     }
                 }

@@ -494,7 +494,9 @@ fun VlcScreen(
         onDismiss = { showMediaBrowserSheet = false },
         onBrowse = actions.onBrowseMedia,
         onOpenMediaPath = actions.onOpenMediaPath,
-        onOpenStreamUrl = actions.onOpenStreamUrl
+        onOpenStreamUrl = actions.onOpenStreamUrl,
+        onRemoveRecent = actions.onRemoveRecentMedia,
+        onClearRecent = actions.onClearRecentMedia
     )
 
     // Aspect Ratio & Crop Tools Bottom Sheet
@@ -504,7 +506,8 @@ fun VlcScreen(
         onDismiss = { showToolsSheet = false },
         onSetAspectRatio = actions.onSetAspectRatio,
         onCycleAspectRatio = actions.onCycleAspectRatio,
-        onCycleCrop = actions.onCycleCrop
+        onCycleCrop = actions.onCycleCrop,
+        onResetCrop = actions.onResetCrop
     )
 }
 

@@ -39,6 +39,8 @@ from server.system_controls import (
 )
 from server.vlc import (
     _apply_vlc_runtime_state,
+    _execute_vlc_aspect_ratio,
+    _execute_vlc_crop_reset,
     _execute_vlc_delay_ms,
     _execute_vlc_subtitle_scale,
     _fetch_vlc_http,
@@ -50,9 +52,11 @@ from server.vlc import (
     attach_vlc_instance_metadata,
     browse_allowed_media,
     cancel_vlc_end_action,
+    check_vlc_installed,
     get_vlc_end_action_state,
     launch_vlc,
     open_media_or_stream,
+    remove_recent_media,
     vlc_event_broker,
 )
 
@@ -442,6 +446,30 @@ def register_mobile_routes(app):
                 attach_vlc_end_action_metadata(data)
             return jsonify(data), code
 
+        if cmd == "aspectratio":
+            data, code = _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass)
+            if code < 400:
+                if isinstance(data, dict):
+                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+                    attach_vlc_end_action_metadata(data)
+                vlc_event_broker.notify_command(vlc_port, vlc_pass)
+            elif isinstance(data, dict):
+                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+                attach_vlc_end_action_metadata(data)
+            return jsonify(data), code
+
+        if cmd == "crop_reset":
+            data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
+            if code < 400:
+                if isinstance(data, dict):
+                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+                    attach_vlc_end_action_metadata(data)
+                vlc_event_broker.notify_command(vlc_port, vlc_pass)
+            elif isinstance(data, dict):
+                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+                attach_vlc_end_action_metadata(data)
+            return jsonify(data), code
+
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         if code == 200 and isinstance(data, dict):
             _record_vlc_command(vlc_port, req_params, data=data)
@@ -476,6 +504,17 @@ def register_mobile_routes(app):
             return jsonify({"error": str(fnf)}), 404
         except Exception as exc:
             return jsonify({"error": str(exc)}), 400
+
+    @app.route("/vlc/media/recent/remove", methods=["POST", "DELETE"])
+    def vlc_media_recent_remove():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        target = body.get("target") or request.args.get("target")
+        media_type = body.get("media_type") or request.args.get("media_type")
+        clear_all = bool(body.get("clear_all", False))
+        recent = remove_recent_media(target=target, media_type=media_type, clear_all=clear_all)
+        return jsonify({"status": "ok", "recent": recent, "vlc_installed": check_vlc_installed()}), 200
 
     @app.route("/vlc/open", methods=["POST"])
     def vlc_open_media():

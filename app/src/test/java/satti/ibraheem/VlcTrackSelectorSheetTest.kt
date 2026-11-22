@@ -240,9 +240,10 @@ class VlcTrackSelectorSheetTest {
 
     @Test
     fun vlcToolsSheet_invokesAspectRatioAndCropCallbacks_withoutSyncDelayControls() {
-        var selectedAspect: String? = null
+        val selectedAspects = mutableListOf<String>()
         var aspectCycled = false
         var cropCycled = false
+        var cropReset = false
 
         composeRule.setContent {
             LazyAssTheme {
@@ -254,9 +255,10 @@ class VlcTrackSelectorSheetTest {
                         cropRatio = "4:3"
                     ),
                     onDismiss = {},
-                    onSetAspectRatio = { selectedAspect = it },
+                    onSetAspectRatio = { selectedAspects.add(it) },
                     onCycleAspectRatio = { aspectCycled = true },
-                    onCycleCrop = { cropCycled = true }
+                    onCycleCrop = { cropCycled = true },
+                    onResetCrop = { cropReset = true }
                 )
             }
         }
@@ -266,12 +268,15 @@ class VlcTrackSelectorSheetTest {
         composeRule.onNodeWithTag("vlc_subtitle_delay_value").assertDoesNotExist()
 
         composeRule.onNodeWithTag("vlc_aspect_ratio_4_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_aspect_ratio_default").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_aspect_ratio_cycle").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_crop_cycle_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_crop_reset_button").performScrollTo().performClick()
 
-        assertEquals("4:3", selectedAspect)
+        assertEquals(listOf("4:3", "default"), selectedAspects)
         assertTrue(aspectCycled)
         assertTrue(cropCycled)
+        assertTrue(cropReset)
     }
 
     @Test
@@ -322,6 +327,49 @@ class VlcTrackSelectorSheetTest {
             ),
             openedStreams
         )
+    }
+
+    @Test
+    fun vlcMediaBrowserSheet_limitsRecentTo4AndInvokesRemoveAndClearAll() {
+        val removedItems = mutableListOf<Pair<String, String>>()
+        var clearedAll = false
+        val sixRecent = (1..6).map { idx ->
+            satti.ibraheem.model.VlcRecentMediaItem(
+                target = "D:/Movies/Movie$idx.mkv",
+                name = "Movie$idx.mkv",
+                mediaType = "file"
+            )
+        }
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = VlcMediaBrowseResult(recent = sixRecent),
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = {},
+                    onOpenMediaPath = { _, _ -> },
+                    onOpenStreamUrl = { _, _ -> },
+                    onRemoveRecent = { target, type -> removedItems.add(target to type) },
+                    onClearRecent = { clearedAll = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_media_tab_recent").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_recent_item_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_recent_item_3").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_recent_item_4").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("vlc_recent_remove_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_recent_clear_all").performScrollTo().performClick()
+
+        assertEquals(listOf("D:/Movies/Movie2.mkv" to "file"), removedItems)
+        assertTrue(clearedAll)
     }
 
     @Test

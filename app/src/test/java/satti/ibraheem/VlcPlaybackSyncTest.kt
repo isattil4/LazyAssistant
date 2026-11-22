@@ -818,5 +818,105 @@ class VlcPlaybackSyncTest {
         assertEquals("rtsp://192.168.1.5:554/stream", openUrlJson.getString("url"))
         assertFalse(openUrlJson.getBoolean("enqueue"))
     }
+
+    @Test
+    fun vlcClientAndRepository_resetAspectRatioAndCropAndCapRecentAtFour() = runBlocking {
+        val removeBodies = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/media/recent/remove" && req.body != null) {
+                    val buf = okio.Buffer()
+                    req.body!!.writeTo(buf)
+                    removeBodies.add(buf.readUtf8())
+                }
+                val body = when (path) {
+                    "/vlc/media/browse" -> """
+                        {
+                          "current_folder": null,
+                          "folders": [],
+                          "entries": [],
+                          "recent": [
+                            {"target": "https://ex.com/1.mp4", "name": "One", "media_type": "stream"},
+                            {"target": "https://ex.com/2.mp4", "name": "Two", "media_type": "stream"},
+                            {"target": "https://ex.com/3.mp4", "name": "Three", "media_type": "stream"},
+                            {"target": "https://ex.com/4.mp4", "name": "Four", "media_type": "stream"},
+                            {"target": "https://ex.com/5.mp4", "name": "Five", "media_type": "stream"}
+                          ]
+                        }
+                    """.trimIndent()
+                    "/vlc/media/recent/remove" -> if (removeBodies.lastOrNull()?.contains("\"clear_all\":true") == true) {
+                        """{"status":"ok","recent":[]}"""
+                    } else {
+                        """{"status":"ok","recent":[{"target":"https://ex.com/1.mp4","name":"One","media_type":"stream"}]}"""
+                    }
+                    "/vlc/command" -> {
+                        val cmd = req.url.queryParameter("command")
+                        val value = req.url.queryParameter("val")
+                        when (cmd) {
+                            "aspectratio" -> """{"state":"playing","aspect_ratio":"${value ?: "default"}"}"""
+                            "crop_reset" -> """{"state":"playing","crop_ratio":"Default"}"""
+                            else -> """{"state":"playing"}"""
+                        }
+                    }
+                    else -> """{"state":"playing"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        assertEquals("default", vlcClient.parseVlcStatusJson("""{"state":"playing","aspect_ratio":""}""").aspectRatio)
+        assertEquals("default", vlcClient.parseVlcStatusJson("""{"state":"playing","aspect_ratio":"0:0"}""").aspectRatio)
+
+        val mediaRepo = VlcMediaRepository(vlcClient)
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 31L,
+            name = "DeskPC",
+            host = "192.168.1.45",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-31", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        // Browse returns 5 items from server JSON, client caps at 4
+        playbackRepo.browseMedia(null)
+        awaitCondition { playbackRepo.mediaBrowseResult.value.recent.isNotEmpty() }
+        assertEquals(4, playbackRepo.mediaBrowseResult.value.recent.size)
+        assertEquals(listOf("One", "Two", "Three", "Four"), playbackRepo.mediaBrowseResult.value.recent.map { it.name })
+
+        // Remove single recent item & clear all
+        playbackRepo.removeRecentMedia("https://ex.com/2.mp4", "stream")
+        awaitCondition { removeBodies.size == 1 && playbackRepo.mediaBrowseResult.value.recent.size == 1 }
+        assertEquals("One", playbackRepo.mediaBrowseResult.value.recent.first().name)
+
+        playbackRepo.clearRecentMedia()
+        awaitCondition { removeBodies.size == 2 && playbackRepo.mediaBrowseResult.value.recent.isEmpty() }
+
+        // Cycle aspect ratio from "1:1" wraps back to "default", and resetCrop sends command=crop_reset
+        recordedRequests.clear()
+        playbackRepo.setAspectRatio("1:1")
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "aspectratio" && it.url.queryParameter("val") == "1:1" } }
+        playbackRepo.cycleAspectRatio()
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "aspectratio" && it.url.queryParameter("val") == "default" } }
+        assertEquals("default", playbackRepo.vlcStatus.value.aspectRatio)
+
+        playbackRepo.cycleCrop()
+        playbackRepo.resetCrop()
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "crop_reset" } }
+        assertEquals("Default", playbackRepo.vlcStatus.value.cropRatio)
+    }
 }
 

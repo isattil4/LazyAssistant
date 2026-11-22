@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
@@ -94,6 +98,9 @@ class VlcPlaybackRepository internal constructor(
     private var lastNotifiedStatus: VlcStatus? = null
     private var lastNotifiedSeekSeconds: Int = -1
     private var lastNotifiedEndAction: VlcEndActionState? = null
+    private val videoToolsMutex = Mutex()
+    private val videoToolsSeq = AtomicLong(0L)
+    private val pendingVideoToolsOps = AtomicInteger(0)
 
     init {
         NetworkClientProvider.init(appContext)
@@ -223,10 +230,13 @@ class VlcPlaybackRepository internal constructor(
             current.subtitleScalePercent
         }
 
+        val keepPendingVideoTools = pendingVideoToolsOps.get() > 0 && sameMedia
         val mergedStatus = status.copy(
             currentAudioTrackId = mergedAudioId,
             currentSubtitleTrackId = mergedSubtitleId,
             subtitleScalePercent = mergedScale.coerceIn(10, 500),
+            aspectRatio = if (keepPendingVideoTools) current.aspectRatio else status.aspectRatio,
+            cropRatio = if (keepPendingVideoTools) current.cropRatio else status.cropRatio,
             hasReportedAudioTrack = mergedAudioReported,
             hasReportedSubtitleTrack = mergedSubtitleReported,
             hasReportedSubtitleScale = status.hasReportedSubtitleScale || current.hasReportedSubtitleScale,
@@ -689,36 +699,86 @@ class VlcPlaybackRepository internal constructor(
         )
     }
 
-    fun setAspectRatio(ratio: String) {
-        val normalized = ratio.ifBlank { "default" }
-        _vlcStatus.update { it.copy(aspectRatio = normalized) }
+    private fun dispatchVideoToolCommand(
+        command: String,
+        params: Map<String, String>
+    ) {
         if (isSimulatedMode) return
+        val mySeq = videoToolsSeq.incrementAndGet()
+        pendingVideoToolsOps.incrementAndGet()
+        scope.launch {
+            try {
+                videoToolsMutex.withLock {
+                    val profile = resolveDefaultProfile()
+                    if (profile == null) {
+                        val msg = "No PC profile selected. Add or select a PC in Devices."
+                        AppLogger.w("VlcPlayback", "Cannot send VLC command '$command': $msg")
+                        _commandErrors.tryEmit(msg)
+                        return@withLock
+                    }
+                    val (devId, devName) = ensureDeviceIdentity()
+                    mediaRepo.sendCommand(profile, command, params, devId, devName)
+                        .onSuccess { returnedStatus ->
+                            if (returnedStatus.errorMessage.isNullOrBlank() && videoToolsSeq.get() == mySeq) {
+                                updateStatus(
+                                    returnedStatus.copy(latencyMs = _vlcStatus.value.latencyMs)
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            val detail = err.message ?: "Could not reach PC"
+                            AppLogger.e(
+                                "VlcPlayback",
+                                "VLC command '$command' failed on ${profile.name} (${profile.host}:${profile.agentPort}): $detail"
+                            )
+                            _commandErrors.tryEmit("VLC command failed: $detail")
+                        }
+                }
+            } finally {
+                if (pendingVideoToolsOps.decrementAndGet() < 0) {
+                    pendingVideoToolsOps.set(0)
+                }
+            }
+        }
+    }
 
-        dispatchVlcCommand(
+    fun setAspectRatio(ratio: String) {
+        val trimmed = ratio.trim()
+        val normalized = if (trimmed.lowercase() in setOf("", "default", "reset", "none", "0:0")) {
+            "default"
+        } else {
+            trimmed
+        }
+        _vlcStatus.update { it.copy(aspectRatio = normalized) }
+        dispatchVideoToolCommand(
             command = "aspectratio",
-            params = mapOf("val" to normalized),
-            forceApplyStatus = true
+            params = mapOf("val" to normalized)
         )
     }
 
     fun cycleAspectRatio() {
         val presets = listOf("default", "16:9", "4:3", "16:10", "221:100", "1:1")
-        val currIdx = presets.indexOf(_vlcStatus.value.aspectRatio)
+        val currIdx = presets.indexOfFirst { it.equals(_vlcStatus.value.aspectRatio, ignoreCase = true) }
         val next = presets[(currIdx + 1) % presets.size]
         setAspectRatio(next)
     }
 
     fun cycleCrop() {
         val labels = listOf("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
-        val currIdx = labels.indexOf(_vlcStatus.value.cropRatio)
+        val currIdx = labels.indexOfFirst { it.equals(_vlcStatus.value.cropRatio, ignoreCase = true) }
         val next = labels[(currIdx + 1) % labels.size]
         _vlcStatus.update { it.copy(cropRatio = next) }
-        if (isSimulatedMode) return
-
-        dispatchVlcCommand(
+        dispatchVideoToolCommand(
             command = "key",
-            params = mapOf("val" to "crop"),
-            forceApplyStatus = true
+            params = mapOf("val" to "crop")
+        )
+    }
+
+    fun resetCrop() {
+        _vlcStatus.update { it.copy(cropRatio = "Default") }
+        dispatchVideoToolCommand(
+            command = "crop_reset",
+            params = emptyMap()
         )
     }
 
@@ -807,7 +867,7 @@ class VlcPlaybackRepository internal constructor(
             try {
                 mediaRepo.browseMedia(profile, folder, devId, devName)
                     .onSuccess { result ->
-                        _mediaBrowseResult.value = result
+                        _mediaBrowseResult.value = result.copy(recent = result.recent.take(4))
                     }
                     .onFailure { err ->
                         val detail = err.message ?: "Failed to browse PC media folders"
@@ -815,6 +875,56 @@ class VlcPlaybackRepository internal constructor(
                     }
             } finally {
                 _isBrowsingMedia.value = false
+            }
+        }
+    }
+
+    fun removeRecentMedia(target: String, mediaType: String) {
+        _mediaBrowseResult.update { current ->
+            current.copy(
+                recent = current.recent.filterNot {
+                    it.target == target && it.mediaType.equals(mediaType, ignoreCase = true)
+                }.take(4)
+            )
+        }
+        if (isSimulatedMode) return
+
+        scope.launch {
+            val profile = resolveDefaultProfile() ?: return@launch
+            val (devId, devName) = ensureDeviceIdentity()
+            mediaRepo.removeRecentMedia(
+                profile = profile,
+                target = target,
+                mediaType = mediaType,
+                clearAll = false,
+                deviceId = devId,
+                deviceName = devName
+            ).onSuccess { updatedRecent ->
+                _mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
+            }.onFailure { err ->
+                val detail = err.message ?: "Failed to remove recent item"
+                _commandErrors.tryEmit(detail)
+            }
+        }
+    }
+
+    fun clearRecentMedia() {
+        _mediaBrowseResult.update { it.copy(recent = emptyList()) }
+        if (isSimulatedMode) return
+
+        scope.launch {
+            val profile = resolveDefaultProfile() ?: return@launch
+            val (devId, devName) = ensureDeviceIdentity()
+            mediaRepo.removeRecentMedia(
+                profile = profile,
+                clearAll = true,
+                deviceId = devId,
+                deviceName = devName
+            ).onSuccess { updatedRecent ->
+                _mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
+            }.onFailure { err ->
+                val detail = err.message ?: "Failed to clear recent items"
+                _commandErrors.tryEmit(detail)
             }
         }
     }

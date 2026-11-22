@@ -649,7 +649,8 @@ class LazyAssViewModel(
     fun setVlcAspectRatio(ratio: String) {
         triggerClickHaptic()
         vlcPlaybackRepo.setAspectRatio(ratio)
-        showNotification("Aspect ratio: $ratio")
+        val displayLabel = if (ratio.equals("default", ignoreCase = true)) "Default" else ratio
+        showNotification("Aspect ratio: $displayLabel")
     }
 
     fun cycleVlcAspectRatio() {
@@ -660,6 +661,11 @@ class LazyAssViewModel(
     fun cycleVlcCrop() {
         triggerClickHaptic()
         vlcPlaybackRepo.cycleCrop()
+    }
+
+    fun resetVlcCrop() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.resetCrop()
     }
 
     fun launchVlcOnPc() {
@@ -677,6 +683,17 @@ class LazyAssViewModel(
 
     fun browseVlcMedia(folder: String? = null) {
         vlcPlaybackRepo.browseMedia(folder)
+    }
+
+    fun removeVlcRecentMedia(target: String, mediaType: String) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.removeRecentMedia(target, mediaType)
+    }
+
+    fun clearVlcRecentMedia() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.clearRecentMedia()
+        showNotification("Recent list cleared")
     }
 
     fun openVlcMediaPath(path: String, enqueue: Boolean = false) {

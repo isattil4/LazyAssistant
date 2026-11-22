@@ -1340,6 +1340,138 @@ class ServerIntegrationTests(unittest.TestCase):
             finally:
                 cfg.logging.getLogger(test_logger_name).handlers[:] = orig_handlers
 
+    def test_vlc_aspect_ratio_default_and_crop_reset(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-ar"] = {
+            "device_id": "mob-ar",
+            "name": "PhoneAR",
+            "role": "admin",
+            "token": "mob_tok_ar",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_ar",
+            "X-LazyAssistant-Device-Id": "mob-ar",
+            "X-LazyAssistant-Device-Name": "PhoneAR",
+        }
+
+        # 1. Setting aspectratio=default must send val="" to VLC HTTP (not "default")
+        with patch(
+            "server.vlc._fetch_vlc_http",
+            return_value=({"state": "playing", "aspectratio": "", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+        ) as mock_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            resp = self.client.get(
+                "/vlc/command?command=aspectratio&val=default",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["aspect_ratio"], "default")
+        self.assertEqual(mock_http.call_args.kwargs["params"], {"command": "aspectratio", "val": ""})
+
+        # 2. If VLC ignores empty val="" and keeps "16:9", fallback steps key=aspect-ratio until default
+        with patch(
+            "server.vlc._fetch_vlc_http",
+            side_effect=[
+                ({"state": "playing", "aspectratio": "16:9", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+                ({"state": "playing", "aspectratio": "4:3", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+                ({"state": "playing", "aspectratio": "", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+            ],
+        ) as mock_http_fb, patch("server.vlc.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            resp_fb = self.client.get(
+                "/vlc/command?command=aspectratio&val=default",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(resp_fb.status_code, 200)
+        self.assertEqual(resp_fb.get_json()["aspect_ratio"], "default")
+        self.assertEqual(mock_http_fb.call_count, 3)
+        self.assertEqual(
+            mock_http_fb.call_args_list[1].kwargs["params"],
+            {"command": "key", "val": "aspect-ratio"},
+        )
+
+        # 3. Cycle crop twice (step=2 -> "16:9"), then crop_reset must step remaining 9 times back to "Default"
+        with patch(
+            "server.vlc._fetch_vlc_http",
+            return_value=({"state": "playing", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+        ) as mock_crop_http, patch("server.vlc.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            for _ in range(2):
+                c_resp = self.client.get(
+                    "/vlc/command?command=key&val=crop",
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(c_resp.status_code, 200)
+            self.assertEqual(c_resp.get_json()["crop_ratio"], "16:9")
+
+            mock_crop_http.reset_mock()
+            reset_resp = self.client.get(
+                "/vlc/command?command=crop_reset",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(reset_resp.status_code, 200)
+            self.assertEqual(reset_resp.get_json()["crop_ratio"], "Default")
+            self.assertEqual(mock_crop_http.call_count, len(server_vlc._CROP_CYCLE_LABELS) - 2)
+            for call in mock_crop_http.call_args_list:
+                self.assertEqual(call.kwargs["params"], {"command": "key", "val": "crop"})
+
+    def test_vlc_recent_media_cap_and_removal(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-rec"] = {
+            "device_id": "mob-rec",
+            "name": "PhoneRec",
+            "role": "admin",
+            "token": "mob_tok_rec",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_rec",
+            "X-LazyAssistant-Device-Id": "mob-rec",
+            "X-LazyAssistant-Device-Name": "PhoneRec",
+        }
+
+        for idx in range(1, 7):
+            server_vlc.record_recent_media(
+                target=f"https://example.com/stream_{idx}.m3u8",
+                name=f"Stream {idx}",
+                media_type="stream",
+            )
+
+        browse_resp = self.client.get(
+            "/vlc/media/browse",
+            headers=mob_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(browse_resp.status_code, 200)
+        recent = browse_resp.get_json()["recent"]
+        self.assertEqual(len(recent), 4)
+        self.assertEqual([item["name"] for item in recent], ["Stream 6", "Stream 5", "Stream 4", "Stream 3"])
+
+        # Remove one item
+        rem_one = self.client.post(
+            "/vlc/media/recent/remove",
+            json={"target": "https://example.com/stream_5.m3u8", "media_type": "stream"},
+            headers=mob_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(rem_one.status_code, 200)
+        rem_list = rem_one.get_json()["recent"]
+        self.assertEqual([item["name"] for item in rem_list], ["Stream 6", "Stream 4", "Stream 3"])
+
+        # Clear all items
+        rem_all = self.client.post(
+            "/vlc/media/recent/remove",
+            json={"clear_all": True},
+            headers=mob_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(rem_all.status_code, 200)
+        self.assertEqual(rem_all.get_json()["recent"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

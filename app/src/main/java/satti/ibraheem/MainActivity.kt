@@ -213,8 +213,13 @@ class MainActivity : ComponentActivity() {
                         onSetAspectRatio = { viewModel.setVlcAspectRatio(it) },
                         onCycleAspectRatio = { viewModel.cycleVlcAspectRatio() },
                         onCycleCrop = { viewModel.cycleVlcCrop() },
+                        onResetCrop = { viewModel.resetVlcCrop() },
                         onLaunchVlc = { viewModel.launchVlcOnPc() },
                         onBrowseMedia = { viewModel.browseVlcMedia(it) },
+                        onRemoveRecentMedia = { target, mediaType ->
+                            viewModel.removeVlcRecentMedia(target, mediaType)
+                        },
+                        onClearRecentMedia = { viewModel.clearVlcRecentMedia() },
                         onOpenMediaPath = { path, enqueue -> viewModel.openVlcMediaPath(path, enqueue) },
                         onOpenStreamUrl = { url, enqueue -> viewModel.openVlcStreamUrl(url, enqueue) },
                         onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },

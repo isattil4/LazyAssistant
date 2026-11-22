@@ -69,6 +69,15 @@ class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
         deviceName: String = ""
     ) = vlcClient.browseMedia(profile, folder, deviceId, deviceName)
 
+    suspend fun removeRecentMedia(
+        profile: PcProfile,
+        target: String? = null,
+        mediaType: String? = null,
+        clearAll: Boolean = false,
+        deviceId: String = "",
+        deviceName: String = ""
+    ) = vlcClient.removeRecentMedia(profile, target, mediaType, clearAll, deviceId, deviceName)
+
     suspend fun openMedia(
         profile: PcProfile,
         path: String? = null,

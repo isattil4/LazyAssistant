@@ -607,8 +607,9 @@ def _apply_vlc_runtime_state(vlc_port, data):
                 pass
         data["subtitle_delay_ms"] = int(entry["subtitle_delay_ms"])
 
-        if "aspectratio" in data and data["aspectratio"]:
-            entry["aspect_ratio"] = str(data["aspectratio"]).strip()
+        if "aspectratio" in data:
+            raw_ar = str(data.get("aspectratio") or "").strip()
+            entry["aspect_ratio"] = "default" if raw_ar.lower() in ("", "default", "reset", "none", "0:0") else raw_ar
         data["aspect_ratio"] = entry["aspect_ratio"]
         data["crop_ratio"] = _CROP_CYCLE_LABELS[entry["crop_step"] % len(_CROP_CYCLE_LABELS)]
     return data
@@ -651,7 +652,8 @@ def _record_vlc_command(vlc_port, req_params, data=None):
             except Exception:
                 pass
         elif cmd == "aspectratio" and val is not None:
-            entry["aspect_ratio"] = str(val).strip() or "default"
+            raw_ar = str(val).strip()
+            entry["aspect_ratio"] = "default" if raw_ar.lower() in ("", "default", "reset", "none", "0:0") else raw_ar
         elif cmd == "key" and val is not None:
             val_s = str(val).strip()
             if val_s == "subtitle-text-scale-normal":
@@ -774,6 +776,82 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
     return data, code
 
 
+def _execute_vlc_aspect_ratio(raw_val, vlc_port, vlc_pass):
+    """Apply aspect ratio cleanly; VLC requires empty val='' (not 'default') to reset aspect-ratio to Default."""
+    val_str = str(raw_val or "").strip()
+    is_default = val_str.lower() in ("", "default", "reset", "none", "0:0")
+    wire_val = "" if is_default else val_str
+
+    data, code = _fetch_vlc_http(
+        "status.json",
+        params={"command": "aspectratio", "val": wire_val},
+        vlc_port=vlc_port,
+        vlc_pass=vlc_pass,
+    )
+    if code < 400 and isinstance(data, dict):
+        if is_default:
+            reported = str(data.get("aspectratio") or "").strip().lower()
+            if reported not in ("", "default", "0:0"):
+                # Fallback for VLC builds where empty val= wasn't applied: cycle hotkey until default
+                for _ in range(12):
+                    time.sleep(0.025)
+                    step_data, step_code = _fetch_vlc_http(
+                        "status.json",
+                        params={"command": "key", "val": "aspect-ratio"},
+                        vlc_port=vlc_port,
+                        vlc_pass=vlc_pass,
+                    )
+                    if step_code >= 400 or not isinstance(step_data, dict):
+                        break
+                    data, code = step_data, step_code
+                    reported = str(data.get("aspectratio") or "").strip().lower()
+                    if reported in ("", "default", "0:0"):
+                        break
+            with _vlc_runtime_lock:
+                entry = _get_vlc_runtime_entry(vlc_port)
+                entry["aspect_ratio"] = "default"
+            _apply_vlc_runtime_state(vlc_port, data)
+            data["aspect_ratio"] = "default"
+        else:
+            _record_vlc_command(vlc_port, {"command": "aspectratio", "val": val_str}, data=data)
+            _apply_vlc_runtime_state(vlc_port, data)
+    return data, code
+
+
+def _execute_vlc_crop_reset(vlc_port, vlc_pass):
+    """Step VLC's crop hotkey back to index 0 (Default) and synchronize tracked state."""
+    total_steps = len(_CROP_CYCLE_LABELS)
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        curr_step = int(entry.get("crop_step", 0)) % total_steps
+        steps_needed = (total_steps - curr_step) % total_steps
+
+    if steps_needed == 0:
+        data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass)
+    else:
+        data, code = {}, 200
+        for idx in range(steps_needed):
+            if idx > 0:
+                time.sleep(0.025)
+            data, code = _fetch_vlc_http(
+                "status.json",
+                params={"command": "key", "val": "crop"},
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+            if code >= 400:
+                break
+
+    if code < 400:
+        with _vlc_runtime_lock:
+            entry = _get_vlc_runtime_entry(vlc_port)
+            entry["crop_step"] = 0
+        if isinstance(data, dict):
+            _apply_vlc_runtime_state(vlc_port, data)
+            data["crop_ratio"] = _CROP_CYCLE_LABELS[0]
+    return data, code
+
+
 # =============================================================================
 # Allowlisted Media Folder Browser, Recent Media & Safe Stream Opener
 # =============================================================================
@@ -784,7 +862,7 @@ MEDIA_EXTENSIONS = frozenset({
     ".m3u", ".m3u8", ".pls",
 })
 ALLOWED_STREAM_SCHEMES = frozenset({"http", "https", "rtsp", "rtsps", "rtp", "udp", "mms", "mmsh"})
-MAX_RECENT_MEDIA_ITEMS = 20
+MAX_RECENT_MEDIA_ITEMS = 4
 _MEDIA_LIST_LOCK = threading.Lock()
 
 
@@ -1056,6 +1134,31 @@ def record_recent_media(target, name, media_type):
         )
         st["vlc_recent_media"] = filtered[:MAX_RECENT_MEDIA_ITEMS]
         save_settings(st)
+
+
+def remove_recent_media(target=None, media_type=None, clear_all=False):
+    clean_target = str(target or "").strip()
+    clean_type = str(media_type or "").strip().lower()
+    norm_target = os.path.normcase(os.path.realpath(clean_target)) if (clean_target and clean_type == "file") else ""
+    with _MEDIA_LIST_LOCK:
+        st = load_settings()
+        if clear_all:
+            st["vlc_recent_media"] = []
+        elif clean_target:
+            existing = [item for item in (st.get("vlc_recent_media") or []) if isinstance(item, dict)]
+            kept = []
+            for item in existing:
+                item_target = str(item.get("target") or "").strip()
+                item_type = str(item.get("media_type") or "").strip().lower()
+                type_matches = (not clean_type) or (item_type == clean_type)
+                exact_match = item_target == clean_target
+                file_match = bool(norm_target and item_type == "file" and os.path.normcase(os.path.realpath(item_target)) == norm_target)
+                if type_matches and (exact_match or file_match):
+                    continue
+                kept.append(item)
+            st["vlc_recent_media"] = kept[:MAX_RECENT_MEDIA_ITEMS]
+        save_settings(st)
+    return get_recent_media()
 
 
 def normalize_stream_url(raw_url):
