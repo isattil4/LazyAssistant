@@ -29,12 +29,15 @@ from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import DASHBOARD_HTML_TEMPLATE, FAVICON_SVG
 from server.network import detect_adapters
 from server.vlc import (
+    add_allowed_media_folder,
     autoconfig_vlc_lua_http,
     cancel_vlc_end_action,
     check_vlc_http_running,
     check_vlc_installed,
+    get_allowed_media_folders,
     get_vlc_end_action_state,
     get_vlc_instance_info,
+    remove_allowed_media_folder,
 )
 
 
@@ -181,6 +184,7 @@ def register_web_routes(app):
                 "active_clients_count": len(get_active_clients()),
                 "autostart": get_autostart_status(),
                 "vlc_end_action": get_vlc_end_action_state(),
+                "vlc_media_folders": get_allowed_media_folders(),
             }
         )
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -301,6 +305,27 @@ def register_web_routes(app):
     def api_web_cancel_vlc_end_action():
         snap = cancel_vlc_end_action(source_device_id="web_dashboard")
         return jsonify({"status": "cancelled", "vlc_end_action": snap})
+
+    @app.route("/api/web/vlc/folders/add", methods=["POST"])
+    def api_web_vlc_folders_add():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        try:
+            folders = add_allowed_media_folder(data.get("path", ""))
+            return jsonify({"status": "ok", "vlc_media_folders": folders})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @app.route("/api/web/vlc/folders/remove", methods=["POST"])
+    def api_web_vlc_folders_remove():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        folders = remove_allowed_media_folder(data.get("path", ""))
+        return jsonify({"status": "ok", "vlc_media_folders": folders})
 
     @app.route("/api/web/shutdown", methods=["POST"])
     def api_web_shutdown():

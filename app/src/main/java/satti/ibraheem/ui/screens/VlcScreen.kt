@@ -29,13 +29,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,10 +48,12 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,9 +77,11 @@ import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
+import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
 import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
 import satti.ibraheem.ui.screens.vlc.VlcTimelineScrubber
+import satti.ibraheem.ui.screens.vlc.VlcToolsSheet
 import satti.ibraheem.ui.screens.vlc.VlcTrackSelectorSheet
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -98,6 +107,14 @@ fun VlcScreen(
     var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showTracksSheet by rememberSaveable { mutableStateOf(false) }
     var showEndActionSheet by rememberSaveable { mutableStateOf(false) }
+    var showMediaBrowserSheet by rememberSaveable { mutableStateOf(false) }
+    var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.pendingSharedStreamUrl) {
+        if (!state.pendingSharedStreamUrl.isNullOrBlank()) {
+            showMediaBrowserSheet = true
+        }
+    }
 
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
@@ -163,6 +180,22 @@ fun VlcScreen(
                     endAction = vlc.endAction,
                     onOpenSheet = { showEndActionSheet = true },
                     onCancel = actions.onCancelEndAction
+                )
+            }
+        }
+
+        // Launch VLC & Media Quick-Launch Card when VLC is Offline
+        if (!vlc.isConnected && !state.isSimulatedMode) {
+            item {
+                VlcOfflineLaunchCard(
+                    vlcInstalled = vlc.vlcInstalled,
+                    isLaunching = state.isLaunchingVlc,
+                    hasSelectedProfile = state.selectedProfile != null,
+                    onLaunchVlc = actions.onLaunchVlc,
+                    onOpenMediaBrowser = {
+                        actions.onBrowseMedia(null)
+                        showMediaBrowserSheet = true
+                    }
                 )
             }
         }
@@ -350,6 +383,51 @@ fun VlcScreen(
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
+
+                        FilledTonalButton(
+                            onClick = {
+                                actions.onBrowseMedia(null)
+                                showMediaBrowserSheet = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vlc_media_browser_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = PulseCyan
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Browse & Stream",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = { showToolsSheet = true },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vlc_tools_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = PulseAmber
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "AV Tools",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
                     }
                 }
             }
@@ -413,6 +491,33 @@ fun VlcScreen(
         onDismiss = { showEndActionSheet = false },
         onArmEndAction = actions.onArmEndAction,
         onCancelEndAction = actions.onCancelEndAction
+    )
+
+    // Media Folder, Recent & Stream Browser Bottom Sheet
+    VlcMediaBrowserSheet(
+        show = showMediaBrowserSheet,
+        browse = state.vlcMediaBrowse,
+        isLoading = state.isBrowsingVlcMedia,
+        pendingStreamUrl = state.pendingSharedStreamUrl,
+        onDismiss = { showMediaBrowserSheet = false },
+        onBrowse = actions.onBrowseMedia,
+        onOpenMediaPath = actions.onOpenMediaPath,
+        onOpenStreamUrl = actions.onOpenStreamUrl,
+        onClearPendingSharedStreamUrl = actions.onClearPendingSharedStreamUrl
+    )
+
+    // AV Sync Delay, Aspect Ratio & Crop Tools Bottom Sheet
+    VlcToolsSheet(
+        show = showToolsSheet,
+        vlc = vlc,
+        onDismiss = { showToolsSheet = false },
+        onStepAudioDelay = actions.onStepAudioDelay,
+        onResetAudioDelay = actions.onResetAudioDelay,
+        onStepSubtitleDelay = actions.onStepSubtitleDelay,
+        onResetSubtitleDelay = actions.onResetSubtitleDelay,
+        onSetAspectRatio = actions.onSetAspectRatio,
+        onCycleAspectRatio = actions.onCycleAspectRatio,
+        onCycleCrop = actions.onCycleCrop
     )
 }
 
@@ -738,3 +843,116 @@ fun VlcEndActionBanner(
         }
     }
 }
+
+@Composable
+fun VlcOfflineLaunchCard(
+    vlcInstalled: Boolean,
+    isLaunching: Boolean,
+    hasSelectedProfile: Boolean,
+    onLaunchVlc: () -> Unit,
+    onOpenMediaBrowser: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vlc_offline_launch_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
+        border = CardDefaults.outlinedCardBorder()
+            .copy(brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.45f), PulseBorder)))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = if (vlcInstalled) "VLC is offline on your PC" else "VLC not detected on PC",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+            Text(
+                text = when {
+                    !hasSelectedProfile -> "Add or select a PC in Devices to launch VLC or browse media."
+                    vlcInstalled -> "Launch VLC remotely with HTTP control enabled, or open a file or stream URL straight into VLC."
+                    else -> "Install VLC Media Player on your PC to enable remote launch and playback."
+                },
+                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onLaunchVlc,
+                    enabled = hasSelectedProfile && vlcInstalled && !isLaunching,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = Color(0xFF04101D)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_launch_button")
+                ) {
+                    if (isLaunching) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color(0xFF04101D),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = "Launching...",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = if (vlcInstalled) "Launch VLC" else "VLC Not Detected",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenMediaBrowser,
+                    enabled = hasSelectedProfile && vlcInstalled,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseAmber),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_offline_browse_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(
+                        text = "Open Media",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

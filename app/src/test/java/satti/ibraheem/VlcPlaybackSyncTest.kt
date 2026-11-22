@@ -16,6 +16,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.buffer
 import okio.source
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -684,6 +685,228 @@ class VlcPlaybackSyncTest {
         playbackRepo.cancelEndAction()
         awaitCondition { recordedRequests.any { it.url.encodedPath == "/vlc/end-action/cancel" } }
         assertFalse(playbackRepo.vlcStatus.value.endAction.armed)
+    }
+
+    @Test
+    fun vlcClient_parsesMediaBrowseJson_andAvToolsStatusFields() {
+        val client = fakeHttpClient()
+        val vlcClient = VlcClient(client = client, sseClient = client)
+
+        val statusJson = """
+            {
+              "state": "playing",
+              "audio_delay_ms": -150,
+              "subtitle_delay_ms": 200,
+              "aspect_ratio": "16:9",
+              "crop_ratio": "2.35:1",
+              "vlc_installed": true
+            }
+        """.trimIndent()
+        val parsed = vlcClient.parseVlcStatusJson(statusJson)
+        assertTrue(parsed.isConnected)
+        assertEquals(-150, parsed.audioDelayMs)
+        assertEquals(200, parsed.subtitleDelayMs)
+        assertEquals("16:9", parsed.aspectRatio)
+        assertEquals("2.35:1", parsed.cropRatio)
+        assertTrue(parsed.vlcInstalled)
+
+        val offlineNotInstalled = vlcClient.parseVlcStatusJson(
+            """{"vlc_offline":true,"vlc_installed":false,"error":"VLC offline"}"""
+        )
+        assertFalse(offlineNotInstalled.isConnected)
+        assertFalse(offlineNotInstalled.vlcInstalled)
+
+        val browseJson = """
+            {
+              "current_folder": "D:/Movies",
+              "root_folder": "D:/Movies",
+              "parent_folder": null,
+              "vlc_installed": true,
+              "folders": [
+                {"name": "Movies", "path": "D:/Movies"}
+              ],
+              "entries": [
+                {"name": "Sci-Fi", "path": "D:/Movies/Sci-Fi", "entry_type": "dir", "size_bytes": 0, "extension": ""},
+                {"name": "Interstellar.mkv", "path": "D:/Movies/Interstellar.mkv", "entry_type": "file", "size_bytes": 4294967296, "extension": ".mkv"}
+              ],
+              "recent": [
+                {"target": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "name": "YouTube (dQw4w9WgXcQ)", "media_type": "stream", "played_at": 1700000.0},
+                {"target": "D:/Movies/Interstellar.mkv", "name": "Interstellar.mkv", "media_type": "file", "played_at": 1699999.0}
+              ]
+            }
+        """.trimIndent()
+        val browse = vlcClient.parseMediaBrowseJson(browseJson)
+        assertEquals("D:/Movies", browse.currentFolder)
+        assertNull(browse.parentFolder)
+        assertEquals(1, browse.folders.size)
+        assertEquals(2, browse.entries.size)
+        assertTrue(browse.entries[0].isDirectory)
+        assertFalse(browse.entries[1].isDirectory)
+        assertEquals(4294967296L, browse.entries[1].sizeBytes)
+        assertEquals(2, browse.recent.size)
+        assertEquals("stream", browse.recent[0].mediaType)
+    }
+
+    @Test
+    fun vlcPlaybackRepository_handlesLaunchBrowseDelayAspectAndCropCommands() = runBlocking {
+        val openBodies = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/open" && req.body != null) {
+                    val buf = okio.Buffer()
+                    req.body!!.writeTo(buf)
+                    openBodies.add(buf.readUtf8())
+                }
+                val body = when (path) {
+                    "/vlc/launch" -> """{"launched":true,"running":true,"vlc_installed":true,"vlc_port":8080}"""
+                    "/vlc/media/browse" -> """{"current_folder":null,"folders":[{"name":"Videos","path":"C:/Videos"}],"entries":[],"recent":[],"vlc_installed":true}"""
+                    "/vlc/open" -> """{"state":"playing","information":{"category":{"meta":{"title":"Opened Movie"}}}}"""
+                    "/vlc/status" -> """{"state":"playing","vlc_installed":true,"audio_delay_ms":-50,"subtitle_delay_ms":100,"aspect_ratio":"16:9","crop_ratio":"16:10"}"""
+                    "/vlc/command" -> """{"state":"playing"}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcRepo)
+        val profile = PcProfile(
+            id = 21L,
+            name = "HTPC",
+            host = "192.168.1.44",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-21", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        var launchSuccess = false
+        playbackRepo.launchVlc { ok, _ -> launchSuccess = ok }
+        awaitCondition { launchSuccess && recordedRequests.any { it.url.encodedPath == "/vlc/launch" } }
+        assertTrue(playbackRepo.vlcStatus.value.isConnected)
+
+        playbackRepo.browseMedia(null)
+        awaitCondition { playbackRepo.mediaBrowseResult.value.folders.isNotEmpty() }
+        assertEquals("Videos", playbackRepo.mediaBrowseResult.value.folders.first().name)
+
+        recordedRequests.clear()
+        playbackRepo.stepAudioDelay(-50)
+        playbackRepo.stepSubtitleDelay(100)
+        playbackRepo.setAspectRatio("16:9")
+        playbackRepo.cycleCrop()
+        playbackRepo.openMedia(path = "C:/Videos/movie.mkv", enqueue = true)
+        awaitCondition {
+            recordedRequests.any { it.url.queryParameter("command") == "audiodelay_ms" } &&
+                recordedRequests.any { it.url.queryParameter("command") == "subdelay_ms" } &&
+                recordedRequests.any { it.url.queryParameter("command") == "aspectratio" } &&
+                recordedRequests.any { it.url.queryParameter("command") == "key" && it.url.queryParameter("val") == "crop" } &&
+                openBodies.isNotEmpty()
+        }
+
+        val audioCmd = recordedRequests.first { it.url.queryParameter("command") == "audiodelay_ms" }
+        assertEquals("-50", audioCmd.url.queryParameter("delta"))
+        val subCmd = recordedRequests.first { it.url.queryParameter("command") == "subdelay_ms" }
+        assertEquals("100", subCmd.url.queryParameter("delta"))
+        val aspectCmd = recordedRequests.first { it.url.queryParameter("command") == "aspectratio" }
+        assertEquals("16:9", aspectCmd.url.queryParameter("val"))
+        val openJson = JSONObject(openBodies.first())
+        assertEquals("C:/Videos/movie.mkv", openJson.getString("path"))
+        assertTrue(openJson.getBoolean("enqueue"))
+
+        playbackRepo.resetAudioDelay()
+        playbackRepo.resetSubtitleDelay()
+        awaitCondition {
+            recordedRequests.any { it.url.queryParameter("command") == "audiodelay_ms" && it.url.queryParameter("val") == "0" } &&
+                recordedRequests.any { it.url.queryParameter("command") == "subdelay_ms" && it.url.queryParameter("val") == "0" }
+        }
+    }
+
+    @Test
+    fun viewModel_extractsSharedYouTubeUrl_andDispatchesOpenMedia() {
+        assertEquals(
+            "https://youtu.be/dQw4w9WgXcQ",
+            LazyAssViewModel.extractFirstStreamUrl("Check out this video! https://youtu.be/dQw4w9WgXcQ.")
+        )
+        assertNull(LazyAssViewModel.extractFirstStreamUrl("No links in this plain text"))
+
+        runBlocking {
+            val pc = PcProfile(
+                id = 30L,
+                name = "Living Room",
+                host = "192.168.1.120",
+                agentPort = 5000,
+                vlcPort = 8080,
+                authToken = "share_tok",
+                useHttps = false,
+                isDefault = true
+            )
+            dao.insertProfile(PcProfileEntity.fromDomain(pc))
+            prefsRepo.markProfilesInitialized()
+            prefsRepo.setDemoModeExplicit(false)
+        }
+
+        val openBodies = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/open" && req.body != null) {
+                    val buf = okio.Buffer()
+                    req.body!!.writeTo(buf)
+                    openBodies.add(buf.readUtf8())
+                }
+                val body = when (path) {
+                    "/status" -> """{"status":"online","hostname":"LR","os":"windows","authenticated":true,"device_role":"admin","state_version":1}"""
+                    "/vlc/open" -> """{"state":"playing","information":{"category":{"meta":{"title":"YouTube Video"}}}}"""
+                    "/vlc/media/browse" -> """{"folders":[],"entries":[],"recent":[],"vlc_installed":true}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+
+        awaitCondition { viewModel.uiState.value.selectedProfile?.host == "192.168.1.120" }
+        recordedRequests.clear()
+
+        viewModel.handleSharedStreamIntentText("Watch on TV: https://www.youtube.com/watch?v=zSWdZVtXT7E")
+        awaitCondition { openBodies.isNotEmpty() }
+
+        assertEquals("VLC", viewModel.uiState.value.currentTabName)
+        val openJson = JSONObject(openBodies.first())
+        assertEquals("https://www.youtube.com/watch?v=zSWdZVtXT7E", openJson.getString("url"))
+        assertFalse(openJson.getBoolean("enqueue"))
     }
 }
 

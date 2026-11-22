@@ -56,6 +56,30 @@ class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
         return vlcClient.cancelVlcEndAction(profile, deviceId, deviceName)
     }
 
+    suspend fun launchVlc(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ) = vlcClient.launchVlc(profile, deviceId, deviceName)
+
+    suspend fun browseMedia(
+        profile: PcProfile,
+        folder: String? = null,
+        deviceId: String = "",
+        deviceName: String = ""
+    ) = vlcClient.browseMedia(profile, folder, deviceId, deviceName)
+
+    suspend fun openMedia(
+        profile: PcProfile,
+        path: String? = null,
+        url: String? = null,
+        enqueue: Boolean = false,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcStatus> {
+        return vlcClient.openMedia(profile, path, url, enqueue, deviceId, deviceName)
+    }
+
     fun streamVlcEvents(
         profile: PcProfile,
         deviceId: String = "",

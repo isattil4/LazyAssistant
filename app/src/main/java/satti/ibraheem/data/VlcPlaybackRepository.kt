@@ -22,7 +22,11 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcPlaylistItem
+import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.network.CompanionHttpHelper
@@ -48,6 +52,15 @@ class VlcPlaybackRepository internal constructor(
 
     private val _isLoadingPlaylist = MutableStateFlow(false)
     val isLoadingPlaylist: StateFlow<Boolean> = _isLoadingPlaylist.asStateFlow()
+
+    private val _mediaBrowseResult = MutableStateFlow(VlcMediaBrowseResult())
+    val mediaBrowseResult: StateFlow<VlcMediaBrowseResult> = _mediaBrowseResult.asStateFlow()
+
+    private val _isBrowsingMedia = MutableStateFlow(false)
+    val isBrowsingMedia: StateFlow<Boolean> = _isBrowsingMedia.asStateFlow()
+
+    private val _isLaunchingVlc = MutableStateFlow(false)
+    val isLaunchingVlc: StateFlow<Boolean> = _isLaunchingVlc.asStateFlow()
 
     private val _reconnectionState = MutableStateFlow(ReconnectionState())
     val reconnectionState: StateFlow<ReconnectionState> = _reconnectionState.asStateFlow()
@@ -151,6 +164,9 @@ class VlcPlaybackRepository internal constructor(
         } else {
             if (wasSimulated || profileIdChanged) {
                 _playlist.value = emptyList()
+                _mediaBrowseResult.value = VlcMediaBrowseResult()
+                _isBrowsingMedia.value = false
+                _isLaunchingVlc.value = false
             }
             if (wasSimulated) {
                 updateStatus(VlcStatus())
@@ -671,6 +687,242 @@ class VlcPlaybackRepository internal constructor(
             params = mapOf("val" to "subtitle-text-scale-normal"),
             forceApplyStatus = true
         )
+    }
+
+    fun stepAudioDelay(deltaMs: Int) {
+        val next = (_vlcStatus.value.audioDelayMs + deltaMs).coerceIn(-10000, 10000)
+        _vlcStatus.update { it.copy(audioDelayMs = next) }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "audiodelay_ms",
+            params = mapOf("delta" to deltaMs.toString()),
+            forceApplyStatus = true
+        )
+    }
+
+    fun resetAudioDelay() {
+        _vlcStatus.update { it.copy(audioDelayMs = 0) }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "audiodelay_ms",
+            params = mapOf("val" to "0"),
+            forceApplyStatus = true
+        )
+    }
+
+    fun stepSubtitleDelay(deltaMs: Int) {
+        val next = (_vlcStatus.value.subtitleDelayMs + deltaMs).coerceIn(-10000, 10000)
+        _vlcStatus.update { it.copy(subtitleDelayMs = next) }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "subdelay_ms",
+            params = mapOf("delta" to deltaMs.toString()),
+            forceApplyStatus = true
+        )
+    }
+
+    fun resetSubtitleDelay() {
+        _vlcStatus.update { it.copy(subtitleDelayMs = 0) }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "subdelay_ms",
+            params = mapOf("val" to "0"),
+            forceApplyStatus = true
+        )
+    }
+
+    fun setAspectRatio(ratio: String) {
+        val normalized = ratio.ifBlank { "default" }
+        _vlcStatus.update { it.copy(aspectRatio = normalized) }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "aspectratio",
+            params = mapOf("val" to normalized),
+            forceApplyStatus = true
+        )
+    }
+
+    fun cycleAspectRatio() {
+        val presets = listOf("default", "16:9", "4:3", "16:10", "221:100", "1:1")
+        val currIdx = presets.indexOf(_vlcStatus.value.aspectRatio)
+        val next = presets[(currIdx + 1) % presets.size]
+        setAspectRatio(next)
+    }
+
+    fun cycleCrop() {
+        val labels = listOf("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
+        val currIdx = labels.indexOf(_vlcStatus.value.cropRatio)
+        val next = labels[(currIdx + 1) % labels.size]
+        _vlcStatus.update { it.copy(cropRatio = next) }
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand(
+            command = "key",
+            params = mapOf("val" to "crop"),
+            forceApplyStatus = true
+        )
+    }
+
+    fun launchVlc(onResult: ((Boolean, String) -> Unit)? = null) {
+        if (isSimulatedMode) {
+            _vlcStatus.update { it.copy(isConnected = true, vlcInstalled = true) }
+            onResult?.invoke(true, "VLC ready [Simulated]")
+            return
+        }
+        scope.launch {
+            val profile = resolveDefaultProfile()
+            if (profile == null) {
+                val msg = "No PC profile selected. Add or select a PC in Devices."
+                _commandErrors.tryEmit(msg)
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+            _isLaunchingVlc.value = true
+            try {
+                val (devId, devName) = ensureDeviceIdentity()
+                mediaRepo.launchVlc(profile, devId, devName)
+                    .onSuccess { res ->
+                        if (res.launched) {
+                            val updated = mediaRepo.getStatus(profile, devId, devName)
+                            updateStatus(updated)
+                            onResult?.invoke(
+                                true,
+                                if (updated.isConnected || res.running) {
+                                    "VLC launched on ${profile.name}"
+                                } else {
+                                    "VLC launched — tap Refresh in a moment if it's still starting"
+                                }
+                            )
+                        } else {
+                            val errMsg = res.error ?: "VLC is not installed on ${profile.name}"
+                            _vlcStatus.update { it.copy(vlcInstalled = res.vlcInstalled) }
+                            onResult?.invoke(false, errMsg)
+                        }
+                    }
+                    .onFailure { err ->
+                        val detail = err.message ?: "Failed to launch VLC"
+                        _commandErrors.tryEmit(detail)
+                        onResult?.invoke(false, detail)
+                    }
+            } finally {
+                _isLaunchingVlc.value = false
+            }
+        }
+    }
+
+    fun browseMedia(folder: String? = null) {
+        if (isSimulatedMode) {
+            val demoFolders = listOf(
+                VlcMediaFolder("Movies", "/Simulated/Movies"),
+                VlcMediaFolder("Music", "/Simulated/Music")
+            )
+            val demoEntries = when (folder) {
+                "/Simulated/Movies" -> listOf(
+                    VlcMediaEntry("Interstellar (2014).mkv", "/Simulated/Movies/Interstellar (2014).mkv", false, 4_200_000_000L, "mkv"),
+                    VlcMediaEntry("Blade Runner 2049.mp4", "/Simulated/Movies/Blade Runner 2049.mp4", false, 2_800_000_000L, "mp4")
+                )
+                "/Simulated/Music" -> listOf(
+                    VlcMediaEntry("Hans Zimmer - Time.flac", "/Simulated/Music/Hans Zimmer - Time.flac", false, 42_000_000L, "flac")
+                )
+                else -> emptyList()
+            }
+            _mediaBrowseResult.value = VlcMediaBrowseResult(
+                currentFolder = folder,
+                rootFolder = folder,
+                parentFolder = null,
+                folders = demoFolders,
+                entries = demoEntries,
+                recent = listOf(
+                    VlcRecentMediaItem("/Simulated/Movies/Interstellar (2014).mkv", "Interstellar (2014).mkv", "file"),
+                    VlcRecentMediaItem("https://www.youtube.com/watch?v=zSWdZVtXT7E", "YouTube (zSWdZVtXT7E)", "stream")
+                ),
+                vlcInstalled = true
+            )
+            return
+        }
+
+        scope.launch {
+            val profile = resolveDefaultProfile() ?: return@launch
+            val (devId, devName) = ensureDeviceIdentity()
+            _isBrowsingMedia.value = true
+            try {
+                mediaRepo.browseMedia(profile, folder, devId, devName)
+                    .onSuccess { result ->
+                        _mediaBrowseResult.value = result
+                    }
+                    .onFailure { err ->
+                        val detail = err.message ?: "Failed to browse PC media folders"
+                        _commandErrors.tryEmit(detail)
+                    }
+            } finally {
+                _isBrowsingMedia.value = false
+            }
+        }
+    }
+
+    fun openMedia(
+        path: String? = null,
+        url: String? = null,
+        enqueue: Boolean = false,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        if (isSimulatedMode) {
+            val label = path?.substringAfterLast('/')?.substringAfterLast('\\')
+                ?: url
+                ?: "Media"
+            if (!enqueue) {
+                updateStatus(
+                    _vlcStatus.value.copy(
+                        isConnected = true,
+                        state = PlaybackState.PLAYING,
+                        title = label,
+                        filename = path ?: url.orEmpty(),
+                        timeSeconds = 0,
+                        lengthSeconds = 360
+                    )
+                )
+            }
+            onResult?.invoke(true, if (enqueue) "Queued $label [Simulated]" else "Playing $label [Simulated]")
+            return
+        }
+
+        scope.launch {
+            val profile = resolveDefaultProfile()
+            if (profile == null) {
+                val msg = "No PC profile selected. Add or select a PC in Devices."
+                _commandErrors.tryEmit(msg)
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+            val (devId, devName) = ensureDeviceIdentity()
+            mediaRepo.openMedia(profile, path, url, enqueue, devId, devName)
+                .onSuccess { returnedStatus ->
+                    if (returnedStatus.errorMessage.isNullOrBlank()) {
+                        updateStatus(returnedStatus.copy(latencyMs = _vlcStatus.value.latencyMs))
+                    }
+                    if (enqueue) {
+                        fetchPlaylist()
+                    }
+                    // Refresh recent list silently
+                    mediaRepo.browseMedia(profile, _mediaBrowseResult.value.currentFolder, devId, devName)
+                        .onSuccess { _mediaBrowseResult.value = it }
+                    val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
+                        ?: path?.substringAfterLast('/')?.substringAfterLast('\\')
+                        ?: url
+                        ?: "Media"
+                    onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to open media in VLC"
+                    _commandErrors.tryEmit(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
     }
 
     fun armEndAction(

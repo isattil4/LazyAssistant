@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -16,16 +17,25 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.VlcEndActionBanner
+import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
+import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
+import satti.ibraheem.ui.screens.vlc.VlcToolsSheet
 import satti.ibraheem.ui.screens.vlc.VlcTrackSelectorSheet
 import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.viewmodel.LazyAssUiState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -226,5 +236,158 @@ class VlcTrackSelectorSheetTest {
 
         assertEquals(PowerAction.SHUTDOWN, armedAction)
         assertEquals(VlcEndActionMode.AFTER_TRACK, armedMode)
+    }
+
+    @Test
+    fun vlcToolsSheet_invokesDelayAspectRatioAndCropCallbacks() {
+        val audioSteps = mutableListOf<Int>()
+        var audioReset = false
+        val subSteps = mutableListOf<Int>()
+        var subReset = false
+        var selectedAspect: String? = null
+        var aspectCycled = false
+        var cropCycled = false
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcToolsSheet(
+                    show = true,
+                    vlc = VlcStatus(
+                        isConnected = true,
+                        audioDelayMs = 50,
+                        subtitleDelayMs = -100,
+                        aspectRatio = "16:9",
+                        cropRatio = "4:3"
+                    ),
+                    onDismiss = {},
+                    onStepAudioDelay = { audioSteps.add(it) },
+                    onResetAudioDelay = { audioReset = true },
+                    onStepSubtitleDelay = { subSteps.add(it) },
+                    onResetSubtitleDelay = { subReset = true },
+                    onSetAspectRatio = { selectedAspect = it },
+                    onCycleAspectRatio = { aspectCycled = true },
+                    onCycleCrop = { cropCycled = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_audio_delay_value").assertIsDisplayed()
+        composeRule.onNodeWithText("+50 ms").assertIsDisplayed()
+        composeRule.onNodeWithText("-100 ms").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_audio_delay_plus_50").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_audio_delay_minus_100").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_audio_delay_reset").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("vlc_subtitle_delay_plus_100").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_subtitle_delay_minus_50").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_subtitle_delay_reset").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("vlc_aspect_ratio_4_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_aspect_ratio_cycle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_crop_cycle_button").performScrollTo().performClick()
+
+        assertEquals(listOf(50, -100), audioSteps)
+        assertTrue(audioReset)
+        assertEquals(listOf(100, -50), subSteps)
+        assertTrue(subReset)
+        assertEquals("4:3", selectedAspect)
+        assertTrue(aspectCycled)
+        assertTrue(cropCycled)
+    }
+
+    @Test
+    fun vlcMediaBrowserSheet_navigatesFoldersAndPlaysStreamUrl() {
+        val browsedPaths = mutableListOf<String?>()
+        val openedFiles = mutableListOf<Pair<String, Boolean>>()
+        val openedStreams = mutableListOf<Pair<String, Boolean>>()
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = VlcMediaBrowseResult(
+                        currentFolder = "D:/Movies",
+                        rootFolder = "D:/Movies",
+                        parentFolder = null,
+                        folders = listOf(VlcMediaFolder("Movies", "D:/Movies")),
+                        entries = listOf(
+                            VlcMediaEntry("Action", "D:/Movies/Action", isDirectory = true),
+                            VlcMediaEntry("Dune.mkv", "D:/Movies/Dune.mkv", isDirectory = false, sizeBytes = 2048L, extension = ".mkv")
+                        )
+                    ),
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = { browsedPaths.add(it) },
+                    onOpenMediaPath = { path, enqueue -> openedFiles.add(path to enqueue) },
+                    onOpenStreamUrl = { url, enqueue -> openedStreams.add(url to enqueue) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_media_enqueue_Dune.mkv").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_media_up_button").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("vlc_media_tab_stream").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_stream_url_input").performScrollTo()
+            .performTextInput("https://youtu.be/dQw4w9WgXcQ")
+        composeRule.onNodeWithTag("vlc_stream_queue_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_stream_play_button").performScrollTo().performClick()
+
+        assertTrue(openedFiles.contains("D:/Movies/Dune.mkv" to true))
+        assertTrue(browsedPaths.contains(null))
+        assertEquals(
+            listOf(
+                "https://youtu.be/dQw4w9WgXcQ" to true,
+                "https://youtu.be/dQw4w9WgXcQ" to false
+            ),
+            openedStreams
+        )
+    }
+
+    @Test
+    fun vlcScreen_showsOfflineLaunchCardAndTriggersLaunch() {
+        var launched = false
+        val profile = PcProfile(
+            id = 1L,
+            name = "Gaming PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            useHttps = false
+        )
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        isSimulatedMode = false,
+                        vlcStatus = VlcStatus(isConnected = false, vlcInstalled = true)
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onLaunchVlc = { launched = true },
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_offline_launch_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_launch_button").assertIsEnabled().performClick()
+        assertTrue(launched)
     }
 }

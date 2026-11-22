@@ -294,6 +294,21 @@ class LazyAssViewModel(
                 _uiState.update { it.copy(reconnectionState = recon) }
             }
         }
+        viewModelScope.launch {
+            vlcPlaybackRepo.mediaBrowseResult.collectLatest { browse ->
+                _uiState.update { it.copy(vlcMediaBrowse = browse) }
+            }
+        }
+        viewModelScope.launch {
+            vlcPlaybackRepo.isBrowsingMedia.collectLatest { loading ->
+                _uiState.update { it.copy(isBrowsingVlcMedia = loading) }
+            }
+        }
+        viewModelScope.launch {
+            vlcPlaybackRepo.isLaunchingVlc.collectLatest { launching ->
+                _uiState.update { it.copy(isLaunchingVlc = launching) }
+            }
+        }
     }
 
     // --- HAPTIC TRIGGER METHODS ---
@@ -631,6 +646,110 @@ class LazyAssViewModel(
         showNotification("Subtitle scale reset to 100%")
     }
 
+    fun stepVlcAudioDelay(deltaMs: Int) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.stepAudioDelay(deltaMs)
+    }
+
+    fun resetVlcAudioDelay() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.resetAudioDelay()
+        showNotification("Audio delay reset to 0 ms")
+    }
+
+    fun stepVlcSubtitleDelay(deltaMs: Int) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.stepSubtitleDelay(deltaMs)
+    }
+
+    fun resetVlcSubtitleDelay() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.resetSubtitleDelay()
+        showNotification("Subtitle delay reset to 0 ms")
+    }
+
+    fun setVlcAspectRatio(ratio: String) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.setAspectRatio(ratio)
+        showNotification("Aspect ratio: $ratio")
+    }
+
+    fun cycleVlcAspectRatio() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.cycleAspectRatio()
+    }
+
+    fun cycleVlcCrop() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.cycleCrop()
+    }
+
+    fun launchVlcOnPc() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.launchVlc { success, message ->
+            if (success) {
+                triggerSuccessHaptic()
+                showNotification(message, isError = false)
+            } else {
+                triggerErrorHaptic()
+                showNotification(message, isError = true)
+            }
+        }
+    }
+
+    fun browseVlcMedia(folder: String? = null) {
+        vlcPlaybackRepo.browseMedia(folder)
+    }
+
+    fun openVlcMediaPath(path: String, enqueue: Boolean = false) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue) { success, message ->
+            if (success) {
+                triggerSuccessHaptic()
+                showNotification(message, isError = false)
+            } else {
+                triggerErrorHaptic()
+                showNotification(message, isError = true)
+            }
+        }
+    }
+
+    fun openVlcStreamUrl(url: String, enqueue: Boolean = false) {
+        val cleaned = url.trim()
+        if (cleaned.isBlank()) {
+            showNotification("Enter a valid stream URL.", isError = true)
+            return
+        }
+        triggerClickHaptic()
+        _uiState.update { it.copy(pendingSharedStreamUrl = null) }
+        vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue) { success, message ->
+            if (success) {
+                triggerSuccessHaptic()
+                showNotification(message, isError = false)
+            } else {
+                triggerErrorHaptic()
+                showNotification(message, isError = true)
+            }
+        }
+    }
+
+    fun clearPendingSharedStreamUrl() {
+        _uiState.update { it.copy(pendingSharedStreamUrl = null) }
+    }
+
+    fun handleSharedStreamIntentText(rawText: String?) {
+        val url = extractFirstStreamUrl(rawText) ?: return
+        setCurrentTabName("VLC")
+        val state = _uiState.value
+        val hasTarget = state.isSimulatedMode || state.selectedProfile != null
+        if (hasTarget) {
+            openVlcStreamUrl(url, enqueue = false)
+        } else {
+            _uiState.update { it.copy(pendingSharedStreamUrl = url) }
+            showNotification("Pair or select a PC to open the shared link in VLC.")
+        }
+    }
+
     fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
         val state = _uiState.value
         if (!state.isSimulatedMode && !state.deviceRole.equals("admin", ignoreCase = true)) {
@@ -787,5 +906,17 @@ class LazyAssViewModel(
         vlcPlaybackRepo.stopStream()
         connectionCoordinator.onCleared()
         systemControlCoordinator.onCleared()
+    }
+
+    companion object {
+        private val STREAM_URL_REGEX = Regex(
+            """(?i)\b(?:https?|rtsp|rtsps|rtp|udp|mms|mmsh)://[^\s<>"]+"""
+        )
+
+        fun extractFirstStreamUrl(rawText: String?): String? {
+            if (rawText.isNullOrBlank()) return null
+            val match = STREAM_URL_REGEX.find(rawText.trim())?.value ?: return null
+            return match.trimEnd('.', ',', ')', ']', ';', '"', '\'')
+        }
     }
 }

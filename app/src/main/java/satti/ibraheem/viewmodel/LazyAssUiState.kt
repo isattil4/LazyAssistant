@@ -8,6 +8,7 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.SystemAudioStatus
+import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.util.HapticIntensity
@@ -43,6 +44,10 @@ data class LazyAssUiState(
     val vlcStatus: VlcStatus = VlcStatus(),
     val vlcPlaylist: List<VlcPlaylistItem> = emptyList(),
     val isLoadingPlaylist: Boolean = false,
+    val vlcMediaBrowse: VlcMediaBrowseResult = VlcMediaBrowseResult(),
+    val isBrowsingVlcMedia: Boolean = false,
+    val isLaunchingVlc: Boolean = false,
+    val pendingSharedStreamUrl: String? = null,
     val selectedAudioTrackId: Int? = null,
     val selectedSubtitleTrackId: Int? = null,
     val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled

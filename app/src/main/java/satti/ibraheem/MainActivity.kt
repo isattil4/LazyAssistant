@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LazyAssViewModel by viewModels()
     private val pendingNavigateToVlc = mutableStateOf(false)
     private val pendingNavigateToDashboard = mutableStateOf(false)
+    private val pendingSharedStreamText = mutableStateOf<String?>(null)
 
     companion object {
         private const val KEY_CURRENT_TAB_NAME = "lazyass_current_tab_name"
@@ -77,11 +78,23 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent, handleShare = true)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?, handleShare: Boolean) {
+        if (intent == null) return
         if (intent.getBooleanExtra("navigate_to_vlc", false)) {
             pendingNavigateToVlc.value = true
         }
         if (intent.getBooleanExtra("navigate_to_dashboard", false)) {
             pendingNavigateToDashboard.value = true
+        }
+        if (handleShare && intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            if (!sharedText.isNullOrBlank()) {
+                pendingSharedStreamText.value = sharedText
+            }
         }
     }
 
@@ -100,12 +113,7 @@ class MainActivity : ComponentActivity() {
             viewModel.setCurrentTabName(savedTab)
         }
 
-        if (intent?.getBooleanExtra("navigate_to_vlc", false) == true) {
-            pendingNavigateToVlc.value = true
-        }
-        if (intent?.getBooleanExtra("navigate_to_dashboard", false) == true) {
-            pendingNavigateToDashboard.value = true
-        }
+        handleIncomingIntent(intent, handleShare = savedInstanceState == null)
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -210,6 +218,18 @@ class MainActivity : ComponentActivity() {
                         onSetSubtitleScale = { viewModel.setVlcSubtitleScale(it) },
                         onStepSubtitleScale = { viewModel.stepVlcSubtitleScale(it) },
                         onResetSubtitleScale = { viewModel.resetVlcSubtitleScale() },
+                        onStepAudioDelay = { viewModel.stepVlcAudioDelay(it) },
+                        onResetAudioDelay = { viewModel.resetVlcAudioDelay() },
+                        onStepSubtitleDelay = { viewModel.stepVlcSubtitleDelay(it) },
+                        onResetSubtitleDelay = { viewModel.resetVlcSubtitleDelay() },
+                        onSetAspectRatio = { viewModel.setVlcAspectRatio(it) },
+                        onCycleAspectRatio = { viewModel.cycleVlcAspectRatio() },
+                        onCycleCrop = { viewModel.cycleVlcCrop() },
+                        onLaunchVlc = { viewModel.launchVlcOnPc() },
+                        onBrowseMedia = { viewModel.browseVlcMedia(it) },
+                        onOpenMediaPath = { path, enqueue -> viewModel.openVlcMediaPath(path, enqueue) },
+                        onOpenStreamUrl = { url, enqueue -> viewModel.openVlcStreamUrl(url, enqueue) },
+                        onClearPendingSharedStreamUrl = { viewModel.clearPendingSharedStreamUrl() },
                         onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
                         onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
                         onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
@@ -294,6 +314,13 @@ class MainActivity : ComponentActivity() {
                     if (pendingNavigateToDashboard.value) {
                         viewModel.setCurrentTabName(LazyAssNavTab.DASHBOARD.name)
                         pendingNavigateToDashboard.value = false
+                    }
+                }
+                LaunchedEffect(pendingSharedStreamText.value) {
+                    val sharedText = pendingSharedStreamText.value
+                    if (!sharedText.isNullOrBlank()) {
+                        viewModel.handleSharedStreamIntentText(sharedText)
+                        pendingSharedStreamText.value = null
                     }
                 }
 

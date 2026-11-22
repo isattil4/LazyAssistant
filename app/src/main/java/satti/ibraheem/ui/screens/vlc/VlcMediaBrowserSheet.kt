@@ -1,0 +1,729 @@
+package satti.ibraheem.ui.screens.vlc
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.TextMutedDark
+import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
+import java.util.Locale
+
+private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "ogg", "m4a", "opus", "wma", "alac")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VlcMediaBrowserSheet(
+    show: Boolean,
+    browse: VlcMediaBrowseResult,
+    isLoading: Boolean,
+    pendingStreamUrl: String? = null,
+    onDismiss: () -> Unit,
+    onBrowse: (String?) -> Unit,
+    onOpenMediaPath: (String, Boolean) -> Unit,
+    onOpenStreamUrl: (String, Boolean) -> Unit,
+    onClearPendingSharedStreamUrl: () -> Unit = {}
+) {
+    if (!show) return
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var streamUrlInput by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(show) {
+        if (show) {
+            onBrowse(browse.currentFolder)
+        }
+    }
+
+    LaunchedEffect(show, pendingStreamUrl) {
+        if (show && !pendingStreamUrl.isNullOrBlank()) {
+            streamUrlInput = pendingStreamUrl
+            selectedTab = 2
+            onClearPendingSharedStreamUrl()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = PulseCardBg,
+        contentColor = TextPrimaryDark,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        tint = PulseCyan,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Play Media & Streams",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimaryDark
+                            )
+                        )
+                        Text(
+                            text = "Browse allowed PC folders, recent items, or YouTube/stream URLs",
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { onBrowse(browse.currentFolder) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vlc_media_refresh_button")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = PulseCyan,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh Media Browser",
+                            tint = PulseCyan
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Mode Tabs: Folders | Recent | Stream URL
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BrowserTabButton(
+                    label = "Folders",
+                    selected = selectedTab == 0,
+                    accent = PulseCyan,
+                    onClick = { selectedTab = 0 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vlc_media_tab_folders")
+                )
+                BrowserTabButton(
+                    label = "Recent",
+                    selected = selectedTab == 1,
+                    accent = PulseAmber,
+                    onClick = { selectedTab = 1 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vlc_media_tab_recent")
+                )
+                BrowserTabButton(
+                    label = "Stream URL",
+                    selected = selectedTab == 2,
+                    accent = PulseCyan,
+                    onClick = { selectedTab = 2 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vlc_media_tab_stream")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            when (selectedTab) {
+                0 -> {
+                    FoldersTabContent(
+                        browse = browse,
+                        isLoading = isLoading,
+                        onBrowse = onBrowse,
+                        onOpenMediaPath = { path, enqueue ->
+                            onOpenMediaPath(path, enqueue)
+                            if (!enqueue) onDismiss()
+                        },
+                        onSwitchToStreamTab = { selectedTab = 2 }
+                    )
+                }
+
+                1 -> {
+                    RecentTabContent(
+                        browse = browse,
+                        onPlayOrQueue = { target, mediaType, enqueue ->
+                            if (mediaType.equals("stream", ignoreCase = true)) {
+                                onOpenStreamUrl(target, enqueue)
+                            } else {
+                                onOpenMediaPath(target, enqueue)
+                            }
+                            if (!enqueue) onDismiss()
+                        }
+                    )
+                }
+
+                else -> {
+                    StreamTabContent(
+                        streamUrlInput = streamUrlInput,
+                        onUrlChange = { streamUrlInput = it },
+                        onPlayNow = {
+                            val trimmed = streamUrlInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onOpenStreamUrl(trimmed, false)
+                                onDismiss()
+                            }
+                        },
+                        onEnqueue = {
+                            val trimmed = streamUrlInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onOpenStreamUrl(trimmed, true)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowserTabButton(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else PulseCardBgElevated)
+            .border(
+                1.dp,
+                if (selected) accent else PulseBorder,
+                RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                color = if (selected) accent else TextSecondaryDark,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun FoldersTabContent(
+    browse: VlcMediaBrowseResult,
+    isLoading: Boolean,
+    onBrowse: (String?) -> Unit,
+    onOpenMediaPath: (String, Boolean) -> Unit,
+    onSwitchToStreamTab: () -> Unit
+) {
+    if (browse.currentFolder != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(PulseCardBgElevated)
+                .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(
+                onClick = { onBrowse(browse.parentFolder) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("vlc_media_up_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Up to parent folder",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.size(4.dp))
+                Text(
+                    text = if (browse.parentFolder == null) "Folders" else "Up",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+            Text(
+                text = browse.currentFolder,
+                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+    }
+
+    if (browse.currentFolder == null) {
+        if (browse.folders.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PulseCardBgElevated)
+                    .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+                    .padding(16.dp)
+                    .testTag("vlc_media_folders_empty")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "No allowed media folders configured",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            color = TextPrimaryDark,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Text(
+                        text = "On your PC Web Dashboard, add folders under Allowed Media Folders (Phone Browser) to browse movies and music from your phone.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                    )
+                    FilledTonalButton(
+                        onClick = onSwitchToStreamTab,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Paste YouTube / Stream URL Instead")
+                    }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                browse.folders.forEach { folder ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PulseCardBgElevated)
+                            .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+                            .clickable { onBrowse(folder.path) }
+                            .testTag("vlc_media_folder_${folder.name}")
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Folder,
+                            contentDescription = null,
+                            tint = PulseAmber,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = TextPrimaryDark,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = folder.path,
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if (browse.entries.isEmpty() && !isLoading) {
+        Text(
+            text = "No playable media files or subfolders in this folder.",
+            style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
+            modifier = Modifier
+                .padding(vertical = 8.dp)
+                .testTag("vlc_media_entries_empty")
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            browse.entries.forEach { entry ->
+                MediaEntryRow(
+                    entry = entry,
+                    onClick = {
+                        if (entry.isDirectory) {
+                            onBrowse(entry.path)
+                        } else {
+                            onOpenMediaPath(entry.path, false)
+                        }
+                    },
+                    onEnqueue = {
+                        onOpenMediaPath(entry.path, true)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaEntryRow(
+    entry: VlcMediaEntry,
+    onClick: () -> Unit,
+    onEnqueue: () -> Unit
+) {
+    val extClean = entry.extension.trimStart('.').lowercase(Locale.US)
+    val isAudio = extClean in AUDIO_EXTENSIONS
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(PulseCardBgElevated)
+            .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag("vlc_media_entry_${entry.name}")
+            .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = when {
+                entry.isDirectory -> Icons.Default.Folder
+                isAudio -> Icons.Default.AudioFile
+                else -> Icons.Default.Movie
+            },
+            contentDescription = null,
+            tint = if (entry.isDirectory) PulseAmber else PulseCyan,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = TextPrimaryDark,
+                    fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = when {
+                entry.isDirectory -> "Folder"
+                entry.sizeBytes > 0L -> "${extClean.uppercase(Locale.US)} • ${formatFileSize(entry.sizeBytes)}"
+                extClean.isNotEmpty() -> extClean.uppercase(Locale.US)
+                else -> "Media file"
+            }
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+            )
+        }
+        if (!entry.isDirectory) {
+            IconButton(
+                onClick = onEnqueue,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("vlc_media_enqueue_${entry.name}")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    contentDescription = "Queue ${entry.name} in VLC",
+                    tint = PulseAmber
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentTabContent(
+    browse: VlcMediaBrowseResult,
+    onPlayOrQueue: (String, String, Boolean) -> Unit
+) {
+    if (browse.recent.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(PulseCardBgElevated)
+                .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+                .padding(16.dp)
+                .testTag("vlc_recent_empty")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = TextMutedDark
+                )
+                Text(
+                    text = "No recently opened files or streams yet. Play a file or paste a stream link to build history.",
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                )
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            browse.recent.forEachIndexed { idx, item ->
+                val isStream = item.mediaType.equals("stream", ignoreCase = true)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PulseCardBgElevated)
+                        .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+                        .clickable { onPlayOrQueue(item.target, item.mediaType, false) }
+                        .testTag("vlc_recent_item_$idx")
+                        .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isStream) Icons.Default.Link else Icons.Default.Movie,
+                        contentDescription = null,
+                        tint = if (isStream) PulseCyan else PulseAmber,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = TextPrimaryDark,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isStream) item.target else "Local file",
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { onPlayOrQueue(item.target, item.mediaType, true) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("vlc_recent_enqueue_$idx")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                            contentDescription = "Queue ${item.name} in VLC",
+                            tint = PulseAmber
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamTabContent(
+    streamUrlInput: String,
+    onUrlChange: (String) -> Unit,
+    onPlayNow: () -> Unit,
+    onEnqueue: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = "OPEN STREAM OR YOUTUBE LINK",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                color = PulseCyan,
+                letterSpacing = 1.sp
+            )
+        )
+        Text(
+            text = "Paste any YouTube link or HTTP / RTSP / UDP stream URL. You can also share directly from YouTube to Lazy Assistant.",
+            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+        )
+
+        OutlinedTextField(
+            value = streamUrlInput,
+            onValueChange = onUrlChange,
+            singleLine = true,
+            label = { Text("Stream or YouTube URL") },
+            placeholder = { Text("https://youtu.be/... or rtsp://...") },
+            trailingIcon = {
+                if (streamUrlInput.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onUrlChange("") },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Clear URL"
+                        )
+                    }
+                }
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = PulseCyan,
+                unfocusedBorderColor = PulseBorder,
+                focusedTextColor = TextPrimaryDark,
+                unfocusedTextColor = TextPrimaryDark,
+                focusedLabelColor = PulseCyan,
+                unfocusedLabelColor = TextMutedDark
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("vlc_stream_url_input")
+        )
+
+        val isValidInput = streamUrlInput.trim().isNotEmpty()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onPlayNow,
+                enabled = isValidInput,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = Color(0xFF04101D)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("vlc_stream_play_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(
+                    text = "Play Now",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
+            OutlinedButton(
+                onClick = onEnqueue,
+                enabled = isValidInput,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseAmber),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("vlc_stream_queue_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(
+                    text = "Queue",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(Locale.US, "%.2f GB", gb)
+}

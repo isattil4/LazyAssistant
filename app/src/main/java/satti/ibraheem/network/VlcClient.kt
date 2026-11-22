@@ -10,9 +10,15 @@ import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.model.VlcLaunchResult
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcPlaylistItem
+import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
+import kotlin.math.roundToInt
 
 class VlcClient(
     private val client: OkHttpClient = NetworkClientProvider.sharedClient,
@@ -80,6 +86,7 @@ class VlcClient(
                 var instanceWarning: String? = null
                 var reportedPort: Int? = null
                 var endActionState = VlcEndActionState()
+                var vlcInstalled = true
                 if (err is CompanionHttpHelper.HttpResponseException && !err.rawBody.isNullOrBlank()) {
                     try {
                         val errJson = JSONObject(err.rawBody)
@@ -87,6 +94,9 @@ class VlcClient(
                         instanceWarning = errJson.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
                         reportedPort = errJson.optInt("vlc_port", 0).takeIf { it > 0 }
                         endActionState = parseEndActionState(errJson.optJSONObject("end_action"))
+                        if (errJson.has("vlc_installed")) {
+                            vlcInstalled = errJson.optBoolean("vlc_installed", true)
+                        }
                     } catch (_: Exception) {
                     }
                 }
@@ -99,6 +109,7 @@ class VlcClient(
                     isConnected = false,
                     latencyMs = null,
                     endAction = endActionState,
+                    vlcInstalled = vlcInstalled,
                     vlcInstanceCount = instanceCount,
                     vlcInstanceWarning = instanceWarning,
                     vlcPort = reportedPort,
@@ -243,6 +254,92 @@ class VlcClient(
         }
     }
 
+    suspend fun launchVlc(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcLaunchResult> = withContext(Dispatchers.IO) {
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/launch",
+            jsonBody = "{}",
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val obj = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            VlcLaunchResult(
+                launched = obj.optBoolean("launched", true),
+                running = obj.optBoolean("running", false),
+                vlcInstalled = obj.optBoolean("vlc_installed", true),
+                vlcPort = obj.optInt("vlc_port", 0).takeIf { it > 0 },
+                error = obj.optString("error", "").takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    suspend fun browseMedia(
+        profile: PcProfile,
+        folder: String? = null,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcMediaBrowseResult> = withContext(Dispatchers.IO) {
+        val query = if (!folder.isNullOrBlank()) mapOf("folder" to folder) else emptyMap()
+        CompanionHttpHelper.executeGet(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/media/browse",
+            queryParams = query,
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response, _ ->
+            val body = response.body?.string().orEmpty()
+            parseMediaBrowseJson(body)
+        }
+    }
+
+    suspend fun openMedia(
+        profile: PcProfile,
+        path: String? = null,
+        url: String? = null,
+        enqueue: Boolean = false,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("enqueue", enqueue)
+        if (!path.isNullOrBlank()) {
+            payload.put("path", path)
+        }
+        if (!url.isNullOrBlank()) {
+            payload.put("url", url)
+        }
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/open",
+            jsonBody = payload.toString(),
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val body = response.body?.string()
+            if (!body.isNullOrBlank()) {
+                parseVlcStatusJson(body)
+            } else {
+                VlcStatus(isConnected = true)
+            }
+        }
+    }
+
     private fun parsePlaylistJson(jsonString: String): List<VlcPlaylistItem> {
         val result = mutableListOf<VlcPlaylistItem>()
         try {
@@ -281,6 +378,7 @@ class VlcClient(
             val serverError = json.optString("error", "").takeIf { it.isNotBlank() }
             val repeatEnabled = json.optBoolean("repeat", false)
             val loopEnabled = json.optBoolean("loop", false)
+            val vlcInstalled = if (json.has("vlc_installed")) json.optBoolean("vlc_installed", true) else true
             val endActionState = parseEndActionState(json.optJSONObject("end_action"))
 
             if (isVlcOffline) {
@@ -291,6 +389,7 @@ class VlcClient(
                     repeatEnabled = repeatEnabled,
                     loopEnabled = loopEnabled,
                     endAction = endActionState,
+                    vlcInstalled = vlcInstalled,
                     vlcInstanceCount = vlcInstanceCount,
                     vlcInstanceWarning = vlcInstanceWarning,
                     vlcPort = reportedVlcPort,
@@ -455,6 +554,26 @@ class VlcClient(
                 else -> "No Media Playing"
             }
 
+            val audioDelayMs = when {
+                json.has("audio_delay_ms") && !json.isNull("audio_delay_ms") -> json.optInt("audio_delay_ms", 0)
+                json.has("audiodelay") && !json.isNull("audiodelay") ->
+                    (json.optDouble("audiodelay", 0.0) * 1000.0).roundToInt()
+                else -> 0
+            }.coerceIn(-10000, 10000)
+
+            val subtitleDelayMs = when {
+                json.has("subtitle_delay_ms") && !json.isNull("subtitle_delay_ms") ->
+                    json.optInt("subtitle_delay_ms", 0)
+                json.has("subtitledelay") && !json.isNull("subtitledelay") ->
+                    (json.optDouble("subtitledelay", 0.0) * 1000.0).roundToInt()
+                else -> 0
+            }.coerceIn(-10000, 10000)
+
+            val aspectRatio = json.optString("aspect_ratio", "")
+                .ifBlank { json.optString("aspectratio", "default") }
+                .ifBlank { "default" }
+            val cropRatio = json.optString("crop_ratio", "Default").ifBlank { "Default" }
+
             VlcStatus(
                 isConnected = true,
                 latencyMs = latencyMs,
@@ -475,12 +594,17 @@ class VlcClient(
                 currentAudioTrackId = resolvedAudioId,
                 currentSubtitleTrackId = resolvedSubtitleId,
                 subtitleScalePercent = (reportedSubtitleScale ?: 100).coerceIn(10, 500),
+                audioDelayMs = audioDelayMs,
+                subtitleDelayMs = subtitleDelayMs,
+                aspectRatio = aspectRatio,
+                cropRatio = cropRatio,
                 hasReportedAudioTrack = reportedAudioId != null,
                 hasReportedSubtitleTrack = reportedSubtitleId != null,
                 hasReportedSubtitleScale = reportedSubtitleScale != null,
                 repeatEnabled = repeatEnabled,
                 loopEnabled = loopEnabled,
                 endAction = endActionState,
+                vlcInstalled = vlcInstalled,
                 vlcInstanceCount = vlcInstanceCount,
                 vlcInstanceWarning = vlcInstanceWarning,
                 vlcPort = reportedVlcPort,
@@ -493,6 +617,71 @@ class VlcClient(
                 errorMessage = "Failed to parse VLC status: ${e.message}"
             )
         }
+    }
+
+    internal fun parseMediaBrowseJson(jsonString: String): VlcMediaBrowseResult {
+        if (jsonString.isBlank()) return VlcMediaBrowseResult()
+        val json = JSONObject(jsonString)
+        val foldersArr = json.optJSONArray("folders")
+        val folders = buildList {
+            if (foldersArr != null) {
+                for (i in 0 until foldersArr.length()) {
+                    val obj = foldersArr.optJSONObject(i) ?: continue
+                    val path = obj.optString("path", "")
+                    if (path.isNotBlank()) {
+                        add(VlcMediaFolder(name = obj.optString("name", path), path = path))
+                    }
+                }
+            }
+        }
+        val entriesArr = json.optJSONArray("entries")
+        val entries = buildList {
+            if (entriesArr != null) {
+                for (i in 0 until entriesArr.length()) {
+                    val obj = entriesArr.optJSONObject(i) ?: continue
+                    val path = obj.optString("path", "")
+                    if (path.isNotBlank()) {
+                        add(
+                            VlcMediaEntry(
+                                name = obj.optString("name", path),
+                                path = path,
+                                isDirectory = obj.optString("entry_type", "file") == "dir",
+                                sizeBytes = obj.optLong("size_bytes", 0L),
+                                extension = obj.optString("extension", "")
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        val recentArr = json.optJSONArray("recent")
+        val recent = buildList {
+            if (recentArr != null) {
+                for (i in 0 until recentArr.length()) {
+                    val obj = recentArr.optJSONObject(i) ?: continue
+                    val target = obj.optString("target", "")
+                    if (target.isNotBlank()) {
+                        add(
+                            VlcRecentMediaItem(
+                                target = target,
+                                name = obj.optString("name", target),
+                                mediaType = obj.optString("media_type", "stream"),
+                                playedAtSeconds = obj.optDouble("played_at", 0.0)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return VlcMediaBrowseResult(
+            currentFolder = json.optString("current_folder", "").takeIf { it.isNotBlank() && !json.isNull("current_folder") },
+            rootFolder = json.optString("root_folder", "").takeIf { it.isNotBlank() && !json.isNull("root_folder") },
+            parentFolder = json.optString("parent_folder", "").takeIf { it.isNotBlank() && !json.isNull("parent_folder") },
+            folders = folders,
+            entries = entries,
+            recent = recent,
+            vlcInstalled = json.optBoolean("vlc_installed", true)
+        )
     }
 
     internal fun parseEndActionState(obj: JSONObject?): VlcEndActionState =

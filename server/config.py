@@ -300,6 +300,8 @@ class ConfigStore:
             "vlc_port": DEFAULT_VLC_PORT,
             "vlc_password": DEFAULT_VLC_PASSWORD,
             "master_token": "",
+            "vlc_media_folders": [],
+            "vlc_recent_media": [],
         }
 
     @staticmethod

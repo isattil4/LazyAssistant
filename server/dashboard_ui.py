@@ -818,8 +818,20 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
           </div>
         </div>
 
-        <div style="display: flex; justify-content: flex-end; margin-bottom: 4px; gap: 8px;">
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 12px; gap: 8px;">
           <button class="btn btn-secondary btn-sm" onclick="saveVlcConfig()">Save Custom Settings</button>
+        </div>
+
+        <div style="border-top: 1px solid var(--border); padding-top: 14px; margin-bottom: 10px;">
+          <label class="field-label" for="vlcMediaFolderInput">Allowed Media Folders (Phone Browser)</label>
+          <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
+            Only folders explicitly added here can be browsed or played from your phone.
+          </div>
+          <div class="input-group" style="margin-bottom: 8px;">
+            <input type="text" id="vlcMediaFolderInput" placeholder="e.g. D:\Movies or /home/user/Videos" autocomplete="off">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnAddMediaFolder" onclick="addMediaFolder()">Add Folder</button>
+          </div>
+          <div id="vlcMediaFoldersList" style="display: flex; flex-direction: column; gap: 6px;"></div>
         </div>
 
         <details class="manual-guide">
@@ -1121,6 +1133,7 @@ async function fetchState(forceQr = false) {
     }
 
     renderClients(data.clients);
+    renderAllowedMediaFolders(data.vlc_media_folders || []);
   } catch (err) {
     console.error("State polling error:", err);
   }
@@ -1419,6 +1432,91 @@ async function cancelWebVlcEndAction() {
       await fetchState();
     } else {
       showToast('Failed to cancel VLC finish timer.', true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
+  }
+}
+
+function renderAllowedMediaFolders(folders) {
+  const container = document.getElementById('vlcMediaFoldersList');
+  if (!container) return;
+  container.innerHTML = '';
+  if (!folders || folders.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.fontSize = '12px';
+    empty.style.color = 'var(--text-muted)';
+    empty.textContent = 'No media folders pinned yet.';
+    container.appendChild(empty);
+    return;
+  }
+  folders.forEach(folderPath => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.justifyContent = 'space-between';
+    row.style.gap = '8px';
+    row.style.padding = '6px 10px';
+    row.style.borderRadius = '8px';
+    row.style.border = '1px solid var(--border)';
+    row.style.background = 'var(--bg-input, rgba(255,255,255,0.03))';
+
+    const label = document.createElement('span');
+    label.style.fontSize = '12.5px';
+    label.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    label.style.wordBreak = 'break-all';
+    label.textContent = folderPath;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-danger btn-sm';
+    btn.textContent = 'Remove';
+    btn.addEventListener('click', () => removeMediaFolder(folderPath));
+
+    row.appendChild(label);
+    row.appendChild(btn);
+    container.appendChild(row);
+  });
+}
+
+async function addMediaFolder() {
+  const inp = document.getElementById('vlcMediaFolderInput');
+  const raw = inp ? inp.value.trim() : '';
+  if (!raw) {
+    showToast('Enter a folder path on this PC.', true);
+    return;
+  }
+  try {
+    const res = await fetch('/api/web/vlc/folders/add', {
+      method: 'POST',
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: raw })
+    });
+    const result = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (inp) inp.value = '';
+      showToast('Media folder added to allowlist.');
+      await fetchState();
+    } else {
+      showToast(result.error || 'Failed to add folder.', true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
+  }
+}
+
+async function removeMediaFolder(folderPath) {
+  try {
+    const res = await fetch('/api/web/vlc/folders/remove', {
+      method: 'POST',
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: folderPath })
+    });
+    if (res.ok) {
+      showToast('Media folder removed.');
+      await fetchState();
+    } else {
+      showToast('Failed to remove media folder.', true);
     }
   } catch (e) {
     showToast('Request failed: ' + e, true);

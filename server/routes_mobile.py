@@ -39,6 +39,7 @@ from server.system_controls import (
 )
 from server.vlc import (
     _apply_vlc_runtime_state,
+    _execute_vlc_delay_ms,
     _execute_vlc_subtitle_scale,
     _fetch_vlc_http,
     _proxy_to_vlc,
@@ -47,8 +48,11 @@ from server.vlc import (
     arm_vlc_end_action,
     attach_vlc_end_action_metadata,
     attach_vlc_instance_metadata,
+    browse_allowed_media,
     cancel_vlc_end_action,
     get_vlc_end_action_state,
+    launch_vlc,
+    open_media_or_stream,
     vlc_event_broker,
 )
 
@@ -426,6 +430,18 @@ def register_mobile_routes(app):
                 attach_vlc_end_action_metadata(data)
             return jsonify(data), code
 
+        if cmd in ("audiodelay_ms", "subdelay_ms"):
+            data, code = _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass)
+            if code < 400:
+                if isinstance(data, dict):
+                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+                    attach_vlc_end_action_metadata(data)
+                vlc_event_broker.notify_command(vlc_port, vlc_pass)
+            elif isinstance(data, dict):
+                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
+                attach_vlc_end_action_metadata(data)
+            return jsonify(data), code
+
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         if code == 200 and isinstance(data, dict):
             _record_vlc_command(vlc_port, req_params, data=data)
@@ -437,6 +453,51 @@ def register_mobile_routes(app):
             attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
             attach_vlc_end_action_metadata(data)
         return jsonify(data), code
+
+    @app.route("/vlc/launch", methods=["POST"])
+    def vlc_launch():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        vlc_port, vlc_pass = _resolve_vlc_target(params=body)
+        res = launch_vlc(vlc_port=vlc_port, vlc_pass=vlc_pass)
+        status_code = 200 if res.get("launched") else 404
+        return jsonify(res), status_code
+
+    @app.route("/vlc/media/browse", methods=["GET"])
+    def vlc_media_browse():
+        folder = request.args.get("folder")
+        try:
+            payload = browse_allowed_media(folder_path=folder)
+            return jsonify(payload), 200
+        except PermissionError as pe:
+            return jsonify({"error": str(pe)}), 403
+        except FileNotFoundError as fnf:
+            return jsonify({"error": str(fnf)}), 404
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.route("/vlc/open", methods=["POST"])
+    def vlc_open_media():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        vlc_port, vlc_pass = _resolve_vlc_target(params=body)
+        try:
+            data, code = open_media_or_stream(
+                path=body.get("path"),
+                url=body.get("url"),
+                enqueue=bool(body.get("enqueue", False)),
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+            return jsonify(data), code
+        except PermissionError as pe:
+            return jsonify({"error": str(pe)}), 403
+        except FileNotFoundError as fnf:
+            return jsonify({"error": str(fnf)}), 404
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():

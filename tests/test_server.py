@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+import urllib.parse
 from unittest.mock import MagicMock, patch
 
 
@@ -1052,6 +1053,182 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(web_cancel.status_code, 200)
         self.assertFalse(web_cancel.get_json()["vlc_end_action"]["armed"])
+
+    def test_vlc_media_folder_allowlist_browse_open_and_traversal_block(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-1"] = {
+            "device_id": "mob-1",
+            "name": "Phone",
+            "role": "admin",
+            "token": "mob_tok_1",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_1",
+            "X-LazyAssistant-Device-Id": "mob-1",
+            "X-LazyAssistant-Device-Name": "Phone",
+        }
+
+        with tempfile.TemporaryDirectory() as media_root, tempfile.TemporaryDirectory() as forbidden_dir:
+            sub_dir = os.path.join(media_root, "SciFi")
+            os.makedirs(sub_dir, exist_ok=True)
+            movie_path = os.path.join(sub_dir, "Arrival.mkv")
+            notes_path = os.path.join(sub_dir, "readme.txt")
+            secret_path = os.path.join(forbidden_dir, "secret.mp4")
+            with open(movie_path, "wb") as f:
+                f.write(b"fake-mkv")
+            with open(notes_path, "w", encoding="utf-8") as f:
+                f.write("ignored")
+            with open(secret_path, "wb") as f:
+                f.write(b"secret")
+
+            # Add allowlisted folder via web dashboard
+            add_resp = self.client.post(
+                "/api/web/vlc/folders/add",
+                json={"path": media_root},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(add_resp.status_code, 200)
+            self.assertEqual(len(add_resp.get_json()["vlc_media_folders"]), 1)
+
+            # Root browse returns pinned folder
+            root_resp = self.client.get(
+                "/vlc/media/browse", headers=mob_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+            )
+            self.assertEqual(root_resp.status_code, 200)
+            self.assertEqual(len(root_resp.get_json()["folders"]), 1)
+
+            # Browse inside SciFi filters out .txt and returns Arrival.mkv
+            sub_resp = self.client.get(
+                f"/vlc/media/browse?folder={urllib.parse.quote(sub_dir)}",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(sub_resp.status_code, 200)
+            entries = sub_resp.get_json()["entries"]
+            self.assertEqual([e["name"] for e in entries], ["Arrival.mkv"])
+
+            # Path traversal outside allowlist must be blocked with 403
+            traversal = os.path.join(media_root, "..", os.path.basename(forbidden_dir))
+            bad_browse = self.client.get(
+                f"/vlc/media/browse?folder={urllib.parse.quote(traversal)}",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_browse.status_code, 403)
+
+            bad_open = self.client.post(
+                "/vlc/open",
+                json={"path": secret_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_open.status_code, 403)
+
+            # file:// scheme in url field must be rejected with 400
+            bad_scheme = self.client.post(
+                "/vlc/open",
+                json={"url": "file:///etc/passwd"},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_scheme.status_code, 400)
+
+            # Open YouTube share link when VLC HTTP is running -> normalizes to watch URL & records recent
+            with patch("server.vlc.check_vlc_http_running", return_value=True), patch(
+                "server.vlc._fetch_vlc_http", return_value=({"state": "playing"}, 200)
+            ) as mock_vlc_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+                yt_resp = self.client.post(
+                    "/vlc/open",
+                    json={"url": "https://youtu.be/dQw4w9WgXcQ?t=12"},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(yt_resp.status_code, 200)
+            called_params = mock_vlc_http.call_args.kwargs["params"]
+            self.assertEqual(called_params["command"], "in_play")
+            self.assertIn("youtube.com/watch?v=dQw4w9WgXcQ", called_params["input"])
+
+            # Remove allowlisted folder
+            rem_resp = self.client.post(
+                "/api/web/vlc/folders/remove",
+                json={"path": media_root},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(rem_resp.status_code, 200)
+            self.assertEqual(rem_resp.get_json()["vlc_media_folders"], [])
+
+    def test_vlc_launch_and_av_sync_delay_aspect_crop_commands(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-2"] = {
+            "device_id": "mob-2",
+            "name": "Phone2",
+            "role": "admin",
+            "token": "mob_tok_2",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_2",
+            "X-LazyAssistant-Device-Id": "mob-2",
+            "X-LazyAssistant-Device-Name": "Phone2",
+        }
+
+        with patch("server.vlc._find_vlc_executable", return_value=[r"C:\Program Files\VideoLAN\VLC\vlc.exe"]), patch(
+            "server.vlc.subprocess.Popen"
+        ) as mock_popen, patch("server.vlc.check_vlc_http_running", return_value=True):
+            launch_resp = self.client.post(
+                "/vlc/launch",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(launch_resp.status_code, 200)
+        self.assertTrue(launch_resp.get_json()["launched"])
+        spawned_args = mock_popen.call_args.args[0]
+        self.assertIn("--extraintf=http", spawned_args)
+        self.assertIn("--one-instance", spawned_args)
+
+        # Audio delay step +100ms, subtitle delay step -50ms, aspectratio=16:9, key=crop
+        with patch(
+            "server.vlc._fetch_vlc_http",
+            return_value=({"state": "playing", "length": 500, "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+        ) as mock_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            r_audio = self.client.get(
+                "/vlc/command?command=audiodelay_ms&delta=100",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_audio.status_code, 200)
+            self.assertEqual(r_audio.get_json()["audio_delay_ms"], 100)
+            self.assertEqual(mock_http.call_args.kwargs["params"]["command"], "audiodelay")
+            self.assertEqual(mock_http.call_args.kwargs["params"]["val"], "0.100")
+
+            r_sub = self.client.get(
+                "/vlc/command?command=subdelay_ms&delta=-50",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_sub.status_code, 200)
+            self.assertEqual(r_sub.get_json()["subtitle_delay_ms"], -50)
+
+            r_aspect = self.client.get(
+                "/vlc/command?command=aspectratio&val=16:9",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_aspect.status_code, 200)
+            self.assertEqual(r_aspect.get_json()["aspect_ratio"], "16:9")
+
+            r_crop = self.client.get(
+                "/vlc/command?command=key&val=crop",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_crop.status_code, 200)
+            self.assertNotEqual(r_crop.get_json()["crop_ratio"], "Default")
 
 
 if __name__ == "__main__":

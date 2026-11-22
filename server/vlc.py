@@ -3,11 +3,13 @@ import base64
 import http.client
 import json
 import os
+import pathlib
 import queue
 import re
 import secrets
 import shutil
 import socket
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -33,31 +35,110 @@ _VLC_INSTALLED_CACHE = {"value": None, "ts": 0.0}
 _VLC_INSTALLED_LOCK = threading.Lock()
 
 
+def _find_vlc_executable():
+    """Return executable path/command list for VLC if installed, else None."""
+    if "windows" in OS_NAME:
+        for p in (
+            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+            r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
+        ):
+            if os.path.exists(p):
+                return [p]
+        which_vlc = shutil.which("vlc")
+        return [which_vlc] if which_vlc else None
+    if "darwin" in OS_NAME:
+        app_bin = "/Applications/VLC.app/Contents/MacOS/VLC"
+        if os.path.exists(app_bin):
+            return [app_bin]
+        if os.path.exists("/Applications/VLC.app"):
+            return ["open", "-a", "VLC", "--args"]
+        which_vlc = shutil.which("vlc")
+        return [which_vlc] if which_vlc else None
+    which_vlc = shutil.which("vlc")
+    return [which_vlc] if which_vlc else None
+
+
 def check_vlc_installed(force=False):
     with _VLC_INSTALLED_LOCK:
         now = time.monotonic()
         if not force and _VLC_INSTALLED_CACHE["value"] is not None and (now - _VLC_INSTALLED_CACHE["ts"]) < 15.0:
             return _VLC_INSTALLED_CACHE["value"]
 
-        found = False
-        if "windows" in OS_NAME:
-            for p in (
-                r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-                r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
-            ):
-                if os.path.exists(p):
-                    found = True
-                    break
-            if not found and shutil.which("vlc"):
-                found = True
-        elif "darwin" in OS_NAME:
-            found = os.path.exists("/Applications/VLC.app") or bool(shutil.which("vlc"))
-        else:
-            found = bool(shutil.which("vlc"))
-
+        found = _find_vlc_executable() is not None
         _VLC_INSTALLED_CACHE["value"] = found
         _VLC_INSTALLED_CACHE["ts"] = now
         return found
+
+
+def invalidate_vlc_caches():
+    with _VLC_INSTALLED_LOCK:
+        _VLC_INSTALLED_CACHE["ts"] = 0.0
+    with _VLC_INSTANCE_LOCK:
+        _VLC_INSTANCE_CACHE.clear()
+
+
+def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
+    """Launch VLC on the PC with HTTP interface flags (and optional file/stream URI)."""
+    resolved_port, resolved_pass = _resolve_vlc_target(port=vlc_port, password=vlc_pass)
+    exe_cmd = _find_vlc_executable()
+    if not exe_cmd:
+        return {
+            "launched": False,
+            "running": False,
+            "vlc_installed": False,
+            "vlc_port": resolved_port,
+            "error": "VLC Media Player is not installed on this PC.",
+        }
+
+    # Ensure vlcrc exists / has HTTP configured if no password is configured yet
+    vlcrc_path = get_vlcrc_path()
+    if not resolved_pass and not os.path.exists(vlcrc_path):
+        try:
+            resolved_pass, resolved_port, _, _ = autoconfig_vlc_lua_http(port=resolved_port)
+        except Exception as exc:
+            logger.warning("[VLC Launch] Could not auto-configure vlcrc: %s", exc)
+
+    args = list(exe_cmd) + [
+        "--extraintf=http",
+        f"--http-port={resolved_port}",
+        "--one-instance",
+    ]
+    if resolved_pass:
+        args.append(f"--http-password={resolved_pass}")
+    if target_uri:
+        args.append(str(target_uri))
+
+    popen_kwargs = {
+        "shell": False,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+        )
+    else:
+        popen_kwargs["close_fds"] = True
+        popen_kwargs["start_new_session"] = True
+
+    subprocess.Popen(args, **popen_kwargs)
+    invalidate_vlc_caches()
+
+    deadline = time.monotonic() + max(0.0, float(wait_timeout or 0.0))
+    http_ready = check_vlc_http_running(resolved_port)
+    while not http_ready and time.monotonic() < deadline:
+        time.sleep(0.25)
+        http_ready = check_vlc_http_running(resolved_port)
+
+    invalidate_vlc_caches()
+    vlc_event_broker.notify_command(resolved_port, resolved_pass)
+    return {
+        "launched": True,
+        "running": http_ready,
+        "vlc_installed": True,
+        "vlc_port": resolved_port,
+    }
 
 
 def check_vlc_http_running(port=8080):
@@ -183,10 +264,11 @@ def get_vlc_instance_info(vlc_port=8080, http_reachable=None, force=False):
 
 
 def attach_vlc_instance_metadata(payload, vlc_port=8080, http_reachable=True, force=False):
-    """Attach vlc_instance_count, vlc_port, and any multi-instance warning to a JSON payload."""
+    """Attach vlc_installed, vlc_instance_count, vlc_port, and any multi-instance warning to a JSON payload."""
     if not isinstance(payload, dict):
         return payload
     info = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=http_reachable, force=force)
+    payload["vlc_installed"] = check_vlc_installed()
     payload["vlc_instance_count"] = info["vlc_instance_count"]
     payload["vlc_port"] = info["vlc_port"]
     if info["vlc_instance_warning"]:
@@ -434,6 +516,7 @@ def _proxy_to_vlc(subpath, params=None, port=None, password=None):
 
 _vlc_runtime_lock = threading.Lock()
 _vlc_runtime_state = {}
+_CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
 
 
 def _vlc_media_key(data):
@@ -460,6 +543,10 @@ def _get_vlc_runtime_entry(vlc_port):
             "audio_track": None,
             "subtitle_track": None,
             "sub_text_scale": 100,
+            "audio_delay_ms": 0,
+            "subtitle_delay_ms": 0,
+            "aspect_ratio": "default",
+            "crop_step": 0,
         }
         _vlc_runtime_state[port_key] = entry
     return entry
@@ -474,6 +561,10 @@ def _apply_vlc_runtime_state(vlc_port, data):
         if entry["media_key"] is not None and entry["media_key"] != media_key:
             entry["audio_track"] = None
             entry["subtitle_track"] = None
+            entry["audio_delay_ms"] = 0
+            entry["subtitle_delay_ms"] = 0
+            entry["aspect_ratio"] = "default"
+            entry["crop_step"] = 0
         entry["media_key"] = media_key
 
         if "audio_track" in data and data["audio_track"] is not None:
@@ -499,6 +590,26 @@ def _apply_vlc_runtime_state(vlc_port, data):
                 pass
         else:
             data["sub_text_scale"] = entry["sub_text_scale"]
+
+        # Audio / Subtitle delay (VLC status.json reports seconds in audiodelay / subtitledelay)
+        if "audiodelay" in data and data["audiodelay"] is not None:
+            try:
+                entry["audio_delay_ms"] = max(-10000, min(10000, int(round(float(data["audiodelay"]) * 1000))))
+            except Exception:
+                pass
+        data["audio_delay_ms"] = int(entry["audio_delay_ms"])
+
+        if "subtitledelay" in data and data["subtitledelay"] is not None:
+            try:
+                entry["subtitle_delay_ms"] = max(-10000, min(10000, int(round(float(data["subtitledelay"]) * 1000))))
+            except Exception:
+                pass
+        data["subtitle_delay_ms"] = int(entry["subtitle_delay_ms"])
+
+        if "aspectratio" in data and data["aspectratio"]:
+            entry["aspect_ratio"] = str(data["aspectratio"]).strip()
+        data["aspect_ratio"] = entry["aspect_ratio"]
+        data["crop_ratio"] = _CROP_CYCLE_LABELS[entry["crop_step"] % len(_CROP_CYCLE_LABELS)]
     return data
 
 
@@ -512,6 +623,10 @@ def _record_vlc_command(vlc_port, req_params, data=None):
             if entry["media_key"] is not None and entry["media_key"] != media_key:
                 entry["audio_track"] = None
                 entry["subtitle_track"] = None
+                entry["audio_delay_ms"] = 0
+                entry["subtitle_delay_ms"] = 0
+                entry["aspect_ratio"] = "default"
+                entry["crop_step"] = 0
             entry["media_key"] = media_key
 
         if cmd == "audio_track" and val is not None:
@@ -524,6 +639,18 @@ def _record_vlc_command(vlc_port, req_params, data=None):
                 entry["subtitle_track"] = int(val)
             except Exception:
                 pass
+        elif cmd == "audiodelay" and val is not None:
+            try:
+                entry["audio_delay_ms"] = max(-10000, min(10000, int(round(float(val) * 1000))))
+            except Exception:
+                pass
+        elif cmd == "subdelay" and val is not None:
+            try:
+                entry["subtitle_delay_ms"] = max(-10000, min(10000, int(round(float(val) * 1000))))
+            except Exception:
+                pass
+        elif cmd == "aspectratio" and val is not None:
+            entry["aspect_ratio"] = str(val).strip() or "default"
         elif cmd == "key" and val is not None:
             val_s = str(val).strip()
             if val_s == "subtitle-text-scale-normal":
@@ -532,6 +659,56 @@ def _record_vlc_command(vlc_port, req_params, data=None):
                 entry["sub_text_scale"] = min(500, int(entry["sub_text_scale"]) + 10)
             elif val_s == "subtitle-text-scale-down":
                 entry["sub_text_scale"] = max(10, int(entry["sub_text_scale"]) - 10)
+            elif val_s == "audiodelay-up":
+                entry["audio_delay_ms"] = min(10000, int(entry["audio_delay_ms"]) + 50)
+            elif val_s == "audiodelay-down":
+                entry["audio_delay_ms"] = max(-10000, int(entry["audio_delay_ms"]) - 50)
+            elif val_s == "subdelay-up":
+                entry["subtitle_delay_ms"] = min(10000, int(entry["subtitle_delay_ms"]) + 50)
+            elif val_s == "subdelay-down":
+                entry["subtitle_delay_ms"] = max(-10000, int(entry["subtitle_delay_ms"]) - 50)
+            elif val_s == "crop":
+                entry["crop_step"] = (int(entry["crop_step"]) + 1) % len(_CROP_CYCLE_LABELS)
+
+
+def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
+    """Apply absolute or relative audio/subtitle sync delay in milliseconds cleanly via VLC HTTP."""
+    is_audio = cmd_type == "audiodelay_ms"
+    vlc_cmd = "audiodelay" if is_audio else "subdelay"
+    state_field = "audio_delay_ms" if is_audio else "subtitle_delay_ms"
+
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        current_ms = int(entry[state_field])
+
+    if "delta" in req_params:
+        try:
+            delta_ms = int(req_params["delta"])
+        except Exception:
+            delta_ms = 0
+        target_ms = current_ms + delta_ms
+    else:
+        try:
+            target_ms = int(req_params.get("val", 0))
+        except Exception:
+            target_ms = 0
+
+    target_ms = max(-10000, min(10000, target_ms))
+    target_sec_str = f"{target_ms / 1000.0:.3f}"
+    data, code = _fetch_vlc_http(
+        "status.json",
+        params={"command": vlc_cmd, "val": target_sec_str},
+        vlc_port=vlc_port,
+        vlc_pass=vlc_pass,
+    )
+    if code < 400:
+        with _vlc_runtime_lock:
+            entry = _get_vlc_runtime_entry(vlc_port)
+            entry[state_field] = target_ms
+        if isinstance(data, dict):
+            _apply_vlc_runtime_state(vlc_port, data)
+            data[state_field] = target_ms
+    return data, code
 
 
 def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
@@ -593,6 +770,336 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
 
     if isinstance(data, dict):
         _apply_vlc_runtime_state(vlc_port, data)
+    return data, code
+
+
+# =============================================================================
+# Allowlisted Media Folder Browser, Recent Media & Safe Stream Opener
+# =============================================================================
+
+MEDIA_EXTENSIONS = frozenset({
+    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv", ".mpg", ".mpeg", ".3gp", ".ogv",
+    ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".opus", ".wma", ".alac",
+    ".m3u", ".m3u8", ".pls",
+})
+ALLOWED_STREAM_SCHEMES = frozenset({"http", "https", "rtsp", "rtsps", "rtp", "udp", "mms", "mmsh"})
+MAX_RECENT_MEDIA_ITEMS = 20
+_MEDIA_LIST_LOCK = threading.Lock()
+
+
+def get_allowed_media_folders():
+    st = load_settings()
+    raw = st.get("vlc_media_folders") or []
+    result = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        real_p = os.path.realpath(item.strip())
+        norm_key = os.path.normcase(real_p)
+        if norm_key not in seen and os.path.isdir(real_p):
+            seen.add(norm_key)
+            result.append(real_p)
+    return result
+
+
+def add_allowed_media_folder(raw_path):
+    candidate = str(raw_path or "").strip().strip('"').strip("'")
+    if not candidate:
+        raise ValueError("Folder path cannot be empty.")
+    real_p = os.path.realpath(candidate)
+    if not os.path.isdir(real_p):
+        raise ValueError(f"Directory does not exist on this PC: {candidate}")
+    with _MEDIA_LIST_LOCK:
+        st = load_settings()
+        existing = list(st.get("vlc_media_folders") or [])
+        norm_target = os.path.normcase(real_p)
+        cleaned = []
+        seen = set()
+        for item in existing:
+            if isinstance(item, str) and item.strip():
+                rp = os.path.realpath(item.strip())
+                nk = os.path.normcase(rp)
+                if nk not in seen:
+                    seen.add(nk)
+                    cleaned.append(rp)
+        if norm_target not in seen:
+            cleaned.append(real_p)
+        st["vlc_media_folders"] = cleaned
+        save_settings(st)
+    notify_web_subscribers("vlc_folders_changed", {"folders": cleaned})
+    return cleaned
+
+
+def remove_allowed_media_folder(raw_path):
+    candidate = str(raw_path or "").strip()
+    if not candidate:
+        return get_allowed_media_folders()
+    norm_target = os.path.normcase(os.path.realpath(candidate))
+    norm_raw = os.path.normcase(os.path.abspath(candidate))
+    with _MEDIA_LIST_LOCK:
+        st = load_settings()
+        cleaned = []
+        for item in st.get("vlc_media_folders") or []:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            rp = os.path.realpath(item.strip())
+            if os.path.normcase(rp) in (norm_target, norm_raw) or item.strip() == candidate:
+                continue
+            cleaned.append(rp)
+        st["vlc_media_folders"] = cleaned
+        save_settings(st)
+    notify_web_subscribers("vlc_folders_changed", {"folders": cleaned})
+    return cleaned
+
+
+def _resolve_safe_media_path(raw_path, allowed_folders=None):
+    """Canonicalize path and guarantee it sits strictly within an allowlisted PC folder."""
+    raw_str = str(raw_path or "").strip()
+    if not raw_str or "\x00" in raw_str:
+        raise PermissionError("Invalid media path.")
+    folders = allowed_folders if allowed_folders is not None else get_allowed_media_folders()
+    if not folders:
+        raise PermissionError("No media folders have been allowlisted in the PC Dashboard yet.")
+    real_target = os.path.realpath(raw_str)
+    for root in folders:
+        real_root = os.path.realpath(root)
+        try:
+            if os.path.commonpath([real_target, real_root]) == real_root:
+                return real_target, real_root
+        except ValueError:
+            continue
+    raise PermissionError("Access denied: path is outside allowlisted PC media folders.")
+
+
+def get_recent_media():
+    st = load_settings()
+    allowed = get_allowed_media_folders()
+    raw = st.get("vlc_recent_media") or []
+    result = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        target = str(item.get("target", "") or "").strip()
+        mtype = str(item.get("media_type", "") or "").strip().lower()
+        if not target or mtype not in ("file", "stream"):
+            continue
+        if mtype == "file":
+            try:
+                real_t, _ = _resolve_safe_media_path(target, allowed_folders=allowed)
+                if not os.path.isfile(real_t):
+                    continue
+                target = real_t
+            except PermissionError:
+                continue
+        result.append(
+            {
+                "target": target,
+                "name": str(item.get("name") or os.path.basename(target) or target),
+                "media_type": mtype,
+                "played_at": float(item.get("played_at") or 0),
+            }
+        )
+    return result[:MAX_RECENT_MEDIA_ITEMS]
+
+
+def record_recent_media(target, name, media_type):
+    clean_target = str(target or "").strip()
+    clean_type = str(media_type or "").strip().lower()
+    if not clean_target or clean_type not in ("file", "stream"):
+        return
+    clean_name = str(name or "").strip() or (os.path.basename(clean_target) if clean_type == "file" else clean_target)
+    with _MEDIA_LIST_LOCK:
+        st = load_settings()
+        existing = [item for item in (st.get("vlc_recent_media") or []) if isinstance(item, dict)]
+        filtered = [
+            item
+            for item in existing
+            if not (item.get("target") == clean_target and item.get("media_type") == clean_type)
+        ]
+        filtered.insert(
+            0,
+            {
+                "target": clean_target,
+                "name": clean_name,
+                "media_type": clean_type,
+                "played_at": time.time(),
+            },
+        )
+        st["vlc_recent_media"] = filtered[:MAX_RECENT_MEDIA_ITEMS]
+        save_settings(st)
+
+
+def normalize_stream_url(raw_url):
+    url = str(raw_url or "").strip()
+    if not url or any(c in url for c in ("\r", "\n", "\x00")):
+        raise ValueError("Invalid stream URL.")
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ALLOWED_STREAM_SCHEMES or not parsed.netloc:
+        raise ValueError("Only http(s), rtsp, rtp, udp, and mms stream URLs are allowed.")
+    host = (parsed.hostname or "").lower()
+    # Normalize mobile/short YouTube share links to canonical watch URLs for VLC lua playback
+    if host in ("youtu.be", "www.youtu.be"):
+        vid = parsed.path.strip("/").split("/")[0]
+        if vid:
+            qs = urllib.parse.parse_qs(parsed.query)
+            watch_params = {"v": vid}
+            if "t" in qs and qs["t"]:
+                watch_params["t"] = qs["t"][0]
+            return f"https://www.youtube.com/watch?{urllib.parse.urlencode(watch_params)}"
+    elif host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"):
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2 and parts[0] in ("shorts", "live"):
+            return f"https://www.youtube.com/watch?{urllib.parse.urlencode({'v': parts[1]})}"
+    return url
+
+
+def browse_allowed_media(folder_path=None):
+    allowed = get_allowed_media_folders()
+    recent = get_recent_media()
+    vlc_installed = check_vlc_installed()
+    folder_summaries = [{"name": os.path.basename(p) or p, "path": p} for p in allowed]
+
+    if not folder_path or not str(folder_path).strip():
+        return {
+            "current_folder": None,
+            "root_folder": None,
+            "parent_folder": None,
+            "folders": folder_summaries,
+            "entries": [],
+            "recent": recent,
+            "vlc_installed": vlc_installed,
+        }
+
+    real_dir, matched_root = _resolve_safe_media_path(folder_path, allowed_folders=allowed)
+    if not os.path.isdir(real_dir):
+        raise FileNotFoundError(f"Folder not found: {real_dir}")
+
+    if os.path.normcase(real_dir) == os.path.normcase(matched_root):
+        parent_folder = None
+    else:
+        cand_parent = os.path.dirname(real_dir)
+        try:
+            _resolve_safe_media_path(cand_parent, allowed_folders=[matched_root])
+            parent_folder = cand_parent
+        except PermissionError:
+            parent_folder = None
+
+    dirs = []
+    files = []
+    with os.scandir(real_dir) as it:
+        for entry in it:
+            if entry.name.startswith("."):
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    dirs.append(
+                        {
+                            "name": entry.name,
+                            "path": os.path.realpath(entry.path),
+                            "entry_type": "dir",
+                            "size_bytes": 0,
+                            "extension": "",
+                        }
+                    )
+                elif entry.is_file(follow_symlinks=False):
+                    _, ext = os.path.splitext(entry.name)
+                    if ext.lower() in MEDIA_EXTENSIONS:
+                        st_info = entry.stat(follow_symlinks=False)
+                        files.append(
+                            {
+                                "name": entry.name,
+                                "path": os.path.realpath(entry.path),
+                                "entry_type": "file",
+                                "size_bytes": int(st_info.st_size),
+                                "extension": ext.lower().lstrip("."),
+                            }
+                        )
+            except OSError:
+                continue
+
+    dirs.sort(key=lambda d: d["name"].lower())
+    files.sort(key=lambda f: f["name"].lower())
+
+    return {
+        "current_folder": real_dir,
+        "root_folder": matched_root,
+        "parent_folder": parent_folder,
+        "folders": folder_summaries,
+        "entries": dirs + files,
+        "recent": recent,
+        "vlc_installed": vlc_installed,
+    }
+
+
+def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_pass=None):
+    """Play or enqueue an allowlisted PC media file or safe stream URL in VLC (auto-launching VLC if needed)."""
+    resolved_port, resolved_pass = _resolve_vlc_target(port=vlc_port, password=vlc_pass)
+    raw_path = str(path or "").strip()
+    raw_url = str(url or "").strip()
+
+    if raw_path:
+        real_file, _ = _resolve_safe_media_path(raw_path)
+        if not os.path.isfile(real_file):
+            raise FileNotFoundError(f"Media file not found: {real_file}")
+        target_uri = pathlib.Path(real_file).as_uri()
+        display_name = os.path.basename(real_file)
+        media_type = "file"
+        recent_key = real_file
+    elif raw_url:
+        normalized_url = normalize_stream_url(raw_url)
+        target_uri = normalized_url
+        parsed = urllib.parse.urlparse(normalized_url)
+        display_name = parsed.netloc + (parsed.path if parsed.path and parsed.path != "/" else "")
+        if "youtube.com" in (parsed.hostname or "").lower():
+            vid = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
+            display_name = f"YouTube ({vid})" if vid else "YouTube Stream"
+        media_type = "stream"
+        recent_key = normalized_url
+    else:
+        raise ValueError("Provide a file path or a stream URL.")
+
+    launched_now = False
+    if not check_vlc_http_running(resolved_port):
+        launch_res = launch_vlc(
+            vlc_port=resolved_port,
+            vlc_pass=resolved_pass,
+            target_uri=None if enqueue else target_uri,
+            wait_timeout=4.5,
+        )
+        if not launch_res.get("launched"):
+            return {"error": launch_res.get("error", "Could not launch VLC"), "vlc_installed": False}, 502
+        launched_now = True
+
+    if launched_now and not enqueue:
+        # Target was passed on VLC CLI; fetch current status once HTTP is ready
+        data, code = _fetch_vlc_http("status.json", vlc_port=resolved_port, vlc_pass=resolved_pass)
+        if code >= 400:
+            data = {"state": "playing", "title": display_name, "launched": True}
+            code = 200
+    else:
+        cmd = "in_enqueue" if enqueue else "in_play"
+        data, code = _fetch_vlc_http(
+            "status.json",
+            params={"command": cmd, "input": target_uri},
+            vlc_port=resolved_port,
+            vlc_pass=resolved_pass,
+        )
+
+    if code < 400:
+        record_recent_media(recent_key, display_name, media_type)
+        if isinstance(data, dict):
+            _apply_vlc_runtime_state(resolved_port, data)
+            attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=True)
+            attach_vlc_end_action_metadata(data)
+            data["opened_name"] = display_name
+            data["opened_type"] = media_type
+        vlc_event_broker.notify_command(resolved_port, resolved_pass)
+    elif isinstance(data, dict):
+        attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=False)
+        attach_vlc_end_action_metadata(data)
+
     return data, code
 
 
@@ -1025,6 +1532,7 @@ class VlcEventBroker:
         last_instance_warning = None
         last_repeat = None
         last_loop = None
+        last_av_tools_sig = None
         last_end_action_sig = None
         last_push_time = 0.0
         conn = None
@@ -1071,6 +1579,12 @@ class VlcEventBroker:
                     curr_instance_warning = data.get("vlc_instance_warning", "")
                     curr_repeat = bool(data.get("repeat", False))
                     curr_loop = bool(data.get("loop", False))
+                    curr_av_tools_sig = (
+                        data.get("audio_delay_ms"),
+                        data.get("subtitle_delay_ms"),
+                        data.get("aspect_ratio"),
+                        data.get("crop_ratio"),
+                    )
                     curr_end_action = data.get("end_action") or {}
                     curr_end_action_sig = (
                         curr_end_action.get("armed"),
@@ -1092,6 +1606,7 @@ class VlcEventBroker:
                         or curr_sub != last_sub
                         or curr_sub_scale != last_sub_scale
                         or curr_stream_sig != last_stream_sig
+                        or curr_av_tools_sig != last_av_tools_sig
                     )
                     instances_changed = (
                         curr_instance_count != last_instance_count
@@ -1123,6 +1638,7 @@ class VlcEventBroker:
                         last_sub = curr_sub
                         last_sub_scale = curr_sub_scale
                         last_stream_sig = curr_stream_sig
+                        last_av_tools_sig = curr_av_tools_sig
                         last_instance_count = curr_instance_count
                         last_instance_warning = curr_instance_warning
                         last_repeat = curr_repeat
@@ -1161,6 +1677,7 @@ class VlcEventBroker:
                             "length": 0,
                             "volume": 0,
                             "vlc_offline": True,
+                            "vlc_installed": check_vlc_installed(),
                             "vlc_port": inst_info["vlc_port"],
                             "vlc_instance_count": curr_instance_count,
                             "end_action": curr_end_action,

@@ -48,6 +48,44 @@ data class VlcEndActionState(
     val warning: String? = null
 )
 
+data class VlcMediaFolder(
+    val name: String,
+    val path: String
+)
+
+data class VlcMediaEntry(
+    val name: String,
+    val path: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long = 0L,
+    val extension: String = ""
+)
+
+data class VlcRecentMediaItem(
+    val target: String,
+    val name: String,
+    val mediaType: String,
+    val playedAtSeconds: Double = 0.0
+)
+
+data class VlcMediaBrowseResult(
+    val currentFolder: String? = null,
+    val rootFolder: String? = null,
+    val parentFolder: String? = null,
+    val folders: List<VlcMediaFolder> = emptyList(),
+    val entries: List<VlcMediaEntry> = emptyList(),
+    val recent: List<VlcRecentMediaItem> = emptyList(),
+    val vlcInstalled: Boolean = true
+)
+
+data class VlcLaunchResult(
+    val launched: Boolean,
+    val running: Boolean,
+    val vlcInstalled: Boolean,
+    val vlcPort: Int? = null,
+    val error: String? = null
+)
+
 data class VlcStatus(
     val isConnected: Boolean = false,
     val latencyMs: Long? = null,
@@ -68,12 +106,17 @@ data class VlcStatus(
     val currentAudioTrackId: Int = -1,
     val currentSubtitleTrackId: Int = -1,
     val subtitleScalePercent: Int = 100,
+    val audioDelayMs: Int = 0,
+    val subtitleDelayMs: Int = 0,
+    val aspectRatio: String = "default",
+    val cropRatio: String = "Default",
     val hasReportedAudioTrack: Boolean = false,
     val hasReportedSubtitleTrack: Boolean = false,
     val hasReportedSubtitleScale: Boolean = false,
     val repeatEnabled: Boolean = false,
     val loopEnabled: Boolean = false,
     val endAction: VlcEndActionState = VlcEndActionState(),
+    val vlcInstalled: Boolean = true,
     val vlcInstanceCount: Int = 0,
     val vlcInstanceWarning: String? = null,
     val vlcPort: Int? = null,
