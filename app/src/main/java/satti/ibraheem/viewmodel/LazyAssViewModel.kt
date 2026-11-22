@@ -646,28 +646,6 @@ class LazyAssViewModel(
         showNotification("Subtitle scale reset to 100%")
     }
 
-    fun stepVlcAudioDelay(deltaMs: Int) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.stepAudioDelay(deltaMs)
-    }
-
-    fun resetVlcAudioDelay() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.resetAudioDelay()
-        showNotification("Audio delay reset to 0 ms")
-    }
-
-    fun stepVlcSubtitleDelay(deltaMs: Int) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.stepSubtitleDelay(deltaMs)
-    }
-
-    fun resetVlcSubtitleDelay() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.resetSubtitleDelay()
-        showNotification("Subtitle delay reset to 0 ms")
-    }
-
     fun setVlcAspectRatio(ratio: String) {
         triggerClickHaptic()
         vlcPlaybackRepo.setAspectRatio(ratio)
@@ -721,7 +699,6 @@ class LazyAssViewModel(
             return
         }
         triggerClickHaptic()
-        _uiState.update { it.copy(pendingSharedStreamUrl = null) }
         vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue) { success, message ->
             if (success) {
                 triggerSuccessHaptic()
@@ -730,23 +707,6 @@ class LazyAssViewModel(
                 triggerErrorHaptic()
                 showNotification(message, isError = true)
             }
-        }
-    }
-
-    fun clearPendingSharedStreamUrl() {
-        _uiState.update { it.copy(pendingSharedStreamUrl = null) }
-    }
-
-    fun handleSharedStreamIntentText(rawText: String?) {
-        val url = extractFirstStreamUrl(rawText) ?: return
-        setCurrentTabName("VLC")
-        val state = _uiState.value
-        val hasTarget = state.isSimulatedMode || state.selectedProfile != null
-        if (hasTarget) {
-            openVlcStreamUrl(url, enqueue = false)
-        } else {
-            _uiState.update { it.copy(pendingSharedStreamUrl = url) }
-            showNotification("Pair or select a PC to open the shared link in VLC.")
         }
     }
 
@@ -906,17 +866,5 @@ class LazyAssViewModel(
         vlcPlaybackRepo.stopStream()
         connectionCoordinator.onCleared()
         systemControlCoordinator.onCleared()
-    }
-
-    companion object {
-        private val STREAM_URL_REGEX = Regex(
-            """(?i)\b(?:https?|rtsp|rtsps|rtp|udp|mms|mmsh)://[^\s<>"]+"""
-        )
-
-        fun extractFirstStreamUrl(rawText: String?): String? {
-            if (rawText.isNullOrBlank()) return null
-            val match = STREAM_URL_REGEX.find(rawText.trim())?.value ?: return null
-            return match.trimEnd('.', ',', ')', ']', ';', '"', '\'')
-        }
     }
 }

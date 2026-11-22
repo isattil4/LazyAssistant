@@ -836,6 +836,136 @@ def remove_allowed_media_folder(raw_path):
     if not candidate:
         return get_allowed_media_folders()
     norm_target = os.path.normcase(os.path.realpath(candidate))
+    with _MEDIA_LIST_LOCK:
+        st = load_settings()
+        existing = list(st.get("vlc_media_folders") or [])
+        cleaned = []
+        seen = set()
+        for item in existing:
+            if isinstance(item, str) and item.strip():
+                rp = os.path.realpath(item.strip())
+                nk = os.path.normcase(rp)
+                if nk != norm_target and nk not in seen:
+                    seen.add(nk)
+                    cleaned.append(rp)
+        st["vlc_media_folders"] = cleaned
+        save_settings(st)
+    notify_web_subscribers("vlc_folders_changed", {"folders": cleaned})
+    return cleaned
+
+
+def pick_media_folder_dialog():
+    """Open a native OS folder selection dialog on the PC and return the chosen folder path, or None if cancelled."""
+    if sys.platform.startswith("win") or os.name == "nt":
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$owner = New-Object System.Windows.Forms.Form; "
+            "$owner.TopMost = $true; "
+            "$owner.StartPosition = 'Manual'; "
+            "$owner.Location = New-Object System.Drawing.Point(-32000, -32000); "
+            "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$dlg.Description = 'Select a media folder for Lazy Assistant'; "
+            "$dlg.ShowNewFolderButton = $false; "
+            "$res = $dlg.ShowDialog($owner); "
+            "$owner.Dispose(); "
+            "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }"
+        )
+        create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                creationflags=create_no_window,
+            )
+            if proc.returncode == 0:
+                chosen = (proc.stdout or "").strip()
+                return chosen or None
+        except FileNotFoundError:
+            pass
+        except subprocess.TimeoutExpired:
+            return None
+        except Exception:
+            pass
+
+    elif sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select a media folder for Lazy Assistant")'],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+            )
+            if proc.returncode == 0:
+                chosen = (proc.stdout or "").strip().rstrip("/")
+                return chosen or None
+            if "user canceled" in (proc.stderr or "").lower():
+                return None
+        except FileNotFoundError:
+            pass
+        except subprocess.TimeoutExpired:
+            return None
+        except Exception:
+            pass
+
+    else:
+        for cmd in (
+            ["zenity", "--file-selection", "--directory", "--title=Select a media folder for Lazy Assistant"],
+            ["kdialog", "--getexistingdirectory", os.path.expanduser("~"), "--title", "Select a media folder for Lazy Assistant"],
+        ):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=180,
+                )
+                if proc.returncode == 0:
+                    chosen = (proc.stdout or "").strip()
+                    return chosen or None
+                if proc.returncode == 1:
+                    return None
+            except FileNotFoundError:
+                continue
+            except subprocess.TimeoutExpired:
+                return None
+            except Exception:
+                continue
+
+    # Fallback to tkinter if available on desktop Python environments
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+            except Exception:
+                pass
+            chosen = filedialog.askdirectory(
+                parent=root,
+                title="Select a media folder for Lazy Assistant",
+                mustexist=True,
+            )
+            return str(chosen).strip() or None
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+    except Exception as exc:
+        raise RuntimeError(f"Native folder selection dialog is unavailable: {exc}") from exc
+    norm_target = os.path.normcase(os.path.realpath(candidate))
     norm_raw = os.path.normcase(os.path.abspath(candidate))
     with _MEDIA_LIST_LOCK:
         st = load_settings()
@@ -938,20 +1068,6 @@ def normalize_stream_url(raw_url):
     scheme = (parsed.scheme or "").lower()
     if scheme not in ALLOWED_STREAM_SCHEMES or not parsed.netloc:
         raise ValueError("Only http(s), rtsp, rtp, udp, and mms stream URLs are allowed.")
-    host = (parsed.hostname or "").lower()
-    # Normalize mobile/short YouTube share links to canonical watch URLs for VLC lua playback
-    if host in ("youtu.be", "www.youtu.be"):
-        vid = parsed.path.strip("/").split("/")[0]
-        if vid:
-            qs = urllib.parse.parse_qs(parsed.query)
-            watch_params = {"v": vid}
-            if "t" in qs and qs["t"]:
-                watch_params["t"] = qs["t"][0]
-            return f"https://www.youtube.com/watch?{urllib.parse.urlencode(watch_params)}"
-    elif host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"):
-        parts = [p for p in parsed.path.split("/") if p]
-        if len(parts) >= 2 and parts[0] in ("shorts", "live"):
-            return f"https://www.youtube.com/watch?{urllib.parse.urlencode({'v': parts[1]})}"
     return url
 
 
@@ -1052,9 +1168,6 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
         target_uri = normalized_url
         parsed = urllib.parse.urlparse(normalized_url)
         display_name = parsed.netloc + (parsed.path if parsed.path and parsed.path != "/" else "")
-        if "youtube.com" in (parsed.hostname or "").lower():
-            vid = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
-            display_name = f"YouTube ({vid})" if vid else "YouTube Stream"
         media_type = "stream"
         recent_key = normalized_url
     else:

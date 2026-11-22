@@ -53,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -109,12 +108,6 @@ fun VlcScreen(
     var showEndActionSheet by rememberSaveable { mutableStateOf(false) }
     var showMediaBrowserSheet by rememberSaveable { mutableStateOf(false) }
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(state.pendingSharedStreamUrl) {
-        if (!state.pendingSharedStreamUrl.isNullOrBlank()) {
-            showMediaBrowserSheet = true
-        }
-    }
 
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
@@ -424,7 +417,7 @@ fun VlcScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = "AV Tools",
+                                text = "Video Tools",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
@@ -498,23 +491,17 @@ fun VlcScreen(
         show = showMediaBrowserSheet,
         browse = state.vlcMediaBrowse,
         isLoading = state.isBrowsingVlcMedia,
-        pendingStreamUrl = state.pendingSharedStreamUrl,
         onDismiss = { showMediaBrowserSheet = false },
         onBrowse = actions.onBrowseMedia,
         onOpenMediaPath = actions.onOpenMediaPath,
-        onOpenStreamUrl = actions.onOpenStreamUrl,
-        onClearPendingSharedStreamUrl = actions.onClearPendingSharedStreamUrl
+        onOpenStreamUrl = actions.onOpenStreamUrl
     )
 
-    // AV Sync Delay, Aspect Ratio & Crop Tools Bottom Sheet
+    // Aspect Ratio & Crop Tools Bottom Sheet
     VlcToolsSheet(
         show = showToolsSheet,
         vlc = vlc,
         onDismiss = { showToolsSheet = false },
-        onStepAudioDelay = actions.onStepAudioDelay,
-        onResetAudioDelay = actions.onResetAudioDelay,
-        onStepSubtitleDelay = actions.onStepSubtitleDelay,
-        onResetSubtitleDelay = actions.onResetSubtitleDelay,
         onSetAspectRatio = actions.onSetAspectRatio,
         onCycleAspectRatio = actions.onCycleAspectRatio,
         onCycleCrop = actions.onCycleCrop

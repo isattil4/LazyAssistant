@@ -106,8 +106,6 @@ data class VlcStatus(
     val currentAudioTrackId: Int = -1,
     val currentSubtitleTrackId: Int = -1,
     val subtitleScalePercent: Int = 100,
-    val audioDelayMs: Int = 0,
-    val subtitleDelayMs: Int = 0,
     val aspectRatio: String = "default",
     val cropRatio: String = "Default",
     val hasReportedAudioTrack: Boolean = false,

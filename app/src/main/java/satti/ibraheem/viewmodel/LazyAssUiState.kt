@@ -47,7 +47,6 @@ data class LazyAssUiState(
     val vlcMediaBrowse: VlcMediaBrowseResult = VlcMediaBrowseResult(),
     val isBrowsingVlcMedia: Boolean = false,
     val isLaunchingVlc: Boolean = false,
-    val pendingSharedStreamUrl: String? = null,
     val selectedAudioTrackId: Int? = null,
     val selectedSubtitleTrackId: Int? = null,
     val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled

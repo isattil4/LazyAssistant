@@ -1136,20 +1136,20 @@ class ServerIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(bad_scheme.status_code, 400)
 
-            # Open YouTube share link when VLC HTTP is running -> normalizes to watch URL & records recent
+            # Open HTTP stream URL when VLC HTTP is running -> calls in_play & records recent
             with patch("server.vlc.check_vlc_http_running", return_value=True), patch(
                 "server.vlc._fetch_vlc_http", return_value=({"state": "playing"}, 200)
             ) as mock_vlc_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
-                yt_resp = self.client.post(
+                stream_resp = self.client.post(
                     "/vlc/open",
-                    json={"url": "https://youtu.be/dQw4w9WgXcQ?t=12"},
+                    json={"url": "https://streams.videolan.org/streams/mp4/sample.mp4"},
                     headers=mob_headers,
                     environ_base={"REMOTE_ADDR": "192.168.1.40"},
                 )
-            self.assertEqual(yt_resp.status_code, 200)
+            self.assertEqual(stream_resp.status_code, 200)
             called_params = mock_vlc_http.call_args.kwargs["params"]
             self.assertEqual(called_params["command"], "in_play")
-            self.assertIn("youtube.com/watch?v=dQw4w9WgXcQ", called_params["input"])
+            self.assertEqual(called_params["input"], "https://streams.videolan.org/streams/mp4/sample.mp4")
 
             # Remove allowlisted folder
             rem_resp = self.client.post(
@@ -1229,6 +1229,99 @@ class ServerIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(r_crop.status_code, 200)
             self.assertNotEqual(r_crop.get_json()["crop_ratio"], "Default")
+
+    def test_web_vlc_folder_picker_endpoint(self):
+        with tempfile.TemporaryDirectory() as picked_dir:
+            # 1. Cancelled dialog returns cancelled=True without modifying folders
+            with patch("server.routes_web.pick_media_folder_dialog", return_value=None):
+                cancel_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(cancel_resp.status_code, 200)
+            self.assertTrue(cancel_resp.get_json()["cancelled"])
+
+            # 2. Chosen folder is automatically added to allowlist
+            with patch("server.routes_web.pick_media_folder_dialog", return_value=picked_dir):
+                ok_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(ok_resp.status_code, 200)
+            ok_data = ok_resp.get_json()
+            self.assertFalse(ok_data["cancelled"])
+            self.assertIn(os.path.realpath(picked_dir), ok_data["vlc_media_folders"])
+
+            # 3. Headless unavailable dialog returns 501 with picker_unavailable flag
+            with patch("server.routes_web.pick_media_folder_dialog", side_effect=RuntimeError("no display")):
+                err_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(err_resp.status_code, 501)
+            self.assertTrue(err_resp.get_json()["picker_unavailable"])
+
+    def test_server_log_retention_keeps_one_month_only(self):
+        from datetime import datetime, timedelta
+        from logging.handlers import TimedRotatingFileHandler
+        import server.config as cfg
+
+        with tempfile.TemporaryDirectory() as tmp_log_dir:
+            now_dt = datetime(2026, 11, 22, 12, 0, 0)
+            now_ts = now_dt.timestamp()
+            old_ts = (now_dt - timedelta(days=35)).timestamp()
+            recent_ts = (now_dt - timedelta(days=5)).timestamp()
+
+            old_rotated = os.path.join(tmp_log_dir, "lazy_assistant_server.log.2026-10-10")
+            recent_rotated = os.path.join(tmp_log_dir, "lazy_assistant_server.log.2026-11-17")
+            with open(old_rotated, "w", encoding="utf-8") as f:
+                f.write("old rotated log\n")
+            with open(recent_rotated, "w", encoding="utf-8") as f:
+                f.write("recent rotated log\n")
+            os.utime(old_rotated, (old_ts, old_ts))
+            os.utime(recent_rotated, (recent_ts, recent_ts))
+
+            active_log = os.path.join(tmp_log_dir, "lazy_assistant_server.log")
+            old_str = (now_dt - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S,000")
+            recent_str = (now_dt - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S,000")
+            with open(active_log, "w", encoding="utf-8") as f:
+                f.write(f"{old_str} [INFO] Very old server event\n")
+                f.write("Traceback line belonging to old event\n")
+                f.write(f"{recent_str} [INFO] Recent server event\n")
+                f.write("Continuation line belonging to recent event\n")
+
+            removed = cfg.prune_old_server_logs(tmp_log_dir, retention_days=30, now_ts=now_ts)
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(old_rotated))
+            self.assertTrue(os.path.exists(recent_rotated))
+
+            with open(active_log, "r", encoding="utf-8") as f:
+                remaining = f.read()
+            self.assertNotIn("Very old server event", remaining)
+            self.assertNotIn("Traceback line belonging to old event", remaining)
+            self.assertIn("Recent server event", remaining)
+            self.assertIn("Continuation line belonging to recent event", remaining)
+
+            # Verify setup_logging attaches a daily TimedRotatingFileHandler with 30-day backupCount
+            test_logger_name = "lazy_assistant"
+            orig_handlers = list(cfg.logging.getLogger(test_logger_name).handlers)
+            cfg.logging.getLogger(test_logger_name).handlers.clear()
+            try:
+                configured = cfg.setup_logging(tmp_log_dir)
+                file_handlers = [h for h in configured.handlers if isinstance(h, TimedRotatingFileHandler)]
+                self.assertEqual(len(file_handlers), 1)
+                self.assertEqual(file_handlers[0].backupCount, 30)
+                self.assertEqual(file_handlers[0].when, "D")
+                for h in configured.handlers:
+                    try:
+                        h.close()
+                    except Exception:
+                        pass
+            finally:
+                cfg.logging.getLogger(test_logger_name).handlers[:] = orig_handlers
 
 
 if __name__ == "__main__":

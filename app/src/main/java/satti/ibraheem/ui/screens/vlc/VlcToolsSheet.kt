@@ -23,8 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,17 +31,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,10 +66,6 @@ fun VlcToolsSheet(
     show: Boolean,
     vlc: VlcStatus,
     onDismiss: () -> Unit,
-    onStepAudioDelay: (Int) -> Unit,
-    onResetAudioDelay: () -> Unit,
-    onStepSubtitleDelay: (Int) -> Unit,
-    onResetSubtitleDelay: () -> Unit,
     onSetAspectRatio: (String) -> Unit,
     onCycleAspectRatio: () -> Unit,
     onCycleCrop: () -> Unit
@@ -108,52 +98,20 @@ fun VlcToolsSheet(
                 )
                 Column {
                     Text(
-                        text = "VLC AV & Sync Tools",
+                        text = "VLC Video Tools",
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Fine-tune audio/subtitle sync delay, aspect ratio, and video crop",
+                        text = "Adjust video aspect ratio and crop frame presets",
                         style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
-
-            // Audio Sync Delay
-            DelayControlSection(
-                title = "AUDIO SYNC DELAY (MS)",
-                icon = Icons.Default.GraphicEq,
-                accent = PulseAmber,
-                delayMs = vlc.audioDelayMs,
-                valueTestTag = "vlc_audio_delay_value",
-                buttonTagPrefix = "vlc_audio_delay",
-                onStepDelay = onStepAudioDelay,
-                onResetDelay = onResetAudioDelay
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-            HorizontalDivider(color = PulseBorder)
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Subtitle Sync Delay
-            DelayControlSection(
-                title = "SUBTITLE SYNC DELAY (MS)",
-                icon = Icons.Default.Subtitles,
-                accent = PulseCyan,
-                delayMs = vlc.subtitleDelayMs,
-                valueTestTag = "vlc_subtitle_delay_value",
-                buttonTagPrefix = "vlc_subtitle_delay",
-                onStepDelay = onStepSubtitleDelay,
-                onResetDelay = onResetSubtitleDelay
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-            HorizontalDivider(color = PulseBorder)
-            Spacer(modifier = Modifier.height(16.dp))
 
             // Aspect Ratio Section
             Row(
@@ -307,151 +265,5 @@ fun VlcToolsSheet(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun DelayControlSection(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accent: Color,
-    delayMs: Int,
-    valueTestTag: String,
-    buttonTagPrefix: String,
-    onStepDelay: (Int) -> Unit,
-    onResetDelay: () -> Unit
-) {
-    val formattedDelay = when {
-        delayMs > 0 -> "+$delayMs ms"
-        else -> "$delayMs ms"
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                    letterSpacing = 1.sp
-                )
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(accent.copy(alpha = 0.14f))
-                .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Text(
-                text = formattedDelay,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = accent,
-                    fontWeight = FontWeight.Bold
-                ),
-                modifier = Modifier.testTag(valueTestTag)
-            )
-        }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        DelayStepButton(
-            label = "-100",
-            description = "Decrease delay by 100 milliseconds",
-            onClick = { onStepDelay(-100) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("${buttonTagPrefix}_minus_100")
-        )
-        DelayStepButton(
-            label = "-50",
-            description = "Decrease delay by 50 milliseconds",
-            onClick = { onStepDelay(-50) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("${buttonTagPrefix}_minus_50")
-        )
-        FilledTonalButton(
-            onClick = onResetDelay,
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = if (delayMs == 0) accent.copy(alpha = 0.18f) else PulseCardBgElevated,
-                contentColor = if (delayMs == 0) accent else TextPrimaryDark
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .semantics { contentDescription = "Reset delay to 0 milliseconds" }
-                .testTag("${buttonTagPrefix}_reset")
-        ) {
-            Text(
-                text = "0ms",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-        }
-        DelayStepButton(
-            label = "+50",
-            description = "Increase delay by 50 milliseconds",
-            onClick = { onStepDelay(50) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("${buttonTagPrefix}_plus_50")
-        )
-        DelayStepButton(
-            label = "+100",
-            description = "Increase delay by 100 milliseconds",
-            onClick = { onStepDelay(100) },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("${buttonTagPrefix}_plus_100")
-        )
-    }
-}
-
-@Composable
-private fun DelayStepButton(
-    label: String,
-    description: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    OutlinedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .semantics { contentDescription = description }
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                color = TextPrimaryDark,
-                fontWeight = FontWeight.SemiBold
-            ),
-            maxLines = 1
-        )
     }
 }

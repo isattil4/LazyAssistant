@@ -689,52 +689,6 @@ class VlcPlaybackRepository internal constructor(
         )
     }
 
-    fun stepAudioDelay(deltaMs: Int) {
-        val next = (_vlcStatus.value.audioDelayMs + deltaMs).coerceIn(-10000, 10000)
-        _vlcStatus.update { it.copy(audioDelayMs = next) }
-        if (isSimulatedMode) return
-
-        dispatchVlcCommand(
-            command = "audiodelay_ms",
-            params = mapOf("delta" to deltaMs.toString()),
-            forceApplyStatus = true
-        )
-    }
-
-    fun resetAudioDelay() {
-        _vlcStatus.update { it.copy(audioDelayMs = 0) }
-        if (isSimulatedMode) return
-
-        dispatchVlcCommand(
-            command = "audiodelay_ms",
-            params = mapOf("val" to "0"),
-            forceApplyStatus = true
-        )
-    }
-
-    fun stepSubtitleDelay(deltaMs: Int) {
-        val next = (_vlcStatus.value.subtitleDelayMs + deltaMs).coerceIn(-10000, 10000)
-        _vlcStatus.update { it.copy(subtitleDelayMs = next) }
-        if (isSimulatedMode) return
-
-        dispatchVlcCommand(
-            command = "subdelay_ms",
-            params = mapOf("delta" to deltaMs.toString()),
-            forceApplyStatus = true
-        )
-    }
-
-    fun resetSubtitleDelay() {
-        _vlcStatus.update { it.copy(subtitleDelayMs = 0) }
-        if (isSimulatedMode) return
-
-        dispatchVlcCommand(
-            command = "subdelay_ms",
-            params = mapOf("val" to "0"),
-            forceApplyStatus = true
-        )
-    }
-
     fun setAspectRatio(ratio: String) {
         val normalized = ratio.ifBlank { "default" }
         _vlcStatus.update { it.copy(aspectRatio = normalized) }
@@ -839,7 +793,7 @@ class VlcPlaybackRepository internal constructor(
                 entries = demoEntries,
                 recent = listOf(
                     VlcRecentMediaItem("/Simulated/Movies/Interstellar (2014).mkv", "Interstellar (2014).mkv", "file"),
-                    VlcRecentMediaItem("https://www.youtube.com/watch?v=zSWdZVtXT7E", "YouTube (zSWdZVtXT7E)", "stream")
+                    VlcRecentMediaItem("https://streams.videolan.org/streams/mp4/Mr_MrsSmith-h264_aac.mp4", "Sample Video Stream", "stream")
                 ),
                 vlcInstalled = true
             )

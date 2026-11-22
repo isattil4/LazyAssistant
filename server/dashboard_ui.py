@@ -823,11 +823,16 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
         </div>
 
         <div style="border-top: 1px solid var(--border); padding-top: 14px; margin-bottom: 10px;">
-          <label class="field-label" for="vlcMediaFolderInput">Allowed Media Folders (Phone Browser)</label>
-          <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
-            Only folders explicitly added here can be browsed or played from your phone.
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;">
+            <div>
+              <label class="field-label" style="margin-bottom: 2px;">Allowed Media Folders (Phone Browser)</label>
+              <div style="font-size: 12px; color: var(--text-muted);">
+                Only folders explicitly selected here can be browsed or played from your phone.
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPickMediaFolder" onclick="pickAndAddMediaFolder()">Select Folder...</button>
           </div>
-          <div class="input-group" style="margin-bottom: 8px;">
+          <div class="input-group" id="vlcMediaFolderFallback" style="display: none; margin-bottom: 8px;">
             <input type="text" id="vlcMediaFolderInput" placeholder="e.g. D:\Movies or /home/user/Videos" autocomplete="off">
             <button type="button" class="btn btn-secondary btn-sm" id="btnAddMediaFolder" onclick="addMediaFolder()">Add Folder</button>
           </div>
@@ -1477,6 +1482,43 @@ function renderAllowedMediaFolders(folders) {
     row.appendChild(btn);
     container.appendChild(row);
   });
+}
+
+async function pickAndAddMediaFolder() {
+  const btn = document.getElementById('btnPickMediaFolder');
+  const origLabel = btn ? btn.textContent : 'Select Folder...';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Opening dialog...';
+  }
+  try {
+    const res = await fetch('/api/web/vlc/folders/pick', {
+      method: 'POST',
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      body: '{}'
+    });
+    const result = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (result.cancelled) {
+        return;
+      }
+      showToast('Media folder added to allowlist.');
+      await fetchState();
+    } else if (result.picker_unavailable) {
+      const fb = document.getElementById('vlcMediaFolderFallback');
+      if (fb) fb.style.display = 'flex';
+      showToast('Folder dialog unavailable in this headless environment; enter path below.', true);
+    } else {
+      showToast(result.error || 'Failed to select folder.', true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origLabel;
+    }
+  }
 }
 
 async function addMediaFolder() {

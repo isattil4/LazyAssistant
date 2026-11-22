@@ -239,11 +239,7 @@ class VlcTrackSelectorSheetTest {
     }
 
     @Test
-    fun vlcToolsSheet_invokesDelayAspectRatioAndCropCallbacks() {
-        val audioSteps = mutableListOf<Int>()
-        var audioReset = false
-        val subSteps = mutableListOf<Int>()
-        var subReset = false
+    fun vlcToolsSheet_invokesAspectRatioAndCropCallbacks_withoutSyncDelayControls() {
         var selectedAspect: String? = null
         var aspectCycled = false
         var cropCycled = false
@@ -254,16 +250,10 @@ class VlcTrackSelectorSheetTest {
                     show = true,
                     vlc = VlcStatus(
                         isConnected = true,
-                        audioDelayMs = 50,
-                        subtitleDelayMs = -100,
                         aspectRatio = "16:9",
                         cropRatio = "4:3"
                     ),
                     onDismiss = {},
-                    onStepAudioDelay = { audioSteps.add(it) },
-                    onResetAudioDelay = { audioReset = true },
-                    onStepSubtitleDelay = { subSteps.add(it) },
-                    onResetSubtitleDelay = { subReset = true },
                     onSetAspectRatio = { selectedAspect = it },
                     onCycleAspectRatio = { aspectCycled = true },
                     onCycleCrop = { cropCycled = true }
@@ -272,25 +262,13 @@ class VlcTrackSelectorSheetTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("vlc_audio_delay_value").assertIsDisplayed()
-        composeRule.onNodeWithText("+50 ms").assertIsDisplayed()
-        composeRule.onNodeWithText("-100 ms").assertIsDisplayed()
-        composeRule.onNodeWithTag("vlc_audio_delay_plus_50").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_audio_delay_minus_100").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_audio_delay_reset").performScrollTo().performClick()
-
-        composeRule.onNodeWithTag("vlc_subtitle_delay_plus_100").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_subtitle_delay_minus_50").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_subtitle_delay_reset").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_audio_delay_value").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_subtitle_delay_value").assertDoesNotExist()
 
         composeRule.onNodeWithTag("vlc_aspect_ratio_4_3").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_aspect_ratio_cycle").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_crop_cycle_button").performScrollTo().performClick()
 
-        assertEquals(listOf(50, -100), audioSteps)
-        assertTrue(audioReset)
-        assertEquals(listOf(100, -50), subSteps)
-        assertTrue(subReset)
         assertEquals("4:3", selectedAspect)
         assertTrue(aspectCycled)
         assertTrue(cropCycled)
@@ -331,7 +309,7 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithTag("vlc_media_tab_stream").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_stream_url_input").performScrollTo()
-            .performTextInput("https://youtu.be/dQw4w9WgXcQ")
+            .performTextInput("https://streams.videolan.org/streams/mp4/sample.mp4")
         composeRule.onNodeWithTag("vlc_stream_queue_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_stream_play_button").performScrollTo().performClick()
 
@@ -339,8 +317,8 @@ class VlcTrackSelectorSheetTest {
         assertTrue(browsedPaths.contains(null))
         assertEquals(
             listOf(
-                "https://youtu.be/dQw4w9WgXcQ" to true,
-                "https://youtu.be/dQw4w9WgXcQ" to false
+                "https://streams.videolan.org/streams/mp4/sample.mp4" to true,
+                "https://streams.videolan.org/streams/mp4/sample.mp4" to false
             ),
             openedStreams
         )

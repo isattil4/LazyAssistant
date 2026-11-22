@@ -37,6 +37,7 @@ from server.vlc import (
     get_allowed_media_folders,
     get_vlc_end_action_state,
     get_vlc_instance_info,
+    pick_media_folder_dialog,
     remove_allowed_media_folder,
 )
 
@@ -314,6 +315,34 @@ def register_web_routes(app):
         try:
             folders = add_allowed_media_folder(data.get("path", ""))
             return jsonify({"status": "ok", "vlc_media_folders": folders})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @app.route("/api/web/vlc/folders/pick", methods=["POST"])
+    def api_web_vlc_folders_pick():
+        try:
+            chosen = pick_media_folder_dialog()
+            if not chosen:
+                return jsonify(
+                    {
+                        "status": "cancelled",
+                        "cancelled": True,
+                        "vlc_media_folders": get_allowed_media_folders(),
+                    }
+                )
+            folders = add_allowed_media_folder(chosen)
+            return jsonify(
+                {
+                    "status": "ok",
+                    "cancelled": False,
+                    "path": chosen,
+                    "vlc_media_folders": folders,
+                }
+            )
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc), "picker_unavailable": True}), 501
         except ValueError as ve:
             return jsonify({"error": str(ve)}), 400
         except Exception as exc:

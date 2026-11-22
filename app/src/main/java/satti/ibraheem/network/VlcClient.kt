@@ -18,7 +18,6 @@ import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
-import kotlin.math.roundToInt
 
 class VlcClient(
     private val client: OkHttpClient = NetworkClientProvider.sharedClient,
@@ -554,21 +553,6 @@ class VlcClient(
                 else -> "No Media Playing"
             }
 
-            val audioDelayMs = when {
-                json.has("audio_delay_ms") && !json.isNull("audio_delay_ms") -> json.optInt("audio_delay_ms", 0)
-                json.has("audiodelay") && !json.isNull("audiodelay") ->
-                    (json.optDouble("audiodelay", 0.0) * 1000.0).roundToInt()
-                else -> 0
-            }.coerceIn(-10000, 10000)
-
-            val subtitleDelayMs = when {
-                json.has("subtitle_delay_ms") && !json.isNull("subtitle_delay_ms") ->
-                    json.optInt("subtitle_delay_ms", 0)
-                json.has("subtitledelay") && !json.isNull("subtitledelay") ->
-                    (json.optDouble("subtitledelay", 0.0) * 1000.0).roundToInt()
-                else -> 0
-            }.coerceIn(-10000, 10000)
-
             val aspectRatio = json.optString("aspect_ratio", "")
                 .ifBlank { json.optString("aspectratio", "default") }
                 .ifBlank { "default" }
@@ -594,8 +578,6 @@ class VlcClient(
                 currentAudioTrackId = resolvedAudioId,
                 currentSubtitleTrackId = resolvedSubtitleId,
                 subtitleScalePercent = (reportedSubtitleScale ?: 100).coerceIn(10, 500),
-                audioDelayMs = audioDelayMs,
-                subtitleDelayMs = subtitleDelayMs,
                 aspectRatio = aspectRatio,
                 cropRatio = cropRatio,
                 hasReportedAudioTrack = reportedAudioId != null,

@@ -81,12 +81,10 @@ fun VlcMediaBrowserSheet(
     show: Boolean,
     browse: VlcMediaBrowseResult,
     isLoading: Boolean,
-    pendingStreamUrl: String? = null,
     onDismiss: () -> Unit,
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
-    onOpenStreamUrl: (String, Boolean) -> Unit,
-    onClearPendingSharedStreamUrl: () -> Unit = {}
+    onOpenStreamUrl: (String, Boolean) -> Unit
 ) {
     if (!show) return
 
@@ -96,14 +94,6 @@ fun VlcMediaBrowserSheet(
     LaunchedEffect(show) {
         if (show) {
             onBrowse(browse.currentFolder)
-        }
-    }
-
-    LaunchedEffect(show, pendingStreamUrl) {
-        if (show && !pendingStreamUrl.isNullOrBlank()) {
-            streamUrlInput = pendingStreamUrl
-            selectedTab = 2
-            onClearPendingSharedStreamUrl()
         }
     }
 
@@ -146,7 +136,7 @@ fun VlcMediaBrowserSheet(
                             )
                         )
                         Text(
-                            text = "Browse allowed PC folders, recent items, or YouTube/stream URLs",
+                            text = "Browse allowed PC folders, recent items, or open a stream URL",
                             style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                         )
                     }
@@ -375,7 +365,7 @@ private fun FoldersTabContent(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Paste YouTube / Stream URL Instead")
+                        Text("Paste Stream URL Instead")
                     }
                 }
             }
@@ -617,7 +607,7 @@ private fun StreamTabContent(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "OPEN STREAM OR YOUTUBE LINK",
+            text = "OPEN STREAM URL",
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.Bold,
                 color = PulseCyan,
@@ -625,7 +615,7 @@ private fun StreamTabContent(
             )
         )
         Text(
-            text = "Paste any YouTube link or HTTP / RTSP / UDP stream URL. You can also share directly from YouTube to Lazy Assistant.",
+            text = "Paste an HTTP, HTTPS, RTSP, RTP, UDP, or MMS stream URL to play directly in VLC.",
             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
         )
 
@@ -633,8 +623,8 @@ private fun StreamTabContent(
             value = streamUrlInput,
             onValueChange = onUrlChange,
             singleLine = true,
-            label = { Text("Stream or YouTube URL") },
-            placeholder = { Text("https://youtu.be/... or rtsp://...") },
+            label = { Text("Stream URL") },
+            placeholder = { Text("https://example.com/stream.m3u8 or rtsp://...") },
             trailingIcon = {
                 if (streamUrlInput.isNotEmpty()) {
                     IconButton(

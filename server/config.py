@@ -1,12 +1,14 @@
 # Central configuration, CLI parsing, thread-safe runtime state, and cached JSON config storage for clients and settings.
 import argparse
 import copy
+from datetime import datetime
 import json
 import logging
-from logging.handlers import RotatingFileHandler
+from logging.handlers import TimedRotatingFileHandler
 import os
 import platform
 import queue
+import re
 import secrets
 import shutil
 import subprocess
@@ -111,6 +113,75 @@ SETTINGS_FILE = os.path.join(USER_DATA_DIR, "settings.json")
 CERT_FILE = os.path.join(USER_DATA_DIR, "cert.pem")
 KEY_FILE = os.path.join(USER_DATA_DIR, "key.pem")
 LOG_FILE = os.path.join(USER_DATA_DIR, "lazy_assistant_server.log")
+LOG_RETENTION_DAYS = 30
+_LOG_LINE_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+
+
+def prune_old_server_logs(log_dir, retention_days=LOG_RETENTION_DAYS, now_ts=None):
+    """Remove rotated server logs and in-file log entries older than retention_days (default 30 days)."""
+    if not log_dir or not os.path.isdir(log_dir):
+        return 0
+    now = time.time() if now_ts is None else float(now_ts)
+    cutoff = now - (max(1, int(retention_days)) * 86400.0)
+    removed_files = 0
+
+    try:
+        entries = os.listdir(log_dir)
+    except OSError:
+        entries = []
+
+    for name in entries:
+        if not name.startswith("lazy_assistant_server.log."):
+            continue
+        full_path = os.path.join(log_dir, name)
+        if not os.path.isfile(full_path):
+            continue
+        try:
+            if os.path.getmtime(full_path) < cutoff:
+                os.unlink(full_path)
+                removed_files += 1
+        except OSError:
+            pass
+
+    active_log = os.path.join(log_dir, "lazy_assistant_server.log")
+    if os.path.isfile(active_log):
+        try:
+            file_mtime = os.path.getmtime(active_log)
+            with open(active_log, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+
+            kept = []
+            keep_continuation = file_mtime >= cutoff
+            dropped_any = False
+            for line in lines:
+                match = _LOG_LINE_TS_RE.match(line)
+                if match:
+                    try:
+                        entry_ts = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+                        keep_continuation = entry_ts >= cutoff
+                    except ValueError:
+                        pass
+                if keep_continuation:
+                    kept.append(line)
+                else:
+                    dropped_any = True
+
+            if dropped_any:
+                fd, tmp_path = tempfile.mkstemp(prefix=".log_prune_", dir=log_dir)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as out_f:
+                        out_f.writelines(kept)
+                    os.replace(tmp_path, active_log)
+                except Exception:
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.unlink(tmp_path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    return removed_files
 
 
 def setup_logging(log_dir):
@@ -123,10 +194,12 @@ def setup_logging(log_dir):
 
     try:
         os.makedirs(log_dir, exist_ok=True)
-        file_handler = RotatingFileHandler(
+        prune_old_server_logs(log_dir, retention_days=LOG_RETENTION_DAYS)
+        file_handler = TimedRotatingFileHandler(
             os.path.join(log_dir, "lazy_assistant_server.log"),
-            maxBytes=1_000_000,
-            backupCount=3,
+            when="D",
+            interval=1,
+            backupCount=LOG_RETENTION_DAYS,
             encoding="utf-8",
         )
         file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
