@@ -1267,13 +1267,42 @@ class ServerIntegrationTests(unittest.TestCase):
             # 4. Direct call to pick_media_folder_dialog() exercises Windows PowerShell & Linux branches (verifies sys import)
             fake_win_proc = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
             with patch.object(server_vlc.sys, "platform", "win32"), patch(
-                "server.vlc.shutil.which", return_value="powershell.exe"
+                "server.vlc.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
             ), patch("server.vlc.subprocess.run", return_value=fake_win_proc) as mock_run:
                 win_chosen = server_vlc.pick_media_folder_dialog()
             self.assertEqual(win_chosen, picked_dir)
-            ps_cmd = mock_run.call_args.args[0][-1]
+            ps_args = mock_run.call_args.args[0]
+            ps_cmd = ps_args[-1]
+            self.assertIn("-NonInteractive", ps_args)
+            self.assertEqual(mock_run.call_args.kwargs.get("stdin"), server_vlc.subprocess.DEVNULL)
             self.assertIn("System.Windows.Forms", ps_cmd)
             self.assertIn("System.Drawing", ps_cmd)
+            self.assertIn("CenterScreen", ps_cmd)
+            self.assertIn("ShowInTaskbar = $true", ps_cmd)
+            self.assertNotIn("-32000", ps_cmd)
+
+            # PowerShell failure falls back to subprocess tkinter (never in-thread tk.Tk())
+            ps_fail = unittest.mock.MagicMock(returncode=1, stdout="", stderr="ps blocked")
+            tk_ok = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
+            with patch.object(server_vlc.sys, "platform", "win32"), patch(
+                "server.vlc.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
+            ), patch("server.vlc.subprocess.run", side_effect=[ps_fail, tk_ok]) as mock_fb_run:
+                fb_chosen = server_vlc.pick_media_folder_dialog()
+            self.assertEqual(fb_chosen, picked_dir)
+            self.assertEqual(mock_fb_run.call_count, 2)
+
+            # Concurrent folder picker call while lock is held returns clear 400 error instead of stacking dialogs
+            server_vlc._FOLDER_PICK_LOCK.acquire()
+            try:
+                busy_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(busy_resp.status_code, 400)
+                self.assertIn("already open", busy_resp.get_json()["error"])
+            finally:
+                server_vlc._FOLDER_PICK_LOCK.release()
 
             fake_linux_cancel = unittest.mock.MagicMock(returncode=1, stdout="", stderr="")
             with patch.object(server_vlc.sys, "platform", "linux"), patch(

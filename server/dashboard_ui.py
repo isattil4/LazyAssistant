@@ -1491,11 +1491,14 @@ async function pickAndAddMediaFolder() {
     btn.disabled = true;
     btn.textContent = 'Opening dialog...';
   }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timerId = controller ? setTimeout(() => controller.abort(), 95000) : null;
   try {
     const res = await fetch('/api/web/vlc/folders/pick', {
       method: 'POST',
       headers: csrfHeaders({ 'Content-Type': 'application/json' }),
-      body: '{}'
+      body: '{}',
+      signal: controller ? controller.signal : undefined
     });
     const result = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -1507,13 +1510,19 @@ async function pickAndAddMediaFolder() {
     } else if (result.picker_unavailable) {
       const fb = document.getElementById('vlcMediaFolderFallback');
       if (fb) fb.style.display = 'flex';
-      showToast('Folder dialog unavailable in this headless environment; enter path below.', true);
+      showToast('Folder dialog unavailable; enter path below.', true);
     } else {
       showToast(result.error || 'Failed to select folder.', true);
     }
   } catch (e) {
-    showToast('Request failed: ' + e, true);
+    const fb = document.getElementById('vlcMediaFolderFallback');
+    if (fb) fb.style.display = 'flex';
+    const msg = (e && e.name === 'AbortError')
+      ? 'Folder dialog timed out — check taskbar or enter folder path below.'
+      : ('Request failed: ' + e);
+    showToast(msg, true);
   } finally {
+    if (timerId) clearTimeout(timerId);
     if (btn) {
       btn.disabled = false;
       btn.textContent = origLabel;

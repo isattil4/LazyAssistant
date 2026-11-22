@@ -55,7 +55,55 @@ def check_already_running_early():
         pass
 
 
+def _maybe_run_folder_picker_helper():
+    """Run native folder selection dialog on a clean main thread when invoked with --pick-folder."""
+    if "--pick-folder" not in sys.argv:
+        return
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+                root.lift()
+                root.focus_force()
+            except Exception:
+                pass
+            chosen = filedialog.askdirectory(
+                parent=root,
+                title="Select a media folder for Lazy Assistant",
+                mustexist=True,
+            )
+            chosen_str = str(chosen or "").strip()
+            if chosen_str:
+                try:
+                    sys.stdout.buffer.write(chosen_str.encode("utf-8"))
+                    sys.stdout.buffer.flush()
+                except Exception:
+                    sys.stdout.write(chosen_str)
+                    sys.stdout.flush()
+                sys.exit(0)
+            sys.exit(1)
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+    except SystemExit:
+        raise
+    except Exception as exc:
+        try:
+            sys.stderr.write(f"tk picker unavailable: {exc}\n")
+        except Exception:
+            pass
+        sys.exit(2)
+
+
 if __name__ == "__main__":
+    _maybe_run_folder_picker_helper()
     check_already_running_early()
 
 from flask import Flask
