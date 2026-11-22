@@ -10,6 +10,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -860,8 +861,11 @@ def pick_media_folder_dialog():
         ps_script = (
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
             "Add-Type -AssemblyName System.Windows.Forms; "
+            "Add-Type -AssemblyName System.Drawing; "
+            "[System.Windows.Forms.Application]::EnableVisualStyles(); "
             "$owner = New-Object System.Windows.Forms.Form; "
             "$owner.TopMost = $true; "
+            "$owner.ShowInTaskbar = $false; "
             "$owner.StartPosition = 'Manual'; "
             "$owner.Location = New-Object System.Drawing.Point(-32000, -32000); "
             "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
@@ -871,10 +875,15 @@ def pick_media_folder_dialog():
             "$owner.Dispose(); "
             "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }"
         )
+        ps_exe = shutil.which("powershell")
+        if not ps_exe:
+            sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+            candidate_ps = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+            ps_exe = candidate_ps if os.path.exists(candidate_ps) else "powershell"
         create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             proc = subprocess.run(
-                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                [ps_exe, "-NoProfile", "-STA", "-Command", ps_script],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -885,12 +894,17 @@ def pick_media_folder_dialog():
             if proc.returncode == 0:
                 chosen = (proc.stdout or "").strip()
                 return chosen or None
+            logger.warning(
+                "[VLC] PowerShell folder picker exited %s: %s",
+                proc.returncode,
+                (proc.stderr or "").strip(),
+            )
         except FileNotFoundError:
             pass
         except subprocess.TimeoutExpired:
             return None
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[VLC] PowerShell folder picker failed: %s", exc)
 
     elif sys.platform == "darwin":
         try:
@@ -965,22 +979,6 @@ def pick_media_folder_dialog():
                 pass
     except Exception as exc:
         raise RuntimeError(f"Native folder selection dialog is unavailable: {exc}") from exc
-    norm_target = os.path.normcase(os.path.realpath(candidate))
-    norm_raw = os.path.normcase(os.path.abspath(candidate))
-    with _MEDIA_LIST_LOCK:
-        st = load_settings()
-        cleaned = []
-        for item in st.get("vlc_media_folders") or []:
-            if not isinstance(item, str) or not item.strip():
-                continue
-            rp = os.path.realpath(item.strip())
-            if os.path.normcase(rp) in (norm_target, norm_raw) or item.strip() == candidate:
-                continue
-            cleaned.append(rp)
-        st["vlc_media_folders"] = cleaned
-        save_settings(st)
-    notify_web_subscribers("vlc_folders_changed", {"folders": cleaned})
-    return cleaned
 
 
 def _resolve_safe_media_path(raw_path, allowed_folders=None):

@@ -1264,6 +1264,23 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(err_resp.status_code, 501)
             self.assertTrue(err_resp.get_json()["picker_unavailable"])
 
+            # 4. Direct call to pick_media_folder_dialog() exercises Windows PowerShell & Linux branches (verifies sys import)
+            fake_win_proc = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
+            with patch.object(server_vlc.sys, "platform", "win32"), patch(
+                "server.vlc.shutil.which", return_value="powershell.exe"
+            ), patch("server.vlc.subprocess.run", return_value=fake_win_proc) as mock_run:
+                win_chosen = server_vlc.pick_media_folder_dialog()
+            self.assertEqual(win_chosen, picked_dir)
+            ps_cmd = mock_run.call_args.args[0][-1]
+            self.assertIn("System.Windows.Forms", ps_cmd)
+            self.assertIn("System.Drawing", ps_cmd)
+
+            fake_linux_cancel = unittest.mock.MagicMock(returncode=1, stdout="", stderr="")
+            with patch.object(server_vlc.sys, "platform", "linux"), patch(
+                "server.vlc.os.name", "posix"
+            ), patch("server.vlc.subprocess.run", return_value=fake_linux_cancel):
+                self.assertIsNone(server_vlc.pick_media_folder_dialog())
+
     def test_server_log_retention_keeps_one_month_only(self):
         from datetime import datetime, timedelta
         from logging.handlers import TimedRotatingFileHandler
