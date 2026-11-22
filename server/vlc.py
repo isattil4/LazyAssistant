@@ -858,6 +858,14 @@ def _record_vlc_command(vlc_port, req_params, data=None):
                 entry["subtitle_delay_ms"] = max(-10000, int(entry["subtitle_delay_ms"]) - 50)
             elif val_s == "crop":
                 entry["crop_step"] = (int(entry["crop_step"]) + 1) % len(_CROP_CYCLE_LABELS)
+        elif cmd == "pl_empty":
+            entry["media_key"] = None
+            entry["audio_track"] = None
+            entry["subtitle_track"] = None
+            entry["audio_delay_ms"] = 0
+            entry["subtitle_delay_ms"] = 0
+            entry["aspect_ratio"] = "default"
+            entry["crop_step"] = 0
 
 
 def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):

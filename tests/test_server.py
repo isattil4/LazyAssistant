@@ -1531,6 +1531,63 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertTrue(server_vlc.bring_vlc_window_to_front())
         self.assertEqual(mock_lin_run.call_args_list[1].args[0][0], "xdotool")
 
+    def test_vlc_playlist_delete_and_empty(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-pl"] = {
+            "device_id": "mob-pl",
+            "name": "PhonePl",
+            "role": "admin",
+            "token": "mob_tok_pl",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_pl",
+            "X-LazyAssistant-Device-Id": "mob-pl",
+            "X-LazyAssistant-Device-Name": "PhonePl",
+        }
+
+        def fake_vlc_http(endpoint, params=None, vlc_port=None, vlc_pass=None, **kwargs):
+            return (
+                {"state": "playing", "aspectratio": "16:9", "information": {"category": {"meta": {"title": "Film"}}}},
+                200,
+            )
+
+        with patch("server.vlc._fetch_vlc_http", side_effect=fake_vlc_http) as mock_vlc_http, patch(
+            "server.routes_mobile._fetch_vlc_http", side_effect=fake_vlc_http
+        ) as mock_route_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            aspect_resp = self.client.get(
+                "/vlc/command?command=aspectratio&val=16:9",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(aspect_resp.status_code, 200)
+            self.assertEqual(aspect_resp.get_json()["aspect_ratio"], "16:9")
+            self.assertEqual(mock_vlc_http.call_args.kwargs["params"], {"command": "aspectratio", "val": "16:9"})
+
+            del_resp = self.client.get(
+                "/vlc/command?command=pl_delete&id=7",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(del_resp.status_code, 200)
+            self.assertEqual(mock_route_http.call_args.kwargs["params"], {"command": "pl_delete", "id": "7"})
+
+            mock_route_http.side_effect = None
+            mock_route_http.return_value = ({"state": "stopped"}, 200)
+            empty_resp = self.client.get(
+                "/vlc/command?command=pl_empty",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(empty_resp.status_code, 200)
+        self.assertEqual(mock_route_http.call_args.kwargs["params"], {"command": "pl_empty"})
+        payload = empty_resp.get_json()
+        self.assertEqual(payload["aspect_ratio"], "default")
+        self.assertEqual(payload["crop_ratio"], "Default")
+        self.assertEqual(payload["audio_delay_ms"], 0)
+        self.assertEqual(payload["subtitle_delay_ms"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

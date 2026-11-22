@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -28,6 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,6 +47,7 @@ import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 
@@ -54,7 +59,9 @@ fun VlcPlaylistSheet(
     isLoading: Boolean,
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
-    onPlayItem: (String) -> Unit
+    onPlayItem: (String) -> Unit,
+    onRemoveItem: (String) -> Unit = {},
+    onClearPlaylist: () -> Unit = {}
 ) {
     if (!show) return
 
@@ -76,7 +83,7 @@ fun VlcPlaylistSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "VLC Playlist",
                         style = MaterialTheme.typography.titleLarge.copy(
@@ -90,22 +97,47 @@ fun VlcPlaylistSheet(
                     )
                 }
 
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("vlc_refresh_playlist_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = PulseAmber,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh Playlist",
-                            tint = PulseAmber
-                        )
+                    if (playlist.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearPlaylist,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vlc_playlist_clear_all")
+                        ) {
+                            Text(
+                                text = "Clear all",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = PulseRose,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("vlc_refresh_playlist_button")
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = PulseAmber,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh Playlist",
+                                tint = PulseAmber
+                            )
+                        }
                     }
                 }
             }
@@ -116,7 +148,8 @@ fun VlcPlaylistSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(160.dp),
+                        .height(160.dp)
+                        .testTag("vlc_playlist_empty"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -137,6 +170,7 @@ fun VlcPlaylistSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isCurrent) PulseAmber.copy(alpha = 0.15f) else PulseCardBgElevated)
                                 .border(
@@ -148,7 +182,8 @@ fun VlcPlaylistSheet(
                                     onPlayItem(item.id)
                                     onDismiss()
                                 }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .testTag("vlc_playlist_item_${item.id}")
+                                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -184,20 +219,37 @@ fun VlcPlaylistSheet(
                                 }
                             }
 
-                            if (isCurrent) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(PulseAmber)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "PLAYING",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = Color.Black,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 9.sp
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (isCurrent) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(PulseAmber)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "PLAYING",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = Color.Black,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.sp
+                                            )
                                         )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRemoveItem(item.id) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("vlc_playlist_remove_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove ${item.name} from playlist",
+                                        tint = TextMutedDark
                                     )
                                 }
                             }

@@ -599,6 +599,67 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
+    fun removePlaylistItem(itemId: String) {
+        val removed = _playlist.value.find { it.id == itemId }
+        val updatedList = _playlist.value.filterNot { it.id == itemId }
+        _playlist.value = updatedList
+
+        if (isSimulatedMode) {
+            if (removed?.isCurrent == true && updatedList.isEmpty()) {
+                _vlcStatus.update { state ->
+                    state.copy(
+                        state = PlaybackState.STOPPED,
+                        title = "No Media Playing",
+                        timeSeconds = 0,
+                        lengthSeconds = 0,
+                        positionPercent = 0f
+                    )
+                }
+                ensureTickerState()
+                lastNotifiedStatus = null
+                VlcMediaNotificationManager.cancelNotification(appContext)
+            }
+            return
+        }
+
+        dispatchVlcCommand("pl_delete", mapOf("id" to itemId)) { profile ->
+            delay(300)
+            val (devId, devName) = ensureDeviceIdentity()
+            val updated = mediaRepo.getStatus(profile, devId, devName)
+            updateStatus(updated)
+            fetchPlaylist()
+        }
+    }
+
+    fun clearPlaylist() {
+        _playlist.value = emptyList()
+        _vlcStatus.update { state ->
+            state.copy(
+                state = PlaybackState.STOPPED,
+                title = "No Media Playing",
+                artist = "",
+                album = "",
+                filename = "",
+                timeSeconds = 0,
+                lengthSeconds = 0,
+                positionPercent = 0f
+            )
+        }
+        ensureTickerState()
+        lastNotifiedStatus = null
+        VlcMediaNotificationManager.cancelNotification(appContext)
+
+        if (isSimulatedMode) return
+
+        dispatchVlcCommand("pl_empty") { profile ->
+            delay(300)
+            val (devId, devName) = ensureDeviceIdentity()
+            val updated = mediaRepo.getStatus(profile, devId, devName)
+            updateStatus(updated)
+            fetchPlaylist()
+        }
+    }
+
     fun setAudioTrack(trackId: Int) {
         _vlcStatus.update { current ->
             current.copy(

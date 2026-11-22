@@ -37,6 +37,7 @@ import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.CompanionHttpHelper
@@ -917,6 +918,87 @@ class VlcPlaybackSyncTest {
         playbackRepo.resetCrop()
         awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "crop_reset" } }
         assertEquals("Default", playbackRepo.vlcStatus.value.cropRatio)
+    }
+
+    @Test
+    fun vlcRepository_removePlaylistItemAndClearPlaylist_dispatchCommandsAndSyncState() = runBlocking {
+        val currentItems = CopyOnWriteArrayList(
+            listOf(
+                """{"type":"leaf","id":"10","name":"Track One","duration":120,"uri":"file:///one.mkv","current":"current"}""",
+                """{"type":"leaf","id":"20","name":"Track Two","duration":180,"uri":"file:///two.mkv"}"""
+            )
+        )
+        var clearedOnServer = false
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val body = when (req.url.encodedPath) {
+                    "/vlc/playlist" -> """{"type":"node","name":"Playlist","id":"1","children":[${currentItems.joinToString(",")}]}"""
+                    "/vlc/command" -> {
+                        val cmd = req.url.queryParameter("command")
+                        if (cmd == "pl_delete") {
+                            val id = req.url.queryParameter("id")
+                            currentItems.removeIf { it.contains(""""id":"$id"""") }
+                        } else if (cmd == "pl_empty") {
+                            currentItems.clear()
+                            clearedOnServer = true
+                        }
+                        if (clearedOnServer) {
+                            """{"state":"stopped","title":"No Media Playing"}"""
+                        } else {
+                            """{"state":"playing","title":"Track One"}"""
+                        }
+                    }
+                    else -> if (clearedOnServer) {
+                        """{"state":"stopped","title":"No Media Playing"}"""
+                    } else {
+                        """{"state":"playing","title":"Track One"}"""
+                    }
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        val mediaRepo = VlcMediaRepository(vlcClient)
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 42L,
+            name = "PlaylistPC",
+            host = "192.168.1.46",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-42", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        playbackRepo.fetchPlaylist()
+        awaitCondition { playbackRepo.playlist.value.size == 2 }
+
+        playbackRepo.removePlaylistItem("20")
+        awaitCondition {
+            recordedRequests.any {
+                it.url.queryParameter("command") == "pl_delete" &&
+                    it.url.queryParameter("id") == "20"
+            } && playbackRepo.playlist.value.size == 1
+        }
+        assertEquals(listOf("10"), playbackRepo.playlist.value.map { it.id })
+
+        playbackRepo.clearPlaylist()
+        awaitCondition {
+            recordedRequests.any { it.url.queryParameter("command") == "pl_empty" } &&
+                playbackRepo.playlist.value.isEmpty() &&
+                playbackRepo.vlcStatus.value.state == PlaybackState.STOPPED
+        }
     }
 }
 

@@ -205,6 +205,8 @@ class MainActivity : ComponentActivity() {
                         onOpenConnectionDetails = { showConnectionDialog = true },
                         onFetchPlaylist = { viewModel.fetchVlcPlaylist() },
                         onPlayPlaylistItem = { viewModel.playVlcPlaylistItem(it) },
+                        onRemovePlaylistItem = { viewModel.removeVlcPlaylistItem(it) },
+                        onClearPlaylist = { viewModel.clearVlcPlaylist() },
                         onSetAudioTrack = { viewModel.setVlcAudioTrack(it) },
                         onSetSubtitleTrack = { viewModel.setVlcSubtitleTrack(it) },
                         onSetSubtitleScale = { viewModel.setVlcSubtitleScale(it) },

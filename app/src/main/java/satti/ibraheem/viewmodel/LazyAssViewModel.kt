@@ -606,6 +606,17 @@ class LazyAssViewModel(
         vlcPlaybackRepo.playPlaylistItem(itemId)
     }
 
+    fun removeVlcPlaylistItem(itemId: String) {
+        triggerClickHaptic()
+        vlcPlaybackRepo.removePlaylistItem(itemId)
+    }
+
+    fun clearVlcPlaylist() {
+        triggerClickHaptic()
+        vlcPlaybackRepo.clearPlaylist()
+        showNotification("Playlist cleared")
+    }
+
     fun setVlcAudioTrack(trackId: Int) {
         triggerClickHaptic()
         _uiState.update { it.copy(selectedAudioTrackId = trackId) }

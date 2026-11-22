@@ -25,6 +25,7 @@ import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.model.VlcMediaFolder
+import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.ui.actions.VlcActions
@@ -32,6 +33,7 @@ import satti.ibraheem.ui.screens.VlcEndActionBanner
 import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
 import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
+import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
 import satti.ibraheem.ui.screens.vlc.VlcToolsSheet
 import satti.ibraheem.ui.screens.vlc.VlcTrackSelectorSheet
 import satti.ibraheem.ui.theme.LazyAssTheme
@@ -415,5 +417,64 @@ class VlcTrackSelectorSheetTest {
         composeRule.onNodeWithTag("vlc_offline_launch_card").assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_launch_button").assertIsEnabled().performClick()
         assertTrue(launched)
+    }
+
+    @Test
+    fun vlcPlaylistSheet_removesSingleItemAndClearsAllWithoutDismissingOnRemove() {
+        val removedIds = mutableListOf<String>()
+        var clearedAll = false
+        var dismissed = false
+        val items = listOf(
+            VlcPlaylistItem(id = "1", name = "First Episode", durationSeconds = 1400, isCurrent = true),
+            VlcPlaylistItem(id = "2", name = "Second Episode", durationSeconds = 1500, isCurrent = false)
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcPlaylistSheet(
+                    show = true,
+                    playlist = items,
+                    isLoading = false,
+                    onPlayItem = {},
+                    onRemoveItem = { removedIds.add(it) },
+                    onClearPlaylist = { clearedAll = true },
+                    onRefresh = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_playlist_item_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_playlist_item_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_playlist_remove_2").performClick()
+
+        assertEquals(listOf("2"), removedIds)
+        assertTrue(!dismissed)
+
+        composeRule.onNodeWithTag("vlc_playlist_clear_all").assertIsDisplayed().performClick()
+        assertTrue(clearedAll)
+    }
+
+    @Test
+    fun vlcPlaylistSheet_hidesClearAllWhenPlaylistEmpty() {
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcPlaylistSheet(
+                    show = true,
+                    playlist = emptyList(),
+                    isLoading = false,
+                    onPlayItem = {},
+                    onRemoveItem = {},
+                    onClearPlaylist = {},
+                    onRefresh = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_playlist_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_playlist_clear_all").assertDoesNotExist()
     }
 }

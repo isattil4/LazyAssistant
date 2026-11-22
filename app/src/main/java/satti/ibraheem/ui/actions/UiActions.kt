@@ -52,6 +52,8 @@ data class VlcActions(
     val onOpenConnectionDetails: () -> Unit = {},
     val onFetchPlaylist: () -> Unit,
     val onPlayPlaylistItem: (String) -> Unit,
+    val onRemovePlaylistItem: (String) -> Unit = {},
+    val onClearPlaylist: () -> Unit = {},
     val onSetAudioTrack: (Int) -> Unit,
     val onSetSubtitleTrack: (Int) -> Unit,
     val onSetSubtitleScale: (Int) -> Unit = {},

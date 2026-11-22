@@ -460,7 +460,9 @@ fun VlcScreen(
         isLoading = state.isLoadingPlaylist,
         onDismiss = { showPlaylistSheet = false },
         onRefresh = actions.onFetchPlaylist,
-        onPlayItem = actions.onPlayPlaylistItem
+        onPlayItem = actions.onPlayPlaylistItem,
+        onRemoveItem = actions.onRemovePlaylistItem,
+        onClearPlaylist = actions.onClearPlaylist
     )
 
     // Subtitles & Audio Bottom Sheet
