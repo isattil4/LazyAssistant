@@ -1177,9 +1177,12 @@ class ServerIntegrationTests(unittest.TestCase):
             "X-LazyAssistant-Device-Name": "Phone2",
         }
 
+        mock_proc = unittest.mock.MagicMock(pid=43210)
         with patch("server.vlc._find_vlc_executable", return_value=[r"C:\Program Files\VideoLAN\VLC\vlc.exe"]), patch(
-            "server.vlc.subprocess.Popen"
-        ) as mock_popen, patch("server.vlc.check_vlc_http_running", return_value=True):
+            "server.vlc.subprocess.Popen", return_value=mock_proc
+        ) as mock_popen, patch("server.vlc.check_vlc_http_running", return_value=True), patch(
+            "server.vlc.bring_vlc_window_to_front", return_value=True
+        ) as mock_bring:
             launch_resp = self.client.post(
                 "/vlc/launch",
                 headers=mob_headers,
@@ -1190,6 +1193,7 @@ class ServerIntegrationTests(unittest.TestCase):
         spawned_args = mock_popen.call_args.args[0]
         self.assertIn("--extraintf=http", spawned_args)
         self.assertIn("--one-instance", spawned_args)
+        mock_bring.assert_called_once_with(preferred_pid=43210, wait_timeout=1.5)
 
         # Audio delay step +100ms, subtitle delay step -50ms, aspectratio=16:9, key=crop
         with patch(
@@ -1500,6 +1504,32 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(rem_all.status_code, 200)
         self.assertEqual(rem_all.get_json()["recent"], [])
+
+    def test_bring_vlc_window_to_front_platforms(self):
+        # Windows retries briefly until VLC window appears and succeeds on match
+        with patch.object(server_vlc.sys, "platform", "win32"), patch(
+            "server.vlc._bring_vlc_window_to_front_windows", side_effect=[False, True]
+        ) as mock_win_front, patch("server.vlc.time.sleep"):
+            self.assertTrue(server_vlc.bring_vlc_window_to_front(preferred_pid=9001, wait_timeout=0.5))
+        self.assertEqual(mock_win_front.call_count, 2)
+        mock_win_front.assert_called_with(preferred_pid=9001)
+
+        # macOS calls osascript to activate VLC
+        with patch.object(server_vlc.sys, "platform", "darwin"), patch(
+            "server.vlc.subprocess.run", return_value=unittest.mock.MagicMock(returncode=0)
+        ) as mock_mac_run:
+            self.assertTrue(server_vlc.bring_vlc_window_to_front())
+        self.assertEqual(mock_mac_run.call_args.args[0][0], "osascript")
+
+        # Linux falls back from wmctrl to xdotool when wmctrl is unavailable
+        with patch.object(server_vlc.sys, "platform", "linux"), patch(
+            "server.vlc.os.name", "posix"
+        ), patch(
+            "server.vlc.subprocess.run",
+            side_effect=[FileNotFoundError("no wmctrl"), unittest.mock.MagicMock(returncode=0)],
+        ) as mock_lin_run:
+            self.assertTrue(server_vlc.bring_vlc_window_to_front())
+        self.assertEqual(mock_lin_run.call_args_list[1].args[0][0], "xdotool")
 
 
 if __name__ == "__main__":

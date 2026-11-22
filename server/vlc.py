@@ -78,6 +78,189 @@ def invalidate_vlc_caches():
         _VLC_INSTANCE_CACHE.clear()
 
 
+def _collect_vlc_pids(preferred_pid=None):
+    pids = set()
+    if isinstance(preferred_pid, int) and preferred_pid > 0:
+        pids.add(preferred_pid)
+    try:
+        import psutil  # type: ignore
+
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                pname = (proc.info.get("name") or "").lower()
+                if pname in ("vlc.exe", "vlc"):
+                    pid = proc.info.get("pid")
+                    if isinstance(pid, int) and pid > 0:
+                        pids.add(pid)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return pids
+
+
+def _bring_vlc_window_to_front_windows(preferred_pid=None):
+    """Find visible VLC top-level window(s) and raise them to the top of Z-order on Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.EnumWindows.argtypes = [enum_proc_type, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+    target_pids = _collect_vlc_pids(preferred_pid=preferred_pid)
+    matched_hwnds = []
+
+    def _enum_cb(hwnd, _lparam):
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            if user32.GetWindow(hwnd, 4):  # GW_OWNER == 4; skip owned popups/tooltips
+                return True
+            pid_val = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
+            length = user32.GetWindowTextLengthW(hwnd)
+            title = ""
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value or ""
+            is_vlc_pid = bool(target_pids and pid_val.value in target_pids)
+            is_vlc_title = "vlc media player" in title.lower()
+            if (is_vlc_pid and (length > 0 or not target_pids)) or is_vlc_title:
+                matched_hwnds.append(hwnd)
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(enum_proc_type(_enum_cb), 0)
+    if not matched_hwnds:
+        return False
+
+    SW_SHOW = 5
+    SW_RESTORE = 9
+    HWND_TOPMOST = wintypes.HWND(-1)
+    HWND_NOTOPMOST = wintypes.HWND(-2)
+    SWP_NOMOVE = 0x0002
+    SWP_NOSIZE = 0x0001
+    SWP_SHOWWINDOW = 0x0040
+
+    fg_hwnd = user32.GetForegroundWindow()
+    fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+    cur_tid = kernel32.GetCurrentThreadId()
+
+    raised = False
+    for hwnd in matched_hwnds:
+        target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+        attached_fg = False
+        attached_target = False
+        try:
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            if target_tid and target_tid != cur_tid and target_tid != fg_tid:
+                attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            else:
+                user32.ShowWindow(hwnd, SW_SHOW)
+
+            user32.BringWindowToTop(hwnd)
+            user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+            user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+            user32.SetForegroundWindow(hwnd)
+            raised = True
+        except Exception:
+            pass
+        finally:
+            if attached_target:
+                try:
+                    user32.AttachThreadInput(cur_tid, target_tid, False)
+                except Exception:
+                    pass
+            if attached_fg:
+                try:
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+                except Exception:
+                    pass
+    return raised
+
+
+def bring_vlc_window_to_front(preferred_pid=None, wait_timeout=1.5):
+    """Best-effort promote VLC's desktop window above other windows after launch."""
+    deadline = time.monotonic() + max(0.0, float(wait_timeout or 0.0))
+    if sys.platform.startswith("win") or os.name == "nt":
+        while True:
+            try:
+                if _bring_vlc_window_to_front_windows(preferred_pid=preferred_pid):
+                    return True
+            except Exception as exc:
+                logger.debug("[VLC] Could not raise VLC window: %s", exc)
+                return False
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.15)
+    elif sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", 'tell application "VLC" to activate'],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=2.5,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+    else:
+        for cmd in (
+            ["wmctrl", "-a", "VLC"],
+            ["xdotool", "search", "--onlyvisible", "--class", "vlc", "windowactivate"],
+        ):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=2.0,
+                )
+                if proc.returncode == 0:
+                    return True
+            except FileNotFoundError:
+                continue
+            except Exception:
+                continue
+        return False
+
+
 def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
     """Launch VLC on the PC with HTTP interface flags (and optional file/stream URI)."""
     resolved_port, resolved_pass = _resolve_vlc_target(port=vlc_port, password=vlc_pass)
@@ -123,7 +306,8 @@ def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
         popen_kwargs["close_fds"] = True
         popen_kwargs["start_new_session"] = True
 
-    subprocess.Popen(args, **popen_kwargs)
+    proc = subprocess.Popen(args, **popen_kwargs)
+    launched_pid = proc.pid if isinstance(getattr(proc, "pid", None), int) else None
     invalidate_vlc_caches()
 
     deadline = time.monotonic() + max(0.0, float(wait_timeout or 0.0))
@@ -131,6 +315,8 @@ def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
     while not http_ready and time.monotonic() < deadline:
         time.sleep(0.25)
         http_ready = check_vlc_http_running(resolved_port)
+
+    bring_vlc_window_to_front(preferred_pid=launched_pid, wait_timeout=1.5 if http_ready else 0.5)
 
     invalidate_vlc_caches()
     vlc_event_broker.notify_command(resolved_port, resolved_pass)
