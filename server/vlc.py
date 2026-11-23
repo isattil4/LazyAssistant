@@ -166,7 +166,7 @@ def _bring_vlc_window_to_front_windows(preferred_pid=None):
     if not matched_hwnds:
         return False
 
-    SW_SHOW = 5
+    SW_SHOWMAXIMIZED = 3
     SW_RESTORE = 9
     HWND_TOPMOST = wintypes.HWND(-1)
     HWND_NOTOPMOST = wintypes.HWND(-2)
@@ -191,8 +191,7 @@ def _bring_vlc_window_to_front_windows(preferred_pid=None):
 
             if user32.IsIconic(hwnd):
                 user32.ShowWindow(hwnd, SW_RESTORE)
-            else:
-                user32.ShowWindow(hwnd, SW_SHOW)
+            user32.ShowWindow(hwnd, SW_SHOWMAXIMIZED)
 
             user32.BringWindowToTop(hwnd)
             user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
@@ -231,8 +230,17 @@ def bring_vlc_window_to_front(preferred_pid=None, wait_timeout=1.5):
             time.sleep(0.15)
     elif sys.platform == "darwin":
         try:
+            mac_script = (
+                'tell application "VLC" to activate\n'
+                'try\n'
+                'tell application "System Events" to tell process "VLC"\n'
+                'set frontmost to true\n'
+                'if (count of windows) > 0 then set value of attribute "AXZoomed" of window 1 to true\n'
+                'end tell\n'
+                'end try'
+            )
             proc = subprocess.run(
-                ["osascript", "-e", 'tell application "VLC" to activate'],
+                ["osascript", "-e", mac_script],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=2.5,
@@ -243,7 +251,7 @@ def bring_vlc_window_to_front(preferred_pid=None, wait_timeout=1.5):
     else:
         for cmd in (
             ["wmctrl", "-a", "VLC"],
-            ["xdotool", "search", "--onlyvisible", "--class", "vlc", "windowactivate"],
+            ["xdotool", "search", "--onlyvisible", "--class", "vlc", "windowactivate", "windowsize", "100%", "100%"],
         ):
             try:
                 proc = subprocess.run(
@@ -253,6 +261,16 @@ def bring_vlc_window_to_front(preferred_pid=None, wait_timeout=1.5):
                     timeout=2.0,
                 )
                 if proc.returncode == 0:
+                    if cmd[0] == "wmctrl":
+                        try:
+                            subprocess.run(
+                                ["wmctrl", "-r", "VLC", "-b", "add,maximized_vert,maximized_horz"],
+                                stdin=subprocess.DEVNULL,
+                                capture_output=True,
+                                timeout=1.5,
+                            )
+                        except Exception:
+                            pass
                     return True
             except FileNotFoundError:
                 continue
@@ -302,6 +320,11 @@ def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
         popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
             subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
         )
+        if hasattr(subprocess, "STARTUPINFO"):
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
+            si.wShowWindow = 3  # SW_SHOWMAXIMIZED
+            popen_kwargs["startupinfo"] = si
     else:
         popen_kwargs["close_fds"] = True
         popen_kwargs["start_new_session"] = True

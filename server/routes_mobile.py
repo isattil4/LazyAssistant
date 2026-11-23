@@ -32,6 +32,7 @@ from server.config import (
 )
 from server.system_controls import (
     _dispatch_power_action,
+    get_display_power_state,
     get_monitors_brightness,
     get_system_audio,
     send_system_media_key,
@@ -101,6 +102,7 @@ def register_mobile_routes(app):
                 "device_id": getattr(request, "_device_id", "default_device"),
                 "active_clients": len(get_active_clients()),
                 "paired_clients": paired_count,
+                "display_on": get_display_power_state(),
             }
         )
 
@@ -130,6 +132,7 @@ def register_mobile_routes(app):
                         "brightness": b_info.get("brightness", 80),
                         "brightness_supported": b_info.get("supported", False),
                         "monitors": b_info.get("monitors", []),
+                        "display_on": get_display_power_state(),
                         "active_clients": len(get_active_clients()),
                         "role": client_role,
                         "vlc_end_action": get_vlc_end_action_state(),
@@ -348,6 +351,15 @@ def register_mobile_routes(app):
         )
         result["state_version"] = ver
         return jsonify(result)
+
+    @app.route("/display/power", methods=["GET"])
+    def get_display_power_route():
+        return jsonify(
+            {
+                "display_on": get_display_power_state(),
+                "state_version": runtime_state.get_state_version(),
+            }
+        )
 
     @app.route("/media/play_pause", methods=["POST"])
     def media_play_pause():
@@ -629,6 +641,11 @@ def register_mobile_routes(app):
     @require_admin("Power actions (Screen Off)")
     def screen_off():
         return jsonify(_dispatch_power_action("screen_off"))
+
+    @app.route("/power/screen_on", methods=["POST"])
+    @require_admin("Power actions (Screen On)")
+    def screen_on():
+        return jsonify(_dispatch_power_action("screen_on"))
 
     @app.route("/power/cancel", methods=["POST"])
     @require_admin("Power actions (Cancel)")

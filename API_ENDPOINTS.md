@@ -96,7 +96,8 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "device_role": "admin",
       "device_id": "uuid-...",
       "active_clients": 1,
-      "paired_clients": 2
+      "paired_clients": 2,
+      "display_on": true
     }
     ```
 - **`POST /pair`**
@@ -132,7 +133,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
     }
     ```
 - **`GET /events`** (SSE, `text/event-stream`)
-  - Emits immediate `initial_state` frame, then real-time event frames (`volume_change`, `mute_change`, `brightness_change`, `media_action`, `power_action`, `client_paired`, `client_revoked`, `token_rotated`, `vlc_end_action`), plus `: keep-alive\n\n` every `15s`.
+  - Emits immediate `initial_state` frame (including `"display_on": bool`), then real-time event frames (`volume_change`, `mute_change`, `brightness_change`, `display_power_change`, `media_action`, `power_action`, `client_paired`, `client_revoked`, `token_rotated`, `vlc_end_action`), plus `: keep-alive\n\n` every `15s`.
   - Envelope format:
     ```json
     {"version": 14, "event": "volume_change", "data": {"volume": 65, "muted": false}, "source_device_id": "...", "timestamp": 1700000001.2}
@@ -149,6 +150,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 | `POST` | `/audio/mute` | Token | `{"muted": bool}` | `{"muted": bool, "state_version": int}` |
 | `GET` | `/display/brightness` | Token | — | `{"supported": bool, "brightness": int, "monitors": [{"id":"0","name":"...","brightness":int}], "state_version": int}` |
 | `POST` | `/display/brightness` | Token | `{"brightness": 0..100, "display": null \| "0" \| "all"}` | Same schema as `GET /display/brightness` |
+| `GET` | `/display/power` | Token | — | `{"display_on": bool, "state_version": int}` |
 | `POST` | `/media/play_pause` | Token | — | `{"action": "play_pause", "status": "ok", "state_version": int}` |
 | `POST` | `/media/next` | Token | — | `{"action": "next", "status": "ok", "state_version": int}` |
 | `POST` | `/media/previous` | Token | — | `{"action": "previous", "status": "ok", "state_version": int}` |
@@ -165,7 +167,8 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 | `POST` | `/power/hibernate` | **Admin** | — | Runs asynchronous OS hibernate (`shutdown /h`, `systemctl hibernate`, `pmset sleepnow`). |
 | `POST` | `/power/sleep` | **Admin** | — | Runs asynchronous OS sleep/suspend. |
 | `POST` | `/power/lock` | **Admin** | — | Locks desktop workstation immediately (`LockWorkStation`, `CGSession -suspend`, `loginctl lock-session`). |
-| `POST` | `/power/screen_off` | **Admin** | — | Turns off monitor display while keeping the PC awake (`SC_MONITORPOWER` on Windows, `pmset displaysleepnow` on macOS, `xset dpms force off` / GNOME on Linux). |
+| `POST` | `/power/screen_off` | **Admin** | — | Turns off monitor display while keeping the PC awake (`SC_MONITORPOWER` on Windows, `pmset displaysleepnow` on macOS, `xset dpms force off` / GNOME on Linux) and updates `display_on: false`. |
+| `POST` | `/power/screen_on` | **Admin** | — | Wakes monitor display (`SetThreadExecutionState(ES_DISPLAY_REQUIRED)` + zero-delta `SendInput` + `SC_MONITORPOWER(-1)` on Windows, `caffeinate -u -t 2` on macOS, `xset dpms force on` / GNOME on Linux) and updates `display_on: true`. |
 | `POST` | `/power/cancel` | **Admin** | — | Cancels any pending shutdown/restart timer **and** cancels any armed VLC end-of-playback action. |
 
 ---
@@ -181,7 +184,7 @@ All `/vlc/*` endpoints accept optional `vlc_port` / `vlc_pass` (query string or 
 |---|---|---|---|
 | `GET` | `/vlc/status` | Token | Fetches VLC `status.json` enriched with runtime state, instance diagnostics, and `end_action`. Returns `502` if VLC HTTP is unreachable. |
 | `GET`, `POST` | `/vlc/command` | Token | Executes VLC HTTP commands (via query params and/or JSON body) and broadcasts wake signal to `/vlc/events`. |
-| `POST` | `/vlc/launch` | Token | Launches VLC with `--extraintf=http --http-port=... --one-instance`, auto-configuring `vlcrc` if unconfigured, and brings VLC's window to the foreground. Returns `404` if VLC is not installed. |
+| `POST` | `/vlc/launch` | Token | Launches VLC with `--extraintf=http --http-port=... --one-instance`, auto-configuring `vlcrc` if unconfigured, and brings VLC's window to the foreground maximized. Returns `404` if VLC is not installed. |
 | `GET` | `/vlc/media/browse` | Token | Lists allowlisted PC media folders (when `folder` omitted) or directory contents + filtered media files inside an allowlisted folder (`?folder=<path>`). Always returns up to `4` valid `recent` items. |
 | `POST`, `DELETE` | `/vlc/media/recent/remove` | Token | Removes a single recent item (`{"target": "...", "media_type": "file"\|"stream"}`) or clears all (`{"clear_all": true}`). |
 | `POST` | `/vlc/open` | Token | Opens or enqueues (`enqueue: true`) an allowlisted local `path` or safe `url` (`http`, `https`, `rtsp`, `rtsps`, `rtp`, `udp`, `mms`, `mmsh`), auto-launching VLC if closed and recording to recent history (`max 4`). |

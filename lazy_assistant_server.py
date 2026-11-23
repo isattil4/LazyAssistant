@@ -151,6 +151,7 @@ from server.network import (  # noqa: F401
 from server.autostart import get_autostart_status
 from server.routes_mobile import register_mobile_routes
 from server.routes_web import register_web_routes
+from server.system_controls import start_display_power_watcher
 from server.tray import start_tray_or_serve
 from server.vlc import (  # noqa: F401
     VlcEventBroker,
@@ -288,6 +289,7 @@ def main():
         pass
     logger.info("=" * 60)
 
+    start_display_power_watcher()
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
     auto_open_browser(server_port)

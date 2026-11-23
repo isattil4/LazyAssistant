@@ -1000,5 +1000,53 @@ class VlcPlaybackSyncTest {
                 playbackRepo.vlcStatus.value.state == PlaybackState.STOPPED
         }
     }
+
+    @Test
+    fun pcCompanionClient_parsesDisplayPowerStateAndDispatchesScreenOn() = runBlocking {
+        val recordedPaths = mutableListOf<String>()
+        val ssePayload = "data: {\"version\":5,\"event\":\"display_power_change\",\"data\":{\"display_on\":false}}\n\n"
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                recordedPaths.add("${req.method} $path")
+                val (contentType, body) = when (path) {
+                    "/status" -> "application/json" to """{"status":"online","display_on":false,"state_version":5,"device_role":"admin"}"""
+                    "/power/screen_on" -> "application/json" to """{"result":"screen on initiated","display_on":true,"state_version":6}"""
+                    "/events" -> "text/event-stream" to ssePayload
+                    else -> "application/json" to "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(contentType.toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val companionClient = PcCompanionClient(client = mockHttp, sseClient = mockHttp)
+        val profile = PcProfile(
+            id = 55L,
+            name = "DisplayPC",
+            host = "192.168.1.55",
+            agentPort = 5000,
+            authToken = "tok_55",
+            useHttps = false
+        )
+
+        val statusRes = companionClient.checkStatus(profile, "dev-55", "Pixel")
+        assertTrue(statusRes.isOnline)
+        assertFalse(statusRes.isDisplayOn)
+
+        val wakeRes = companionClient.executePowerAction(profile, PowerAction.SCREEN_ON)
+        assertTrue(wakeRes.isSuccess)
+        assertTrue(recordedPaths.contains("POST /power/screen_on"))
+
+        val firstEvent = companionClient.streamSystemEvents(profile, "dev-55", "Pixel").first()
+        assertEquals("display_power_change", firstEvent.event)
+        assertEquals(false, firstEvent.displayOn)
+    }
 }
 

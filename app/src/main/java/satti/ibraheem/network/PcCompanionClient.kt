@@ -30,6 +30,7 @@ data class CompanionStatusResult(
     val deviceRole: String = "admin",
     val activeClients: Int = 1,
     val pairedClients: Int = 1,
+    val isDisplayOn: Boolean = true,
     val isAuthRejected: Boolean = false,
     val isRevoked: Boolean = false
 )
@@ -67,12 +68,13 @@ class PcCompanionClient(
             val deviceRole = json.optString("device_role", "admin")
             val activeClients = json.optInt("active_clients", 1)
             val pairedClients = json.optInt("paired_clients", 1)
+            val isDisplayOn = json.optBoolean("display_on", true)
 
             val mismatch = if (isAuth && profile.authToken.isBlank()) {
                 "Server requires an Auth Token, but none is configured in your app profile."
             } else null
 
-            AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
+            AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole, displayOn=$isDisplayOn)")
             CompanionStatusResult(
                 isOnline = true,
                 latencyMs = elapsed,
@@ -85,7 +87,8 @@ class PcCompanionClient(
                 stateVersion = stateVersion,
                 deviceRole = deviceRole,
                 activeClients = activeClients,
-                pairedClients = pairedClients
+                pairedClients = pairedClients,
+                isDisplayOn = isDisplayOn
             )
         }.fold(
             onSuccess = { it },
@@ -328,6 +331,7 @@ class PcCompanionClient(
             PowerAction.RESTART -> "restart"
             PowerAction.LOCK -> "lock"
             PowerAction.SCREEN_OFF -> "screen_off"
+            PowerAction.SCREEN_ON -> "screen_on"
             PowerAction.WAKE_ON_LAN -> "wake"
         }
         val payload = JSONObject().apply {
@@ -521,6 +525,7 @@ class PcCompanionClient(
                 volume = if (dataObj?.has("volume") == true) dataObj.optInt("volume") else null,
                 muted = if (dataObj?.has("muted") == true) dataObj.optBoolean("muted") else null,
                 brightness = if (dataObj?.has("brightness") == true) dataObj.optInt("brightness") else null,
+                displayOn = if (dataObj?.has("display_on") == true) dataObj.optBoolean("display_on") else null,
                 powerAction = dataObj?.optString("action")?.takeIf { it.isNotBlank() },
                 powerDelaySeconds = if (dataObj?.has("delay") == true) dataObj.optInt("delay") else null,
                 vlcEndAction = endActionObj?.let { VlcClient.parseEndActionState(it) },

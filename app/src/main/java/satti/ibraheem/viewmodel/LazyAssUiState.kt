@@ -40,6 +40,7 @@ data class LazyAssUiState(
     val systemAudio: SystemAudioStatus = SystemAudioStatus(volume = 55, isMuted = false),
     val displayBrightness: Int = 80,
     val displayBrightnessState: DisplayBrightnessState = DisplayBrightnessState(),
+    val isPcDisplayOn: Boolean = true,
     val reconnectionState: ReconnectionState = ReconnectionState(),
     val vlcStatus: VlcStatus = VlcStatus(),
     val vlcPlaylist: List<VlcPlaylistItem> = emptyList(),

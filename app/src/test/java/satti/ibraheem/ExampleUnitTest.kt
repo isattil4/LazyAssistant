@@ -32,6 +32,10 @@ class ExampleUnitTest {
         assertTrue(PowerAction.HIBERNATE.confirmationRequired)
         assertTrue(!PowerAction.SCREEN_OFF.confirmationRequired)
         assertTrue(!PowerAction.SCREEN_OFF.supportsTimer)
+        assertTrue(!PowerAction.SCREEN_ON.confirmationRequired)
+        assertTrue(!PowerAction.SCREEN_ON.supportsTimer)
+        assertTrue(LazyAssUiState().isPcDisplayOn)
+        assertFalse(LazyAssUiState(isPcDisplayOn = false).isPcDisplayOn)
     }
 
     @Test

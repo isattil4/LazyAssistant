@@ -53,7 +53,16 @@ internal class SystemControlCoordinator(
 
             if (uiState.value.isSimulatedMode) {
                 delay(500)
-                uiState.update { it.copy(isExecutingAction = false) }
+                uiState.update {
+                    it.copy(
+                        isExecutingAction = false,
+                        isPcDisplayOn = when (action) {
+                            PowerAction.SCREEN_OFF -> false
+                            PowerAction.SCREEN_ON -> true
+                            else -> it.isPcDisplayOn
+                        }
+                    )
+                }
                 onTriggerSuccessHaptic()
                 if (delaySec > 0) {
                     startShutdownTimer(action, delaySec)
@@ -68,6 +77,13 @@ internal class SystemControlCoordinator(
             uiState.update { it.copy(isExecutingAction = false) }
 
             result.onSuccess { msg ->
+                uiState.update {
+                    when (action) {
+                        PowerAction.SCREEN_OFF -> it.copy(isPcDisplayOn = false)
+                        PowerAction.SCREEN_ON -> it.copy(isPcDisplayOn = true)
+                        else -> it
+                    }
+                }
                 onTriggerSuccessHaptic()
                 if (delaySec > 0) startShutdownTimer(action, delaySec)
                 onShowNotification(msg, false)

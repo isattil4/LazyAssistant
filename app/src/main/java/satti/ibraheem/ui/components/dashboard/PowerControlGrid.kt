@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.TvOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,6 +62,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 @Composable
 fun PowerControlGrid(
     isGuest: Boolean = false,
+    isDisplayOn: Boolean = true,
     onActionSelected: (PowerAction) -> Unit
 ) {
     val enabled = !isGuest
@@ -191,15 +193,36 @@ fun PowerControlGrid(
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
             )
 
+            val screenOnColor = Color(0xFF38BDF8)
+            val screenOffColor = Color(0xFF94A3B8)
             CompactPowerButton(
-                title = "Screen Off",
-                icon = Icons.Default.TvOff,
-                accentColor = Color(0xFF38BDF8),
+                title = if (isDisplayOn) "Screen: On" else "Screen: Off",
+                icon = if (isDisplayOn) Icons.Default.Tv else Icons.Default.TvOff,
+                accentColor = if (isDisplayOn) screenOnColor else screenOffColor,
+                containerColor = if (enabled && isDisplayOn) {
+                    screenOnColor.copy(alpha = 0.14f)
+                } else {
+                    PulseCardBg
+                },
+                borderColor = if (enabled && isDisplayOn) {
+                    screenOnColor.copy(alpha = 0.55f)
+                } else {
+                    null
+                },
+                iconContentDescription = if (isDisplayOn) {
+                    "Screen is On, tap to turn screen off"
+                } else {
+                    "Screen is Off, tap to turn screen on"
+                },
                 enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("power_screen_off_button"),
-                onClick = { if (enabled) onActionSelected(PowerAction.SCREEN_OFF) }
+                onClick = {
+                    if (enabled) {
+                        onActionSelected(if (isDisplayOn) PowerAction.SCREEN_OFF else PowerAction.SCREEN_ON)
+                    }
+                }
             )
         }
             }
@@ -302,24 +325,29 @@ private fun CompactPowerButton(
     icon: ImageVector,
     accentColor: Color,
     enabled: Boolean = true,
+    containerColor: Color = PulseCardBg,
+    borderColor: Color? = null,
+    iconContentDescription: String = title,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val cardAlpha = if (enabled) 1.0f else 0.45f
     val effectiveAccent = if (enabled) accentColor else TextMutedDark
+    val effectiveBorderColor = borderColor ?: PulseBorder
 
     Card(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .alpha(cardAlpha)
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+        colors = CardDefaults.cardColors(containerColor = if (enabled) containerColor else PulseCardBg),
         border = CardDefaults.outlinedCardBorder().copy(
             brush = Brush.verticalGradient(
                 listOf(
-                    PulseBorder.copy(alpha = if (enabled) 1f else 0.3f),
-                    PulseBorder.copy(alpha = if (enabled) 1f else 0.3f)
+                    effectiveBorderColor.copy(alpha = if (enabled) 1f else 0.3f),
+                    effectiveBorderColor.copy(alpha = if (enabled) 1f else 0.3f)
                 )
             )
         )
@@ -332,7 +360,7 @@ private fun CompactPowerButton(
         ) {
             Icon(
                 imageVector = if (enabled) icon else Icons.Default.Lock,
-                contentDescription = title,
+                contentDescription = iconContentDescription,
                 tint = effectiveAccent,
                 modifier = Modifier.size(22.dp)
             )
@@ -343,7 +371,8 @@ private fun CompactPowerButton(
                     fontWeight = FontWeight.SemiBold,
                     color = if (enabled) TextPrimaryDark else TextSecondaryDark
                 ),
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

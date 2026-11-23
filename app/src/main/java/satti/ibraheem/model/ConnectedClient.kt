@@ -27,6 +27,7 @@ data class SystemBroadcastEvent(
     val volume: Int? = null,
     val muted: Boolean? = null,
     val brightness: Int? = null,
+    val displayOn: Boolean? = null,
     val powerAction: String? = null,
     val powerDelaySeconds: Int? = null,
     val vlcEndAction: VlcEndActionState? = null,

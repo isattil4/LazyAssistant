@@ -516,13 +516,34 @@ class VlcTrackSelectorSheetTest {
             LazyAssTheme {
                 PowerControlGrid(
                     isGuest = false,
+                    isDisplayOn = true,
                     onActionSelected = { selected.add(it) }
                 )
             }
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithText("Screen: On").assertIsDisplayed()
         composeRule.onNodeWithTag("power_screen_off_button").assertIsDisplayed().performClick()
         assertEquals(listOf(PowerAction.SCREEN_OFF), selected)
+    }
+
+    @Test
+    fun powerControlGrid_whenScreenOff_rendersAndDispatchesScreenOn() {
+        val selected = mutableListOf<PowerAction>()
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerControlGrid(
+                    isGuest = false,
+                    isDisplayOn = false,
+                    onActionSelected = { selected.add(it) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Screen: Off").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_screen_off_button").assertIsDisplayed().performClick()
+        assertEquals(listOf(PowerAction.SCREEN_ON), selected)
     }
 }

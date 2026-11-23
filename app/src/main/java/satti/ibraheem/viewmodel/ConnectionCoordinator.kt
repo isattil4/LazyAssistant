@@ -218,6 +218,7 @@ internal class ConnectionCoordinator(
                     },
                     connectedClients = if (statusResult.isAuthRejected) emptyList() else it.connectedClients,
                     stateVersion = statusResult.stateVersion,
+                    isPcDisplayOn = if (online) statusResult.isDisplayOn else it.isPcDisplayOn,
                     isSseConnected = if (online) it.isSseConnected else false,
                     connectionError = if (!online && !vlcRes.isConnected) {
                         modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
@@ -468,10 +469,17 @@ internal class ConnectionCoordinator(
                                 updatedBrightness = event.brightness
                                 updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
                             }
+                            val updatedDisplayOn = when {
+                                event.displayOn != null -> event.displayOn
+                                event.event == "power_action" && event.powerAction.equals("screen_off", ignoreCase = true) -> false
+                                event.event == "power_action" && event.powerAction.equals("screen_on", ignoreCase = true) -> true
+                                else -> current.isPcDisplayOn
+                            }
                             current.copy(
                                 systemAudio = updatedAudio,
                                 displayBrightness = updatedBrightness,
                                 displayBrightnessState = updatedBrightnessState,
+                                isPcDisplayOn = updatedDisplayOn,
                                 stateVersion = event.version,
                                 isSseConnected = true
                             )

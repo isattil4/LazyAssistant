@@ -83,7 +83,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 - **Shared SSE Broker (`VlcEventBroker`)**: Spawns at most one polling thread per `(vlc_port, vlc_pass)` channel (`0.5s` poll or immediate `wake_event` wakeup after `/vlc/command` or `/vlc/open`). Broadcasts only when playback state, track, volume, track selection signature (`_vlc_stream_signature`), subtitle scale, aspect/crop state, instance diagnostics, end-action state, or `>= 3s` seek jumps occur.
 - **Instance Diagnostics & Window Z-Order**:
   - Scans `psutil.process_iter` to count running VLC processes and match local TCP port `vlc_port` ownership (`http_owner_pid`). Surfaces multi-window or orphaned-HTTP warnings in both the Web Dashboard and Android app.
-  - `bring_vlc_window_to_front()` raises VLC's visible window using Win32 `AttachThreadInput` + `SetWindowPos(HWND_TOPMOST/HWND_NOTOPMOST)` + `SetForegroundWindow` (Windows), `osascript` (macOS), or `wmctrl`/`xdotool` (Linux).
+  - `launch_vlc()` configures Windows `STARTUPINFO(STARTF_USESHOWWINDOW, SW_SHOWMAXIMIZED=3)` and `bring_vlc_window_to_front()` raises and maximizes VLC's visible window using Win32 `ShowWindow(SW_SHOWMAXIMIZED)` + `AttachThreadInput` + `SetWindowPos(HWND_TOPMOST/HWND_NOTOPMOST)` + `SetForegroundWindow` (Windows), `osascript` activate + `AXZoomed` (macOS), or `wmctrl -r VLC -b add,maximized_vert,maximized_horz` / `xdotool windowactivate windowsize 100% 100%` (Linux).
 - **Allowlisted Media Browser & Folder Picker (`server/vlc_media.py`)**:
   - `_resolve_safe_media_path()` resolves symlinks with `os.path.realpath` and verifies containment using `os.path.commonpath` against `vlc_media_folders` (default deny when list is empty).
   - Stream URLs must match `ALLOWED_STREAM_SCHEMES = {http, https, rtsp, rtsps, rtp, udp, mms, mmsh}` with no CR/LF/NUL characters.
@@ -98,6 +98,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 ### 2.5 OS Controls, Autostart & Tray (`system_controls.py`, `autostart.py`, `tray.py`)
 - **Audio**: Windows `pycaw` Core Audio (`IAudioEndpointVolume`) with `nircmd` fallback; macOS `osascript`; Linux `amixer`/`pactl`.
 - **Display Brightness**: `screen_brightness_control` (per-monitor + global); fallbacks to WMI `WmiMonitorBrightnessMethods` (Windows), `brightness` CLI (macOS), `brightnessctl`/`xrandr` (Linux).
+- **Display Power State & Wake**: Tracks display power live on Windows via a background `HWND_MESSAGE` window subscribed to `GUID_CONSOLE_DISPLAY_STATE` (`PBT_POWERSETTINGCHANGE`, with `GetLastInputInfo` fallback) and queries `pmset`/`ioreg` (macOS) or `xset q` (Linux); pushes `display_power_change` SSE events so Android toggles seamlessly between `Screen: On` (`/power/screen_off`) and `Screen: Off` (`/power/screen_on`).
 - **Autostart (`server/autostart.py`)**:
   - Windows writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LazyAssistantCompanion` (with `pythonw.exe` in dev script mode or `.exe` in frozen mode + `--no-browser`) and synchronizes `Explorer\StartupApproved\Run` bytes (`0x02...` enabled).
   - macOS manages `~/Library/LaunchAgents/com.lazyassistant.server.plist`.

@@ -1518,14 +1518,48 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(mock_win_front.call_count, 2)
         mock_win_front.assert_called_with(preferred_pid=9001)
 
-        # macOS calls osascript to activate VLC
+        # Windows launch_vlc configures STARTF_USESHOWWINDOW + SW_SHOWMAXIMIZED (3)
+        fake_si = types.SimpleNamespace(dwFlags=0, wShowWindow=0)
+        with patch.object(server_vlc.os, "name", "nt"), patch.object(
+            server_vlc.subprocess, "STARTUPINFO", return_value=fake_si, create=True
+        ), patch.object(
+            server_vlc.subprocess, "STARTF_USESHOWWINDOW", 1, create=True
+        ), patch(
+            "server.vlc._find_vlc_executable", return_value=["C:\\VLC\\vlc.exe"]
+        ), patch(
+            "server.vlc.subprocess.Popen", return_value=types.SimpleNamespace(pid=4321)
+        ) as mock_popen, patch(
+            "server.vlc.check_vlc_http_running", return_value=True
+        ), patch(
+            "server.vlc.bring_vlc_window_to_front", return_value=True
+        ), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="pass")
+        self.assertTrue(launch_res["launched"])
+        self.assertEqual(mock_popen.call_args.kwargs["startupinfo"].wShowWindow, 3)
+
+        # macOS calls osascript to activate & zoom VLC
         with patch.object(server_vlc.sys, "platform", "darwin"), patch(
             "server.vlc.subprocess.run", return_value=unittest.mock.MagicMock(returncode=0)
         ) as mock_mac_run:
             self.assertTrue(server_vlc.bring_vlc_window_to_front())
         self.assertEqual(mock_mac_run.call_args.args[0][0], "osascript")
+        self.assertIn("AXZoomed", mock_mac_run.call_args.args[0][2])
 
-        # Linux falls back from wmctrl to xdotool when wmctrl is unavailable
+        # Linux wmctrl raises and maximizes VLC
+        with patch.object(server_vlc.sys, "platform", "linux"), patch(
+            "server.vlc.os.name", "posix"
+        ), patch(
+            "server.vlc.subprocess.run",
+            return_value=unittest.mock.MagicMock(returncode=0),
+        ) as mock_wmctrl_run:
+            self.assertTrue(server_vlc.bring_vlc_window_to_front())
+        self.assertEqual(mock_wmctrl_run.call_args_list[0].args[0], ["wmctrl", "-a", "VLC"])
+        self.assertEqual(
+            mock_wmctrl_run.call_args_list[1].args[0],
+            ["wmctrl", "-r", "VLC", "-b", "add,maximized_vert,maximized_horz"],
+        )
+
+        # Linux falls back from wmctrl to xdotool (with 100% 100% size) when wmctrl is unavailable
         with patch.object(server_vlc.sys, "platform", "linux"), patch(
             "server.vlc.os.name", "posix"
         ), patch(
@@ -1534,6 +1568,7 @@ class ServerIntegrationTests(unittest.TestCase):
         ) as mock_lin_run:
             self.assertTrue(server_vlc.bring_vlc_window_to_front())
         self.assertEqual(mock_lin_run.call_args_list[1].args[0][0], "xdotool")
+        self.assertIn("windowsize", mock_lin_run.call_args_list[1].args[0])
 
     def test_vlc_playlist_delete_and_empty(self):
         cdata = config_store.load_clients()
@@ -1592,7 +1627,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(payload["audio_delay_ms"], 0)
         self.assertEqual(payload["subtitle_delay_ms"], 0)
 
-    def test_version_fields_and_screen_off_power_route(self):
+    def test_version_fields_and_screen_on_off_power_routes(self):
         health_resp = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.40"})
         self.assertEqual(health_resp.status_code, 200)
         health_json = health_resp.get_json()
@@ -1630,26 +1665,75 @@ class ServerIntegrationTests(unittest.TestCase):
             "X-LazyAssistant-Device-Id": "admin-scr",
         }
 
-        status_resp = self.client.get("/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"})
-        self.assertEqual(status_resp.status_code, 200)
-        self.assertEqual(status_resp.get_json()["server_version"], SERVER_VERSION)
-        self.assertEqual(status_resp.get_json()["api_version"], API_VERSION)
+        import server.system_controls as sys_ctrl
 
-        guest_screen = self.client.post(
-            "/power/screen_off", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-        )
-        self.assertEqual(guest_screen.status_code, 403)
+        try:
+            sys_ctrl._set_display_power_state(True, broadcast=False)
+            with patch("server.routes_mobile.get_display_power_state", return_value=True):
+                status_resp = self.client.get(
+                    "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+            self.assertEqual(status_resp.status_code, 200)
+            self.assertEqual(status_resp.get_json()["server_version"], SERVER_VERSION)
+            self.assertEqual(status_resp.get_json()["api_version"], API_VERSION)
+            self.assertTrue(status_resp.get_json()["display_on"])
 
-        with patch("server.system_controls._run_cmd_quiet") as mock_cmd, patch(
-            "server.system_controls.OS_NAME", "linux"
-        ):
-            mock_cmd.return_value = types.SimpleNamespace(returncode=0)
-            admin_screen = self.client.post(
-                "/power/screen_off", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+            with patch("server.routes_mobile.get_display_power_state", return_value=False):
+                dp_resp = self.client.get(
+                    "/display/power", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+            self.assertEqual(dp_resp.status_code, 200)
+            self.assertFalse(dp_resp.get_json()["display_on"])
+
+            self.assertEqual(
+                self.client.post(
+                    "/power/screen_off", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                ).status_code,
+                403,
             )
-        self.assertEqual(admin_screen.status_code, 200)
-        self.assertEqual(admin_screen.get_json()["result"], "screen off initiated")
-        mock_cmd.assert_called_once()
+            self.assertEqual(
+                self.client.post(
+                    "/power/screen_on", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                ).status_code,
+                403,
+            )
+
+            with patch("server.system_controls._run_cmd_quiet") as mock_cmd, patch(
+                "server.system_controls.OS_NAME", "linux"
+            ):
+                mock_cmd.return_value = types.SimpleNamespace(returncode=0)
+                off_resp = self.client.post(
+                    "/power/screen_off", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(off_resp.status_code, 200)
+                self.assertEqual(off_resp.get_json()["result"], "screen off initiated")
+                self.assertFalse(off_resp.get_json()["display_on"])
+                self.assertEqual(mock_cmd.call_args.args[0], ["xset", "dpms", "force", "off"])
+
+                on_resp = self.client.post(
+                    "/power/screen_on", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(on_resp.status_code, 200)
+                self.assertEqual(on_resp.get_json()["result"], "screen on initiated")
+                self.assertTrue(on_resp.get_json()["display_on"])
+                self.assertEqual(mock_cmd.call_args.args[0], ["xset", "dpms", "force", "on"])
+
+            # Verify OS DPMS / IODisplayWrangler parser output
+            with patch(
+                "server.system_controls._check_output_quiet",
+                side_effect=["DPMS (Energy Star):\n  Monitor is Off\n", "DPMS:\n  Monitor is On\n"],
+            ):
+                self.assertFalse(sys_ctrl._get_linux_display_power_state())
+                self.assertTrue(sys_ctrl._get_linux_display_power_state())
+
+            with patch(
+                "server.system_controls._check_output_quiet",
+                side_effect=["  CurrentPowerState=1\n", "  CurrentPowerState=4\n"],
+            ):
+                self.assertFalse(sys_ctrl._get_macos_display_power_state())
+                self.assertTrue(sys_ctrl._get_macos_display_power_state())
+        finally:
+            sys_ctrl._set_display_power_state(True, broadcast=False)
 
 
 if __name__ == "__main__":

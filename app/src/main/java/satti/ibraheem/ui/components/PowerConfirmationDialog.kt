@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.TvOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,7 +75,8 @@ fun PowerConfirmationDialog(
         PowerAction.RESTART,
         PowerAction.SLEEP,
         PowerAction.LOCK,
-        PowerAction.SCREEN_OFF
+        PowerAction.SCREEN_OFF,
+        PowerAction.SCREEN_ON
     )
     val isRestrictedByRole = isRestrictedPowerAction && !deviceRole.equals("admin", ignoreCase = true)
 
@@ -89,6 +91,7 @@ fun PowerConfirmationDialog(
         PowerAction.RESTART -> Pair(PulseCyan, Icons.Default.RestartAlt)
         PowerAction.LOCK -> Pair(Color(0xFF94A3B8), Icons.Default.Lock)
         PowerAction.SCREEN_OFF -> Pair(Color(0xFF38BDF8), Icons.Default.TvOff)
+        PowerAction.SCREEN_ON -> Pair(Color(0xFF10B981), Icons.Default.Tv)
         PowerAction.WAKE_ON_LAN -> Pair(Color(0xFF10B981), Icons.Default.PowerSettingsNew)
     }
 
@@ -186,6 +189,7 @@ fun PowerConfirmationDialog(
                         PowerAction.RESTART -> "Restart the computer operating system now?"
                         PowerAction.LOCK -> "Lock the user session on this computer?"
                         PowerAction.SCREEN_OFF -> "Turn off the PC monitor while keeping the computer awake?"
+                        PowerAction.SCREEN_ON -> "Wake the PC monitor display?"
                         PowerAction.WAKE_ON_LAN -> "Broadcast Wake-on-LAN magic packet to wake this computer?"
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(

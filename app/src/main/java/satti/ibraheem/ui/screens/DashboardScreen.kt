@@ -155,6 +155,7 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     PowerControlGrid(
                         isGuest = isGuest,
+                        isDisplayOn = state.isPcDisplayOn,
                         onActionSelected = { action ->
                             if (isGuest) return@PowerControlGrid
                             if (action.confirmationRequired) {
