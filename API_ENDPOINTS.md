@@ -96,8 +96,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "device_role": "admin",
       "device_id": "uuid-...",
       "active_clients": 1,
-      "paired_clients": 2,
-      "display_on": true
+      "paired_clients": 2
     }
     ```
 - **`POST /pair`**
@@ -133,7 +132,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
     }
     ```
 - **`GET /events`** (SSE, `text/event-stream`)
-  - Emits immediate `initial_state` frame (including `"display_on": bool`), then real-time event frames (`volume_change`, `mute_change`, `brightness_change`, `display_power_change`, `media_action`, `power_action`, `client_paired`, `client_revoked`, `token_rotated`, `vlc_end_action`), plus `: keep-alive\n\n` every `15s`.
+  - Emits immediate `initial_state` frame, then real-time event frames (`volume_change`, `mute_change`, `brightness_change`, `media_action`, `power_action`, `client_paired`, `client_revoked`, `token_rotated`, `vlc_end_action`), plus `: keep-alive\n\n` every `15s`.
   - Envelope format:
     ```json
     {"version": 14, "event": "volume_change", "data": {"volume": 65, "muted": false}, "source_device_id": "...", "timestamp": 1700000001.2}
@@ -150,7 +149,6 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 | `POST` | `/audio/mute` | Token | `{"muted": bool}` | `{"muted": bool, "state_version": int}` |
 | `GET` | `/display/brightness` | Token | — | `{"supported": bool, "brightness": int, "monitors": [{"id":"0","name":"...","brightness":int}], "state_version": int}` |
 | `POST` | `/display/brightness` | Token | `{"brightness": 0..100, "display": null \| "0" \| "all"}` | Same schema as `GET /display/brightness` |
-| `GET` | `/display/power` | Token | — | `{"display_on": bool, "state_version": int}` |
 | `POST` | `/media/play_pause` | Token | — | `{"action": "play_pause", "status": "ok", "state_version": int}` |
 | `POST` | `/media/next` | Token | — | `{"action": "next", "status": "ok", "state_version": int}` |
 | `POST` | `/media/previous` | Token | — | `{"action": "previous", "status": "ok", "state_version": int}` |
@@ -167,8 +165,6 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 | `POST` | `/power/hibernate` | **Admin** | — | Runs asynchronous OS hibernate (`shutdown /h`, `systemctl hibernate`, `pmset sleepnow`). |
 | `POST` | `/power/sleep` | **Admin** | — | Runs asynchronous OS sleep/suspend. |
 | `POST` | `/power/lock` | **Admin** | — | Locks desktop workstation immediately (`LockWorkStation`, `CGSession -suspend`, `loginctl lock-session`). |
-| `POST` | `/power/screen_off` | **Admin** | — | Turns off monitor display while keeping the PC awake (`SC_MONITORPOWER` on Windows, `pmset displaysleepnow` on macOS, `xset dpms force off` / GNOME on Linux) and updates `display_on: false`. |
-| `POST` | `/power/screen_on` | **Admin** | — | Wakes monitor display (`SetThreadExecutionState(ES_DISPLAY_REQUIRED)` + zero-delta `SendInput` + `SC_MONITORPOWER(-1)` on Windows, `caffeinate -u -t 2` on macOS, `xset dpms force on` / GNOME on Linux) and updates `display_on: true`. |
 | `POST` | `/power/cancel` | **Admin** | — | Cancels any pending shutdown/restart timer **and** cancels any armed VLC end-of-playback action. |
 
 ---

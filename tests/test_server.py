@@ -1627,7 +1627,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(payload["audio_delay_ms"], 0)
         self.assertEqual(payload["subtitle_delay_ms"], 0)
 
-    def test_version_fields_and_screen_on_off_power_routes(self):
+    def test_version_fields_across_health_status_and_web_state(self):
         health_resp = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.40"})
         self.assertEqual(health_resp.status_code, 200)
         health_json = health_resp.get_json()
@@ -1640,100 +1640,41 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(web_state.get_json()["api_version"], API_VERSION)
 
         cdata = config_store.load_clients()
-        cdata["devices"]["guest-scr"] = {
-            "device_id": "guest-scr",
-            "name": "Guest",
-            "role": "guest",
-            "token": "guest_tok_scr",
-            "paired_at": 1.0,
-        }
-        cdata["devices"]["admin-scr"] = {
-            "device_id": "admin-scr",
+        cdata["devices"]["admin-ver"] = {
+            "device_id": "admin-ver",
             "name": "Admin",
             "role": "admin",
-            "token": "admin_tok_scr",
+            "token": "admin_tok_ver",
             "paired_at": 1.0,
         }
         config_store.save_clients(cdata)
 
-        guest_headers = {
-            "Authorization": "Bearer guest_tok_scr",
-            "X-LazyAssistant-Device-Id": "guest-scr",
-        }
         admin_headers = {
-            "Authorization": "Bearer admin_tok_scr",
-            "X-LazyAssistant-Device-Id": "admin-scr",
+            "Authorization": "Bearer admin_tok_ver",
+            "X-LazyAssistant-Device-Id": "admin-ver",
         }
+        status_resp = self.client.get(
+            "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+        )
+        self.assertEqual(status_resp.status_code, 200)
+        status_json = status_resp.get_json()
+        self.assertEqual(status_json["server_version"], SERVER_VERSION)
+        self.assertEqual(status_json["api_version"], API_VERSION)
+        self.assertNotIn("display_on", status_json)
 
-        import server.system_controls as sys_ctrl
-
-        try:
-            sys_ctrl._set_display_power_state(True, broadcast=False)
-            with patch("server.routes_mobile.get_display_power_state", return_value=True):
-                status_resp = self.client.get(
-                    "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-                )
-            self.assertEqual(status_resp.status_code, 200)
-            self.assertEqual(status_resp.get_json()["server_version"], SERVER_VERSION)
-            self.assertEqual(status_resp.get_json()["api_version"], API_VERSION)
-            self.assertTrue(status_resp.get_json()["display_on"])
-
-            with patch("server.routes_mobile.get_display_power_state", return_value=False):
-                dp_resp = self.client.get(
-                    "/display/power", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-                )
-            self.assertEqual(dp_resp.status_code, 200)
-            self.assertFalse(dp_resp.get_json()["display_on"])
-
-            self.assertEqual(
-                self.client.post(
-                    "/power/screen_off", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-                ).status_code,
-                403,
-            )
-            self.assertEqual(
-                self.client.post(
-                    "/power/screen_on", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-                ).status_code,
-                403,
-            )
-
-            with patch("server.system_controls._run_cmd_quiet") as mock_cmd, patch(
-                "server.system_controls.OS_NAME", "linux"
-            ):
-                mock_cmd.return_value = types.SimpleNamespace(returncode=0)
-                off_resp = self.client.post(
-                    "/power/screen_off", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-                )
-                self.assertEqual(off_resp.status_code, 200)
-                self.assertEqual(off_resp.get_json()["result"], "screen off initiated")
-                self.assertFalse(off_resp.get_json()["display_on"])
-                self.assertEqual(mock_cmd.call_args.args[0], ["xset", "dpms", "force", "off"])
-
-                on_resp = self.client.post(
-                    "/power/screen_on", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
-                )
-                self.assertEqual(on_resp.status_code, 200)
-                self.assertEqual(on_resp.get_json()["result"], "screen on initiated")
-                self.assertTrue(on_resp.get_json()["display_on"])
-                self.assertEqual(mock_cmd.call_args.args[0], ["xset", "dpms", "force", "on"])
-
-            # Verify OS DPMS / IODisplayWrangler parser output
-            with patch(
-                "server.system_controls._check_output_quiet",
-                side_effect=["DPMS (Energy Star):\n  Monitor is Off\n", "DPMS:\n  Monitor is On\n"],
-            ):
-                self.assertFalse(sys_ctrl._get_linux_display_power_state())
-                self.assertTrue(sys_ctrl._get_linux_display_power_state())
-
-            with patch(
-                "server.system_controls._check_output_quiet",
-                side_effect=["  CurrentPowerState=1\n", "  CurrentPowerState=4\n"],
-            ):
-                self.assertFalse(sys_ctrl._get_macos_display_power_state())
-                self.assertTrue(sys_ctrl._get_macos_display_power_state())
-        finally:
-            sys_ctrl._set_display_power_state(True, broadcast=False)
+        # Removed screen on/off routes must return 404
+        self.assertEqual(
+            self.client.get("/display/power", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post("/power/screen_off", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post("/power/screen_on", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}).status_code,
+            404,
+        )
 
 
 if __name__ == "__main__":

@@ -36,18 +36,6 @@ enum class PowerAction(
         confirmationRequired = false,
         supportsTimer = false
     ),
-    SCREEN_OFF(
-        title = "Screen Off",
-        description = "Turn off monitor while PC stays awake",
-        confirmationRequired = false,
-        supportsTimer = false
-    ),
-    SCREEN_ON(
-        title = "Screen On",
-        description = "Wake monitor display while PC is awake",
-        confirmationRequired = false,
-        supportsTimer = false
-    ),
     WAKE_ON_LAN(
         title = "Wake-on-LAN",
         description = "Send magic packet to turn on the PC",

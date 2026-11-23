@@ -678,13 +678,19 @@ class VlcPlaybackSyncTest {
 
         recordedRequests.clear()
         playbackRepo.armEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_TRACK)
-        awaitCondition { recordedRequests.any { it.url.encodedPath == "/vlc/end-action" } }
+        awaitCondition {
+            recordedRequests.any { it.url.encodedPath == "/vlc/end-action" } &&
+                playbackRepo.vlcStatus.value.endAction.armed
+        }
         assertTrue(playbackRepo.vlcStatus.value.endAction.armed)
         assertEquals(PowerAction.SLEEP, playbackRepo.vlcStatus.value.endAction.action)
         assertEquals(VlcEndActionMode.AFTER_TRACK, playbackRepo.vlcStatus.value.endAction.mode)
 
         playbackRepo.cancelEndAction()
-        awaitCondition { recordedRequests.any { it.url.encodedPath == "/vlc/end-action/cancel" } }
+        awaitCondition {
+            recordedRequests.any { it.url.encodedPath == "/vlc/end-action/cancel" } &&
+                !playbackRepo.vlcStatus.value.endAction.armed
+        }
         assertFalse(playbackRepo.vlcStatus.value.endAction.armed)
     }
 
@@ -1002,18 +1008,35 @@ class VlcPlaybackSyncTest {
     }
 
     @Test
-    fun pcCompanionClient_parsesDisplayPowerStateAndDispatchesScreenOn() = runBlocking {
-        val recordedPaths = mutableListOf<String>()
-        val ssePayload = "data: {\"version\":5,\"event\":\"display_power_change\",\"data\":{\"display_on\":false}}\n\n"
-        val mockHttp = OkHttpClient.Builder()
+    fun refreshConnectionStatus_manualTogglesIsManualRefreshing_whileBackgroundHeartbeatLeavesItFalse() = runBlocking {
+        val initialPc = PcProfile(
+            name = "RefreshPC",
+            host = "192.168.1.55",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok_55",
+            useHttps = false,
+            isDefault = true
+        )
+        runBlocking {
+            dao.insertProfile(PcProfileEntity.fromDomain(initialPc))
+            prefsRepo.markProfilesInitialized()
+            prefsRepo.setDemoModeExplicit(false)
+        }
+
+        val statusLatch = java.util.concurrent.CountDownLatch(1)
+        var holdSecondStatus = false
+        val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request()
                 val path = req.url.encodedPath
-                recordedPaths.add("${req.method} $path")
+                if (path == "/status" && holdSecondStatus) {
+                    statusLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
                 val (contentType, body) = when (path) {
-                    "/status" -> "application/json" to """{"status":"online","display_on":false,"state_version":5,"device_role":"admin"}"""
-                    "/power/screen_on" -> "application/json" to """{"result":"screen on initiated","display_on":true,"state_version":6}"""
-                    "/events" -> "text/event-stream" to ssePayload
+                    "/status" -> "application/json" to """{"status":"online","state_version":5,"device_role":"admin"}"""
+                    "/vlc/status" -> "application/json" to """{"state":"stopped","title":"No Media Playing"}"""
+                    "/events", "/vlc/events" -> "text/event-stream" to ""
                     else -> "application/json" to "{}"
                 }
                 Response.Builder()
@@ -1026,27 +1049,64 @@ class VlcPlaybackSyncTest {
             }
             .build()
 
-        val companionClient = PcCompanionClient(client = mockHttp, sseClient = mockHttp)
-        val profile = PcProfile(
-            id = 55L,
-            name = "DisplayPC",
-            host = "192.168.1.55",
-            agentPort = 5000,
-            authToken = "tok_55",
-            useHttps = false
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
         )
 
-        val statusRes = companionClient.checkStatus(profile, "dev-55", "Pixel")
-        assertTrue(statusRes.isOnline)
-        assertFalse(statusRes.isDisplayOn)
+        awaitCondition { viewModel.uiState.value.isCompanionOnline && !viewModel.uiState.value.isCheckingConnection }
+        assertFalse(viewModel.uiState.value.isManualRefreshing)
 
-        val wakeRes = companionClient.executePowerAction(profile, PowerAction.SCREEN_ON)
-        assertTrue(wakeRes.isSuccess)
-        assertTrue(recordedPaths.contains("POST /power/screen_on"))
+        // Background heartbeat refresh must never trigger pull-to-refresh indicator
+        holdSecondStatus = true
+        viewModel.refreshConnectionStatus(isManual = false)
+        assertFalse(viewModel.uiState.value.isManualRefreshing)
+        statusLatch.countDown()
+        awaitCondition { !viewModel.uiState.value.isCheckingConnection }
+        assertFalse(viewModel.uiState.value.isManualRefreshing)
 
-        val firstEvent = companionClient.streamSystemEvents(profile, "dev-55", "Pixel").first()
-        assertEquals("display_power_change", firstEvent.event)
-        assertEquals(false, firstEvent.displayOn)
+        // Manual refresh toggles isManualRefreshing true while in-flight, then clears to false
+        val manualLatch = java.util.concurrent.CountDownLatch(1)
+        val manualClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/status") {
+                    manualLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"status":"online","state_version":6,"device_role":"admin"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val manualMediaRepo = VlcMediaRepository(VlcClient(client = manualClient, sseClient = manualClient))
+        val manualVm = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = PcSystemRepository(PcCompanionClient(client = manualClient, sseClient = manualClient)),
+            vlcPlaybackRepo = VlcPlaybackRepository(app, manualMediaRepo),
+            vlcMediaRepo = manualMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+        awaitCondition { manualVm.uiState.value.selectedProfile != null }
+        manualVm.refreshConnectionStatus(isManual = true)
+        awaitCondition { manualVm.uiState.value.isManualRefreshing }
+        assertTrue(manualVm.uiState.value.isManualRefreshing)
+        manualLatch.countDown()
+        awaitCondition { !manualVm.uiState.value.isManualRefreshing }
+        assertFalse(manualVm.uiState.value.isManualRefreshing)
     }
 }
-

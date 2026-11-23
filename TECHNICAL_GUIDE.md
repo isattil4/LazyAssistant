@@ -98,7 +98,6 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 ### 2.5 OS Controls, Autostart & Tray (`system_controls.py`, `autostart.py`, `tray.py`)
 - **Audio**: Windows `pycaw` Core Audio (`IAudioEndpointVolume`) with `nircmd` fallback; macOS `osascript`; Linux `amixer`/`pactl`.
 - **Display Brightness**: `screen_brightness_control` (per-monitor + global); fallbacks to WMI `WmiMonitorBrightnessMethods` (Windows), `brightness` CLI (macOS), `brightnessctl`/`xrandr` (Linux).
-- **Display Power State & Wake**: Tracks display power live on Windows via a background `HWND_MESSAGE` window subscribed to `GUID_CONSOLE_DISPLAY_STATE` (`PBT_POWERSETTINGCHANGE`, with `GetLastInputInfo` fallback) and queries `pmset`/`ioreg` (macOS) or `xset q` (Linux); pushes `display_power_change` SSE events so Android toggles seamlessly between `Screen: On` (`/power/screen_off`) and `Screen: Off` (`/power/screen_on`).
 - **Autostart (`server/autostart.py`)**:
   - Windows writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LazyAssistantCompanion` (with `pythonw.exe` in dev script mode or `.exe` in frozen mode + `--no-browser`) and synchronizes `Explorer\StartupApproved\Run` bytes (`0x02...` enabled).
   - macOS manages `~/Library/LaunchAgents/com.lazyassistant.server.plist`.

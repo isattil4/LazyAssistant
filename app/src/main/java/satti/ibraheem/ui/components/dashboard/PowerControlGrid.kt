@@ -22,8 +22,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.TvOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -62,7 +60,6 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 @Composable
 fun PowerControlGrid(
     isGuest: Boolean = false,
-    isDisplayOn: Boolean = true,
     onActionSelected: (PowerAction) -> Unit
 ) {
     val enabled = !isGuest
@@ -150,7 +147,7 @@ fun PowerControlGrid(
             )
         }
 
-        // Secondary actions: 2x2 grid (Sleep & Restart, Lock PC & Screen Off)
+        // Secondary actions: balanced 3-column row (Sleep, Restart, Lock PC)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -176,12 +173,7 @@ fun PowerControlGrid(
                     .testTag("power_restart_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.RESTART) }
             )
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
             CompactPowerButton(
                 title = "Lock PC",
                 icon = Icons.Default.Lock,
@@ -191,38 +183,6 @@ fun PowerControlGrid(
                     .weight(1f)
                     .testTag("power_lock_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
-            )
-
-            val screenOnColor = Color(0xFF38BDF8)
-            val screenOffColor = Color(0xFF94A3B8)
-            CompactPowerButton(
-                title = if (isDisplayOn) "Screen: On" else "Screen: Off",
-                icon = if (isDisplayOn) Icons.Default.Tv else Icons.Default.TvOff,
-                accentColor = if (isDisplayOn) screenOnColor else screenOffColor,
-                containerColor = if (enabled && isDisplayOn) {
-                    screenOnColor.copy(alpha = 0.14f)
-                } else {
-                    PulseCardBg
-                },
-                borderColor = if (enabled && isDisplayOn) {
-                    screenOnColor.copy(alpha = 0.55f)
-                } else {
-                    null
-                },
-                iconContentDescription = if (isDisplayOn) {
-                    "Screen is On, tap to turn screen off"
-                } else {
-                    "Screen is Off, tap to turn screen on"
-                },
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("power_screen_off_button"),
-                onClick = {
-                    if (enabled) {
-                        onActionSelected(if (isDisplayOn) PowerAction.SCREEN_OFF else PowerAction.SCREEN_ON)
-                    }
-                }
             )
         }
             }

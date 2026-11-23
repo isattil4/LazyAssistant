@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,8 +31,10 @@ import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
+import satti.ibraheem.ui.screens.DashboardScreen
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.VlcEndActionBanner
 import satti.ibraheem.ui.screens.VlcScreen
@@ -510,40 +514,109 @@ class VlcTrackSelectorSheetTest {
     }
 
     @Test
-    fun powerControlGrid_rendersAndDispatchesScreenOff() {
+    fun powerControlGrid_rendersFiveActionsWithoutScreenToggle() {
         val selected = mutableListOf<PowerAction>()
         composeRule.setContent {
             LazyAssTheme {
                 PowerControlGrid(
                     isGuest = false,
-                    isDisplayOn = true,
                     onActionSelected = { selected.add(it) }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Screen: On").assertIsDisplayed()
-        composeRule.onNodeWithTag("power_screen_off_button").assertIsDisplayed().performClick()
-        assertEquals(listOf(PowerAction.SCREEN_OFF), selected)
+        composeRule.onNodeWithTag("power_screen_off_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("power_shutdown_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_hibernate_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_sleep_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("power_restart_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_lock_button").assertIsDisplayed().performClick()
+
+        assertEquals(listOf(PowerAction.SLEEP, PowerAction.LOCK), selected)
     }
 
     @Test
-    fun powerControlGrid_whenScreenOff_rendersAndDispatchesScreenOn() {
-        val selected = mutableListOf<PowerAction>()
+    fun pullToRefresh_dashboard_triggersOnRefreshViaSwipeDown() {
+        var dashboardRefreshes = 0
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50")
+
         composeRule.setContent {
             LazyAssTheme {
-                PowerControlGrid(
-                    isGuest = false,
-                    isDisplayOn = false,
-                    onActionSelected = { selected.add(it) }
+                DashboardScreen(
+                    state = LazyAssUiState(
+                        selectedProfile = profile,
+                        profiles = listOf(profile),
+                        isCompanionOnline = true
+                    ),
+                    actions = DashboardActions(
+                        onExecutePowerAction = { _, _ -> },
+                        onCancelShutdown = {},
+                        onSetVolume = {},
+                        onStepVolume = {},
+                        onToggleMute = {},
+                        onSetBrightness = {},
+                        onStepBrightness = {},
+                        onVlcTogglePlayPause = {},
+                        onVlcStop = {},
+                        onVlcNext = {},
+                        onVlcPrevious = {},
+                        onVlcSeekDelta = {},
+                        onSendWakeOnLan = {},
+                        onRefreshConnection = { dashboardRefreshes++ },
+                        onOpenConnectionDetails = {},
+                        onNavigateToVlc = {},
+                        onNavigateToProfiles = {}
+                    )
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Screen: Off").assertIsDisplayed()
-        composeRule.onNodeWithTag("power_screen_off_button").assertIsDisplayed().performClick()
-        assertEquals(listOf(PowerAction.SCREEN_ON), selected)
+        composeRule.onNodeWithTag("dashboard_pull_to_refresh").performTouchInput {
+            swipeDown(startY = height * 0.2f, endY = height * 0.9f)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, dashboardRefreshes)
+    }
+
+    @Test
+    fun pullToRefresh_vlc_triggersOnRefreshViaSwipeDown() {
+        var vlcRefreshes = 0
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50")
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        selectedProfile = profile,
+                        profiles = listOf(profile),
+                        isCompanionOnline = true
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onRefreshConnection = { vlcRefreshes++ }
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_pull_to_refresh").performTouchInput {
+            swipeDown(startY = height * 0.2f, endY = height * 0.9f)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, vlcRefreshes)
     }
 }

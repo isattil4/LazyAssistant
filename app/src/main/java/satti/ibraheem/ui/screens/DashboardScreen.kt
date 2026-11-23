@@ -33,12 +33,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,6 +82,7 @@ import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -85,6 +90,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 import kotlin.math.abs
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     state: LazyAssUiState,
@@ -104,14 +110,32 @@ fun DashboardScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val useTwoColumns = maxWidth >= 680.dp && !isEditLayoutMode
+        val pullToRefreshState = rememberPullToRefreshState()
 
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = state.isManualRefreshing,
+            onRefresh = actions.onRefreshConnection,
+            state = pullToRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = state.isManualRefreshing,
+                    containerColor = PulseCardBgElevated,
+                    color = PulseCyan,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .testTag("dashboard_pull_to_refresh")
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             if (hasNoProfiles) {
                 item(key = "dashboard_onboarding_hero") {
                     DashboardEmptyOnboardingCard(
@@ -155,7 +179,6 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     PowerControlGrid(
                         isGuest = isGuest,
-                        isDisplayOn = state.isPcDisplayOn,
                         onActionSelected = { action ->
                             if (isGuest) return@PowerControlGrid
                             if (action.confirmationRequired) {
@@ -409,6 +432,7 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
         }
     }
 

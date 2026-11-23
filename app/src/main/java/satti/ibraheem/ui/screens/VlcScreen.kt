@@ -44,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +53,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -93,7 +97,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun VlcScreen(
     state: LazyAssUiState,
@@ -122,14 +126,32 @@ fun VlcScreen(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isCompactHeight = maxHeight < 680.dp
         val artworkSize = if (isCompactHeight) 112.dp else 142.dp
+        val pullToRefreshState = rememberPullToRefreshState()
 
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = state.isManualRefreshing,
+            onRefresh = actions.onRefreshConnection,
+            state = pullToRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = state.isManualRefreshing,
+                    containerColor = PulseCardBgElevated,
+                    color = PulseAmber,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 16.dp)
+                .testTag("vlc_pull_to_refresh")
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 16.dp)
+            ) {
         // Target Header Card
         item {
             VlcTargetHeader(
@@ -451,6 +473,7 @@ fun VlcScreen(
             )
         }
     }
+        }
     }
 
     // Playlist Bottom Sheet

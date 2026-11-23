@@ -27,15 +27,15 @@ class ExampleUnitTest {
 
     @Test
     fun testPowerActions() {
+        assertEquals(6, PowerAction.entries.size)
         assertTrue(PowerAction.SHUTDOWN.confirmationRequired)
         assertTrue(PowerAction.SHUTDOWN.supportsTimer)
         assertTrue(PowerAction.HIBERNATE.confirmationRequired)
-        assertTrue(!PowerAction.SCREEN_OFF.confirmationRequired)
-        assertTrue(!PowerAction.SCREEN_OFF.supportsTimer)
-        assertTrue(!PowerAction.SCREEN_ON.confirmationRequired)
-        assertTrue(!PowerAction.SCREEN_ON.supportsTimer)
-        assertTrue(LazyAssUiState().isPcDisplayOn)
-        assertFalse(LazyAssUiState(isPcDisplayOn = false).isPcDisplayOn)
+        assertTrue(PowerAction.SLEEP.confirmationRequired)
+        assertTrue(PowerAction.RESTART.confirmationRequired)
+        assertFalse(PowerAction.LOCK.confirmationRequired)
+        assertFalse(PowerAction.LOCK.supportsTimer)
+        assertFalse(LazyAssUiState().isManualRefreshing)
     }
 
     @Test

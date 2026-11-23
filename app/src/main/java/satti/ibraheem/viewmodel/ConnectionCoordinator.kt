@@ -57,6 +57,8 @@ internal class ConnectionCoordinator(
     @Volatile
     private var lastKnownStateVersion: Long = 0L
 
+    private var activePingRequestId: Long = 0L
+
     fun profileStreamKey(profile: PcProfile): String =
         "${profile.id}|${profile.host}|${profile.agentPort}|${profile.useHttps}|${profile.authToken}"
 
@@ -129,185 +131,215 @@ internal class ConnectionCoordinator(
     }
 
     fun refreshConnectionStatus(isManual: Boolean = false) {
-        val profile = uiState.value.selectedProfile ?: return
+        if (!isManual && pingJob?.isActive == true && uiState.value.isManualRefreshing) {
+            return
+        }
+        val isSimulated = uiState.value.isSimulatedMode
+        val profile = uiState.value.selectedProfile
+        if (!isSimulated && profile == null) {
+            uiState.update { it.copy(isCheckingConnection = false, isManualRefreshing = false) }
+            if (isManual) {
+                onShowNotification("No PC selected. Add or select a computer first.", false)
+            }
+            return
+        }
+
         pingJob?.cancel()
+        val requestId = ++activePingRequestId
 
         if (isManual) {
             vlcPlaybackRepo.resetReconnection()
         }
 
         pingJob = scope.launch {
-            uiState.update { it.copy(isCheckingConnection = true) }
-
-            if (uiState.value.isSimulatedMode) {
-                delay(250)
-                uiState.update {
-                    it.copy(
-                        isCompanionOnline = true,
-                        companionLatencyMs = 8L,
-                        isVlcOnline = true,
-                        vlcLatencyMs = 12L,
-                        isCheckingConnection = false,
-                        lastCheckedTimestamp = System.currentTimeMillis(),
-                        connectionError = null,
-                        displayBrightnessState = DisplayBrightnessState(
-                            isSupported = true,
-                            currentBrightness = 80,
-                            selectedMonitorId = null,
-                            monitors = listOf(
-                                DisplayMonitor("0", "LG UltraWide 34\"", 80),
-                                DisplayMonitor("1", "Dell 27\" 4K", 65)
-                            )
-                        )
-                    )
-                }
-                if (isManual) {
-                    onTriggerSuccessHaptic()
-                    onShowNotification("Connection active: 8ms latency [Simulator]", false)
-                }
-                return@launch
-            }
-
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            CompanionHttpHelper.setDefaultDeviceIdentity(devId, devName)
-
-            val profileKey = profileStreamKey(profile)
-            val sseAlreadyActive = uiState.value.isSseConnected &&
-                sseEventsJob?.isActive == true &&
-                activeSseProfileKey == profileKey
-            val vlcStreamAlreadyActive = !isManual &&
-                activeVlcStreamProfileKey == profileKey &&
-                vlcPlaybackRepo.isEventStreamActive()
-
-            // Probe companion /status (and /vlc/status unless live VLC SSE is already streaming)
-            val (statusResult, vlcRes) = coroutineScope {
-                val statusDeferred = async { systemRepo.checkStatus(profile, devId, devName) }
-                val vlcDeferred = if (vlcStreamAlreadyActive) {
-                    null
-                } else {
-                    async { vlcMediaRepo.getStatus(profile, devId, devName) }
-                }
-                val status = statusDeferred.await()
-                val vlc = vlcDeferred?.await() ?: uiState.value.vlcStatus
-                status to vlc
-            }
-
-            val online = statusResult.isOnline
-            val latency = statusResult.latencyMs
-            val modeMismatch = statusResult.modeMismatchWarning
-
-            if (statusResult.stateVersion > lastKnownStateVersion) {
-                lastKnownStateVersion = statusResult.stateVersion
-            }
-
             uiState.update {
                 it.copy(
-                    isCompanionOnline = online,
-                    companionLatencyMs = latency,
-                    isVlcOnline = vlcRes.isConnected,
-                    vlcLatencyMs = vlcRes.latencyMs ?: if (vlcStreamAlreadyActive) it.vlcLatencyMs else null,
-                    vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(isConnected = false),
-                    isCheckingConnection = false,
-                    lastCheckedTimestamp = System.currentTimeMillis(),
-                    modeMismatchWarning = modeMismatch,
-                    deviceRole = when {
-                        online -> statusResult.deviceRole
-                        statusResult.isAuthRejected -> "guest"
-                        else -> it.deviceRole
-                    },
-                    connectedClients = if (statusResult.isAuthRejected) emptyList() else it.connectedClients,
-                    stateVersion = statusResult.stateVersion,
-                    isPcDisplayOn = if (online) statusResult.isDisplayOn else it.isPcDisplayOn,
-                    isSseConnected = if (online) it.isSseConnected else false,
-                    connectionError = if (!online && !vlcRes.isConnected) {
-                        modeMismatch ?: "Target ${profile.host} unreachable. Verify PC IP and server script."
-                    } else {
-                        modeMismatch
-                    }
+                    isCheckingConnection = true,
+                    isManualRefreshing = isManual
                 )
             }
-
-            if (statusResult.isRevoked && profile.authToken.isNotBlank()) {
-                handleCurrentDeviceRevoked(profile, modeMismatch)
-                return@launch
-            }
-
-            if (!vlcStreamAlreadyActive) {
-                vlcPlaybackRepo.updateStatus(vlcRes)
-            }
-
-            if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != profile.role) {
-                val updatedProfile = profile.copy(role = statusResult.deviceRole)
-                dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
-                uiState.update { it.copy(selectedProfile = updatedProfile) }
-                vlcPlaybackRepo.setActiveProfile(updatedProfile, uiState.value.isSimulatedMode)
-            }
-
-            if (modeMismatch != null) {
-                onTriggerErrorHaptic()
-                if (isManual) {
-                    onShowNotification("⚠️ Server Rejection: $modeMismatch", true)
-                }
-            }
-
-            if (online) {
-                wakeReconnectJob?.cancel()
-                wakeReconnectJob = null
-                if (isManual || !sseAlreadyActive) {
-                    coroutineScope {
-                        val audioDeferred = async { systemRepo.getSystemAudio(profile) }
-                        val brightnessDeferred = async { systemRepo.getDisplayBrightnessStatus(profile) }
-                        val clientsDeferred = async { systemRepo.getClients(profile, devId, devName) }
-
-                        audioDeferred.await().onSuccess { audio ->
-                            uiState.update { it.copy(systemAudio = audio) }
-                        }.onFailure { err ->
-                            handleRejectionError(err.message)
-                        }
-
-                        brightnessDeferred.await().onSuccess { brightnessState ->
-                            uiState.update {
-                                it.copy(
-                                    displayBrightnessState = brightnessState,
-                                    displayBrightness = brightnessState.effectiveBrightness
+            try {
+                if (uiState.value.isSimulatedMode) {
+                    delay(250)
+                    uiState.update {
+                        it.copy(
+                            isCompanionOnline = true,
+                            companionLatencyMs = 8L,
+                            isVlcOnline = true,
+                            vlcLatencyMs = 12L,
+                            isCheckingConnection = false,
+                            isManualRefreshing = false,
+                            lastCheckedTimestamp = System.currentTimeMillis(),
+                            connectionError = null,
+                            displayBrightnessState = DisplayBrightnessState(
+                                isSupported = true,
+                                currentBrightness = 80,
+                                selectedMonitorId = null,
+                                monitors = listOf(
+                                    DisplayMonitor("0", "LG UltraWide 34\"", 80),
+                                    DisplayMonitor("1", "Dell 27\" 4K", 65)
                                 )
-                            }
-                        }.onFailure { err ->
-                            handleRejectionError(err.message)
-                        }
+                            )
+                        )
+                    }
+                    if (isManual) {
+                        onTriggerSuccessHaptic()
+                        onShowNotification("Connection active: 8ms latency [Simulator]", false)
+                    }
+                    return@launch
+                }
 
-                        clientsDeferred.await().onSuccess { clients ->
-                            uiState.update { it.copy(connectedClients = clients) }
+                val targetProfile = profile ?: return@launch
+                val devId = prefsRepo.getDeviceId()
+                val devName = prefsRepo.getDeviceName()
+                CompanionHttpHelper.setDefaultDeviceIdentity(devId, devName)
+
+                val profileKey = profileStreamKey(targetProfile)
+                val sseAlreadyActive = uiState.value.isSseConnected &&
+                    sseEventsJob?.isActive == true &&
+                    activeSseProfileKey == profileKey
+                val vlcStreamAlreadyActive = !isManual &&
+                    activeVlcStreamProfileKey == profileKey &&
+                    vlcPlaybackRepo.isEventStreamActive()
+
+                // Probe companion /status (and /vlc/status unless live VLC SSE is already streaming)
+                val (statusResult, vlcRes) = coroutineScope {
+                    val statusDeferred = async { systemRepo.checkStatus(targetProfile, devId, devName) }
+                    val vlcDeferred = if (vlcStreamAlreadyActive) {
+                        null
+                    } else {
+                        async { vlcMediaRepo.getStatus(targetProfile, devId, devName) }
+                    }
+                    val status = statusDeferred.await()
+                    val vlc = vlcDeferred?.await() ?: uiState.value.vlcStatus
+                    status to vlc
+                }
+
+                val online = statusResult.isOnline
+                val latency = statusResult.latencyMs
+                val modeMismatch = statusResult.modeMismatchWarning
+
+                if (statusResult.stateVersion > lastKnownStateVersion) {
+                    lastKnownStateVersion = statusResult.stateVersion
+                }
+
+                uiState.update {
+                    it.copy(
+                        isCompanionOnline = online,
+                        companionLatencyMs = latency,
+                        isVlcOnline = vlcRes.isConnected,
+                        vlcLatencyMs = vlcRes.latencyMs ?: if (vlcStreamAlreadyActive) it.vlcLatencyMs else null,
+                        vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(isConnected = false),
+                        isCheckingConnection = false,
+                        isManualRefreshing = false,
+                        lastCheckedTimestamp = System.currentTimeMillis(),
+                        modeMismatchWarning = modeMismatch,
+                        deviceRole = when {
+                            online -> statusResult.deviceRole
+                            statusResult.isAuthRejected -> "guest"
+                            else -> it.deviceRole
+                        },
+                        connectedClients = if (statusResult.isAuthRejected) emptyList() else it.connectedClients,
+                        stateVersion = statusResult.stateVersion,
+                        isSseConnected = if (online) it.isSseConnected else false,
+                        connectionError = if (!online && !vlcRes.isConnected) {
+                            modeMismatch ?: "Target ${targetProfile.host} unreachable. Verify PC IP and server script."
+                        } else {
+                            modeMismatch
                         }
+                    )
+                }
+
+                if (statusResult.isRevoked && targetProfile.authToken.isNotBlank()) {
+                    handleCurrentDeviceRevoked(targetProfile, modeMismatch)
+                    return@launch
+                }
+
+                if (!vlcStreamAlreadyActive) {
+                    vlcPlaybackRepo.updateStatus(vlcRes)
+                }
+
+                if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != targetProfile.role) {
+                    val updatedProfile = targetProfile.copy(role = statusResult.deviceRole)
+                    dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+                    uiState.update { it.copy(selectedProfile = updatedProfile) }
+                    vlcPlaybackRepo.setActiveProfile(updatedProfile, uiState.value.isSimulatedMode)
+                }
+
+                if (modeMismatch != null) {
+                    onTriggerErrorHaptic()
+                    if (isManual) {
+                        onShowNotification("⚠️ Server Rejection: $modeMismatch", true)
                     }
                 }
 
-                if (!sseAlreadyActive || isManual) {
-                    startSystemEventStream(profile, forceRestart = isManual)
-                }
-            } else {
-                stopSystemEventStream()
-            }
+                if (online) {
+                    wakeReconnectJob?.cancel()
+                    wakeReconnectJob = null
+                    if (isManual || !sseAlreadyActive) {
+                        coroutineScope {
+                            val audioDeferred = async { systemRepo.getSystemAudio(targetProfile) }
+                            val brightnessDeferred = async { systemRepo.getDisplayBrightnessStatus(targetProfile) }
+                            val clientsDeferred = async { systemRepo.getClients(targetProfile, devId, devName) }
 
-            if (vlcRes.isConnected) {
-                if (activeVlcStreamProfileKey != profileKey || isManual || !vlcPlaybackRepo.isEventStreamActive()) {
-                    startVlcEventStream(profile)
-                }
-            } else {
-                stopVlcEventStream()
-            }
+                            audioDeferred.await().onSuccess { audio ->
+                                uiState.update { it.copy(systemAudio = audio) }
+                            }.onFailure { err ->
+                                handleRejectionError(err.message)
+                            }
 
-            if (isManual) {
-                if (modeMismatch != null) {
-                    onTriggerErrorHaptic()
-                    onShowNotification("⚠️ Connection Mode Mismatch: $modeMismatch", true)
-                } else if (online || vlcRes.isConnected) {
-                    onTriggerSuccessHaptic()
-                    onShowNotification("Connected to ${profile.name} (${latency ?: vlcRes.latencyMs ?: 0}ms)", false)
+                            brightnessDeferred.await().onSuccess { brightnessState ->
+                                uiState.update {
+                                    it.copy(
+                                        displayBrightnessState = brightnessState,
+                                        displayBrightness = brightnessState.effectiveBrightness
+                                    )
+                                }
+                            }.onFailure { err ->
+                                handleRejectionError(err.message)
+                            }
+
+                            clientsDeferred.await().onSuccess { clients ->
+                                uiState.update { it.copy(connectedClients = clients) }
+                            }
+                        }
+                    }
+
+                    if (!sseAlreadyActive || isManual) {
+                        startSystemEventStream(targetProfile, forceRestart = isManual)
+                    }
                 } else {
-                    onTriggerErrorHaptic()
-                    onShowNotification("Connection failed: PC is unreachable at ${profile.host}", true)
+                    stopSystemEventStream()
+                }
+
+                if (vlcRes.isConnected) {
+                    if (activeVlcStreamProfileKey != profileKey || isManual || !vlcPlaybackRepo.isEventStreamActive()) {
+                        startVlcEventStream(targetProfile)
+                    }
+                } else {
+                    stopVlcEventStream()
+                }
+
+                if (isManual) {
+                    if (modeMismatch != null) {
+                        onTriggerErrorHaptic()
+                        onShowNotification("⚠️ Connection Mode Mismatch: $modeMismatch", true)
+                    } else if (online || vlcRes.isConnected) {
+                        onTriggerSuccessHaptic()
+                        onShowNotification("Connected to ${targetProfile.name} (${latency ?: vlcRes.latencyMs ?: 0}ms)", false)
+                    } else {
+                        onTriggerErrorHaptic()
+                        onShowNotification("Connection failed: PC is unreachable at ${targetProfile.host}", true)
+                    }
+                }
+            } finally {
+                if (activePingRequestId == requestId) {
+                    uiState.update {
+                        it.copy(
+                            isCheckingConnection = false,
+                            isManualRefreshing = false
+                        )
+                    }
                 }
             }
         }
@@ -469,17 +501,10 @@ internal class ConnectionCoordinator(
                                 updatedBrightness = event.brightness
                                 updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
                             }
-                            val updatedDisplayOn = when {
-                                event.displayOn != null -> event.displayOn
-                                event.event == "power_action" && event.powerAction.equals("screen_off", ignoreCase = true) -> false
-                                event.event == "power_action" && event.powerAction.equals("screen_on", ignoreCase = true) -> true
-                                else -> current.isPcDisplayOn
-                            }
                             current.copy(
                                 systemAudio = updatedAudio,
                                 displayBrightness = updatedBrightness,
                                 displayBrightnessState = updatedBrightnessState,
-                                isPcDisplayOn = updatedDisplayOn,
                                 stateVersion = event.version,
                                 isSseConnected = true
                             )
