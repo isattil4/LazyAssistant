@@ -27,12 +27,8 @@ import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcMediaBrowseResult
-import satti.ibraheem.model.VlcMediaEntry
-import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcPlaylistItem
-import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcStatus
-import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.PowerScheduleNotificationManager
@@ -138,36 +134,7 @@ class VlcPlaybackRepository internal constructor(
         isSimulatedMode = simulated
 
         if (simulated) {
-            updateStatus(
-                VlcStatus(
-                    isConnected = true,
-                    latencyMs = 10L,
-                    state = PlaybackState.PLAYING,
-                    title = "Interstellar - Stay (Hans Zimmer)",
-                    artist = "Hans Zimmer",
-                    album = "Interstellar Soundtrack",
-                    filename = "Interstellar.2014.1080p.mkv",
-                    timeSeconds = 142,
-                    lengthSeconds = 412,
-                    positionPercent = 142f / 412f,
-                    volumePercent = 90,
-                    playbackRate = 1.0f,
-                    audioTracks = listOf(
-                        VlcTrackInfo(id = 1, name = "English - Surround 5.1", isSelected = true, language = "English", codec = "ac3"),
-                        VlcTrackInfo(id = 2, name = "French - Stereo", isSelected = false, language = "French", codec = "aac")
-                    ),
-                    subtitleTracks = listOf(
-                        VlcTrackInfo(id = 3, name = "English (SDH)", isSelected = true, language = "English", codec = "subt"),
-                        VlcTrackInfo(id = 4, name = "Arabic", isSelected = false, language = "Arabic", codec = "subt")
-                    ),
-                    currentAudioTrackId = 1,
-                    currentSubtitleTrackId = 3,
-                    subtitleScalePercent = 100,
-                    hasReportedAudioTrack = true,
-                    hasReportedSubtitleTrack = true,
-                    hasReportedSubtitleScale = true
-                )
-            )
+            updateStatus(VlcSimulationDefaults.defaultStatus())
         } else {
             if (wasSimulated || profileIdChanged) {
                 _playlist.value = emptyList()
@@ -360,6 +327,43 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
+    private fun withDefaultProfile(
+        emitMissingError: Boolean = true,
+        onMissingProfile: (suspend (String) -> Unit)? = null,
+        block: suspend (PcProfile, String, String) -> Unit
+    ) {
+        scope.launch {
+            val profile = resolveDefaultProfile()
+            if (profile == null) {
+                val msg = NO_PROFILE_MSG
+                if (emitMissingError) {
+                    _commandErrors.tryEmit(msg)
+                }
+                onMissingProfile?.invoke(msg)
+                return@launch
+            }
+            val (devId, devName) = ensureDeviceIdentity()
+            block(profile, devId, devName)
+        }
+    }
+
+    private suspend fun refreshStatusAfterCommand(
+        profile: PcProfile,
+        delayMs: Long,
+        refreshPlaylist: Boolean = false,
+        onlyIfNoError: Boolean = false
+    ) {
+        delay(delayMs)
+        val (devId, devName) = ensureDeviceIdentity()
+        val updated = mediaRepo.getStatus(profile, devId, devName)
+        if (!onlyIfNoError || updated.errorMessage.isNullOrBlank()) {
+            updateStatus(updated)
+        }
+        if (refreshPlaylist) {
+            fetchPlaylist()
+        }
+    }
+
     private fun dispatchVlcCommand(
         command: String,
         params: Map<String, String> = emptyMap(),
@@ -449,16 +453,7 @@ class VlcPlaybackRepository internal constructor(
 
     private fun nextInternal(onComplete: (() -> Unit)?) {
         if (isSimulatedMode) {
-            updateStatus(
-                _vlcStatus.value.copy(
-                    title = "Blade Runner 2049 - Tears in the Rain",
-                    artist = "Vangelis / Zimmer",
-                    timeSeconds = 0,
-                    lengthSeconds = 320,
-                    positionPercent = 0f,
-                    state = PlaybackState.PLAYING
-                )
-            )
+            updateStatus(VlcSimulationDefaults.nextTrackStatus(_vlcStatus.value))
             onComplete?.invoke()
             return
         }
@@ -469,16 +464,7 @@ class VlcPlaybackRepository internal constructor(
 
     private fun previousInternal(onComplete: (() -> Unit)?) {
         if (isSimulatedMode) {
-            updateStatus(
-                _vlcStatus.value.copy(
-                    title = "Daft Punk - Tron: Solar Sailer",
-                    artist = "Daft Punk",
-                    timeSeconds = 0,
-                    lengthSeconds = 162,
-                    positionPercent = 0f,
-                    state = PlaybackState.PLAYING
-                )
-            )
+            updateStatus(VlcSimulationDefaults.previousTrackStatus(_vlcStatus.value))
             onComplete?.invoke()
             return
         }
@@ -551,17 +537,11 @@ class VlcPlaybackRepository internal constructor(
 
     fun fetchPlaylist() {
         if (isSimulatedMode) {
-            _playlist.value = listOf(
-                VlcPlaylistItem("1", "Hans Zimmer - Stay (Interstellar)", 412, isCurrent = true),
-                VlcPlaylistItem("2", "Blade Runner 2049 - Tears in the Rain", 320, isCurrent = false),
-                VlcPlaylistItem("3", "Inception - Time", 275, isCurrent = false)
-            )
+            _playlist.value = VlcSimulationDefaults.playlist()
             return
         }
 
-        scope.launch {
-            val profile = resolveDefaultProfile() ?: return@launch
-            val (devId, devName) = ensureDeviceIdentity()
+        withDefaultProfile(emitMissingError = false) { profile, devId, devName ->
             _isLoadingPlaylist.value = true
             mediaRepo.getPlaylist(profile, devId, devName)
                 .onSuccess { list ->
@@ -591,48 +571,11 @@ class VlcPlaybackRepository internal constructor(
         }
 
         dispatchVlcCommand("pl_play", mapOf("id" to itemId)) { profile ->
-            delay(400)
-            val (devId, devName) = ensureDeviceIdentity()
-            val updated = mediaRepo.getStatus(profile, devId, devName)
-            updateStatus(updated)
-            fetchPlaylist()
+            refreshStatusAfterCommand(profile, delayMs = 400L, refreshPlaylist = true)
         }
     }
 
-    fun removePlaylistItem(itemId: String) {
-        val removed = _playlist.value.find { it.id == itemId }
-        val updatedList = _playlist.value.filterNot { it.id == itemId }
-        _playlist.value = updatedList
-
-        if (isSimulatedMode) {
-            if (removed?.isCurrent == true && updatedList.isEmpty()) {
-                _vlcStatus.update { state ->
-                    state.copy(
-                        state = PlaybackState.STOPPED,
-                        title = "No Media Playing",
-                        timeSeconds = 0,
-                        lengthSeconds = 0,
-                        positionPercent = 0f
-                    )
-                }
-                ensureTickerState()
-                lastNotifiedStatus = null
-                VlcMediaNotificationManager.cancelNotification(appContext)
-            }
-            return
-        }
-
-        dispatchVlcCommand("pl_delete", mapOf("id" to itemId)) { profile ->
-            delay(300)
-            val (devId, devName) = ensureDeviceIdentity()
-            val updated = mediaRepo.getStatus(profile, devId, devName)
-            updateStatus(updated)
-            fetchPlaylist()
-        }
-    }
-
-    fun clearPlaylist() {
-        _playlist.value = emptyList()
+    private fun applyStoppedEmptyPlaylistState() {
         _vlcStatus.update { state ->
             state.copy(
                 state = PlaybackState.STOPPED,
@@ -648,15 +591,33 @@ class VlcPlaybackRepository internal constructor(
         ensureTickerState()
         lastNotifiedStatus = null
         VlcMediaNotificationManager.cancelNotification(appContext)
+    }
+
+    fun removePlaylistItem(itemId: String) {
+        val removed = _playlist.value.find { it.id == itemId }
+        val updatedList = _playlist.value.filterNot { it.id == itemId }
+        _playlist.value = updatedList
+
+        if (isSimulatedMode) {
+            if (removed?.isCurrent == true && updatedList.isEmpty()) {
+                applyStoppedEmptyPlaylistState()
+            }
+            return
+        }
+
+        dispatchVlcCommand("pl_delete", mapOf("id" to itemId)) { profile ->
+            refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
+        }
+    }
+
+    fun clearPlaylist() {
+        _playlist.value = emptyList()
+        applyStoppedEmptyPlaylistState()
 
         if (isSimulatedMode) return
 
         dispatchVlcCommand("pl_empty") { profile ->
-            delay(300)
-            val (devId, devName) = ensureDeviceIdentity()
-            val updated = mediaRepo.getStatus(profile, devId, devName)
-            updateStatus(updated)
-            fetchPlaylist()
+            refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
         }
     }
 
@@ -675,12 +636,7 @@ class VlcPlaybackRepository internal constructor(
             params = mapOf("val" to trackId.toString()),
             forceApplyStatus = true
         ) { profile ->
-            delay(150)
-            val (devId, devName) = ensureDeviceIdentity()
-            val refreshed = mediaRepo.getStatus(profile, devId, devName)
-            if (refreshed.errorMessage.isNullOrBlank()) {
-                updateStatus(refreshed)
-            }
+            refreshStatusAfterCommand(profile, delayMs = 150L, onlyIfNoError = true)
         }
     }
 
@@ -699,12 +655,7 @@ class VlcPlaybackRepository internal constructor(
             params = mapOf("val" to trackId.toString()),
             forceApplyStatus = true
         ) { profile ->
-            delay(150)
-            val (devId, devName) = ensureDeviceIdentity()
-            val refreshed = mediaRepo.getStatus(profile, devId, devName)
-            if (refreshed.errorMessage.isNullOrBlank()) {
-                updateStatus(refreshed)
-            }
+            refreshStatusAfterCommand(profile, delayMs = 150L, onlyIfNoError = true)
         }
     }
 
@@ -849,17 +800,11 @@ class VlcPlaybackRepository internal constructor(
             onResult?.invoke(true, "VLC ready [Simulated]")
             return
         }
-        scope.launch {
-            val profile = resolveDefaultProfile()
-            if (profile == null) {
-                val msg = "No PC profile selected. Add or select a PC in Devices."
-                _commandErrors.tryEmit(msg)
-                onResult?.invoke(false, msg)
-                return@launch
-            }
+        withDefaultProfile(
+            onMissingProfile = { msg -> onResult?.invoke(false, msg) }
+        ) { profile, devId, devName ->
             _isLaunchingVlc.value = true
             try {
-                val (devId, devName) = ensureDeviceIdentity()
                 mediaRepo.launchVlc(profile, devId, devName)
                     .onSuccess { res ->
                         if (res.launched) {
@@ -892,38 +837,11 @@ class VlcPlaybackRepository internal constructor(
 
     fun browseMedia(folder: String? = null) {
         if (isSimulatedMode) {
-            val demoFolders = listOf(
-                VlcMediaFolder("Movies", "/Simulated/Movies"),
-                VlcMediaFolder("Music", "/Simulated/Music")
-            )
-            val demoEntries = when (folder) {
-                "/Simulated/Movies" -> listOf(
-                    VlcMediaEntry("Interstellar (2014).mkv", "/Simulated/Movies/Interstellar (2014).mkv", false, 4_200_000_000L, "mkv"),
-                    VlcMediaEntry("Blade Runner 2049.mp4", "/Simulated/Movies/Blade Runner 2049.mp4", false, 2_800_000_000L, "mp4")
-                )
-                "/Simulated/Music" -> listOf(
-                    VlcMediaEntry("Hans Zimmer - Time.flac", "/Simulated/Music/Hans Zimmer - Time.flac", false, 42_000_000L, "flac")
-                )
-                else -> emptyList()
-            }
-            _mediaBrowseResult.value = VlcMediaBrowseResult(
-                currentFolder = folder,
-                rootFolder = folder,
-                parentFolder = null,
-                folders = demoFolders,
-                entries = demoEntries,
-                recent = listOf(
-                    VlcRecentMediaItem("/Simulated/Movies/Interstellar (2014).mkv", "Interstellar (2014).mkv", "file"),
-                    VlcRecentMediaItem("https://streams.videolan.org/streams/mp4/Mr_MrsSmith-h264_aac.mp4", "Sample Video Stream", "stream")
-                ),
-                vlcInstalled = true
-            )
+            _mediaBrowseResult.value = VlcSimulationDefaults.browseResult(folder)
             return
         }
 
-        scope.launch {
-            val profile = resolveDefaultProfile() ?: return@launch
-            val (devId, devName) = ensureDeviceIdentity()
+        withDefaultProfile(emitMissingError = false) { profile, devId, devName ->
             _isBrowsingMedia.value = true
             try {
                 mediaRepo.browseMedia(profile, folder, devId, devName)
@@ -940,6 +858,29 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
+    private fun syncRecentRemoval(
+        target: String? = null,
+        mediaType: String? = null,
+        clearAll: Boolean = false,
+        failureMessage: String
+    ) {
+        withDefaultProfile(emitMissingError = false) { profile, devId, devName ->
+            mediaRepo.removeRecentMedia(
+                profile = profile,
+                target = target,
+                mediaType = mediaType,
+                clearAll = clearAll,
+                deviceId = devId,
+                deviceName = devName
+            ).onSuccess { updatedRecent ->
+                _mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
+            }.onFailure { err ->
+                val detail = err.message ?: failureMessage
+                _commandErrors.tryEmit(detail)
+            }
+        }
+    }
+
     fun removeRecentMedia(target: String, mediaType: String) {
         _mediaBrowseResult.update { current ->
             current.copy(
@@ -949,45 +890,13 @@ class VlcPlaybackRepository internal constructor(
             )
         }
         if (isSimulatedMode) return
-
-        scope.launch {
-            val profile = resolveDefaultProfile() ?: return@launch
-            val (devId, devName) = ensureDeviceIdentity()
-            mediaRepo.removeRecentMedia(
-                profile = profile,
-                target = target,
-                mediaType = mediaType,
-                clearAll = false,
-                deviceId = devId,
-                deviceName = devName
-            ).onSuccess { updatedRecent ->
-                _mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
-            }.onFailure { err ->
-                val detail = err.message ?: "Failed to remove recent item"
-                _commandErrors.tryEmit(detail)
-            }
-        }
+        syncRecentRemoval(target = target, mediaType = mediaType, clearAll = false, failureMessage = "Failed to remove recent item")
     }
 
     fun clearRecentMedia() {
         _mediaBrowseResult.update { it.copy(recent = emptyList()) }
         if (isSimulatedMode) return
-
-        scope.launch {
-            val profile = resolveDefaultProfile() ?: return@launch
-            val (devId, devName) = ensureDeviceIdentity()
-            mediaRepo.removeRecentMedia(
-                profile = profile,
-                clearAll = true,
-                deviceId = devId,
-                deviceName = devName
-            ).onSuccess { updatedRecent ->
-                _mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
-            }.onFailure { err ->
-                val detail = err.message ?: "Failed to clear recent items"
-                _commandErrors.tryEmit(detail)
-            }
-        }
+        syncRecentRemoval(clearAll = true, failureMessage = "Failed to clear recent items")
     }
 
     fun openMedia(
@@ -1016,15 +925,9 @@ class VlcPlaybackRepository internal constructor(
             return
         }
 
-        scope.launch {
-            val profile = resolveDefaultProfile()
-            if (profile == null) {
-                val msg = "No PC profile selected. Add or select a PC in Devices."
-                _commandErrors.tryEmit(msg)
-                onResult?.invoke(false, msg)
-                return@launch
-            }
-            val (devId, devName) = ensureDeviceIdentity()
+        withDefaultProfile(
+            onMissingProfile = { msg -> onResult?.invoke(false, msg) }
+        ) { profile, devId, devName ->
             mediaRepo.openMedia(profile, path, url, enqueue, devId, devName)
                 .onSuccess { returnedStatus ->
                     if (returnedStatus.errorMessage.isNullOrBlank()) {
@@ -1035,7 +938,7 @@ class VlcPlaybackRepository internal constructor(
                     }
                     // Refresh recent list silently
                     mediaRepo.browseMedia(profile, _mediaBrowseResult.value.currentFolder, devId, devName)
-                        .onSuccess { _mediaBrowseResult.value = it }
+                        .onSuccess { _mediaBrowseResult.value = it.copy(recent = it.recent.take(4)) }
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
                         ?: path?.substringAfterLast('/')?.substringAfterLast('\\')
                         ?: url
@@ -1057,36 +960,22 @@ class VlcPlaybackRepository internal constructor(
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         if (isSimulatedMode) {
-            val warning = when {
-                mode == VlcEndActionMode.AFTER_TRACK && _vlcStatus.value.repeatEnabled ->
-                    "Repeat One is enabled in VLC — the current track will loop instead of finishing."
-                mode == VlcEndActionMode.AFTER_PLAYLIST &&
-                    (_vlcStatus.value.repeatEnabled || _vlcStatus.value.loopEnabled) ->
-                    "Repeat or Loop is enabled in VLC — playback will repeat instead of stopping."
-                else -> null
-            }
-                    val newEndState = VlcEndActionState(
-                        armed = true,
-                        action = action,
-                        mode = mode,
-                        graceSeconds = graceSeconds.coerceIn(0, 120),
-                        warning = warning
-                    )
+            val newEndState = VlcEndActionState(
+                armed = true,
+                action = action,
+                mode = mode,
+                graceSeconds = graceSeconds.coerceIn(0, 120),
+                warning = VlcSimulationDefaults.endActionWarning(_vlcStatus.value, mode)
+            )
             _vlcStatus.update { it.copy(endAction = newEndState) }
             syncEndActionNotification(newEndState)
             onResult?.invoke(true, "${action.title} armed (${mode.label}) [Simulated]")
             return
         }
 
-        scope.launch {
-            val profile = resolveDefaultProfile()
-            if (profile == null) {
-                val msg = "No PC profile selected. Add or select a PC in Devices."
-                _commandErrors.tryEmit(msg)
-                onResult?.invoke(false, msg)
-                return@launch
-            }
-            val (devId, devName) = ensureDeviceIdentity()
+        withDefaultProfile(
+            onMissingProfile = { msg -> onResult?.invoke(false, msg) }
+        ) { profile, devId, devName ->
             mediaRepo.setVlcEndAction(profile, action, mode, graceSeconds, devId, devName)
                 .onSuccess { newEndState ->
                     _vlcStatus.update { it.copy(endAction = newEndState) }
@@ -1286,6 +1175,8 @@ class VlcPlaybackRepository internal constructor(
     }
 
     companion object {
+        private const val NO_PROFILE_MSG = "No PC profile selected. Add or select a PC in Devices."
+
         @Volatile
         private var INSTANCE: VlcPlaybackRepository? = null
 

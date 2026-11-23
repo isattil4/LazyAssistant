@@ -397,21 +397,27 @@ def register_mobile_routes(app):
         )
         return jsonify({"action": "stop", "status": "ok", "state_version": ver})
 
+    def _finalize_vlc_response(data, code, vlc_port, vlc_pass, record_params=None, notify_sse=True):
+        ok = code < 400
+        if isinstance(data, dict):
+            if ok:
+                if record_params is not None:
+                    _record_vlc_command(vlc_port, record_params, data=data)
+                _apply_vlc_runtime_state(vlc_port, data)
+            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=ok)
+            attach_vlc_end_action_metadata(data)
+            if not ok and data.get("vlc_instance_warning"):
+                data["error"] = data["vlc_instance_warning"]
+        if ok and notify_sse:
+            vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify(data), code
+
     @app.route("/vlc/status", methods=["GET"])
     def vlc_proxy_status():
         req_params = dict(request.args)
         vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
-        if code == 200 and isinstance(data, dict):
-            _apply_vlc_runtime_state(vlc_port, data)
-            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
-            attach_vlc_end_action_metadata(data)
-        elif isinstance(data, dict):
-            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
-            attach_vlc_end_action_metadata(data)
-            if data.get("vlc_instance_warning"):
-                data["error"] = data["vlc_instance_warning"]
-        return jsonify(data), code
+        return _finalize_vlc_response(data, code, vlc_port, vlc_pass, notify_sse=False)
 
     @app.route("/vlc/command", methods=["GET", "POST"])
     def vlc_proxy_command():
@@ -422,65 +428,28 @@ def register_mobile_routes(app):
                 req_params.update(body)
         vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
         cmd = str(req_params.get("command", "") or "").strip()
+
         if cmd == "subtitle_scale":
             data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
-            if code < 400:
-                if isinstance(data, dict):
-                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
-                    attach_vlc_end_action_metadata(data)
-                vlc_event_broker.notify_command(vlc_port, vlc_pass)
-            elif isinstance(data, dict):
-                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
-                attach_vlc_end_action_metadata(data)
-            return jsonify(data), code
-
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
         if cmd in ("audiodelay_ms", "subdelay_ms"):
             data, code = _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass)
-            if code < 400:
-                if isinstance(data, dict):
-                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
-                    attach_vlc_end_action_metadata(data)
-                vlc_event_broker.notify_command(vlc_port, vlc_pass)
-            elif isinstance(data, dict):
-                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
-                attach_vlc_end_action_metadata(data)
-            return jsonify(data), code
-
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
         if cmd == "aspectratio":
             data, code = _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass)
-            if code < 400:
-                if isinstance(data, dict):
-                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
-                    attach_vlc_end_action_metadata(data)
-                vlc_event_broker.notify_command(vlc_port, vlc_pass)
-            elif isinstance(data, dict):
-                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
-                attach_vlc_end_action_metadata(data)
-            return jsonify(data), code
-
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
         if cmd == "crop_reset":
             data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
-            if code < 400:
-                if isinstance(data, dict):
-                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
-                    attach_vlc_end_action_metadata(data)
-                vlc_event_broker.notify_command(vlc_port, vlc_pass)
-            elif isinstance(data, dict):
-                attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
-                attach_vlc_end_action_metadata(data)
-            return jsonify(data), code
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
-        if code == 200 and isinstance(data, dict):
-            _record_vlc_command(vlc_port, req_params, data=data)
-            _apply_vlc_runtime_state(vlc_port, data)
-            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
-            attach_vlc_end_action_metadata(data)
-            vlc_event_broker.notify_command(vlc_port, vlc_pass)
-        elif isinstance(data, dict):
-            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=False)
-            attach_vlc_end_action_metadata(data)
-        return jsonify(data), code
+        return _finalize_vlc_response(
+            data,
+            code,
+            vlc_port,
+            vlc_pass,
+            record_params=req_params if code == 200 else None,
+        )
 
     @app.route("/vlc/launch", methods=["POST"])
     def vlc_launch():

@@ -679,17 +679,19 @@ class LazyAssViewModel(
         vlcPlaybackRepo.resetCrop()
     }
 
+    private fun notifyOperationResult(success: Boolean, message: String) {
+        if (success) {
+            triggerSuccessHaptic()
+            showNotification(message, isError = false)
+        } else {
+            triggerErrorHaptic()
+            showNotification(message, isError = true)
+        }
+    }
+
     fun launchVlcOnPc() {
         triggerClickHaptic()
-        vlcPlaybackRepo.launchVlc { success, message ->
-            if (success) {
-                triggerSuccessHaptic()
-                showNotification(message, isError = false)
-            } else {
-                triggerErrorHaptic()
-                showNotification(message, isError = true)
-            }
-        }
+        vlcPlaybackRepo.launchVlc(::notifyOperationResult)
     }
 
     fun browseVlcMedia(folder: String? = null) {
@@ -709,15 +711,7 @@ class LazyAssViewModel(
 
     fun openVlcMediaPath(path: String, enqueue: Boolean = false) {
         triggerClickHaptic()
-        vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue) { success, message ->
-            if (success) {
-                triggerSuccessHaptic()
-                showNotification(message, isError = false)
-            } else {
-                triggerErrorHaptic()
-                showNotification(message, isError = true)
-            }
-        }
+        vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
     fun openVlcStreamUrl(url: String, enqueue: Boolean = false) {
@@ -727,15 +721,7 @@ class LazyAssViewModel(
             return
         }
         triggerClickHaptic()
-        vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue) { success, message ->
-            if (success) {
-                triggerSuccessHaptic()
-                showNotification(message, isError = false)
-            } else {
-                triggerErrorHaptic()
-                showNotification(message, isError = true)
-            }
-        }
+        vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
     fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
@@ -746,28 +732,12 @@ class LazyAssViewModel(
             return
         }
         triggerPowerHaptic()
-        vlcPlaybackRepo.armEndAction(action, mode) { success, message ->
-            if (success) {
-                triggerSuccessHaptic()
-                showNotification(message, isError = false)
-            } else {
-                triggerErrorHaptic()
-                showNotification(message, isError = true)
-            }
-        }
+        vlcPlaybackRepo.armEndAction(action, mode, onResult = ::notifyOperationResult)
     }
 
     fun cancelVlcEndAction() {
         triggerClickHaptic()
-        vlcPlaybackRepo.cancelEndAction { success, message ->
-            if (success) {
-                triggerSuccessHaptic()
-                showNotification(message, isError = false)
-            } else {
-                triggerErrorHaptic()
-                showNotification(message, isError = true)
-            }
-        }
+        vlcPlaybackRepo.cancelEndAction(::notifyOperationResult)
     }
 
     // --- PROFILE CRUD & BACKUP ---

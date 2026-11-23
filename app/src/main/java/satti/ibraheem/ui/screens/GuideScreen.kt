@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,17 +21,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.ui.screens.guide.GuideTab
@@ -43,18 +43,10 @@ import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.util.ClipboardUtil
 
 @Composable
 fun GuideScreen() {
-    val context = LocalContext.current
-    var selectedTab by rememberSaveable { mutableStateOf(GuideTab.SECURITY) }
-    var copiedItem by remember { mutableStateOf<String?>(null) }
-
-    fun copyToClipboard(label: String, text: String) {
-        ClipboardUtil.copyText(context, label, text)
-        copiedItem = label
-    }
+    var selectedTab by rememberSaveable { mutableStateOf(GuideTab.START) }
 
     LazyColumn(
         modifier = Modifier
@@ -64,9 +56,9 @@ fun GuideScreen() {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "SETUP & COMPANION GUIDE",
+                    text = "HOW TO USE LAZY ASSISTANT",
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = PulseCyan,
                         fontWeight = FontWeight.ExtraBold,
@@ -74,7 +66,7 @@ fun GuideScreen() {
                     )
                 )
                 Text(
-                    text = "Complete guide for connection modes, encryption, and PC integration",
+                    text = "Simple step-by-step setup using the PC installer, QR pairing, and everyday tips",
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                 )
             }
@@ -95,6 +87,7 @@ fun GuideScreen() {
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PulseCyan.copy(alpha = 0.22f) else Color.Transparent)
                             .border(
@@ -114,7 +107,7 @@ fun GuideScreen() {
                         ) {
                             Icon(
                                 imageVector = tab.icon,
-                                contentDescription = null,
+                                contentDescription = tab.title,
                                 tint = if (isSelected) PulseCyan else TextMutedDark,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -122,10 +115,11 @@ fun GuideScreen() {
                                 text = tab.title,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (isSelected) PulseCyan else TextSecondaryDark,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     textAlign = TextAlign.Center
                                 ),
                                 modifier = Modifier.fillMaxWidth()
@@ -137,10 +131,10 @@ fun GuideScreen() {
         }
 
         when (selectedTab) {
-            GuideTab.SECURITY -> guideSecurityItems(copiedItem = copiedItem, onCopy = ::copyToClipboard)
-            GuideTab.COMPANION -> guideServerItems(copiedItem = copiedItem, onCopy = ::copyToClipboard)
+            GuideTab.START -> guideServerItems()
             GuideTab.VLC -> guideVlcItems()
-            GuideTab.FEATURES -> guideFeaturesItems()
+            GuideTab.SHORTCUTS -> guideFeaturesItems()
+            GuideTab.HELP -> guideSecurityItems()
         }
     }
 }

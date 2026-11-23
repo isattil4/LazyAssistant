@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +30,7 @@ import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.VlcEndActionBanner
 import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
@@ -476,5 +478,33 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithTag("vlc_playlist_empty").assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_playlist_clear_all").assertDoesNotExist()
+    }
+
+    @Test
+    fun guideScreen_rendersSimplifiedInstallerQuickStartAndAllTabs() {
+        composeRule.setContent {
+            LazyAssTheme {
+                GuideScreen()
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Quick Start is the default tab and avoids developer/CLI setup steps
+        composeRule.onNodeWithTag("guide_tab_start").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_start_guide_card").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("pip install", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("pyinstaller", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag("guide_tab_vlc").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_web_setup_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guide_tab_shortcuts").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("qs_tiles_guide_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guide_tab_help").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("security_overview_card").assertIsDisplayed()
     }
 }

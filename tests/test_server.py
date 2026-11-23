@@ -231,6 +231,8 @@ import lazy_assistant_server  # noqa: E402
 from server import autostart as server_autostart  # noqa: E402
 from server import tray as server_tray  # noqa: E402
 from server import vlc as server_vlc  # noqa: E402
+from server import vlc_end_action as server_vlc_end_action  # noqa: E402
+from server import vlc_media as server_vlc_media  # noqa: E402
 from server.config import (  # noqa: E402
     CERT_FILE,
     KEY_FILE,
@@ -309,9 +311,9 @@ class ServerIntegrationTests(unittest.TestCase):
         self.client = lazy_assistant_server.app.test_client()
 
     def tearDown(self):
-        with server_vlc._vlc_end_action_lock:
-            server_vlc._vlc_end_countdown_gen += 1
-            server_vlc._vlc_end_action_state.update(
+        with server_vlc_end_action._vlc_end_action_lock:
+            server_vlc_end_action._vlc_end_countdown_gen += 1
+            server_vlc_end_action._vlc_end_action_state.update(
                 {
                     "armed": False,
                     "action": None,
@@ -1270,15 +1272,15 @@ class ServerIntegrationTests(unittest.TestCase):
 
             # 4. Direct call to pick_media_folder_dialog() exercises Windows PowerShell & Linux branches (verifies sys import)
             fake_win_proc = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
-            with patch.object(server_vlc.sys, "platform", "win32"), patch(
-                "server.vlc.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
-            ), patch("server.vlc.subprocess.run", return_value=fake_win_proc) as mock_run:
+            with patch.object(server_vlc_media.sys, "platform", "win32"), patch(
+                "server.vlc_media.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
+            ), patch("server.vlc_media.subprocess.run", return_value=fake_win_proc) as mock_run:
                 win_chosen = server_vlc.pick_media_folder_dialog()
             self.assertEqual(win_chosen, picked_dir)
             ps_args = mock_run.call_args.args[0]
             ps_cmd = ps_args[-1]
             self.assertIn("-NonInteractive", ps_args)
-            self.assertEqual(mock_run.call_args.kwargs.get("stdin"), server_vlc.subprocess.DEVNULL)
+            self.assertEqual(mock_run.call_args.kwargs.get("stdin"), server_vlc_media.subprocess.DEVNULL)
             self.assertIn("System.Windows.Forms", ps_cmd)
             self.assertIn("System.Drawing", ps_cmd)
             self.assertIn("CenterScreen", ps_cmd)
@@ -1288,15 +1290,15 @@ class ServerIntegrationTests(unittest.TestCase):
             # PowerShell failure falls back to subprocess tkinter (never in-thread tk.Tk())
             ps_fail = unittest.mock.MagicMock(returncode=1, stdout="", stderr="ps blocked")
             tk_ok = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
-            with patch.object(server_vlc.sys, "platform", "win32"), patch(
-                "server.vlc.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
-            ), patch("server.vlc.subprocess.run", side_effect=[ps_fail, tk_ok]) as mock_fb_run:
+            with patch.object(server_vlc_media.sys, "platform", "win32"), patch(
+                "server.vlc_media.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
+            ), patch("server.vlc_media.subprocess.run", side_effect=[ps_fail, tk_ok]) as mock_fb_run:
                 fb_chosen = server_vlc.pick_media_folder_dialog()
             self.assertEqual(fb_chosen, picked_dir)
             self.assertEqual(mock_fb_run.call_count, 2)
 
             # Concurrent folder picker call while lock is held returns clear 400 error instead of stacking dialogs
-            server_vlc._FOLDER_PICK_LOCK.acquire()
+            server_vlc_media._FOLDER_PICK_LOCK.acquire()
             try:
                 busy_resp = self.client.post(
                     "/api/web/vlc/folders/pick",
@@ -1306,12 +1308,12 @@ class ServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(busy_resp.status_code, 400)
                 self.assertIn("already open", busy_resp.get_json()["error"])
             finally:
-                server_vlc._FOLDER_PICK_LOCK.release()
+                server_vlc_media._FOLDER_PICK_LOCK.release()
 
             fake_linux_cancel = unittest.mock.MagicMock(returncode=1, stdout="", stderr="")
-            with patch.object(server_vlc.sys, "platform", "linux"), patch(
-                "server.vlc.os.name", "posix"
-            ), patch("server.vlc.subprocess.run", return_value=fake_linux_cancel):
+            with patch.object(server_vlc_media.sys, "platform", "linux"), patch(
+                "server.vlc_media.os.name", "posix"
+            ), patch("server.vlc_media.subprocess.run", return_value=fake_linux_cancel):
                 self.assertIsNone(server_vlc.pick_media_folder_dialog())
 
     def test_server_log_retention_keeps_one_month_only(self):
