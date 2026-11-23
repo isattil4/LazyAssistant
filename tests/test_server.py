@@ -234,8 +234,10 @@ from server import vlc as server_vlc  # noqa: E402
 from server import vlc_end_action as server_vlc_end_action  # noqa: E402
 from server import vlc_media as server_vlc_media  # noqa: E402
 from server.config import (  # noqa: E402
+    API_VERSION,
     CERT_FILE,
     KEY_FILE,
+    SERVER_VERSION,
     USER_DATA_DIR,
     _web_event_subscribers,
     _web_subscribers_lock,
@@ -1589,6 +1591,65 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(payload["crop_ratio"], "Default")
         self.assertEqual(payload["audio_delay_ms"], 0)
         self.assertEqual(payload["subtitle_delay_ms"], 0)
+
+    def test_version_fields_and_screen_off_power_route(self):
+        health_resp = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.40"})
+        self.assertEqual(health_resp.status_code, 200)
+        health_json = health_resp.get_json()
+        self.assertEqual(health_json["server_version"], SERVER_VERSION)
+        self.assertEqual(health_json["api_version"], API_VERSION)
+
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(web_state.status_code, 200)
+        self.assertEqual(web_state.get_json()["server_version"], SERVER_VERSION)
+        self.assertEqual(web_state.get_json()["api_version"], API_VERSION)
+
+        cdata = config_store.load_clients()
+        cdata["devices"]["guest-scr"] = {
+            "device_id": "guest-scr",
+            "name": "Guest",
+            "role": "guest",
+            "token": "guest_tok_scr",
+            "paired_at": 1.0,
+        }
+        cdata["devices"]["admin-scr"] = {
+            "device_id": "admin-scr",
+            "name": "Admin",
+            "role": "admin",
+            "token": "admin_tok_scr",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+
+        guest_headers = {
+            "Authorization": "Bearer guest_tok_scr",
+            "X-LazyAssistant-Device-Id": "guest-scr",
+        }
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_scr",
+            "X-LazyAssistant-Device-Id": "admin-scr",
+        }
+
+        status_resp = self.client.get("/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"})
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertEqual(status_resp.get_json()["server_version"], SERVER_VERSION)
+        self.assertEqual(status_resp.get_json()["api_version"], API_VERSION)
+
+        guest_screen = self.client.post(
+            "/power/screen_off", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+        )
+        self.assertEqual(guest_screen.status_code, 403)
+
+        with patch("server.system_controls._run_cmd_quiet") as mock_cmd, patch(
+            "server.system_controls.OS_NAME", "linux"
+        ):
+            mock_cmd.return_value = types.SimpleNamespace(returncode=0)
+            admin_screen = self.client.post(
+                "/power/screen_off", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+            )
+        self.assertEqual(admin_screen.status_code, 200)
+        self.assertEqual(admin_screen.get_json()["result"], "screen off initiated")
+        mock_cmd.assert_called_once()
 
 
 if __name__ == "__main__":

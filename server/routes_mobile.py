@@ -14,9 +14,11 @@ from server.auth import (
     verify_qr_signature,
 )
 from server.config import (
+    API_VERSION,
     HOST_NAME,
     OS_NAME,
     OS_PLATFORM,
+    SERVER_VERSION,
     _subscribers_lock,
     _system_event_subscribers,
     broadcast_system_event,
@@ -70,6 +72,8 @@ def register_mobile_routes(app):
             {
                 "status": "ok",
                 "app": "Lazy Assistant",
+                "server_version": SERVER_VERSION,
+                "api_version": API_VERSION,
                 "state_version": runtime_state.get_state_version(),
             }
         )
@@ -83,6 +87,8 @@ def register_mobile_routes(app):
             {
                 "status": "online",
                 "app": "Lazy Assistant",
+                "server_version": SERVER_VERSION,
+                "api_version": API_VERSION,
                 "hostname": HOST_NAME,
                 "os": OS_NAME,
                 "platform": OS_PLATFORM,
@@ -618,6 +624,11 @@ def register_mobile_routes(app):
     @require_admin("Power actions (Lock)")
     def lock():
         return jsonify(_dispatch_power_action("lock"))
+
+    @app.route("/power/screen_off", methods=["POST"])
+    @require_admin("Power actions (Screen Off)")
+    def screen_off():
+        return jsonify(_dispatch_power_action("screen_off"))
 
     @app.route("/power/cancel", methods=["POST"])
     @require_admin("Power actions (Cancel)")

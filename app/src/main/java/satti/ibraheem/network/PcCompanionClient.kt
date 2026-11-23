@@ -327,6 +327,7 @@ class PcCompanionClient(
             PowerAction.SLEEP -> "sleep"
             PowerAction.RESTART -> "restart"
             PowerAction.LOCK -> "lock"
+            PowerAction.SCREEN_OFF -> "screen_off"
             PowerAction.WAKE_ON_LAN -> "wake"
         }
         val payload = JSONObject().apply {

@@ -99,7 +99,8 @@ class LazyAssViewModel(
             onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
             onTriggerSuccessHaptic = ::triggerSuccessHaptic,
             onTriggerErrorHaptic = ::triggerErrorHaptic,
-            onShowNotification = ::showNotification
+            onShowNotification = ::showNotification,
+            onWakeOnLanSent = { connectionCoordinator.startWakeReconnectPolling() }
         )
         NetworkClientProvider.init(application)
         observeVlcTargetSync()

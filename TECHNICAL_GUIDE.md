@@ -157,8 +157,10 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 - `--no-tray` (force headless server mode without `pystray`)
 - `--pick-folder` (internal helper mode spawned cleanly for cross-thread Tk folder dialog)
 
-### 5.2 Building the Windows Setup Installer (`installer.iss` & `BUILD_WINDOWS_EXE.md`)
-1. Package `--onedir --windowed --noupx` with PyInstaller (`--collect-submodules pystray --collect-submodules PIL`) into `dist\LazyAssistantServer\`.
+### 5.2 Building the Windows Setup Installer (`installer.iss`, `app_icon.ico`, `version_info.txt`, `BUILD_WINDOWS_EXE.md`)
+1. Package `--onedir --windowed --noupx` with PyInstaller (`--icon=app_icon.ico --version-file=version_info.txt --collect-submodules pystray --collect-submodules PIL`) into `dist\LazyAssistantServer\`.
+   - `app_icon.ico` provides a multi-resolution (`16..256px`) Windows icon generated from `ic_launcher_foreground_asset.ico`.
+   - `version_info.txt` embeds matching PE version metadata (`1.0.4.0`), synchronized with `installer.iss` (`MyAppVersion`) and `server.config.SERVER_VERSION` (`1.0.4`).
 2. *(Recommended)* Sign `dist\LazyAssistantServer\LazyAssistantServer.exe` with `signtool.exe`.
 3. Compile `installer.iss` via Inno Setup 6 (`ISCC.exe installer.iss`) to output `dist\installer\LazyAssistantSetup.exe`.
    - Installs x64 binaries to `{autopf}\Lazy Assistant`, registers `AppMutex=LazyAssistantSingleInstanceMutex`, configures optional HKCU autostart (`--no-browser`), adds program-scoped Windows Firewall inbound rules (`TCP 5000`, `UDP 5001` on `private,domain`, plus optional `public`), launches non-elevated post-install (`runasoriginaluser`), and cleans firewall + registry entries on uninstall.

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.TvOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -147,7 +148,7 @@ fun PowerControlGrid(
             )
         }
 
-        // Secondary actions: Sleep, Restart, Lock
+        // Secondary actions: 2x2 grid (Sleep & Restart, Lock PC & Screen Off)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -173,7 +174,12 @@ fun PowerControlGrid(
                     .testTag("power_restart_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.RESTART) }
             )
+        }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             CompactPowerButton(
                 title = "Lock PC",
                 icon = Icons.Default.Lock,
@@ -183,6 +189,17 @@ fun PowerControlGrid(
                     .weight(1f)
                     .testTag("power_lock_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
+            )
+
+            CompactPowerButton(
+                title = "Screen Off",
+                icon = Icons.Default.TvOff,
+                accentColor = Color(0xFF38BDF8),
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("power_screen_off_button"),
+                onClick = { if (enabled) onActionSelected(PowerAction.SCREEN_OFF) }
             )
         }
             }

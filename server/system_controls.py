@@ -408,6 +408,12 @@ def _delayed_exec(args, delay_sec=1.5):
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _turn_off_windows_display():
+    import ctypes
+
+    ctypes.windll.user32.SendMessageW(0xFFFF, 0x0112, 0xF170, 2)
+
+
 def _dispatch_power_action(action, delay=0):
     clamped_delay = max(0, min(86400, int(delay)))
     source_id = getattr(request, "_device_id", None) if has_request_context() else None
@@ -487,6 +493,47 @@ def _dispatch_power_action(action, delay=0):
             source_device_id=source_id,
         )
         return {"result": "lock initiated", "state_version": ver}
+
+    if action == "screen_off":
+        if "windows" in OS_NAME:
+            def _win_screen_off():
+                try:
+                    time.sleep(0.35)
+                    _turn_off_windows_display()
+                except Exception as exc:
+                    logger.warning("[Power Error] Windows screen_off failed: %s", exc)
+
+            threading.Thread(target=_win_screen_off, daemon=True).start()
+        elif "darwin" in OS_NAME:
+            _run_cmd_quiet(["pmset", "displaysleepnow"])
+        else:
+            for cmd in (
+                ["xset", "dpms", "force", "off"],
+                [
+                    "gdbus",
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.gnome.ScreenSaver",
+                    "--object-path",
+                    "/org/gnome/ScreenSaver",
+                    "--method",
+                    "org.gnome.ScreenSaver.SetActive",
+                    "true",
+                ],
+            ):
+                try:
+                    res = _run_cmd_quiet(cmd, timeout=2.5)
+                    if res.returncode == 0:
+                        break
+                except Exception:
+                    continue
+        ver = broadcast_system_event(
+            "power_action",
+            {"action": "screen_off"},
+            source_device_id=source_id,
+        )
+        return {"result": "screen off initiated", "state_version": ver}
 
     if action == "cancel":
         if "windows" in OS_NAME:

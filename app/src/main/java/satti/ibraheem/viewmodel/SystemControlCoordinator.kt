@@ -24,7 +24,8 @@ internal class SystemControlCoordinator(
     private val onTriggerSliderTickHaptic: () -> Unit,
     private val onTriggerSuccessHaptic: () -> Unit,
     private val onTriggerErrorHaptic: () -> Unit,
-    private val onShowNotification: (String, Boolean) -> Unit
+    private val onShowNotification: (String, Boolean) -> Unit,
+    private val onWakeOnLanSent: () -> Unit = {}
 ) {
     private var volumeJob: Job? = null
     private var brightnessJob: Job? = null
@@ -252,6 +253,7 @@ internal class SystemControlCoordinator(
             systemRepo.sendWakeOnLan(profile.macAddress).onSuccess {
                 onTriggerSuccessHaptic()
                 onShowNotification(it, false)
+                onWakeOnLanSent()
             }.onFailure {
                 onTriggerErrorHaptic()
                 onShowNotification("WOL error: ${it.message}", true)

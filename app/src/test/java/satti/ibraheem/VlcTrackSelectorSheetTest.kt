@@ -30,6 +30,7 @@ import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.components.dashboard.PowerControlGrid
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.VlcEndActionBanner
 import satti.ibraheem.ui.screens.VlcScreen
@@ -506,5 +507,22 @@ class VlcTrackSelectorSheetTest {
         composeRule.onNodeWithTag("guide_tab_help").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("security_overview_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun powerControlGrid_rendersAndDispatchesScreenOff() {
+        val selected = mutableListOf<PowerAction>()
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerControlGrid(
+                    isGuest = false,
+                    onActionSelected = { selected.add(it) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_screen_off_button").assertIsDisplayed().performClick()
+        assertEquals(listOf(PowerAction.SCREEN_OFF), selected)
     }
 }

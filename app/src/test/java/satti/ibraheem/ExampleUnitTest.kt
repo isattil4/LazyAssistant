@@ -30,6 +30,8 @@ class ExampleUnitTest {
         assertTrue(PowerAction.SHUTDOWN.confirmationRequired)
         assertTrue(PowerAction.SHUTDOWN.supportsTimer)
         assertTrue(PowerAction.HIBERNATE.confirmationRequired)
+        assertTrue(!PowerAction.SCREEN_OFF.confirmationRequired)
+        assertTrue(!PowerAction.SCREEN_OFF.supportsTimer)
     }
 
     @Test

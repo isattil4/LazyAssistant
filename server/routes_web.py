@@ -12,7 +12,9 @@ from flask import Response, jsonify, request, stream_with_context
 
 from server.auth import _serialize_clients, compute_qr_hmac, revoke_client_by_id
 from server.config import (
+    API_VERSION,
     OS_NAME,
+    SERVER_VERSION,
     _web_event_subscribers,
     _web_subscribers_lock,
     broadcast_system_event,
@@ -158,6 +160,8 @@ def register_web_routes(app):
 
         resp = jsonify(
             {
+                "server_version": SERVER_VERSION,
+                "api_version": API_VERSION,
                 "hostname": platform.node(),
                 "os": OS_NAME,
                 "port": server_port,

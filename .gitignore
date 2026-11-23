@@ -16,3 +16,16 @@
 local.properties
 .env
 debug.keystore
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+/dist/
+/lazy_assistant_server.log*
+/clients.json
+/settings.json
+/cert.pem
+/key.pem
+*.pfx
+*.cer
+

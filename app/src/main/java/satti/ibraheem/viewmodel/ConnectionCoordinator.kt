@@ -49,6 +49,7 @@ internal class ConnectionCoordinator(
     private var heartbeatJob: Job? = null
     private var sseEventsJob: Job? = null
     private var clientsJob: Job? = null
+    private var wakeReconnectJob: Job? = null
 
     private var activeSseProfileKey: String? = null
     private var activeVlcStreamProfileKey: String? = null
@@ -65,6 +66,8 @@ internal class ConnectionCoordinator(
 
     fun resetTrackingForProfileSwitch() {
         lastKnownStateVersion = 0L
+        wakeReconnectJob?.cancel()
+        wakeReconnectJob = null
         stopSystemEventStream()
         stopVlcEventStream()
     }
@@ -72,8 +75,23 @@ internal class ConnectionCoordinator(
     fun pauseMonitoring() {
         heartbeatJob?.cancel()
         heartbeatJob = null
+        wakeReconnectJob?.cancel()
+        wakeReconnectJob = null
         stopSystemEventStream()
         stopVlcEventStream()
+    }
+
+    fun startWakeReconnectPolling() {
+        wakeReconnectJob?.cancel()
+        wakeReconnectJob = scope.launch {
+            repeat(10) {
+                delay(2500L)
+                if (!isAppInForeground.value || uiState.value.isCompanionOnline || uiState.value.isSimulatedMode) {
+                    return@launch
+                }
+                refreshConnectionStatus(isManual = false)
+            }
+        }
     }
 
     fun startHeartbeat() {
@@ -233,6 +251,8 @@ internal class ConnectionCoordinator(
             }
 
             if (online) {
+                wakeReconnectJob?.cancel()
+                wakeReconnectJob = null
                 if (isManual || !sseAlreadyActive) {
                     coroutineScope {
                         val audioDeferred = async { systemRepo.getSystemAudio(profile) }

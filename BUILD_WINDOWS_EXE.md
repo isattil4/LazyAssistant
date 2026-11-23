@@ -39,13 +39,13 @@ This guide explains how to package `lazy_assistant_server.py` into a standalone 
 
 ## 3. Recommended PyInstaller Metadata (`version_info.txt`)
 
-Adding PE version metadata reduces antivirus/SmartScreen false positives and displays proper file details in Windows **Properties > Details**. Create `version_info.txt`:
+Adding PE version metadata reduces antivirus/SmartScreen false positives and displays proper file details in Windows **Properties > Details**. `version_info.txt` (matching `1.0.4.0`):
 
 ```python
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 0, 0),
-    prodvers=(1, 0, 0, 0),
+    filevers=(1, 0, 4, 0),
+    prodvers=(1, 0, 4, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -60,11 +60,11 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Lazy Assistant'),
           StringStruct('FileDescription', 'Lazy Assistant PC Companion Server'),
-          StringStruct('FileVersion', '1.0.0.0'),
+          StringStruct('FileVersion', '1.0.4.0'),
           StringStruct('InternalName', 'LazyAssistantServer'),
           StringStruct('OriginalFilename', 'LazyAssistantServer.exe'),
           StringStruct('ProductName', 'Lazy Assistant Companion'),
-          StringStruct('ProductVersion', '1.0.0.0')
+          StringStruct('ProductVersion', '1.0.4.0')
         ]
       )
     ]),

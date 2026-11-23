@@ -29,6 +29,8 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = _PROJECT_ROOT
 
+SERVER_VERSION = "1.0.4"
+API_VERSION = 1
 DEFAULT_PORT = 5000
 DEFAULT_TOKEN = ""
 DEFAULT_USE_HTTPS = True

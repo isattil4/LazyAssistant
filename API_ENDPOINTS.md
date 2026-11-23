@@ -76,13 +76,15 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 
 #### Endpoint Details
 - **`GET /health`**
-  - **Response (`200`)**: `{"status": "ok", "app": "Lazy Assistant", "state_version": 12}`
+  - **Response (`200`)**: `{"status": "ok", "app": "Lazy Assistant", "server_version": "1.0.4", "api_version": 1, "state_version": 12}`
 - **`GET /status`**
   - **Response (`200`)**:
     ```json
     {
       "status": "online",
       "app": "Lazy Assistant",
+      "server_version": "1.0.4",
+      "api_version": 1,
       "hostname": "MY-PC",
       "os": "windows",
       "platform": "Windows-10-...",
@@ -163,6 +165,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 | `POST` | `/power/hibernate` | **Admin** | — | Runs asynchronous OS hibernate (`shutdown /h`, `systemctl hibernate`, `pmset sleepnow`). |
 | `POST` | `/power/sleep` | **Admin** | — | Runs asynchronous OS sleep/suspend. |
 | `POST` | `/power/lock` | **Admin** | — | Locks desktop workstation immediately (`LockWorkStation`, `CGSession -suspend`, `loginctl lock-session`). |
+| `POST` | `/power/screen_off` | **Admin** | — | Turns off monitor display while keeping the PC awake (`SC_MONITORPOWER` on Windows, `pmset displaysleepnow` on macOS, `xset dpms force off` / GNOME on Linux). |
 | `POST` | `/power/cancel` | **Admin** | — | Cancels any pending shutdown/restart timer **and** cancels any armed VLC end-of-playback action. |
 
 ---
@@ -207,7 +210,7 @@ In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_n
 | `GET` | `/` | Serves the single-page management dashboard HTML (`Cache-Control: no-store`) with injected `__CSRF_TOKEN__`, `__INITIAL_PIN__`, and `__INITIAL_TOKEN__`. |
 | `GET` | `/favicon.ico` | Serves inline SVG favicon (`image/svg+xml`, 24h cache). |
 | `GET` | `/api/web/events` | Localhost SSE stream pushing `connected`, `client_activity`, `client_revoked`, `network_change`, `adapter_changed`, `pin_randomized`, `vlc_changed`, `vlc_end_action`, `vlc_folders_changed`, `autostart_changed`, `ip_alert_dismissed`, `server_shutdown`. |
-| `GET` | `/api/web/state` | Full dashboard state JSON: adapters, active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads + signatures, paired clients, autostart status, end-action state, allowlisted media folders. Optional `?refresh_qr=1` rotates QR timestamp. |
+| `GET` | `/api/web/state` | Full dashboard state JSON: `server_version`, `api_version`, adapters, active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads + signatures, paired clients, autostart status, end-action state, allowlisted media folders. Optional `?refresh_qr=1` rotates QR timestamp. |
 | `POST` | `/api/web/adapter` | Sets active physical adapter (`{"ip": "..."}`), persists `selected_adapter_ip` in `settings.json`. Returns `400` if adapter not found. |
 | `POST` | `/api/web/token/rotate` | Generates fresh 48-char hex `master_token`, saves to `settings.json`, broadcasts `token_rotated` SSE. |
 | `POST` | `/api/web/pin/randomize` | Generates new random 4-digit `admin_pin` (`1000..9999`), saves to `clients.json`. |
