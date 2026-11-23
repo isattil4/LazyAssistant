@@ -171,7 +171,7 @@ $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\sign
 & $signtool sign `
   /fd SHA256 `
   /f ".\LazyAssistantCodeSign.pfx" `
-  /p "ChangeThisStrongPassword!" `
+  /p "YourStrongPfxPassword!" `
   /tr "http://timestamp.digicert.com" `
   /td SHA256 `
   ".\dist\LazyAssistantServer\LazyAssistantServer.exe"
@@ -183,7 +183,7 @@ $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\sign
 & $signtool sign `
   /fd SHA256 `
   /f ".\LazyAssistantCodeSign.pfx" `
-  /p "ChangeThisStrongPassword!" `
+  /p "YourStrongPfxPassword!" `
   /tr "http://timestamp.digicert.com" `
   /td SHA256 `
   ".\dist\installer\LazyAssistantSetup.exe"
