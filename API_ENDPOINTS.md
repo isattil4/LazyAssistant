@@ -96,7 +96,8 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "device_role": "admin",
       "device_id": "uuid-...",
       "active_clients": 1,
-      "paired_clients": 2
+      "paired_clients": 2,
+      "scheduled_power": null
     }
     ```
 - **`POST /pair`**
@@ -209,7 +210,7 @@ In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_n
 | `GET` | `/` | Serves the single-page management dashboard HTML (`Cache-Control: no-store`) with injected `__CSRF_TOKEN__`, `__INITIAL_PIN__`, and `__INITIAL_TOKEN__`. |
 | `GET` | `/favicon.ico` | Serves inline SVG favicon (`image/svg+xml`, 24h cache). |
 | `GET` | `/api/web/events` | Localhost SSE stream pushing `connected`, `client_activity`, `client_revoked`, `network_change`, `adapter_changed`, `pin_randomized`, `vlc_changed`, `vlc_end_action`, `vlc_folders_changed`, `autostart_changed`, `ip_alert_dismissed`, `server_shutdown`. |
-| `GET` | `/api/web/state` | Full dashboard state JSON: `server_version`, `api_version`, adapters, active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads + signatures, paired clients, autostart status, end-action state, allowlisted media folders. Optional `?refresh_qr=1` rotates QR timestamp. |
+| `GET` | `/api/web/state` | Full dashboard state JSON: `server_version`, `api_version`, adapters, active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads + signatures, paired clients, autostart status, `scheduled_power`, end-action state, allowlisted media folders. Optional `?refresh_qr=1` rotates QR timestamp. |
 | `POST` | `/api/web/adapter` | Sets active physical adapter (`{"ip": "..."}`), persists `selected_adapter_ip` in `settings.json`. Returns `400` if adapter not found. |
 | `POST` | `/api/web/token/rotate` | Generates fresh 48-char hex `master_token`, saves to `settings.json`, broadcasts `token_rotated` SSE. |
 | `POST` | `/api/web/pin/randomize` | Generates new random 4-digit `admin_pin` (`1000..9999`), saves to `clients.json`. |
@@ -221,6 +222,7 @@ In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_n
 | `POST` | `/api/web/vlc/folders/pick` | Opens native OS folder picker dialog (Windows PowerShell `FolderBrowserDialog` + `--pick-folder` Tk fallback; macOS `osascript`; Linux `zenity`/`kdialog`/`tkinter`) guarded by `_FOLDER_PICK_LOCK`. Auto-adds selected folder (`501` if headless/unavailable, `400` if dialog already open). |
 | `POST` | `/api/web/vlc/folders/remove` | Removes a folder from `vlc_media_folders` (`{"path": "..."}`). |
 | `POST` | `/api/web/vlc/end-action/cancel` | Cancels active VLC finish timer/countdown from the PC dashboard (`source_device_id="web_dashboard"`). |
+| `POST` | `/api/web/power/cancel` | Cancels active scheduled PC Shutdown/Restart timer from the PC dashboard (`source_device_id="web_dashboard"`). |
 | `POST` | `/api/web/dismiss-ip-alert` | Clears `runtime_state.ip_changed` alert flag. |
 | `POST` | `/api/web/autostart` | Enables or disables OS login autostart (`{"enabled": bool}`). |
 | `POST` | `/api/web/shutdown` | Marks shutdown state, notifies SSE subscribers, and exits process cleanly after response flush. |

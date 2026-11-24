@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import org.junit.Assert.assertEquals
@@ -33,7 +34,9 @@ import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
+import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
 import satti.ibraheem.ui.screens.DashboardScreen
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.VlcEndActionBanner
@@ -618,5 +621,88 @@ class VlcTrackSelectorSheetTest {
         }
         composeRule.waitForIdle()
         assertEquals(1, vlcRefreshes)
+    }
+
+    @Test
+    fun powerConfirmationDialog_restart_showsScheduleTimerAndPassesSelectedDelay() {
+        var confirmedDelay: Int? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = PowerAction.RESTART,
+                    pcName = "Studio PC",
+                    deviceRole = "admin",
+                    onConfirm = { delay -> confirmedDelay = delay },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("SCHEDULE TIMER").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_timer_option_30").performClick()
+        composeRule.onNodeWithText("Schedule Restart").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_power_action_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(30, confirmedDelay)
+    }
+
+    @Test
+    fun shutdownTimerBanner_restart_displaysRestartScheduled() {
+        var cancelled = false
+        composeRule.setContent {
+            LazyAssTheme {
+                ShutdownTimerBanner(
+                    secondsRemaining = 900,
+                    action = PowerAction.RESTART,
+                    onCancel = { cancelled = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shutdown_timer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Restart Scheduled").assertIsDisplayed()
+        composeRule.onNodeWithText("Executing in 15:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_shutdown_button").performClick()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun powerConfirmationDialog_customTimer_acceptsCustomMinutesAndConfirms() {
+        var confirmedDelay: Int? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = PowerAction.SHUTDOWN,
+                    pcName = "Studio PC",
+                    deviceRole = "admin",
+                    onConfirm = { delay -> confirmedDelay = delay },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_timer_option_custom").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_timer_custom_input").performScrollTo().performTextReplacement("45")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_timer_custom_plus_5").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Executes in 50 min").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("power_timer_custom_minus_5").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Executes in 45 min").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Schedule Shutdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_power_action_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(45, confirmedDelay)
     }
 }

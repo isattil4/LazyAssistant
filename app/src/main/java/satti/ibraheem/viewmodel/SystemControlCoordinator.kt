@@ -107,10 +107,19 @@ internal class SystemControlCoordinator(
             action = action,
             initialSeconds = delaySeconds,
             profile = profile,
-            isSimulated = uiState.value.isSimulatedMode
-        ) {
-            onShowNotification("${action.title} timer expired - PC powering down", false)
-        }
+            isSimulated = uiState.value.isSimulatedMode,
+            onPreExpirationWarning = {
+                scope.launch {
+                    onTriggerPowerHaptic()
+                    onShowNotification("${action.title} in 1 minute — tap Cancel to abort", true)
+                }
+            },
+            onExpired = {
+                scope.launch {
+                    onShowNotification(expiredMessageFor(action), false)
+                }
+            }
+        )
     }
 
     fun clearLocalTimer() {
@@ -124,10 +133,25 @@ internal class SystemControlCoordinator(
             action = action,
             initialSeconds = initialSeconds,
             profile = profile,
-            isSimulated = isSimulated
-        ) {
-            onShowNotification("${action.title} timer expired - PC powering down", false)
-        }
+            isSimulated = isSimulated,
+            onPreExpirationWarning = {
+                scope.launch {
+                    onTriggerPowerHaptic()
+                    onShowNotification("${action.title} in 1 minute — tap Cancel to abort", true)
+                }
+            },
+            onExpired = {
+                scope.launch {
+                    onShowNotification(expiredMessageFor(action), false)
+                }
+            }
+        )
+    }
+
+    private fun expiredMessageFor(action: PowerAction): String = when (action) {
+        PowerAction.RESTART -> "Restart timer expired - PC restarting"
+        PowerAction.SHUTDOWN -> "Shutdown timer expired - PC powering down"
+        else -> "${action.title} timer expired"
     }
 
     fun setSystemVolume(newVolume: Int) {
@@ -250,7 +274,7 @@ internal class SystemControlCoordinator(
                 onShowNotification("Wake-on-LAN magic packet sent to ${profile.macAddress} [Simulated]", false)
                 return@launch
             }
-            systemRepo.sendWakeOnLan(profile.macAddress).onSuccess {
+            systemRepo.sendWakeOnLan(profile.macAddress, profile.host).onSuccess {
                 onTriggerSuccessHaptic()
                 onShowNotification(it, false)
                 onWakeOnLanSent()

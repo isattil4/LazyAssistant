@@ -51,8 +51,8 @@ class PcSystemRepository(
         return client.executePowerAction(profile, action, delaySeconds)
     }
 
-    suspend fun cancelScheduledShutdown(profile: PcProfile): Result<String> {
-        return client.cancelScheduledShutdown(profile)
+    suspend fun cancelScheduledShutdown(profile: PcProfile, action: PowerAction? = null): Result<String> {
+        return client.cancelScheduledShutdown(profile, action)
     }
 
     suspend fun executeSystemMediaAction(
@@ -62,8 +62,8 @@ class PcSystemRepository(
         return client.executeSystemMediaAction(profile, action)
     }
 
-    suspend fun sendWakeOnLan(macAddress: String): Result<String> {
-        return WakeOnLanUtil.sendWakeOnLan(macAddress)
+    suspend fun sendWakeOnLan(macAddress: String, hostIp: String = ""): Result<String> {
+        return WakeOnLanUtil.sendWakeOnLan(macAddress = macAddress, hostIp = hostIp)
     }
 
     suspend fun pairDevice(

@@ -160,7 +160,7 @@ class LazyAssViewModel(
 
     private fun observeSettings() {
         viewModelScope.launch {
-            prefsRepo.settingsFlow.collectLatest { settings ->
+            prefsRepo.settingsFlow.distinctUntilChanged().collectLatest { settings ->
                 AppLogger.setDebugMode(settings.isDebugMode)
                 AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
                 _uiState.update { current ->
@@ -198,7 +198,7 @@ class LazyAssViewModel(
 
     private fun observeProfiles() {
         viewModelScope.launch {
-            dao.getAllProfiles().collectLatest { entities ->
+            dao.getAllProfiles().distinctUntilChanged().collectLatest { entities ->
                 if (!prefsRepo.hasInitializedProfiles()) {
                     prefsRepo.markProfilesInitialized()
                 }

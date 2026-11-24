@@ -30,6 +30,7 @@ from server.config import (
 from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import DASHBOARD_HTML_TEMPLATE, FAVICON_SVG
 from server.network import detect_adapters
+from server.system_controls import _dispatch_power_action, get_scheduled_power_state
 from server.vlc import (
     add_allowed_media_folder,
     autoconfig_vlc_lua_http,
@@ -188,6 +189,7 @@ def register_web_routes(app):
                 "clients": _serialize_clients(cdata.get("devices", {})),
                 "active_clients_count": len(get_active_clients()),
                 "autostart": get_autostart_status(),
+                "scheduled_power": get_scheduled_power_state(),
                 "vlc_end_action": get_vlc_end_action_state(),
                 "vlc_media_folders": get_allowed_media_folders(),
             }
@@ -310,6 +312,17 @@ def register_web_routes(app):
     def api_web_cancel_vlc_end_action():
         snap = cancel_vlc_end_action(source_device_id="web_dashboard")
         return jsonify({"status": "cancelled", "vlc_end_action": snap})
+
+    @app.route("/api/web/power/cancel", methods=["POST"])
+    def api_web_cancel_power_timer():
+        res = _dispatch_power_action("cancel", source_device_id="web_dashboard")
+        return jsonify(
+            {
+                "status": "cancelled",
+                "scheduled_power": get_scheduled_power_state(),
+                "state_version": res.get("state_version"),
+            }
+        )
 
     @app.route("/api/web/vlc/folders/add", methods=["POST"])
     def api_web_vlc_folders_add():

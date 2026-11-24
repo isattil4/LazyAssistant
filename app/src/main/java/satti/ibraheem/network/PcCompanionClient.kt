@@ -31,7 +31,9 @@ data class CompanionStatusResult(
     val activeClients: Int = 1,
     val pairedClients: Int = 1,
     val isAuthRejected: Boolean = false,
-    val isRevoked: Boolean = false
+    val isRevoked: Boolean = false,
+    val scheduledPowerAction: PowerAction? = null,
+    val scheduledPowerSecondsRemaining: Int? = null
 )
 
 class PcCompanionClient(
@@ -67,6 +69,9 @@ class PcCompanionClient(
             val deviceRole = json.optString("device_role", "admin")
             val activeClients = json.optInt("active_clients", 1)
             val pairedClients = json.optInt("paired_clients", 1)
+            val schedObj = json.optJSONObject("scheduled_power")
+            val schedAction = parseScheduledPowerAction(schedObj?.optString("action"))
+            val schedRemaining = schedObj?.optInt("seconds_remaining", 0)?.takeIf { it > 0 && schedAction != null }
 
             val mismatch = if (isAuth && profile.authToken.isBlank()) {
                 "Server requires an Auth Token, but none is configured in your app profile."
@@ -85,7 +90,9 @@ class PcCompanionClient(
                 stateVersion = stateVersion,
                 deviceRole = deviceRole,
                 activeClients = activeClients,
-                pairedClients = pairedClients
+                pairedClients = pairedClients,
+                scheduledPowerAction = schedAction,
+                scheduledPowerSecondsRemaining = schedRemaining
             )
         }.fold(
             onSuccess = { it },
@@ -342,7 +349,7 @@ class PcCompanionClient(
             jsonBody = payload,
             authToken = authToken
         ) {
-            if (delaySeconds > 0) "${action.title} scheduled in ${delaySeconds / 60}m"
+            if (delaySeconds > 0) "${action.title} scheduled in ${formatDelayLabel(delaySeconds)}"
             else "${action.title} executed successfully"
         }
     }
@@ -364,8 +371,10 @@ class PcCompanionClient(
         host: String,
         port: Int,
         authToken: String = "",
-        useHttps: Boolean = true
+        useHttps: Boolean = true,
+        action: PowerAction? = null
     ): Result<String> = withContext(Dispatchers.IO) {
+        val label = action?.title?.lowercase() ?: "power timer"
         CompanionHttpHelper.executePost(
             client = client,
             host = host,
@@ -374,11 +383,11 @@ class PcCompanionClient(
             path = "/power/cancel",
             jsonBody = "{}",
             authToken = authToken
-        ) { "Scheduled shutdown cancelled" }
+        ) { "Scheduled $label cancelled" }
     }
 
-    suspend fun cancelScheduledShutdown(profile: PcProfile): Result<String> =
-        cancelScheduledShutdown(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
+    suspend fun cancelScheduledShutdown(profile: PcProfile, action: PowerAction? = null): Result<String> =
+        cancelScheduledShutdown(profile.host, profile.agentPort, profile.authToken, profile.useHttps, action)
 
     suspend fun executeSystemMediaAction(
         profile: PcProfile,
@@ -514,14 +523,22 @@ class PcCompanionClient(
                 dataObj?.has("vlc_end_action") == true -> dataObj.optJSONObject("vlc_end_action")
                 else -> null
             }
+            val scheduledPowerObj = dataObj?.optJSONObject("scheduled_power")
+            val parsedPowerAction = dataObj?.optString("action")?.takeIf { it.isNotBlank() }
+                ?: scheduledPowerObj?.optString("action")?.takeIf { it.isNotBlank() }
+            val parsedPowerDelay = when {
+                dataObj?.has("delay") == true -> dataObj.optInt("delay")
+                scheduledPowerObj?.has("seconds_remaining") == true -> scheduledPowerObj.optInt("seconds_remaining")
+                else -> null
+            }
             SystemBroadcastEvent(
                 version = json.optLong("version", 0L),
                 event = eventType,
                 volume = if (dataObj?.has("volume") == true) dataObj.optInt("volume") else null,
                 muted = if (dataObj?.has("muted") == true) dataObj.optBoolean("muted") else null,
                 brightness = if (dataObj?.has("brightness") == true) dataObj.optInt("brightness") else null,
-                powerAction = dataObj?.optString("action")?.takeIf { it.isNotBlank() },
-                powerDelaySeconds = if (dataObj?.has("delay") == true) dataObj.optInt("delay") else null,
+                powerAction = parsedPowerAction,
+                powerDelaySeconds = parsedPowerDelay,
                 vlcEndAction = endActionObj?.let { VlcClient.parseEndActionState(it) },
                 sourceDeviceId = json.optString("source_device_id", ""),
                 targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() }
@@ -543,4 +560,24 @@ class PcCompanionClient(
             }
         }
     )
+
+    companion object {
+        internal fun parseScheduledPowerAction(raw: String?): PowerAction? {
+            return when (raw?.trim()?.lowercase()) {
+                "shutdown" -> PowerAction.SHUTDOWN
+                "restart" -> PowerAction.RESTART
+                else -> null
+            }
+        }
+
+        internal fun formatDelayLabel(delaySeconds: Int): String {
+            val mins = delaySeconds / 60
+            val secs = delaySeconds % 60
+            return when {
+                mins > 0 && secs == 0 -> "${mins}m"
+                mins > 0 -> "${mins}m ${secs}s"
+                else -> "${secs}s"
+            }
+        }
+    }
 }

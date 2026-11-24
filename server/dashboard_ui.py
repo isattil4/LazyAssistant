@@ -184,6 +184,7 @@ h1 {
 }
 .banner-content { display: flex; align-items: center; gap: 10px; }
 .banner-amber { background: var(--amber-soft); border: 1px solid rgba(245, 158, 11, 0.36); color: #fde68a; }
+.banner-cyan { background: rgba(6, 182, 212, 0.14); border: 1px solid rgba(34, 211, 238, 0.4); color: #cffafe; }
 .banner-rose { background: var(--rose-soft); border: 1px solid rgba(239, 68, 68, 0.38); color: #fecaca; }
 .banner-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
@@ -620,6 +621,19 @@ tbody tr:hover td { background: rgba(30, 41, 59, 0.35); }
     </div>
   </div>
 
+  <div id="powerTimerBanner" class="banner banner-rose" style="display:none;">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+      <div>
+        <strong id="powerTimerTitle">Scheduled Power Action:</strong>
+        <span id="powerTimerText">Executing soon...</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <button class="btn btn-danger btn-sm" id="btnCancelPowerTimer" onclick="cancelWebPowerTimer()">Cancel Timer</button>
+    </div>
+  </div>
+
   <div id="vlcEndActionBanner" class="banner banner-amber" style="display:none;">
     <div class="banner-content">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -908,6 +922,8 @@ let vlcPasswordRevealed = false;
 let pollTimer = null;
 let webEventSource = null;
 let syncScheduled = false;
+let activePowerTimer = null;
+let powerCountdownInterval = null;
 
 function showToast(message, isError = false) {
   const container = document.getElementById('toastContainer');
@@ -1084,6 +1100,8 @@ async function fetchState(forceQr = false) {
     } else if (vlcEndBanner) {
       vlcEndBanner.style.display = 'none';
     }
+
+    updatePowerTimerBanner(data.scheduled_power);
 
     const autostartBtn = document.getElementById('btnToggleAutostart');
     const autostartSub = document.getElementById('autostartSubtitle');
@@ -1437,6 +1455,87 @@ async function cancelWebVlcEndAction() {
       await fetchState();
     } else {
       showToast('Failed to cancel VLC finish timer.', true);
+    }
+  } catch (e) {
+    showToast('Request failed: ' + e, true);
+  }
+}
+
+function formatCountdownMmSs(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+function renderPowerTimerBannerNow() {
+  const banner = document.getElementById('powerTimerBanner');
+  const titleEl = document.getElementById('powerTimerTitle');
+  const textEl = document.getElementById('powerTimerText');
+  const btnEl = document.getElementById('btnCancelPowerTimer');
+  if (!banner || !titleEl || !textEl) return;
+
+  if (!activePowerTimer || activePowerTimer.secondsRemaining <= 0) {
+    banner.style.display = 'none';
+    if (powerCountdownInterval) {
+      clearInterval(powerCountdownInterval);
+      powerCountdownInterval = null;
+    }
+    return;
+  }
+
+  const isRestart = String(activePowerTimer.action).toLowerCase() === 'restart';
+  const actionLabel = isRestart ? 'Restart' : 'Shutdown';
+  banner.className = 'banner ' + (isRestart ? 'banner-cyan' : 'banner-rose');
+  titleEl.textContent = `${actionLabel} Scheduled:`;
+  textEl.textContent = `Executing in ${formatCountdownMmSs(activePowerTimer.secondsRemaining)} — click Cancel to abort.`;
+  if (btnEl) btnEl.textContent = `Cancel ${actionLabel}`;
+  banner.style.display = 'flex';
+}
+
+function updatePowerTimerBanner(sched) {
+  if (powerCountdownInterval) {
+    clearInterval(powerCountdownInterval);
+    powerCountdownInterval = null;
+  }
+  if (sched && sched.action && Number(sched.seconds_remaining) > 0) {
+    activePowerTimer = {
+      action: sched.action,
+      secondsRemaining: Math.floor(Number(sched.seconds_remaining))
+    };
+    renderPowerTimerBannerNow();
+    powerCountdownInterval = setInterval(() => {
+      if (!activePowerTimer) return;
+      activePowerTimer.secondsRemaining -= 1;
+      if (activePowerTimer.secondsRemaining <= 0) {
+        activePowerTimer = null;
+        renderPowerTimerBannerNow();
+        fetchState();
+      } else {
+        renderPowerTimerBannerNow();
+      }
+    }, 1000);
+  } else {
+    activePowerTimer = null;
+    renderPowerTimerBannerNow();
+  }
+}
+
+async function cancelWebPowerTimer() {
+  try {
+    const res = await fetch('/api/web/power/cancel', {
+      method: 'POST',
+      headers: csrfHeaders()
+    });
+    if (res.ok) {
+      activePowerTimer = null;
+      renderPowerTimerBannerNow();
+      showToast('Scheduled power timer cancelled.');
+      await fetchState();
+    } else {
+      showToast('Failed to cancel scheduled power timer.', true);
     }
   } catch (e) {
     showToast('Request failed: ' + e, true);

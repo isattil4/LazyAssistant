@@ -1676,6 +1676,177 @@ class ServerIntegrationTests(unittest.TestCase):
             404,
         )
 
+    def test_scheduled_restart_tracks_state_and_cancels_across_platforms(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["admin-pwr"] = {
+            "device_id": "admin-pwr",
+            "name": "Admin",
+            "role": "admin",
+            "token": "admin_tok_pwr",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_pwr",
+            "X-LazyAssistant-Device-Id": "admin-pwr",
+        }
+        try:
+            with patch("server.system_controls.OS_NAME", "linux"), \
+                 patch("server.system_controls._run_cmd_quiet") as mock_cmd:
+                resp = self.client.post(
+                    "/power/restart",
+                    json={"delay": 900},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(resp.status_code, 200)
+                body = resp.get_json()
+                self.assertEqual(body["result"], "restart initiated")
+                self.assertEqual(body["delay"], 900)
+                self.assertEqual(body["status"], "scheduled")
+                # Timer should not have executed immediately
+                mock_cmd.assert_not_called()
+
+                status_resp = self.client.get(
+                    "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(status_resp.status_code, 200)
+                sched = status_resp.get_json().get("scheduled_power")
+                self.assertIsNotNone(sched)
+                self.assertEqual(sched["action"], "restart")
+                self.assertGreater(sched["seconds_remaining"], 890)
+                self.assertLessEqual(sched["seconds_remaining"], 900)
+
+                with patch("server.routes_mobile.get_monitors_brightness", return_value={"supported": False, "brightness": 0, "monitors": []}), \
+                     patch("server.routes_mobile.get_system_audio", return_value=(50, False)):
+                    events_resp = self.client.get(
+                        "/events", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                    )
+                    first_chunk = next(iter(events_resp.response))
+                    if isinstance(first_chunk, bytes):
+                        first_chunk = first_chunk.decode("utf-8")
+                    self.assertIn("initial_state", first_chunk)
+                    self.assertIn('"action": "restart"', first_chunk)
+
+                cancel_resp = self.client.post(
+                    "/power/cancel", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(cancel_resp.status_code, 200)
+                self.assertEqual(cancel_resp.get_json()["result"], "cancelled")
+
+                status_after = self.client.get(
+                    "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertIsNone(status_after.get_json().get("scheduled_power"))
+
+            # Windows branch aborts native shutdown timer on cancel and dispatches /r /t <delay>
+            with patch("server.system_controls.OS_NAME", "windows"), \
+                 patch("server.system_controls._run_cmd_quiet") as mock_win_cmd:
+                win_resp = self.client.post(
+                    "/power/restart",
+                    json={"delay": 600},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(win_resp.status_code, 200)
+                mock_win_cmd.assert_any_call(["shutdown", "/r", "/t", "600"])
+
+                win_cancel = self.client.post(
+                    "/power/cancel", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(win_cancel.status_code, 200)
+                mock_win_cmd.assert_any_call(["shutdown", "/a"])
+        finally:
+            from server.system_controls import _cancel_pending_power_timer
+            _cancel_pending_power_timer(abort_windows=False)
+
+    def test_web_dashboard_power_timer_and_tray_cancel(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["admin-web-pwr"] = {
+            "device_id": "admin-web-pwr",
+            "name": "Admin",
+            "role": "admin",
+            "token": "admin_tok_web_pwr",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_web_pwr",
+            "X-LazyAssistant-Device-Id": "admin-web-pwr",
+        }
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+
+        # Dashboard HTML contains power timer banner and cancel handler
+        index_resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(index_resp.status_code, 200)
+        index_html = index_resp._data.decode("utf-8") if hasattr(index_resp, "_data") and index_resp._data is not None else index_resp.get_data(as_text=True)
+        self.assertIn("powerTimerBanner", index_html)
+        self.assertIn("cancelWebPowerTimer", index_html)
+
+        # POST /api/web/power/cancel requires CSRF token
+        no_csrf = self.client.post("/api/web/power/cancel", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(no_csrf.status_code, 403)
+
+        try:
+            with patch("server.system_controls.OS_NAME", "linux"), \
+                 patch("server.system_controls._run_cmd_quiet"):
+                # Initially no timer active
+                state0 = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+                self.assertIsNone(state0["scheduled_power"])
+
+                ctrl = server_tray.TrayController(server_port=5000)
+                self.assertFalse(ctrl._is_power_timer_active())
+
+                # Schedule restart -> exposed in /api/web/state and tray label
+                resp_sched = self.client.post(
+                    "/power/restart",
+                    json={"delay": 900},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(resp_sched.status_code, 200)
+
+                state1 = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+                self.assertIsNotNone(state1["scheduled_power"])
+                self.assertEqual(state1["scheduled_power"]["action"], "restart")
+                self.assertGreater(state1["scheduled_power"]["seconds_remaining"], 890)
+
+                self.assertTrue(ctrl._is_power_timer_active())
+                self.assertTrue(ctrl._power_timer_label().startswith("Cancel Restart ("))
+
+                # Cancel via web dashboard endpoint
+                web_cancel = self.client.post(
+                    "/api/web/power/cancel",
+                    headers=csrf_headers,
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(web_cancel.status_code, 200)
+                cancel_json = web_cancel.get_json()
+                self.assertEqual(cancel_json["status"], "cancelled")
+                self.assertIsNone(cancel_json["scheduled_power"])
+                self.assertFalse(ctrl._is_power_timer_active())
+
+                # Re-schedule shutdown and cancel via TrayController
+                resp_shut = self.client.post(
+                    "/power/shutdown",
+                    json={"delay": 600},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(resp_shut.status_code, 200)
+                self.assertTrue(ctrl._power_timer_label().startswith("Cancel Shutdown ("))
+
+                with patch.object(ctrl, "notify") as mock_notify:
+                    ctrl.cancel_power_timer()
+                mock_notify.assert_called_once()
+                self.assertFalse(ctrl._is_power_timer_active())
+                state2 = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+                self.assertIsNone(state2["scheduled_power"])
+        finally:
+            from server.system_controls import _cancel_pending_power_timer
+            _cancel_pending_power_timer(abort_windows=False)
+
 
 if __name__ == "__main__":
     unittest.main()

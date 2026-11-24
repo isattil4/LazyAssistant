@@ -1109,4 +1109,54 @@ class VlcPlaybackSyncTest {
         awaitCondition { !manualVm.uiState.value.isManualRefreshing }
         assertFalse(manualVm.uiState.value.isManualRefreshing)
     }
+
+    @Test
+    fun pcCompanionClient_parsesScheduledRestartFromStatusAndInitialSse_andCancelsCleanly() = runBlocking {
+        val ssePayload = "data: {\"event\":\"initial_state\",\"version\":12,\"data\":{\"volume\":50,\"muted\":false,\"scheduled_power\":{\"action\":\"restart\",\"seconds_remaining\":885}}}\n\n"
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val (contentType, body) = when (req.url.encodedPath) {
+                    "/status" -> "application/json" to """{"status":"online","state_version":12,"device_role":"admin","scheduled_power":{"action":"restart","seconds_remaining":890}}"""
+                    "/power/restart" -> "application/json" to """{"result":"restart initiated","delay":900,"status":"scheduled","state_version":13}"""
+                    "/power/cancel" -> "application/json" to """{"result":"cancelled","state_version":14}"""
+                    "/events" -> "text/event-stream" to ssePayload
+                    else -> "application/json" to "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(contentType.toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val pcClient = PcCompanionClient(client = client, sseClient = client)
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50", agentPort = 5000)
+
+        val status = pcClient.checkStatus(profile)
+        assertTrue(status.isOnline)
+        assertEquals(PowerAction.RESTART, status.scheduledPowerAction)
+        assertEquals(890, status.scheduledPowerSecondsRemaining)
+
+        val initialEvent = pcClient.streamSystemEvents(profile).first()
+        assertEquals("initial_state", initialEvent.event)
+        assertEquals("restart", initialEvent.powerAction)
+        assertEquals(885, initialEvent.powerDelaySeconds)
+
+        val execResult = pcClient.executePowerAction(profile, PowerAction.RESTART, delaySeconds = 900)
+        assertTrue(execResult.isSuccess)
+        assertEquals("Restart scheduled in 15m", execResult.getOrNull())
+        val restartReq = recordedRequests.last { it.url.encodedPath == "/power/restart" }
+        val sink = okio.Buffer()
+        restartReq.body!!.writeTo(sink)
+        assertEquals(900, JSONObject(sink.readUtf8()).getInt("delay"))
+
+        val cancelResult = pcClient.cancelScheduledShutdown(profile, PowerAction.RESTART)
+        assertTrue(cancelResult.isSuccess)
+        assertEquals("Scheduled restart cancelled", cancelResult.getOrNull())
+    }
 }

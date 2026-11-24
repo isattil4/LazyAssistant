@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -459,14 +460,18 @@ fun ShutdownTimerBanner(
     val secs = secondsRemaining % 60
     val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 
+    val accentColor = if (action == PowerAction.RESTART) PulseCyan else PulseRose
+    val secondaryBorderColor = if (action == PowerAction.RESTART) Color(0xFF38BDF8) else PulseAmber
+    val actionIcon = if (action == PowerAction.RESTART) Icons.Default.RestartAlt else Icons.Default.PowerSettingsNew
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("shutdown_timer_banner"),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseRose.copy(alpha = 0.15f)),
+        colors = CardDefaults.cardColors(containerColor = accentColor.copy(alpha = 0.15f)),
         border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
+            .copy(brush = Brush.horizontalGradient(listOf(accentColor, secondaryBorderColor)))
     ) {
         Row(
             modifier = Modifier
@@ -483,11 +488,11 @@ fun ShutdownTimerBanner(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(PulseRose),
+                        .background(accentColor),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PowerSettingsNew,
+                        imageVector = actionIcon,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
@@ -498,7 +503,7 @@ fun ShutdownTimerBanner(
                         text = "${action.title} Scheduled",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            color = PulseRose
+                            color = accentColor
                         )
                     )
                     Text(

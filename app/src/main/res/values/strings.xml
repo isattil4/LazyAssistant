@@ -7,5 +7,6 @@
     <string name="tile_shutdown_label">Shutdown PC</string>
     <string name="tile_restart_label">Restart PC</string>
     <string name="notif_channel_power_schedule">Scheduled Power &amp; VLC Timers</string>
+    <string name="notif_channel_power_warning">Power Timer Warnings</string>
     <string name="notif_action_cancel">Cancel</string>
 </resources>

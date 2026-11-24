@@ -259,6 +259,12 @@ internal class ConnectionCoordinator(
                     vlcPlaybackRepo.updateStatus(vlcRes)
                 }
 
+                val schedAction = statusResult.scheduledPowerAction
+                val schedSec = statusResult.scheduledPowerSecondsRemaining
+                if (online && schedAction != null && schedSec != null && schedSec > 0) {
+                    onPowerTimerScheduled(schedAction, schedSec)
+                }
+
                 if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != targetProfile.role) {
                     val updatedProfile = targetProfile.copy(role = statusResult.deviceRole)
                     dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
@@ -512,7 +518,7 @@ internal class ConnectionCoordinator(
                         if (event.vlcEndAction != null) {
                             vlcPlaybackRepo.updateEndActionFromSystemEvent(event.vlcEndAction)
                         }
-                        if (event.event == "power_action") {
+                        if (event.event == "power_action" || event.event == "initial_state") {
                             when (event.powerAction?.lowercase()) {
                                 "cancel" -> onPowerTimerCancelled()
                                 "shutdown" -> if ((event.powerDelaySeconds ?: 0) > 0) {

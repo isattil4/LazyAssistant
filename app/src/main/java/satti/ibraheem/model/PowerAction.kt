@@ -28,7 +28,7 @@ enum class PowerAction(
         title = "Restart",
         description = "Reboot the operating system",
         confirmationRequired = true,
-        supportsTimer = false
+        supportsTimer = true
     ),
     LOCK(
         title = "Lock PC",

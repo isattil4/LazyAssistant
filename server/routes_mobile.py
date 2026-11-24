@@ -33,6 +33,7 @@ from server.config import (
 from server.system_controls import (
     _dispatch_power_action,
     get_monitors_brightness,
+    get_scheduled_power_state,
     get_system_audio,
     send_system_media_key,
     set_system_brightness,
@@ -101,6 +102,7 @@ def register_mobile_routes(app):
                 "device_id": getattr(request, "_device_id", "default_device"),
                 "active_clients": len(get_active_clients()),
                 "paired_clients": paired_count,
+                "scheduled_power": get_scheduled_power_state(),
             }
         )
 
@@ -133,6 +135,7 @@ def register_mobile_routes(app):
                         "active_clients": len(get_active_clients()),
                         "role": client_role,
                         "vlc_end_action": get_vlc_end_action_state(),
+                        "scheduled_power": get_scheduled_power_state(),
                     },
                     "timestamp": time.time(),
                 }
@@ -349,21 +352,26 @@ def register_mobile_routes(app):
         result["state_version"] = ver
         return jsonify(result)
 
+    def _handle_media_action(action_name, win_vk, mac_cmds, linux_cmds):
+        send_system_media_key(win_vk, mac_cmds, linux_cmds)
+        ver = broadcast_system_event(
+            "media_action", {"action": action_name}, source_device_id=getattr(request, "_device_id", None)
+        )
+        return jsonify({"action": action_name, "status": "ok", "state_version": ver})
+
     @app.route("/media/play_pause", methods=["POST"])
     def media_play_pause():
-        send_system_media_key(
+        return _handle_media_action(
+            "play_pause",
             0xB3,
             [["osascript", "-e", 'tell application "System Events" to key code 16']],
             [["playerctl", "play-pause"], ["xdotool", "key", "XF86AudioPlay"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "play_pause"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "play_pause", "status": "ok", "state_version": ver})
 
     @app.route("/media/next", methods=["POST"])
     def media_next():
-        send_system_media_key(
+        return _handle_media_action(
+            "next",
             0xB0,
             [
                 ["osascript", "-e", 'tell application "Spotify" to next track'],
@@ -371,14 +379,11 @@ def register_mobile_routes(app):
             ],
             [["playerctl", "next"], ["xdotool", "key", "XF86AudioNext"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "next"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "next", "status": "ok", "state_version": ver})
 
     @app.route("/media/previous", methods=["POST"])
     def media_previous():
-        send_system_media_key(
+        return _handle_media_action(
+            "previous",
             0xB1,
             [
                 ["osascript", "-e", 'tell application "Spotify" to previous track'],
@@ -386,22 +391,15 @@ def register_mobile_routes(app):
             ],
             [["playerctl", "previous"], ["xdotool", "key", "XF86AudioPrev"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "previous"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "previous", "status": "ok", "state_version": ver})
 
     @app.route("/media/stop", methods=["POST"])
     def media_stop():
-        send_system_media_key(
+        return _handle_media_action(
+            "stop",
             0xB2,
             [["osascript", "-e", 'tell application "Spotify" to pause']],
             [["playerctl", "stop"], ["xdotool", "key", "XF86AudioStop"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "stop"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "stop", "status": "ok", "state_version": ver})
 
     def _finalize_vlc_response(data, code, vlc_port, vlc_pass, record_params=None, notify_sse=True):
         ok = code < 400

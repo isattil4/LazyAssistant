@@ -50,6 +50,9 @@ class PowerScheduleRepository internal constructor(
         initialSeconds: Int,
         profile: PcProfile?,
         isSimulated: Boolean,
+        preWarningThresholdSeconds: Int = PRE_EXPIRATION_WARNING_SECONDS,
+        tickIntervalMs: Long = 1000L,
+        onPreExpirationWarning: (() -> Unit)? = null,
         onExpired: (() -> Unit)? = null
     ) {
         if (initialSeconds <= 0) {
@@ -57,6 +60,7 @@ class PowerScheduleRepository internal constructor(
             return
         }
         timerJob?.cancel()
+        val pcDisplayName = profile?.name ?: if (isSimulated) "Simulated PC" else null
         _scheduledState.value = ScheduledPowerState(
             action = action,
             secondsRemaining = initialSeconds,
@@ -67,16 +71,29 @@ class PowerScheduleRepository internal constructor(
             context = appContext,
             action = action,
             secondsRemaining = initialSeconds,
-            pcName = profile?.name ?: if (isSimulated) "Simulated PC" else null
+            pcName = pcDisplayName
         )
+
+        val shouldWarnAtThreshold = preWarningThresholdSeconds > 0 && initialSeconds > preWarningThresholdSeconds
+        var preWarningSent = false
 
         timerJob = scope.launch {
             var remaining = initialSeconds
             while (remaining > 0 && isActive) {
-                delay(1000L)
+                delay(tickIntervalMs)
                 remaining -= 1
                 if (remaining > 0) {
                     _scheduledState.update { it.copy(secondsRemaining = remaining) }
+                    if (shouldWarnAtThreshold && !preWarningSent && remaining <= preWarningThresholdSeconds) {
+                        preWarningSent = true
+                        PowerScheduleNotificationManager.showPreExpirationWarningNotification(
+                            context = appContext,
+                            action = action,
+                            secondsRemaining = remaining,
+                            pcName = pcDisplayName
+                        )
+                        onPreExpirationWarning?.invoke()
+                    }
                 } else {
                     break
                 }
@@ -104,7 +121,7 @@ class PowerScheduleRepository internal constructor(
         }
         val target = profile ?: resolveFallbackProfile()
             ?: return Result.failure(IllegalStateException("No PC profile selected."))
-        return systemRepo.cancelScheduledShutdown(target)
+        return systemRepo.cancelScheduledShutdown(target, currentAction)
     }
 
     fun cancelFromNotification(onComplete: () -> Unit) {
@@ -127,7 +144,7 @@ class PowerScheduleRepository internal constructor(
                     return@launch
                 }
                 ensureDeviceIdentity()
-                systemRepo.cancelScheduledShutdown(target)
+                systemRepo.cancelScheduledShutdown(target, snapshot.action)
                     .onSuccess { msg ->
                         AppToast.show(appContext, msg)
                     }
@@ -163,6 +180,8 @@ class PowerScheduleRepository internal constructor(
     }
 
     companion object {
+        const val PRE_EXPIRATION_WARNING_SECONDS = 60
+
         @Volatile
         private var INSTANCE: PowerScheduleRepository? = null
 

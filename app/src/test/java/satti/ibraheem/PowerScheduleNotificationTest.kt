@@ -268,4 +268,71 @@ class PowerScheduleNotificationTest {
         // Reset singleton simulation state
         vlcRepo.setActiveProfile(null, simulated = false)
     }
+
+    @Test
+    fun preExpirationWarningNotification_firesAtThresholdForLongTimers_andSkipsShortTimers() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+        val repo = PowerScheduleRepository(app, PcSystemRepository())
+
+        var longWarningCount = 0
+        repo.startScheduledTimer(
+            action = PowerAction.SHUTDOWN,
+            initialSeconds = 62,
+            profile = null,
+            isSimulated = true,
+            preWarningThresholdSeconds = 60,
+            tickIntervalMs = 15L,
+            onPreExpirationWarning = { longWarningCount++ }
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER))
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING))
+
+        val deadline = System.currentTimeMillis() + 3000L
+        while (longWarningCount == 0 && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, longWarningCount)
+        val warningNotif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING)
+        assertNotNull("Expected high-priority pre-expiration warning notification", warningNotif)
+        assertEquals(
+            "Shutdown in 1 minute",
+            warningNotif!!.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        )
+        assertEquals("Cancel", warningNotif.actions!![0].title.toString())
+
+        // Clearing timer must clear both scheduled and warning notifications
+        repo.clearLocalTimer()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER))
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING))
+
+        // Short timer (<= 60s) must not emit pre-expiration warning
+        var shortWarningCount = 0
+        var shortExpired = false
+        repo.startScheduledTimer(
+            action = PowerAction.RESTART,
+            initialSeconds = 3,
+            profile = null,
+            isSimulated = true,
+            preWarningThresholdSeconds = 60,
+            tickIntervalMs = 10L,
+            onPreExpirationWarning = { shortWarningCount++ },
+            onExpired = { shortExpired = true }
+        )
+        val deadline2 = System.currentTimeMillis() + 3000L
+        while (!shortExpired && System.currentTimeMillis() < deadline2) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(shortExpired)
+        assertEquals(0, shortWarningCount)
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING))
+    }
 }

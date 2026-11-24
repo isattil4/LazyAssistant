@@ -28,8 +28,10 @@ import java.util.Locale
 object PowerScheduleNotificationManager {
 
     const val CHANNEL_ID = "power_schedule_channel"
+    const val CHANNEL_WARNING_ID = "power_schedule_warning_channel"
     const val NOTIFICATION_ID_POWER_TIMER = 2002
     const val NOTIFICATION_ID_VLC_END_ACTION = 2003
+    const val NOTIFICATION_ID_POWER_WARNING = 2004
 
     private fun runOnMainThread(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -56,6 +58,21 @@ object PowerScheduleNotificationManager {
             ).apply {
                 description = "Active countdowns for scheduled PC shutdowns and VLC finish timers"
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun ensureWarningChannel(context: Context, nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL_WARNING_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_WARNING_ID,
+                context.getString(R.string.notif_channel_power_warning),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Urgent 1-minute warnings before scheduled PC shutdown or restart"
+                setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(channel)
@@ -174,12 +191,75 @@ object PowerScheduleNotificationManager {
         }
     }
 
+    fun showPreExpirationWarningNotification(
+        context: Context,
+        action: PowerAction,
+        secondsRemaining: Int = 60,
+        pcName: String? = null
+    ) {
+        if (secondsRemaining <= 0) return
+        val appContext = context.applicationContext
+        runOnMainThread {
+            try {
+                if (!hasNotificationPermission(appContext)) return@runOnMainThread
+                val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return@runOnMainThread
+                ensureWarningChannel(appContext, nm)
+
+                val smallIconRes = when (action) {
+                    PowerAction.RESTART -> R.drawable.ic_qs_restart
+                    PowerAction.SLEEP -> R.drawable.ic_qs_sleep
+                    PowerAction.HIBERNATE -> R.drawable.ic_qs_hibernate
+                    PowerAction.LOCK -> R.drawable.ic_qs_lock
+                    else -> R.drawable.ic_qs_shutdown
+                }
+                val targetLabel = pcName?.takeIf { it.isNotBlank() } ?: "PC"
+                val timePhrase = if (secondsRemaining == 60) "1 minute" else formatRemainingDuration(secondsRemaining)
+                val title = "${action.title} in $timePhrase"
+                val body = "$targetLabel will ${action.title.lowercase()} soon — tap Cancel to abort"
+                val triggerAtMs = System.currentTimeMillis() + (secondsRemaining * 1000L)
+
+                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Notification.Builder(appContext, CHANNEL_WARNING_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(appContext).setPriority(Notification.PRIORITY_HIGH)
+                }
+
+                val notification = builder.apply {
+                    setSmallIcon(smallIconRes)
+                    setContentTitle(title)
+                    setContentText(body)
+                    setWhen(triggerAtMs)
+                    setShowWhen(true)
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                    setAutoCancel(true)
+                    setCategory(Notification.CATEGORY_ALARM)
+                    setVisibility(Notification.VISIBILITY_PUBLIC)
+                    setContentIntent(buildContentIntent(appContext, 304, "navigate_to_dashboard"))
+                    addAction(
+                        buildCancelAction(
+                            appContext,
+                            PowerScheduleReceiver.ACTION_CANCEL_SHUTDOWN,
+                            305
+                        )
+                    )
+                }.build()
+
+                nm.notify(NOTIFICATION_ID_POWER_WARNING, notification)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun cancelScheduledPowerNotification(context: Context) {
         val appContext = context.applicationContext
         runOnMainThread {
             try {
                 val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.cancel(NOTIFICATION_ID_POWER_TIMER)
+                nm?.cancel(NOTIFICATION_ID_POWER_WARNING)
             } catch (_: Exception) {
             }
         }

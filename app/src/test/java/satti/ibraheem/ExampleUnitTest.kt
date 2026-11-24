@@ -33,9 +33,13 @@ class ExampleUnitTest {
         assertTrue(PowerAction.HIBERNATE.confirmationRequired)
         assertTrue(PowerAction.SLEEP.confirmationRequired)
         assertTrue(PowerAction.RESTART.confirmationRequired)
+        assertTrue(PowerAction.RESTART.supportsTimer)
         assertFalse(PowerAction.LOCK.confirmationRequired)
         assertFalse(PowerAction.LOCK.supportsTimer)
         assertFalse(LazyAssUiState().isManualRefreshing)
+        assertEquals("30s", satti.ibraheem.network.PcCompanionClient.formatDelayLabel(30))
+        assertEquals("15m", satti.ibraheem.network.PcCompanionClient.formatDelayLabel(900))
+        assertEquals("1m 35s", satti.ibraheem.network.PcCompanionClient.formatDelayLabel(95))
     }
 
     @Test
@@ -647,6 +651,32 @@ class ExampleUnitTest {
         org.junit.Assert.assertArrayEquals(
             binary,
             satti.ibraheem.util.CryptoUtil.base64Decode("  $encBinary\n ")
+        )
+    }
+
+    @Test
+    fun testWakeOnLanDirectedSubnetBroadcastTargets() {
+        assertEquals(
+            "192.168.1.255",
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.1.50")
+        )
+        assertEquals(
+            "10.0.2.255",
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast(" 10.0.2.15 ")
+        )
+        assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("127.0.0.1"))
+        assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("0.0.0.0"))
+        assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("not-an-ip"))
+        assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast(""))
+
+        val targets = satti.ibraheem.network.WakeOnLanUtil.resolveBroadcastTargets(
+            hostIp = "192.168.1.50",
+            fallbackBroadcast = "255.255.255.255",
+            interfaceBroadcasts = listOf("192.168.1.255", "192.168.56.255", "127.255.255.255", "invalid")
+        )
+        assertEquals(
+            listOf("192.168.1.255", "192.168.56.255", "255.255.255.255"),
+            targets
         )
     }
 }

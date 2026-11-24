@@ -203,6 +203,22 @@ class TrayController:
 
         return bool(get_vlc_end_action_state().get("armed"))
 
+    def _is_power_timer_active(self, _item=None):
+        from server.system_controls import get_scheduled_power_state
+
+        return get_scheduled_power_state() is not None
+
+    def _power_timer_label(self, _item=None):
+        from server.system_controls import get_scheduled_power_state
+
+        st = get_scheduled_power_state()
+        if not st:
+            return "No Power Timer Scheduled"
+        action_name = str(st.get("action") or "shutdown").capitalize()
+        rem = max(0, int(st.get("seconds_remaining") or 0))
+        mins, secs = divmod(rem, 60)
+        return f"Cancel {action_name} ({mins:02d}:{secs:02d} left)"
+
     def _launch_dashboard_url(self, anchor=""):
         url = f"http://localhost:{self.server_port}{anchor}"
         try:
@@ -243,6 +259,12 @@ class TrayController:
 
         cancel_vlc_end_action(source_device_id="pc_tray")
         self.notify("Lazy Assistant", "End-of-playback timer cancelled.")
+
+    def cancel_power_timer(self, _icon=None, _item=None):
+        from server.system_controls import _dispatch_power_action
+
+        _dispatch_power_action("cancel", source_device_id="pc_tray")
+        self.notify("Lazy Assistant", "Scheduled power timer cancelled.")
 
     def toggle_autostart(self, _icon=None, _item=None):
         try:
@@ -297,6 +319,12 @@ class TrayController:
             Item(self._status_header, None, enabled=False),
             Item(self._pin_and_clients_label, None, enabled=False),
             pystray.Menu.SEPARATOR,
+            Item(
+                self._power_timer_label,
+                self.cancel_power_timer,
+                enabled=self._is_power_timer_active,
+                visible=self._is_power_timer_active,
+            ),
             Item("Open Dashboard", self.open_dashboard, default=True),
             Item("Show QR & PIN", self.show_qr_and_pin),
             Item("VLC Status", vlc_submenu),
