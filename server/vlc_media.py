@@ -26,7 +26,21 @@ _MEDIA_LIST_LOCK = threading.Lock()
 _FOLDER_PICK_LOCK = threading.Lock()
 
 
+def _path_match_keys(raw_path):
+    cleaned = str(raw_path or "").strip().strip('"').strip("'")
+    if not cleaned:
+        return set()
+    keys = {os.path.normcase(cleaned.rstrip("\\/") or cleaned)}
+    for fn in (os.path.abspath, os.path.realpath):
+        try:
+            keys.add(os.path.normcase(fn(cleaned)))
+        except Exception:
+            pass
+    return keys
+
+
 def _normalize_unique_folder_paths(raw_items, exclude_key=None, existing_only=False):
+    exclude_keys = set(exclude_key) if isinstance(exclude_key, (set, frozenset, list, tuple)) else ({exclude_key} if exclude_key else set())
     result = []
     seen = set()
     for item in raw_items or []:
@@ -34,7 +48,7 @@ def _normalize_unique_folder_paths(raw_items, exclude_key=None, existing_only=Fa
             continue
         real_p = os.path.realpath(item.strip())
         norm_key = os.path.normcase(real_p)
-        if exclude_key and norm_key == exclude_key:
+        if exclude_keys and (norm_key in exclude_keys or bool(_path_match_keys(item) & exclude_keys)):
             continue
         if norm_key in seen:
             continue
@@ -70,15 +84,15 @@ def add_allowed_media_folder(raw_path):
 
 
 def remove_allowed_media_folder(raw_path):
-    candidate = str(raw_path or "").strip()
+    candidate = str(raw_path or "").strip().strip('"').strip("'")
     if not candidate:
         return get_allowed_media_folders()
-    norm_target = os.path.normcase(os.path.realpath(candidate))
+    exclude_keys = _path_match_keys(candidate)
     with _MEDIA_LIST_LOCK:
         st = load_settings()
         cleaned, _ = _normalize_unique_folder_paths(
             st.get("vlc_media_folders"),
-            exclude_key=norm_target,
+            exclude_key=exclude_keys,
         )
         st["vlc_media_folders"] = cleaned
         save_settings(st)

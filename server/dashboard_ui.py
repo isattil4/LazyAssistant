@@ -912,7 +912,7 @@ var qrcode=(function(){var P=function(x,w){var g=236,l=17,n=x,s=O[w],t=null,r=0,
 </script>
 
 <script>
-const CSRF_TOKEN = "__CSRF_TOKEN__";
+let csrfToken = "__CSRF_TOKEN__";
 let currentRole = 'admin';
 let currentState = null;
 let qrInstance = null;
@@ -979,7 +979,31 @@ function copyFieldValue(inputId, label) {
 }
 
 function csrfHeaders(extra = {}) {
-  return Object.assign({ 'X-CSRF-Token': CSRF_TOKEN }, extra);
+  return Object.assign({ 'X-CSRF-Token': csrfToken }, extra);
+}
+
+async function fetchWithCsrfRetry(url, options = {}) {
+  const { headers: extraHeaders = {}, ...rest } = options;
+  let res = await fetch(url, {
+    ...rest,
+    headers: csrfHeaders(extraHeaders)
+  });
+  if (res.status === 403) {
+    try {
+      const stateRes = await fetch('/api/web/state', { cache: 'no-store' });
+      if (stateRes.ok) {
+        const stateData = await stateRes.json().catch(() => null);
+        if (stateData && stateData.csrf_token && stateData.csrf_token !== csrfToken) {
+          csrfToken = stateData.csrf_token;
+          res = await fetch(url, {
+            ...rest,
+            headers: csrfHeaders(extraHeaders)
+          });
+        }
+      }
+    } catch (_) {}
+  }
+  return res;
 }
 
 function setQrRole(role) {
@@ -1020,6 +1044,9 @@ async function fetchState(forceQr = false) {
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
+    if (data && data.csrf_token) {
+      csrfToken = data.csrf_token;
+    }
     const prevIp = currentState ? currentState.active_ip : null;
     const prevToken = currentState ? currentState.auth_token : null;
     const prevVlcPort = (currentState && currentState.vlc) ? currentState.vlc.port : null;
@@ -1252,9 +1279,8 @@ function toggleTokenVisibility() {
 
 async function rotateToken() {
   if (!confirm('Rotate Master Auth Token? Mobile clients will need to scan the new QR code.')) return;
-  const res = await fetch('/api/web/token/rotate', {
-    method: 'POST',
-    headers: csrfHeaders()
+  const res = await fetchWithCsrfRetry('/api/web/token/rotate', {
+    method: 'POST'
   });
   if (res.ok) {
     fetchState(true);
@@ -1263,9 +1289,8 @@ async function rotateToken() {
 }
 
 async function randomizePin() {
-  const res = await fetch('/api/web/pin/randomize', {
-    method: 'POST',
-    headers: csrfHeaders()
+  const res = await fetchWithCsrfRetry('/api/web/pin/randomize', {
+    method: 'POST'
   });
   if (res.ok) {
     fetchState();
@@ -1279,9 +1304,9 @@ async function applyAdapter() {
     showToast('No physical network adapter selected.', true);
     return;
   }
-  const res = await fetch('/api/web/adapter', {
+  const res = await fetchWithCsrfRetry('/api/web/adapter', {
     method: 'POST',
-    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ip })
   });
   if (res.ok) {
@@ -1312,9 +1337,9 @@ async function autoconfigVlc() {
   btn.textContent = 'Configuring...';
   try {
     const port = parseInt(document.getElementById('vlcPortInput').value, 10) || 8080;
-    const res = await fetch('/api/web/vlc/autoconfig', {
+    const res = await fetchWithCsrfRetry('/api/web/vlc/autoconfig', {
       method: 'POST',
-      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ port })
     });
     const result = await res.json();
@@ -1343,9 +1368,9 @@ async function autoconfigVlc() {
 async function saveVlcConfig() {
   const port = parseInt(document.getElementById('vlcPortInput').value, 10) || 8080;
   const pwd = document.getElementById('vlcPasswordInput').value;
-  const res = await fetch('/api/web/vlc/config', {
+  const res = await fetchWithCsrfRetry('/api/web/vlc/config', {
     method: 'POST',
-    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ port, password: pwd })
   });
   if (res.ok) {
@@ -1357,9 +1382,8 @@ async function saveVlcConfig() {
 }
 
 async function skipVlcSetup() {
-  const res = await fetch('/api/web/vlc/skip', {
-    method: 'POST',
-    headers: csrfHeaders()
+  const res = await fetchWithCsrfRetry('/api/web/vlc/skip', {
+    method: 'POST'
   });
   if (res.ok) {
     document.getElementById('vlcAlertBanner').style.display = 'none';
@@ -1369,9 +1393,8 @@ async function skipVlcSetup() {
 }
 
 async function dismissIpAlert() {
-  const res = await fetch('/api/web/dismiss-ip-alert', {
-    method: 'POST',
-    headers: csrfHeaders()
+  const res = await fetchWithCsrfRetry('/api/web/dismiss-ip-alert', {
+    method: 'POST'
   });
   if (res.ok) {
     document.getElementById('ipAlertBanner').style.display = 'none';
@@ -1380,9 +1403,8 @@ async function dismissIpAlert() {
 
 async function shutdownServer() {
   if (!confirm('Are you sure you want to shut down the Lazy Assistant PC server?')) return;
-  await fetch('/api/web/shutdown', {
-    method: 'POST',
-    headers: csrfHeaders()
+  await fetchWithCsrfRetry('/api/web/shutdown', {
+    method: 'POST'
   });
   if (webEventSource) {
     try { webEventSource.close(); } catch (_) {}
@@ -1394,9 +1416,9 @@ async function shutdownServer() {
 async function revokeClient(devId) {
   if (!confirm('Revoke access for this device?')) return;
   try {
-    const res = await fetch('/api/web/clients/revoke', {
+    const res = await fetchWithCsrfRetry('/api/web/clients/revoke', {
       method: 'POST',
-      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ device_id: devId })
     });
     if (res.ok) {
@@ -1425,9 +1447,9 @@ async function toggleWebAutostart() {
   const nextEnabled = !(currentState && currentState.autostart && currentState.autostart.enabled);
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch('/api/web/autostart', {
+    const res = await fetchWithCsrfRetry('/api/web/autostart', {
       method: 'POST',
-      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: nextEnabled })
     });
     const result = await res.json().catch(() => ({}));
@@ -1446,15 +1468,15 @@ async function toggleWebAutostart() {
 
 async function cancelWebVlcEndAction() {
   try {
-    const res = await fetch('/api/web/vlc/end-action/cancel', {
-      method: 'POST',
-      headers: csrfHeaders()
+    const res = await fetchWithCsrfRetry('/api/web/vlc/end-action/cancel', {
+      method: 'POST'
     });
+    const result = await res.json().catch(() => ({}));
     if (res.ok) {
       showToast('VLC finish timer cancelled.');
       await fetchState();
     } else {
-      showToast('Failed to cancel VLC finish timer.', true);
+      showToast(result.error || 'Failed to cancel VLC finish timer.', true);
     }
   } catch (e) {
     showToast('Request failed: ' + e, true);
@@ -1525,17 +1547,17 @@ function updatePowerTimerBanner(sched) {
 
 async function cancelWebPowerTimer() {
   try {
-    const res = await fetch('/api/web/power/cancel', {
-      method: 'POST',
-      headers: csrfHeaders()
+    const res = await fetchWithCsrfRetry('/api/web/power/cancel', {
+      method: 'POST'
     });
+    const result = await res.json().catch(() => ({}));
     if (res.ok) {
       activePowerTimer = null;
       renderPowerTimerBannerNow();
       showToast('Scheduled power timer cancelled.');
       await fetchState();
     } else {
-      showToast('Failed to cancel scheduled power timer.', true);
+      showToast(result.error || 'Failed to cancel scheduled power timer.', true);
     }
   } catch (e) {
     showToast('Request failed: ' + e, true);
@@ -1593,9 +1615,9 @@ async function pickAndAddMediaFolder() {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timerId = controller ? setTimeout(() => controller.abort(), 95000) : null;
   try {
-    const res = await fetch('/api/web/vlc/folders/pick', {
+    const res = await fetchWithCsrfRetry('/api/web/vlc/folders/pick', {
       method: 'POST',
-      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: '{}',
       signal: controller ? controller.signal : undefined
     });
@@ -1637,9 +1659,9 @@ async function addMediaFolder() {
     return;
   }
   try {
-    const res = await fetch('/api/web/vlc/folders/add', {
+    const res = await fetchWithCsrfRetry('/api/web/vlc/folders/add', {
       method: 'POST',
-      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: raw })
     });
     const result = await res.json().catch(() => ({}));
@@ -1657,16 +1679,17 @@ async function addMediaFolder() {
 
 async function removeMediaFolder(folderPath) {
   try {
-    const res = await fetch('/api/web/vlc/folders/remove', {
+    const res = await fetchWithCsrfRetry('/api/web/vlc/folders/remove', {
       method: 'POST',
-      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: folderPath })
     });
+    const result = await res.json().catch(() => ({}));
     if (res.ok) {
       showToast('Media folder removed.');
       await fetchState();
     } else {
-      showToast('Failed to remove media folder.', true);
+      showToast(result.error || 'Failed to remove media folder.', true);
     }
   } catch (e) {
     showToast('Request failed: ' + e, true);

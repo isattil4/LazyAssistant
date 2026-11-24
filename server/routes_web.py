@@ -192,6 +192,7 @@ def register_web_routes(app):
                 "scheduled_power": get_scheduled_power_state(),
                 "vlc_end_action": get_vlc_end_action_state(),
                 "vlc_media_folders": get_allowed_media_folders(),
+                "csrf_token": runtime_state.dashboard_csrf_token,
             }
         )
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -370,8 +371,13 @@ def register_web_routes(app):
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             data = {}
-        folders = remove_allowed_media_folder(data.get("path", ""))
-        return jsonify({"status": "ok", "vlc_media_folders": folders})
+        try:
+            folders = remove_allowed_media_folder(data.get("path", ""))
+            return jsonify({"status": "ok", "vlc_media_folders": folders})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
 
     @app.route("/api/web/shutdown", methods=["POST"])
     def api_web_shutdown():

@@ -41,7 +41,8 @@ def get_multi_header(*names, default=""):
 def is_localhost_ip(remote_ip):
     if not remote_ip:
         return False
-    return remote_ip in ("127.0.0.1", "::1", "localhost") or str(remote_ip).startswith("127.")
+    ip_str = str(remote_ip).strip().lower()
+    return ip_str in ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1") or ip_str.startswith("127.") or ip_str.startswith("::ffff:127.")
 
 
 def is_localhost_origin(origin_or_referer):

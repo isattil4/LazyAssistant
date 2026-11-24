@@ -1155,15 +1155,33 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(called_params["command"], "in_play")
             self.assertEqual(called_params["input"], "https://streams.videolan.org/streams/mp4/sample.mp4")
 
-            # Remove allowlisted folder
+            # Remove allowlisted folder (also tolerates trailing slash / IPv4-mapped IPv6 localhost)
             rem_resp = self.client.post(
                 "/api/web/vlc/folders/remove",
-                json={"path": media_root},
+                json={"path": media_root + os.sep},
                 headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
-                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                environ_base={"REMOTE_ADDR": "::ffff:127.0.0.1"},
             )
             self.assertEqual(rem_resp.status_code, 200)
             self.assertEqual(rem_resp.get_json()["vlc_media_folders"], [])
+
+            # Removing a deleted/missing folder stored in settings still cleans it out
+            st = config_store.load_settings()
+            st["vlc_media_folders"] = ["/tmp/nonexistent_media_dir_99999"]
+            config_store.save_settings(st)
+            rem_missing = self.client.post(
+                "/api/web/vlc/folders/remove",
+                json={"path": "/tmp/nonexistent_media_dir_99999"},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(rem_missing.status_code, 200)
+            self.assertEqual(rem_missing.get_json()["vlc_media_folders"], [])
+
+            # /api/web/state exposes fresh csrf_token only on localhost
+            state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(state_resp.status_code, 200)
+            self.assertEqual(state_resp.get_json()["csrf_token"], runtime_state.dashboard_csrf_token)
 
     def test_vlc_launch_and_av_sync_delay_aspect_crop_commands(self):
         cdata = config_store.load_clients()
