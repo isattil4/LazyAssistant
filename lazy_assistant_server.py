@@ -152,6 +152,7 @@ from server.autostart import get_autostart_status
 from server.routes_mobile import register_mobile_routes
 from server.routes_web import register_web_routes
 from server.tray import start_tray_or_serve
+from server.updates import update_checker
 from server.vlc import (  # noqa: F401
     VlcEventBroker,
     _apply_vlc_runtime_state,
@@ -290,6 +291,7 @@ def main():
 
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
+    update_checker.start_background_monitor()
     auto_open_browser(server_port)
 
     start_tray_or_serve(

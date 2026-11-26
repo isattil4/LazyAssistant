@@ -9,8 +9,8 @@ This document catalogs every HTTP, HTTPS, Server-Sent Events (SSE), and UDP endp
 | Service | Protocol | Default Port | Bind Scope | Purpose |
 |---|---|---|---|---|
 | Companion Server Gateway | HTTPS (TLS 1.2+) / HTTP (`MSG_PEEK`) | `5000` (`--port` / `LAZY_ASSISTANT_PORT`) | `0.0.0.0` (mobile API) / `127.0.0.1` (web dashboard) | Mobile REST/SSE APIs & Localhost Web Management Dashboard |
-| LAN Auto-Discovery | UDP Broadcast & Unicast Reply | `5001` | `0.0.0.0` | Broadcasts `{"service":"lazyass","port":5000,"ip":"..."}` every `3s` until a client connects; restarts after `3h` idle (`IDLE_RESTART_THRESHOLD`) |
-| Wake-on-LAN | UDP Broadcast | `9` | Subnet Broadcast / `255.255.255.255` | Magic Packet (`6 x 0xFF` + `16 x MAC`) sent from Android to wake PC |
+| LAN Auto-Discovery | UDP Broadcast & Unicast Reply | `5001` | `0.0.0.0` | Broadcasts `{"service":"lazyass","port":5000,"ip":"...","subnet_prefix":24}` every `3s` until a client connects; restarts after `3h` idle (`IDLE_RESTART_THRESHOLD`) |
+| Wake-on-LAN | UDP Broadcast | `9` | Directed `/cidr` Subnet + OS Broadcasts + `255.255.255.255` | Magic Packet (`6 x 0xFF` + `16 x MAC`) sent from Android to wake PC using persisted profile `subnetPrefixLength` |
 | VLC HTTP Interface | HTTP (Localhost) | `8080` (`--vlc-port`) | `127.0.0.1` | Upstream VLC Lua HTTP interface proxied safely through `/vlc/*` |
 
 > **Dual-Protocol Multiplexing**: `DualProtocolWSGIServer` inspects the first byte of every incoming TCP connection via `MSG_PEEK`. TLS ClientHello bytes (`0x16`) are wrapped with TLS 1.2+ (`cert.pem`/`key.pem`), while localhost browser requests over plain HTTP work on the same port.
@@ -54,9 +54,9 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 
 ### 2.2 Localhost Web Dashboard Guards (`/` and `/api/web/*`)
 
-1. **IP Guard**: Remote IP must be `127.0.0.1`, `::1`, `localhost`, or start with `127.`. Remote IPs receive `403 Forbidden` (HTML page on `/`, JSON on `/api/web/*`).
+1. **IP Guard**: Remote IP must be `127.0.0.1`, `::1`, `localhost`, `::ffff:127.0.0.1`, or start with `127.` / `::ffff:127.`. Remote IPs receive `403 Forbidden` (HTML page on `/`, JSON on `/api/web/*`).
 2. **Origin / Referer Guard** (mutating `/api/web/*` requests): `Origin` / `Referer` hostname, when present, must resolve to `localhost`, `127.0.0.1`, or `::1`.
-3. **CSRF Guard** (mutating `/api/web/*` `POST`/`PUT`/`DELETE`/`PATCH` requests): Must include `X-CSRF-Token` matching the per-launch `runtime_state.dashboard_csrf_token`.
+3. **CSRF Guard** (mutating `/api/web/*` `POST`/`PUT`/`DELETE`/`PATCH` requests): Must include `X-CSRF-Token` matching the per-launch `runtime_state.dashboard_csrf_token`. (The dashboard client calls `fetchWithCsrfRetry()` to resync `csrf_token` from `/api/web/state` automatically after server restarts.)
 
 ---
 
@@ -89,17 +89,21 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "os": "windows",
       "platform": "Windows-10-...",
       "authenticated": true,
-      "e2ee_enabled": false,
-      "only_e2ee": false,
       "use_https": true,
+      "subnet_prefix": 24,
       "state_version": 12,
       "device_role": "admin",
       "device_id": "uuid-...",
       "active_clients": 1,
       "paired_clients": 2,
-      "scheduled_power": null
+      "scheduled_power": null,
+      "update_available": {
+        "version": "1.0.5",
+        "channel": "stable"
+      }
     }
     ```
+    *(Note: `update_available` is included only when a verified newer release manifest has been detected.)*
 - **`POST /pair`**
   - **Request JSON**:
     ```json
@@ -128,8 +132,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "role": "admin",
       "token": "<32-char-hex-device-token>",
       "state_version": 13,
-      "use_https": true,
-      "e2ee_enabled": false
+      "use_https": true
     }
     ```
 - **`GET /events`** (SSE, `text/event-stream`)
@@ -207,17 +210,18 @@ In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_n
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/` | Serves the single-page management dashboard HTML (`Cache-Control: no-store`) with injected `__CSRF_TOKEN__`, `__INITIAL_PIN__`, and `__INITIAL_TOKEN__`. |
-| `GET` | `/favicon.ico` | Serves inline SVG favicon (`image/svg+xml`, 24h cache). |
-| `GET` | `/api/web/events` | Localhost SSE stream pushing `connected`, `client_activity`, `client_revoked`, `network_change`, `adapter_changed`, `pin_randomized`, `vlc_changed`, `vlc_end_action`, `vlc_folders_changed`, `autostart_changed`, `ip_alert_dismissed`, `server_shutdown`. |
-| `GET` | `/api/web/state` | Full dashboard state JSON: `server_version`, `api_version`, adapters, active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads + signatures, paired clients, autostart status, `scheduled_power`, end-action state, allowlisted media folders. Optional `?refresh_qr=1` rotates QR timestamp. |
+| `GET` | `/` | Serves the single-page management dashboard HTML (`server/static/dashboard.html`, `Cache-Control: no-store`) with injected `__CSRF_TOKEN__`, `__INITIAL_PIN__`, and `__INITIAL_TOKEN__`. |
+| `GET` | `/static/<asset_name>` | Serves allowlisted extracted dashboard assets (`dashboard.css`, `dashboard.js`, `qrcode.min.js`, `favicon.svg`) strictly on localhost (`404` for unallowlisted or traversal paths). |
+| `GET` | `/favicon.ico` | Serves `server/static/favicon.svg` (`image/svg+xml`, 24h cache). |
+| `GET` | `/api/web/events` | Localhost SSE stream pushing `connected`, `client_activity`, `client_revoked`, `network_change`, `adapter_changed`, `pin_randomized`, `vlc_changed`, `vlc_end_action`, `vlc_folders_changed`, `autostart_changed`, `ip_alert_dismissed`, `update_status`, `server_shutdown`. |
+| `GET` | `/api/web/state` | Full dashboard state JSON: `server_version`, `api_version`, `csrf_token`, `subnet_prefix`, adapters (with CIDR `subnet_prefix`), active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads (including `subnet_prefix`) + signatures, paired clients, autostart status, `scheduled_power`, end-action state, allowlisted media folders, and `updates` status snapshot. Optional `?refresh_qr=1` rotates QR timestamp. |
 | `POST` | `/api/web/adapter` | Sets active physical adapter (`{"ip": "..."}`), persists `selected_adapter_ip` in `settings.json`. Returns `400` if adapter not found. |
 | `POST` | `/api/web/token/rotate` | Generates fresh 48-char hex `master_token`, saves to `settings.json`, broadcasts `token_rotated` SSE. |
 | `POST` | `/api/web/pin/randomize` | Generates new random 4-digit `admin_pin` (`1000..9999`), saves to `clients.json`. |
 | `POST` | `/api/web/clients/revoke` | Revokes a paired mobile device (`{"device_id": "..."}`). |
 | `POST` | `/api/web/vlc/skip` | Marks `vlc_skipped = true` in `settings.json` to dismiss missing-VLC banner. |
 | `POST` | `/api/web/vlc/config` | Saves custom `vlc_port` and `vlc_password` (`{"port": 8080, "password": "..."}`). |
-| `POST` | `/api/web/vlc/autoconfig` | Writes `extraintf=http`, `http-host=127.0.0.1`, `http-port`, random 16-char password, and `[qt]`/`one-instance=1` into VLC's `vlcrc`; persists credentials to `settings.json`. |
+| `POST` | `/api/web/vlc/autoconfig` | Writes `extraintf=http`, `http-password` (random 12-hex), `http-port`, `one-instance=1`, and `one-instance-when-started-from-file=1` into VLC's `vlcrc` (`[core]` when sectioned); persists credentials to `settings.json`. |
 | `POST` | `/api/web/vlc/folders/add` | Validates an existing directory (`{"path": "..."}`), canonicalizes via `os.path.realpath`, deduplicates, and adds to `vlc_media_folders`. |
 | `POST` | `/api/web/vlc/folders/pick` | Opens native OS folder picker dialog (Windows PowerShell `FolderBrowserDialog` + `--pick-folder` Tk fallback; macOS `osascript`; Linux `zenity`/`kdialog`/`tkinter`) guarded by `_FOLDER_PICK_LOCK`. Auto-adds selected folder (`501` if headless/unavailable, `400` if dialog already open). |
 | `POST` | `/api/web/vlc/folders/remove` | Removes a folder from `vlc_media_folders` (`{"path": "..."}`). |
@@ -225,6 +229,8 @@ In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_n
 | `POST` | `/api/web/power/cancel` | Cancels active scheduled PC Shutdown/Restart timer from the PC dashboard (`source_device_id="web_dashboard"`). |
 | `POST` | `/api/web/dismiss-ip-alert` | Clears `runtime_state.ip_changed` alert flag. |
 | `POST` | `/api/web/autostart` | Enables or disables OS login autostart (`{"enabled": bool}`). |
+| `POST` | `/api/web/updates/check` | Triggers an immediate signed `latest.json` update manifest check (`verify_signed_manifest`) and returns updated `updates` status. |
+| `POST` | `/api/web/updates/config` | Updates and persists update `channel` (`stable`\|`beta`), `policy` (`notify`\|`manual`), optional custom `manifest_url`, and Ed25519 `public_key` in `settings.json`. |
 | `POST` | `/api/web/shutdown` | Marks shutdown state, notifies SSE subscribers, and exits process cleanly after response flush. |
 
 ---

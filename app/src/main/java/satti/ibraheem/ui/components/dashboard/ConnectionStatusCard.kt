@@ -74,7 +74,7 @@ fun ConnectionStatusCard(
     onChangeTarget: () -> Unit,
     onOpenDetails: () -> Unit
 ) {
-    val profile = state.selectedProfile
+    val profile = state.effectiveProfile
 
     Card(
         modifier = Modifier
@@ -156,11 +156,11 @@ fun ConnectionStatusCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (profile?.useHttps == true || (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank())) {
+                            if (profile?.useHttps == true) {
                                 Icon(
                                     imageVector = Icons.Default.Lock,
-                                    contentDescription = "Encrypted connection",
-                                    tint = if (profile.useHttps) PulseCyan else PulseEmerald,
+                                    contentDescription = "TLS secured connection",
+                                    tint = PulseCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -173,7 +173,6 @@ fun ConnectionStatusCard(
                             }
                             val securityLabel = when {
                                 profile.useHttps -> "HTTPS"
-                                profile.isE2eeEnabled && profile.encryptionKey.isNotBlank() -> "E2EE"
                                 profile.authToken.isNotBlank() -> "Auth"
                                 else -> "Open LAN"
                             }
@@ -215,10 +214,11 @@ fun ConnectionStatusCard(
             ) {
                 // Overall Status Pill
                 val (statusColor, statusText) = when (state.overallStatus) {
-                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> Pair(
-                        PulseCyan,
-                        "Simulator (8ms)"
-                    )
+                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> if (state.isCompanionOnline) {
+                        Pair(PulseCyan, "Simulator (8ms)")
+                    } else {
+                        Pair(PulseAmber, "Simulator (Standby)")
+                    }
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> Pair(
                         PulseEmerald,
@@ -266,7 +266,7 @@ fun ConnectionStatusCard(
                 }
 
                 // Companion Pill
-                val companionOnline = state.isCompanionOnline || state.isSimulatedMode
+                val companionOnline = state.isCompanionOnline
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -296,7 +296,7 @@ fun ConnectionStatusCard(
                 }
 
                 // VLC Pill
-                val vlcOnline = state.isVlcOnline || state.isSimulatedMode
+                val vlcOnline = state.isVlcOnline
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -326,7 +326,7 @@ fun ConnectionStatusCard(
                 }
 
                 // Role badge when connected as Guest
-                if (profile != null && (profile.isGuest || state.deviceRole.equals("guest", ignoreCase = true))) {
+                if (profile != null && ((!state.isSimulatedMode && profile.isGuest) || state.deviceRole.equals("guest", ignoreCase = true))) {
                     val isDark = LocalLazyAssColors.current.isDark
                     Box(
                         modifier = Modifier
@@ -422,7 +422,7 @@ fun ConnectionStatusCard(
             }
 
             // Wake-on-LAN quick action banner if target PC is offline and WOL is enabled for this profile
-            if (!state.isCompanionOnline && !state.isSimulatedMode && profile?.isWolEnabled == true) {
+            if (!state.isCompanionOnline && profile?.isWolEnabled == true) {
                 Spacer(modifier = Modifier.height(10.dp))
                 FilledTonalButton(
                     onClick = onWakeOnLan,

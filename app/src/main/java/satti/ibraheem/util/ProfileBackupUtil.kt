@@ -30,10 +30,9 @@ object ProfileBackupUtil {
             item.put("osType", p.osType.name)
             item.put("isDefault", p.isDefault)
             item.put("authToken", p.authToken)
-            item.put("isE2eeEnabled", p.isE2eeEnabled)
-            item.put("encryptionKey", p.encryptionKey)
             item.put("useHttps", p.useHttps)
             item.put("role", p.role)
+            item.put("subnetPrefixLength", p.subnetPrefixLength.coerceIn(1, 32))
             array.put(item)
         }
         root.put("profiles", array)
@@ -81,6 +80,9 @@ object ProfileBackupUtil {
                     OsType.WINDOWS
                 }
 
+                val rawPrefix = item.optInt("subnetPrefixLength", 24)
+                val prefix = if (rawPrefix in 1..32) rawPrefix else 24
+
                 list.add(
                     PcProfile(
                         id = 0,
@@ -94,10 +96,9 @@ object ProfileBackupUtil {
                         osType = osType,
                         isDefault = item.optBoolean("isDefault", false),
                         authToken = item.optString("authToken", ""),
-                        isE2eeEnabled = item.optBoolean("isE2eeEnabled", false),
-                        encryptionKey = item.optString("encryptionKey", ""),
                         useHttps = item.optBoolean("useHttps", true),
-                        role = item.optString("role", "admin")
+                        role = item.optString("role", "admin"),
+                        subnetPrefixLength = prefix
                     )
                 )
             }

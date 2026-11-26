@@ -1795,12 +1795,18 @@ class ServerIntegrationTests(unittest.TestCase):
         }
         csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
 
-        # Dashboard HTML contains power timer banner and cancel handler
+        # Dashboard HTML references extracted /static/dashboard.js and contains power timer banner
         index_resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
         self.assertEqual(index_resp.status_code, 200)
         index_html = index_resp._data.decode("utf-8") if hasattr(index_resp, "_data") and index_resp._data is not None else index_resp.get_data(as_text=True)
         self.assertIn("powerTimerBanner", index_html)
-        self.assertIn("cancelWebPowerTimer", index_html)
+        self.assertIn("/static/dashboard.js", index_html)
+        self.assertIn("updatesCard", index_html)
+
+        js_resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(js_resp.status_code, 200)
+        js_body = js_resp._data.decode("utf-8") if hasattr(js_resp, "_data") and js_resp._data is not None else js_resp.get_data(as_text=True)
+        self.assertIn("cancelWebPowerTimer", js_body)
 
         # POST /api/web/power/cancel requires CSRF token
         no_csrf = self.client.post("/api/web/power/cancel", environ_base={"REMOTE_ADDR": "127.0.0.1"})
@@ -1864,6 +1870,281 @@ class ServerIntegrationTests(unittest.TestCase):
         finally:
             from server.system_controls import _cancel_pending_power_timer
             _cancel_pending_power_timer(abort_windows=False)
+
+    def test_static_dashboard_assets_and_guards(self):
+        expected = {
+            "dashboard.css": "text/css",
+            "dashboard.js": "application/javascript",
+            "qrcode.min.js": "application/javascript",
+            "favicon.svg": "image/svg+xml",
+        }
+        for name, mime in expected.items():
+            resp = self.client.get(f"/static/{name}", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(resp.status_code, 200, f"Failed to serve {name}")
+            self.assertTrue(
+                resp.mimetype.startswith(mime),
+                f"Expected mimetype starting with {mime}, got {resp.mimetype}",
+            )
+
+        # Remote hosts must be blocked from localhost-only dashboard static assets
+        remote_resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "192.168.1.99"})
+        self.assertEqual(remote_resp.status_code, 403)
+
+        # Path traversal or unallowlisted asset names return 404
+        for bad in ("../config.py", "dashboard.html", "unknown.js"):
+            bad_resp = self.client.get(f"/static/{bad}", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(bad_resp.status_code, 404)
+
+    def test_e2ee_scaffolding_removed_and_subnet_prefix_exposed(self):
+        pair_resp = self.client.post(
+            "/pair",
+            json={
+                "pin": "4242",
+                "device_id": "subnet-dev-1",
+                "device_name": "Pixel 9",
+                "role": "admin",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(pair_resp.status_code, 200)
+        pair_json = pair_resp.get_json()
+        self.assertNotIn("e2ee_enabled", pair_json)
+        self.assertNotIn("only_e2ee", pair_json)
+        tok = pair_json["token"]
+
+        mocked_adapters = [
+            {
+                "name": "Wi-Fi",
+                "ip": "192.168.4.25",
+                "broadcast": "192.168.7.255",
+                "subnet_prefix": 22,
+            }
+        ]
+        with patch("server.routes_mobile.detect_adapters", return_value=mocked_adapters), \
+             patch("server.routes_web.detect_adapters", return_value=mocked_adapters), \
+             patch.object(
+                 runtime_state,
+                 "get_network_snapshot",
+                 return_value={
+                     "active_ip": "192.168.4.25",
+                     "active_port": 5000,
+                     "active_use_https": True,
+                     "adapter_name": "Wi-Fi",
+                     "ip_changed": False,
+                     "new_detected_ip": "",
+                     "adapters": mocked_adapters,
+                     "selected_adapter": mocked_adapters[0],
+                 },
+             ):
+            status_resp = self.client.get(
+                "/status",
+                headers={
+                    "Authorization": f"Bearer {tok}",
+                    "X-LazyAssistant-Device-Id": "subnet-dev-1",
+                },
+                environ_base={"REMOTE_ADDR": "192.168.4.50"},
+            )
+            self.assertEqual(status_resp.status_code, 200)
+            st = status_resp.get_json()
+            self.assertNotIn("e2ee_enabled", st)
+            self.assertNotIn("only_e2ee", st)
+            self.assertEqual(st["subnet_prefix"], 22)
+
+            web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+            self.assertEqual(web_state["subnet_prefix"], 22)
+            self.assertEqual(web_state["adapters"][0]["subnet_prefix"], 22)
+            admin_qr = json.loads(web_state["admin_qr"])
+            self.assertEqual(admin_qr["subnet_prefix"], 22)
+
+        # AdapterManager._clamp_prefix clamps invalid values cleanly
+        from server.network import AdapterManager
+        self.assertEqual(AdapterManager._clamp_prefix(22), 22)
+        self.assertEqual(AdapterManager._clamp_prefix(0), 24)
+        self.assertEqual(AdapterManager._clamp_prefix(33), 24)
+        self.assertEqual(AdapterManager._clamp_prefix("bad"), 24)
+
+    def test_signed_update_manifest_verification_and_web_api(self):
+        import base64
+        import hashlib
+        import secrets
+        import urllib.error
+        from server import updates as server_updates
+
+        # Deterministic Ed25519 signer (works even in minimal stdlib-only Python CI/containers)
+        seed = secrets.token_bytes(32)
+        h_seed = hashlib.sha512(seed).digest()
+        a_scalar = int.from_bytes(h_seed[:32], "little")
+        a_scalar &= (1 << 254) - 8
+        a_scalar |= 1 << 254
+        prefix_bytes = h_seed[32:]
+        pub_bytes = server_updates._ed_encode_point(
+            server_updates._ed_scalarmult(server_updates._ED25519_B, a_scalar)
+        )
+        pub_b64 = base64.b64encode(pub_bytes).decode("ascii")
+
+        def _sign(manifest_obj):
+            payload = dict(manifest_obj)
+            msg = server_updates.canonical_manifest_bytes(payload)
+            r = int.from_bytes(hashlib.sha512(prefix_bytes + msg).digest(), "little") % server_updates._ED25519_L
+            r_bytes = server_updates._ed_encode_point(
+                server_updates._ed_scalarmult(server_updates._ED25519_B, r)
+            )
+            k = int.from_bytes(hashlib.sha512(r_bytes + pub_bytes + msg).digest(), "little") % server_updates._ED25519_L
+            s = (r + k * a_scalar) % server_updates._ED25519_L
+            sig = r_bytes + s.to_bytes(32, "little")
+            payload["signature"] = base64.b64encode(sig).decode("ascii")
+            return payload
+
+        # Cross-check pure-Python Ed25519 verifier against RFC 8032 Vector 1
+        rfc_sk = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        rfc_pk = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        rfc_sig = bytes.fromhex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )
+        self.assertEqual(len(rfc_sk), 32)
+        server_updates._ed25519_verify_pure(rfc_pk, rfc_sig, b"")
+
+        plat_key = server_updates.get_platform_artifact_key()
+        artifact_bytes = b"lazy-assistant-installer-binary-payload"
+        artifact_path = os.path.join(self._tmpdir.name, "installer.bin")
+        with open(artifact_path, "wb") as f:
+            f.write(artifact_bytes)
+        good_sha = hashlib.sha256(artifact_bytes).hexdigest()
+
+        # SHA-256 verification utility
+        self.assertEqual(server_updates.verify_artifact_sha256(artifact_path, good_sha), good_sha)
+        with self.assertRaises(ValueError):
+            server_updates.verify_artifact_sha256(artifact_path, "0" * 64)
+
+        # Semantic version comparisons reject downgrades and equal versions
+        self.assertTrue(server_updates.is_newer_version("1.0.5", "1.0.4"))
+        self.assertTrue(server_updates.is_newer_version("1.1.0-beta.1", "1.0.4"))
+        self.assertTrue(server_updates.is_newer_version("1.1.0", "1.1.0-beta.1"))
+        self.assertFalse(server_updates.is_newer_version("1.0.4", "1.0.4"))
+        self.assertFalse(server_updates.is_newer_version("1.0.3", "1.0.4"))
+        self.assertFalse(server_updates.is_newer_version("1.0.4-rc.1", "1.0.4"))
+
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+        cfg_resp = self.client.post(
+            "/api/web/updates/config",
+            json={
+                "channel": "stable",
+                "policy": "notify",
+                "manifest_url": "https://downloads.example.invalid/latest.json",
+                "public_key": pub_b64,
+            },
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(cfg_resp.status_code, 200)
+        self.assertTrue(cfg_resp.get_json()["updates"]["has_public_key"])
+
+        # Non-HTTPS URL rejected
+        bad_url_resp = self.client.post(
+            "/api/web/updates/config",
+            json={"manifest_url": "http://insecure.example.invalid/latest.json"},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(bad_url_resp.status_code, 400)
+
+        # 1. Valid signed 1.0.5 stable manifest succeeds
+        signed_105 = _sign({
+            "version": "1.0.5",
+            "api_version": 1,
+            "min_android_version_code": 4,
+            "channel": "stable",
+            "published_at": "2026-11-25T12:00:00Z",
+            "release_notes": "Signed update flow.",
+            "artifacts": {
+                plat_key: {
+                    "url": "https://downloads.example.invalid/LazyAssistantServer.exe",
+                    "sha256": good_sha,
+                }
+            },
+        })
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(signed_105).encode("utf-8"),
+        ):
+            chk_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+        self.assertEqual(chk_resp.status_code, 200)
+        up_state = chk_resp.get_json()["updates"]
+        self.assertEqual(up_state["status"], "update_available")
+        self.assertTrue(up_state["update_available"])
+        self.assertEqual(up_state["available_update"]["version"], "1.0.5")
+
+        # Paired mobile device sees update_available summary in /status
+        cdata = config_store.load_clients()
+        cdata["devices"]["upd-dev-1"] = {
+            "device_id": "upd-dev-1",
+            "name": "PixelUpd",
+            "role": "admin",
+            "token": "tok_upd_1",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_status = self.client.get(
+            "/status",
+            headers={"Authorization": "Bearer tok_upd_1", "X-LazyAssistant-Device-Id": "upd-dev-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        ).get_json()
+        self.assertEqual(mob_status["update_available"]["version"], "1.0.5")
+
+        # 2. Tampered manifest fails Ed25519 signature verification
+        tampered = dict(signed_105)
+        tampered["version"] = "9.9.9"
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(tampered).encode("utf-8"),
+        ):
+            tamper_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            ).get_json()["updates"]
+        self.assertEqual(tamper_resp["status"], "error")
+        self.assertFalse(tamper_resp["update_available"])
+        self.assertIn("signature verification failed", tamper_resp["error"])
+
+        # 3. Signed downgrade 1.0.3 is ignored (status=up_to_date)
+        signed_downgrade = _sign({
+            "version": "1.0.3",
+            "channel": "stable",
+            "artifacts": {plat_key: {"url": "https://downloads.example.invalid/old.exe", "sha256": good_sha}},
+        })
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(signed_downgrade).encode("utf-8"),
+        ):
+            down_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            ).get_json()["updates"]
+        self.assertEqual(down_resp["status"], "up_to_date")
+        self.assertFalse(down_resp["update_available"])
+
+        # 4. Offline network error does not raise and sets status='offline'
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            off_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            ).get_json()["updates"]
+        self.assertEqual(off_resp["status"], "offline")
 
 
 if __name__ == "__main__":

@@ -398,9 +398,10 @@ fun SettingsDialog(
         )
     }
 
-    if (showQrShareDialog && state.selectedProfile != null && !state.selectedProfile.isGuest && !state.deviceRole.equals("guest", ignoreCase = true)) {
+    val shareProfile = state.effectiveProfile
+    if (showQrShareDialog && shareProfile != null && !state.deviceRole.equals("guest", ignoreCase = true)) {
         QrShareDialog(
-            profile = state.selectedProfile,
+            profile = shareProfile,
             onDismiss = { showQrShareDialog = false }
         )
     }

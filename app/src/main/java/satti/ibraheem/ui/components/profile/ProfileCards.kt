@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Radar
@@ -65,9 +66,12 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 @Composable
 internal fun EmptyProfilesCard(
     isDark: Boolean,
+    isSimulatedMode: Boolean = false,
     onScanQr: () -> Unit,
     onScanLan: () -> Unit,
-    onAddManually: () -> Unit
+    onAddManually: () -> Unit,
+    onTryDemo: () -> Unit = {},
+    onExitDemo: () -> Unit = {}
 ) {
     Card(
         modifier = Modifier
@@ -165,6 +169,26 @@ internal fun EmptyProfilesCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Add Manually", fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
+            }
+
+            OutlinedButton(
+                onClick = if (isSimulatedMode) onExitDemo else onTryDemo,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = if (isSimulatedMode) PulseRose else PulseAmber
+                ),
+                border = BorderStroke(1.dp, (if (isSimulatedMode) PulseRose else PulseAmber).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("profiles_try_demo_button")
+            ) {
+                Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isSimulatedMode) "Exit Demo Mode" else "Try Interactive Demo",
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

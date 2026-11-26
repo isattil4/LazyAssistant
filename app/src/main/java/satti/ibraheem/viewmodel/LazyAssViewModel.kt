@@ -62,6 +62,8 @@ class LazyAssViewModel(
     val uiState: StateFlow<LazyAssUiState> = _uiState.asStateFlow()
 
     private val _isAppInForeground = MutableStateFlow(true)
+    @Volatile
+    private var demoSessionOverride: Boolean? = null
 
     private lateinit var systemControlCoordinator: SystemControlCoordinator
 
@@ -83,6 +85,9 @@ class LazyAssViewModel(
         },
         onPowerTimerCancelled = {
             systemControlCoordinator.clearLocalTimer()
+        },
+        onSyncDemoOverride = { overrideValue ->
+            demoSessionOverride = overrideValue
         }
     )
 
@@ -153,7 +158,16 @@ class LazyAssViewModel(
             AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
             CompanionHttpHelper.setDefaultDeviceIdentity(id, name)
             vlcPlaybackRepo.setDeviceIdentity(id, name)
-            _uiState.update { it.copy(deviceId = id, deviceName = name, deviceRole = settings.deviceRole) }
+            _uiState.update {
+                it.copy(
+                    deviceId = id,
+                    deviceName = name,
+                    deviceRole = if (it.isSimulatedMode) it.deviceRole else settings.deviceRole
+                )
+            }
+            if (_uiState.value.isSimulatedMode) {
+                connectionCoordinator.populateDemoTelemetry()
+            }
             AppLogger.i("LazyAssApp", "Initialized device identity: $name ($id)")
         }
     }
@@ -163,6 +177,7 @@ class LazyAssViewModel(
             prefsRepo.settingsFlow.distinctUntilChanged().collectLatest { settings ->
                 AppLogger.setDebugMode(settings.isDebugMode)
                 AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
+                val targetSimulated = demoSessionOverride ?: settings.demoModeUserExplicitlyEnabled
                 _uiState.update { current ->
                     current.copy(
                         hapticEnabled = settings.hapticEnabled,
@@ -173,8 +188,8 @@ class LazyAssViewModel(
                         autoHeartbeatEnabled = settings.autoHeartbeatEnabled,
                         heartbeatIntervalSeconds = settings.heartbeatIntervalSeconds,
                         vlcSeekSeconds = settings.vlcSeekSeconds,
-                        isSimulatedMode = settings.demoModeUserExplicitlyEnabled,
-                        demoModeUserExplicitlyEnabled = settings.demoModeUserExplicitlyEnabled,
+                        isSimulatedMode = targetSimulated,
+                        demoModeUserExplicitlyEnabled = targetSimulated,
                         themeMode = settings.themeMode,
                         isAmoledDark = settings.isAmoledDark,
                         isDynamicColor = settings.isDynamicColor,
@@ -190,8 +205,13 @@ class LazyAssViewModel(
                 vlcPlaybackRepo.setSeekSeconds(settings.vlcSeekSeconds)
                 vlcPlaybackRepo.setActiveProfile(
                     _uiState.value.selectedProfile,
-                    settings.demoModeUserExplicitlyEnabled
+                    targetSimulated
                 )
+                if (targetSimulated) {
+                    connectionCoordinator.populateDemoTelemetry()
+                } else {
+                    connectionCoordinator.clearDemoTelemetryIfNoProfile()
+                }
             }
         }
     }
@@ -221,12 +241,15 @@ class LazyAssViewModel(
                             )
                         }
                     }
-                    if (!_uiState.value.demoModeUserExplicitlyEnabled) {
-                        powerScheduleRepo.clearLocalTimer()
-                    }
-                    vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
                     connectionCoordinator.stopSystemEventStream()
                     connectionCoordinator.stopVlcEventStream()
+                    vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
+                    if (!_uiState.value.demoModeUserExplicitlyEnabled) {
+                        powerScheduleRepo.clearLocalTimer()
+                        connectionCoordinator.clearDemoTelemetryIfNoProfile()
+                    } else {
+                        connectionCoordinator.populateDemoTelemetry()
+                    }
                 } else {
                     val domainProfiles = entities.map { it.toDomain() }
                     val currentSelected = _uiState.value.selectedProfile
@@ -406,21 +429,36 @@ class LazyAssViewModel(
     }
 
     fun setDemoModeEnabled(enabled: Boolean) {
+        demoSessionOverride = enabled
         _uiState.update {
             it.copy(
                 isSimulatedMode = enabled,
                 demoModeUserExplicitlyEnabled = enabled
             )
         }
-        viewModelScope.launch { prefsRepo.setDemoModeExplicit(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setDemoModeExplicit(enabled)
+            if (!enabled) {
+                val realRole = _uiState.value.selectedProfile?.role ?: prefsRepo.getSettings().deviceRole
+                _uiState.update { it.copy(deviceRole = realRole) }
+            }
+        }
         triggerClickHaptic()
         if (enabled) {
             connectionCoordinator.stopSystemEventStream()
             connectionCoordinator.stopVlcEventStream()
-        }
-        vlcPlaybackRepo.setActiveProfile(_uiState.value.selectedProfile, enabled)
-        if (!enabled && _isAppInForeground.value) {
-            refreshConnectionStatus(isManual = false)
+            vlcPlaybackRepo.setActiveProfile(_uiState.value.selectedProfile, true)
+            connectionCoordinator.populateDemoTelemetry(forceDefaults = true)
+            showNotification("Interactive Demo Mode enabled")
+        } else {
+            if (powerScheduleRepo.scheduledState.value.isSimulated) {
+                powerScheduleRepo.clearLocalTimer()
+            }
+            vlcPlaybackRepo.setActiveProfile(_uiState.value.selectedProfile, false)
+            connectionCoordinator.clearDemoTelemetryIfNoProfile()
+            if (_uiState.value.selectedProfile != null && _isAppInForeground.value) {
+                refreshConnectionStatus(isManual = false)
+            }
         }
     }
 
@@ -524,6 +562,25 @@ class LazyAssViewModel(
     fun updateDeviceName(newName: String) = connectionCoordinator.updateDeviceName(newName)
 
     fun refreshConnectedClients() = connectionCoordinator.refreshConnectedClients()
+
+    // --- INTERACTIVE DEMO SHOWCASE DELEGATES ---
+
+    fun toggleDemoRole() = connectionCoordinator.toggleDemoRole()
+
+    fun toggleDemoPcOnline() = connectionCoordinator.toggleDemoPcOnline()
+
+    fun cycleDemoVlcShowcase() = connectionCoordinator.cycleDemoVlcShowcase()
+
+    fun toggleDemoBrightnessSupported() = connectionCoordinator.toggleDemoBrightnessSupported()
+
+    fun triggerDemoScheduledTimer() {
+        if (!_uiState.value.isSimulatedMode) return
+        triggerPowerHaptic()
+        systemControlCoordinator.syncScheduledTimerFromSse(PowerAction.SHUTDOWN, 65)
+        showNotification("Demo 65s shutdown timer armed — pre-expiration warning triggers at 60s")
+    }
+
+    fun resetDemoSession() = connectionCoordinator.resetDemoSession()
 
     // --- SYSTEM CONTROLS DELEGATES ---
 

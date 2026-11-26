@@ -17,7 +17,6 @@ data class PairResult(
     val deviceName: String = "",
     val role: String = "guest",
     val token: String = "",
-    val e2eeKey: String? = null,
     val errorMessage: String? = null
 )
 

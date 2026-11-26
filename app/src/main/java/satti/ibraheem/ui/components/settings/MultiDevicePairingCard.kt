@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -179,6 +181,16 @@ internal fun MultiDevicePairingSection(
                 text = "Enter the 4-digit PIN displayed on the PC server terminal or logs to authorize administrative power controls.",
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 16.sp)
             )
+            if (state.isSimulatedMode) {
+                Text(
+                    text = "Demo PINs: 4242 (Admin) · 0000 (Guest)",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = PulseAmber,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    modifier = Modifier.testTag("demo_pin_hint")
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -231,7 +243,7 @@ internal fun MultiDevicePairingSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.selectedProfile?.isGuest != true
+                val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.effectiveProfile?.isGuest != true
                 if (isDeviceAdmin) {
                     Button(
                         onClick = onShowQrShare,
@@ -287,7 +299,9 @@ internal fun MultiDevicePairingSection(
             )
             IconButton(
                 onClick = onRefreshClients,
-                modifier = Modifier.size(24.dp).testTag("refresh_connected_clients_button")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("refresh_connected_clients_button")
             ) {
                 Icon(
                     Icons.Default.Refresh,
@@ -364,10 +378,10 @@ internal fun MultiDevicePairingSection(
                                     onClick = { onRevokeClient(client.deviceId) },
                                     shape = RoundedCornerShape(6.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseRose),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.size(height = 28.dp, width = 72.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("Revoke", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("Revoke", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

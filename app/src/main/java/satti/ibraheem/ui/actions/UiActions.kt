@@ -35,7 +35,15 @@ data class DashboardActions(
     val onOpenQrScan: () -> Unit = {},
     val onReorderControls: (Int, Int) -> Unit = { _, _ -> },
     val onMoveControl: (DashboardControlElement, Int) -> Unit = { _, _ -> },
-    val onResetControlOrder: () -> Unit = {}
+    val onResetControlOrder: () -> Unit = {},
+    val onTryDemo: () -> Unit = {},
+    val onExitDemo: () -> Unit = {},
+    val onToggleDemoRole: () -> Unit = {},
+    val onToggleDemoPcOnline: () -> Unit = {},
+    val onCycleDemoVlc: () -> Unit = {},
+    val onToggleDemoBrightnessSupported: () -> Unit = {},
+    val onTriggerDemoTimer: () -> Unit = {},
+    val onResetDemoSession: () -> Unit = {}
 )
 
 @Immutable
@@ -72,7 +80,9 @@ data class VlcActions(
     val onRefreshConnection: () -> Unit,
     val onSetSeekSeconds: ((Int) -> Unit)? = null,
     val onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit = { _, _ -> },
-    val onCancelEndAction: () -> Unit = {}
+    val onCancelEndAction: () -> Unit = {},
+    val onCycleDemoVlc: () -> Unit = {},
+    val onExitDemo: () -> Unit = {}
 )
 
 @Immutable
@@ -82,7 +92,9 @@ data class ProfileActions(
     val onDeleteProfile: (PcProfile) -> Unit,
     val onSetDefaultProfile: (PcProfile) -> Unit,
     val onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> },
-    val onScanQr: (QrConnectionPayload) -> Unit = {}
+    val onScanQr: (QrConnectionPayload) -> Unit = {},
+    val onTryDemo: () -> Unit = {},
+    val onExitDemo: () -> Unit = {}
 )
 
 @Immutable

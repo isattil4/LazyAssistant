@@ -151,7 +151,8 @@ class NetworkDiscoveryManager(private val context: Context) {
                 }
                 val port = json.optInt("port", 5000)
                 val authenticated = json.optBoolean("authenticated", false)
-                val e2ee = json.optBoolean("e2ee_enabled", false)
+                val rawPrefix = json.optInt("subnet_prefix", 24)
+                val subnetPrefix = if (rawPrefix in 1..32) rawPrefix else 24
 
                 return DiscoveredPc(
                     ip = targetIp,
@@ -159,7 +160,7 @@ class NetworkDiscoveryManager(private val context: Context) {
                     osType = osType,
                     port = port,
                     isAuthenticated = authenticated,
-                    isE2eeEnabled = e2ee
+                    subnetPrefixLength = subnetPrefix
                 )
             }
         } catch (_: Exception) {

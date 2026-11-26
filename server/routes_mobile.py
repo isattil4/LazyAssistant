@@ -30,6 +30,7 @@ from server.config import (
     runtime_state,
     update_clients_data,
 )
+from server.network import detect_adapters
 from server.system_controls import (
     _dispatch_power_action,
     get_monitors_brightness,
@@ -40,6 +41,7 @@ from server.system_controls import (
     set_system_mute,
     set_system_volume,
 )
+from server.updates import update_checker
 from server.vlc import (
     _apply_vlc_runtime_state,
     _execute_vlc_aspect_ratio,
@@ -84,27 +86,42 @@ def register_mobile_routes(app):
         paired_count = getattr(request, "_paired_clients_count", None)
         if paired_count is None:
             paired_count = len(get_clients_snapshot().get("devices", {}))
-        return jsonify(
-            {
-                "status": "online",
-                "app": "Lazy Assistant",
-                "server_version": SERVER_VERSION,
-                "api_version": API_VERSION,
-                "hostname": HOST_NAME,
-                "os": OS_NAME,
-                "platform": OS_PLATFORM,
-                "authenticated": True,
-                "e2ee_enabled": False,
-                "only_e2ee": False,
-                "use_https": runtime_state.active_use_https,
-                "state_version": runtime_state.get_state_version(),
-                "device_role": getattr(request, "_client_role", "admin"),
-                "device_id": getattr(request, "_device_id", "default_device"),
-                "active_clients": len(get_active_clients()),
-                "paired_clients": paired_count,
-                "scheduled_power": get_scheduled_power_state(),
-            }
-        )
+
+        net_snap = runtime_state.get_network_snapshot()
+        selected_ad = net_snap.get("selected_adapter")
+        subnet_prefix = selected_ad.get("subnet_prefix") if selected_ad else None
+        if subnet_prefix is None:
+            req_ip = (request.host or "").split(":")[0]
+            adapters = detect_adapters()
+            matched_ad = next((ad for ad in adapters if ad.get("ip") == req_ip), None)
+            if not matched_ad and net_snap.get("active_ip"):
+                matched_ad = next((ad for ad in adapters if ad.get("ip") == net_snap.get("active_ip")), None)
+            if not matched_ad and adapters:
+                matched_ad = adapters[0]
+            subnet_prefix = matched_ad.get("subnet_prefix", 24) if matched_ad else 24
+
+        status_payload = {
+            "status": "online",
+            "app": "Lazy Assistant",
+            "server_version": SERVER_VERSION,
+            "api_version": API_VERSION,
+            "hostname": HOST_NAME,
+            "os": OS_NAME,
+            "platform": OS_PLATFORM,
+            "authenticated": True,
+            "use_https": runtime_state.active_use_https,
+            "subnet_prefix": int(subnet_prefix),
+            "state_version": runtime_state.get_state_version(),
+            "device_role": getattr(request, "_client_role", "admin"),
+            "device_id": getattr(request, "_device_id", "default_device"),
+            "active_clients": len(get_active_clients()),
+            "paired_clients": paired_count,
+            "scheduled_power": get_scheduled_power_state(),
+        }
+        update_summary = update_checker.get_mobile_update_summary()
+        if update_summary is not None:
+            status_payload["update_available"] = update_summary
+        return jsonify(status_payload)
 
     @app.route("/events", methods=["GET"])
     def system_events_stream():
@@ -273,7 +290,6 @@ def register_mobile_routes(app):
                 "token": dev_token,
                 "state_version": runtime_state.get_state_version(),
                 "use_https": runtime_state.active_use_https,
-                "e2ee_enabled": False,
             }
         )
 

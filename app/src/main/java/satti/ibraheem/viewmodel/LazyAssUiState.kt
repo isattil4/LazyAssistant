@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.model.DashboardControlElement
@@ -102,4 +103,7 @@ data class LazyAssUiState(
 
     val primaryLatencyMs: Long?
         get() = companionLatencyMs ?: vlcLatencyMs
+
+    val effectiveProfile: PcProfile?
+        get() = selectedProfile ?: if (isSimulatedMode) DemoSimulationDefaults.demoProfile else null
 }

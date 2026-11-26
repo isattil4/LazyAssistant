@@ -187,7 +187,15 @@ class MainActivity : ComponentActivity() {
                         onOpenQrScan = { showDashboardQrScan = true },
                         onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
                         onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
-                        onResetControlOrder = { viewModel.resetControlOrder() }
+                        onResetControlOrder = { viewModel.resetControlOrder() },
+                        onTryDemo = { viewModel.setDemoModeEnabled(true) },
+                        onExitDemo = { viewModel.setDemoModeEnabled(false) },
+                        onToggleDemoRole = { viewModel.toggleDemoRole() },
+                        onToggleDemoPcOnline = { viewModel.toggleDemoPcOnline() },
+                        onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
+                        onToggleDemoBrightnessSupported = { viewModel.toggleDemoBrightnessSupported() },
+                        onTriggerDemoTimer = { viewModel.triggerDemoScheduledTimer() },
+                        onResetDemoSession = { viewModel.resetDemoSession() }
                     )
                 }
 
@@ -227,7 +235,9 @@ class MainActivity : ComponentActivity() {
                         onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
                         onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
                         onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
-                        onCancelEndAction = { viewModel.cancelVlcEndAction() }
+                        onCancelEndAction = { viewModel.cancelVlcEndAction() },
+                        onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
+                        onExitDemo = { viewModel.setDemoModeEnabled(false) }
                     )
                 }
 
@@ -240,7 +250,12 @@ class MainActivity : ComponentActivity() {
                         onImportProfiles = { imported, replace ->
                             viewModel.importProfiles(imported, replace)
                         },
-                        onScanQr = { viewModel.connectFromQrPayload(it) }
+                        onScanQr = { viewModel.connectFromQrPayload(it) },
+                        onTryDemo = {
+                            viewModel.setDemoModeEnabled(true)
+                            viewModel.setCurrentTabName(LazyAssNavTab.DASHBOARD.name)
+                        },
+                        onExitDemo = { viewModel.setDemoModeEnabled(false) }
                     )
                 }
 

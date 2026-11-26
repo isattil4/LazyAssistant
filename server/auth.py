@@ -238,7 +238,11 @@ def register_auth_hooks(app):
 
     @app.before_request
     def guard_web_dashboard():
-        if not (request.path == "/" or request.path.startswith("/api/web/")):
+        if not (
+            request.path == "/"
+            or request.path.startswith("/api/web/")
+            or request.path.startswith("/static/")
+        ):
             return None
 
         if not is_localhost_ip(request.remote_addr):
@@ -277,7 +281,11 @@ def register_auth_hooks(app):
 
     @app.before_request
     def authenticate_request():
-        if request.path in ("/", "/favicon.ico", "/health", "/pair") or request.path.startswith("/api/web/"):
+        if (
+            request.path in ("/", "/favicon.ico", "/health", "/pair")
+            or request.path.startswith("/api/web/")
+            or request.path.startswith("/static/")
+        ):
             return None
 
         raw_device_id = get_multi_header(

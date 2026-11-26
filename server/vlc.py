@@ -786,6 +786,17 @@ def _get_vlc_runtime_entry(vlc_port):
     return entry
 
 
+def _reset_vlc_media_fields_unlocked(entry, clear_media_key=False):
+    if clear_media_key:
+        entry["media_key"] = None
+    entry["audio_track"] = None
+    entry["subtitle_track"] = None
+    entry["audio_delay_ms"] = 0
+    entry["subtitle_delay_ms"] = 0
+    entry["aspect_ratio"] = "default"
+    entry["crop_step"] = 0
+
+
 def _apply_vlc_runtime_state(vlc_port, data):
     if not isinstance(data, dict):
         return data
@@ -793,12 +804,7 @@ def _apply_vlc_runtime_state(vlc_port, data):
     with _vlc_runtime_lock:
         entry = _get_vlc_runtime_entry(vlc_port)
         if entry["media_key"] is not None and entry["media_key"] != media_key:
-            entry["audio_track"] = None
-            entry["subtitle_track"] = None
-            entry["audio_delay_ms"] = 0
-            entry["subtitle_delay_ms"] = 0
-            entry["aspect_ratio"] = "default"
-            entry["crop_step"] = 0
+            _reset_vlc_media_fields_unlocked(entry)
         entry["media_key"] = media_key
 
         if "audio_track" in data and data["audio_track"] is not None:
@@ -856,12 +862,7 @@ def _record_vlc_command(vlc_port, req_params, data=None):
         entry = _get_vlc_runtime_entry(vlc_port)
         if media_key is not None:
             if entry["media_key"] is not None and entry["media_key"] != media_key:
-                entry["audio_track"] = None
-                entry["subtitle_track"] = None
-                entry["audio_delay_ms"] = 0
-                entry["subtitle_delay_ms"] = 0
-                entry["aspect_ratio"] = "default"
-                entry["crop_step"] = 0
+                _reset_vlc_media_fields_unlocked(entry)
             entry["media_key"] = media_key
 
         if cmd == "audio_track" and val is not None:
@@ -906,13 +907,7 @@ def _record_vlc_command(vlc_port, req_params, data=None):
             elif val_s == "crop":
                 entry["crop_step"] = (int(entry["crop_step"]) + 1) % len(_CROP_CYCLE_LABELS)
         elif cmd == "pl_empty":
-            entry["media_key"] = None
-            entry["audio_track"] = None
-            entry["subtitle_track"] = None
-            entry["audio_delay_ms"] = 0
-            entry["subtitle_delay_ms"] = 0
-            entry["aspect_ratio"] = "default"
-            entry["crop_step"] = 0
+            _reset_vlc_media_fields_unlocked(entry, clear_media_key=True)
 
 
 def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):

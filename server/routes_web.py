@@ -28,9 +28,10 @@ from server.config import (
     save_settings,
 )
 from server.autostart import get_autostart_status, set_autostart_enabled
-from server.dashboard_ui import DASHBOARD_HTML_TEMPLATE, FAVICON_SVG
+from server.dashboard_ui import FAVICON_SVG, load_static_asset, render_dashboard_html
 from server.network import detect_adapters
 from server.system_controls import _dispatch_power_action, get_scheduled_power_state
+from server.updates import update_checker
 from server.vlc import (
     add_allowed_media_folder,
     autoconfig_vlc_lua_http,
@@ -57,16 +58,27 @@ def register_web_routes(app):
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    @app.route("/static/<path:asset_name>", methods=["GET"])
+    def web_static_asset(asset_name):
+        content, mimetype = load_static_asset(asset_name)
+        if content is None:
+            return Response("Not found", status=404, mimetype="text/plain")
+        return Response(
+            content,
+            status=200,
+            mimetype=mimetype,
+            headers={"Cache-Control": "no-cache"},
+        )
+
     @app.route("/", methods=["GET"])
     def web_dashboard_index():
         with runtime_state._lock:
             cur_pin = runtime_state.admin_pin
             cur_token = runtime_state.auth_token
-        rendered = (
-            DASHBOARD_HTML_TEMPLATE
-            .replace("__CSRF_TOKEN__", runtime_state.dashboard_csrf_token)
-            .replace("__INITIAL_PIN__", html.escape(cur_pin or "", quote=True))
-            .replace("__INITIAL_TOKEN__", html.escape(cur_token or "", quote=True))
+        rendered = render_dashboard_html(
+            csrf_token=runtime_state.dashboard_csrf_token,
+            initial_pin=cur_pin,
+            initial_token=cur_token,
         )
         return Response(
             rendered,
@@ -119,6 +131,10 @@ def register_web_routes(app):
         active_ip = net["active_ip"]
         if not active_ip and adapters:
             active_ip = adapters[0]["ip"]
+        matched_ad = next((ad for ad in adapters if ad.get("ip") == active_ip), None)
+        if not matched_ad and net.get("selected_adapter"):
+            matched_ad = net["selected_adapter"]
+        subnet_prefix = int((matched_ad or {}).get("subnet_prefix", 24) or 24)
 
         force_qr = request.args.get("refresh_qr") == "1"
         ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr)
@@ -137,6 +153,7 @@ def register_web_routes(app):
             "v": 1,
             "name": platform.node() or "PC",
             "host": active_ip,
+            "subnet_prefix": subnet_prefix,
             "port": server_port,
             "vlc_port": vlc_port,
             "https": True,
@@ -151,6 +168,7 @@ def register_web_routes(app):
             "v": 1,
             "name": platform.node() or "PC",
             "host": active_ip,
+            "subnet_prefix": subnet_prefix,
             "port": server_port,
             "https": True,
             "role": "guest",
@@ -167,6 +185,7 @@ def register_web_routes(app):
                 "os": OS_NAME,
                 "port": server_port,
                 "active_ip": active_ip,
+                "subnet_prefix": subnet_prefix,
                 "active_adapter": net["adapter_name"],
                 "adapters": adapters,
                 "ip_changed": net["ip_changed"],
@@ -192,6 +211,7 @@ def register_web_routes(app):
                 "scheduled_power": get_scheduled_power_state(),
                 "vlc_end_action": get_vlc_end_action_state(),
                 "vlc_media_folders": get_allowed_media_folders(),
+                "updates": update_checker.get_status(),
                 "csrf_token": runtime_state.dashboard_csrf_token,
             }
         )
@@ -325,18 +345,21 @@ def register_web_routes(app):
             }
         )
 
-    @app.route("/api/web/vlc/folders/add", methods=["POST"])
-    def api_web_vlc_folders_add():
+    def _handle_vlc_folder_mutation(mutator_fn):
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             data = {}
         try:
-            folders = add_allowed_media_folder(data.get("path", ""))
+            folders = mutator_fn(data.get("path", ""))
             return jsonify({"status": "ok", "vlc_media_folders": folders})
         except ValueError as ve:
             return jsonify({"error": str(ve)}), 400
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
+
+    @app.route("/api/web/vlc/folders/add", methods=["POST"])
+    def api_web_vlc_folders_add():
+        return _handle_vlc_folder_mutation(add_allowed_media_folder)
 
     @app.route("/api/web/vlc/folders/pick", methods=["POST"])
     def api_web_vlc_folders_pick():
@@ -368,16 +391,28 @@ def register_web_routes(app):
 
     @app.route("/api/web/vlc/folders/remove", methods=["POST"])
     def api_web_vlc_folders_remove():
+        return _handle_vlc_folder_mutation(remove_allowed_media_folder)
+
+    @app.route("/api/web/updates/check", methods=["POST"])
+    def api_web_updates_check():
+        snap = update_checker.check_for_updates(force=True)
+        return jsonify({"status": "ok", "updates": snap})
+
+    @app.route("/api/web/updates/config", methods=["POST"])
+    def api_web_updates_config():
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
-            data = {}
+            return jsonify({"error": "Invalid JSON object"}), 400
         try:
-            folders = remove_allowed_media_folder(data.get("path", ""))
-            return jsonify({"status": "ok", "vlc_media_folders": folders})
+            snap = update_checker.configure(
+                channel=data.get("channel"),
+                policy=data.get("policy"),
+                manifest_url=data.get("manifest_url"),
+                public_key=data.get("public_key"),
+            )
+            return jsonify({"status": "ok", "updates": snap})
         except ValueError as ve:
             return jsonify({"error": str(ve)}), 400
-        except Exception as exc:
-            return jsonify({"error": str(exc)}), 500
 
     @app.route("/api/web/shutdown", methods=["POST"])
     def api_web_shutdown():

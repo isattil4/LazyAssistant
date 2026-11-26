@@ -60,7 +60,7 @@ class PowerScheduleRepository internal constructor(
             return
         }
         timerJob?.cancel()
-        val pcDisplayName = profile?.name ?: if (isSimulated) "Simulated PC" else null
+        val pcDisplayName = profile?.name ?: if (isSimulated) DemoSimulationDefaults.demoProfile.name else null
         _scheduledState.value = ScheduledPowerState(
             action = action,
             secondsRemaining = initialSeconds,

@@ -142,7 +142,7 @@ fun LazyAssTopBar(
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.selectedProfile?.name ?: "Select PC",
+                                text = state.effectiveProfile?.name ?: "Select PC",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold

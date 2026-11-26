@@ -98,6 +98,23 @@ class VlcPlaybackRepository internal constructor(
     private val videoToolsSeq = AtomicLong(0L)
     private val pendingVideoToolsOps = AtomicInteger(0)
 
+    private val simulationController = VlcSimulationController(
+        scope = scope,
+        currentStatus = { _vlcStatus.value },
+        currentPlaylist = { _playlist.value },
+        currentBrowse = { _mediaBrowseResult.value },
+        applyStatus = { updateStatus(it) },
+        applyPlaylist = { _playlist.value = it },
+        applyBrowseResult = { _mediaBrowseResult.value = it },
+        syncEndActionNotification = { syncEndActionNotification(it) },
+        clearNotification = {
+            lastNotifiedStatus = null
+            VlcMediaNotificationManager.cancelNotification(appContext)
+        },
+        refreshTicker = { ensureTickerState() },
+        refreshMediaNotification = { syncNotification() }
+    )
+
     init {
         NetworkClientProvider.init(appContext)
     }
@@ -134,22 +151,35 @@ class VlcPlaybackRepository internal constructor(
         isSimulatedMode = simulated
 
         if (simulated) {
-            updateStatus(VlcSimulationDefaults.defaultStatus())
+            if (!wasSimulated) {
+                simulationController.onEnterSimulation()
+            }
         } else {
-            if (wasSimulated || profileIdChanged) {
+            if (wasSimulated) {
+                simulationController.onExitSimulation()
+                updateStatus(VlcStatus())
+            } else if (profileIdChanged) {
                 _playlist.value = emptyList()
                 _mediaBrowseResult.value = VlcMediaBrowseResult()
                 _isBrowsingMedia.value = false
                 _isLaunchingVlc.value = false
             }
-            if (wasSimulated) {
-                updateStatus(VlcStatus())
-            } else {
+            if (!wasSimulated) {
                 if (profile == null) {
                     syncEndActionNotification(VlcEndActionState())
                 }
                 ensureTickerState()
             }
+        }
+    }
+
+    fun cycleDemoShowcase(): DemoVlcSampleMode {
+        return simulationController.cycleShowcaseSample()
+    }
+
+    fun resetDemoSimulation() {
+        if (isSimulatedMode) {
+            simulationController.onEnterSimulation()
         }
     }
 
@@ -242,7 +272,7 @@ class VlcPlaybackRepository internal constructor(
     private fun syncEndActionNotification(endAction: VlcEndActionState) {
         if (lastNotifiedEndAction == endAction) return
         lastNotifiedEndAction = endAction
-        val pcName = activeProfile?.name ?: if (isSimulatedMode) "Simulated PC" else null
+        val pcName = activeProfile?.name ?: if (isSimulatedMode) DemoSimulationDefaults.demoProfile.name else null
         PowerScheduleNotificationManager.syncVlcEndActionNotification(appContext, endAction, pcName)
     }
 
@@ -282,6 +312,9 @@ class VlcPlaybackRepository internal constructor(
                     if (finished) {
                         lastNotifiedStatus = null
                         VlcMediaNotificationManager.cancelNotification(appContext)
+                        if (isSimulatedMode) {
+                            simulationController.onSimulatedPlaybackFinished()
+                        }
                         break
                     }
                 }
@@ -295,7 +328,8 @@ class VlcPlaybackRepository internal constructor(
     fun syncNotification() {
         scope.launch(Dispatchers.Main) {
             val status = _vlcStatus.value
-            val profile = activeProfile ?: resolveDefaultProfile()
+            val profile = activeProfile
+                ?: if (isSimulatedMode) DemoSimulationDefaults.demoProfile else resolveDefaultProfile()
             if (status.isConnected && profile != null) {
                 lastNotifiedStatus = status
                 lastNotifiedSeekSeconds = seekSeconds
@@ -364,6 +398,20 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
+    private fun reportMissingProfile(command: String) {
+        AppLogger.w("VlcPlayback", "Cannot send VLC command '$command': $NO_PROFILE_MSG")
+        _commandErrors.tryEmit(NO_PROFILE_MSG)
+    }
+
+    private fun reportVlcCommandFailure(command: String, profile: PcProfile, err: Throwable) {
+        val detail = err.message ?: "Could not reach PC"
+        AppLogger.e(
+            "VlcPlayback",
+            "VLC command '$command' failed on ${profile.name} (${profile.host}:${profile.agentPort}): $detail"
+        )
+        _commandErrors.tryEmit("VLC command failed: $detail")
+    }
+
     private fun dispatchVlcCommand(
         command: String,
         params: Map<String, String> = emptyMap(),
@@ -379,9 +427,7 @@ class VlcPlaybackRepository internal constructor(
             try {
                 val profile = resolveDefaultProfile()
                 if (profile == null) {
-                    val msg = "No PC profile selected. Add or select a PC in Devices."
-                    AppLogger.w("VlcPlayback", "Cannot send VLC command '$command': $msg")
-                    _commandErrors.tryEmit(msg)
+                    reportMissingProfile(command)
                     return@launch
                 }
 
@@ -399,14 +445,7 @@ class VlcPlaybackRepository internal constructor(
                         }
                         afterSend?.invoke(profile)
                     }
-                    .onFailure { err ->
-                        val detail = err.message ?: "Could not reach PC"
-                        AppLogger.e(
-                            "VlcPlayback",
-                            "VLC command '$command' failed on ${profile.name} (${profile.host}:${profile.agentPort}): $detail"
-                        )
-                        _commandErrors.tryEmit("VLC command failed: $detail")
-                    }
+                    .onFailure { err -> reportVlcCommandFailure(command, profile, err) }
             } finally {
                 onComplete?.invoke()
             }
@@ -453,7 +492,7 @@ class VlcPlaybackRepository internal constructor(
 
     private fun nextInternal(onComplete: (() -> Unit)?) {
         if (isSimulatedMode) {
-            updateStatus(VlcSimulationDefaults.nextTrackStatus(_vlcStatus.value))
+            simulationController.nextTrack()
             onComplete?.invoke()
             return
         }
@@ -464,7 +503,7 @@ class VlcPlaybackRepository internal constructor(
 
     private fun previousInternal(onComplete: (() -> Unit)?) {
         if (isSimulatedMode) {
-            updateStatus(VlcSimulationDefaults.previousTrackStatus(_vlcStatus.value))
+            simulationController.previousTrack()
             onComplete?.invoke()
             return
         }
@@ -490,27 +529,25 @@ class VlcPlaybackRepository internal constructor(
         dispatchVlcCommand("seek", mapOf("val" to param), onComplete = onComplete)
     }
 
+    private fun applyLocalSeek(targetSeconds: Long, fraction: Float) {
+        _vlcStatus.update {
+            it.copy(timeSeconds = targetSeconds, positionPercent = fraction)
+        }
+        syncNotification()
+        dispatchVlcCommand("seek", mapOf("val" to targetSeconds.toString()))
+    }
+
     fun seekPosition(fraction: Float) {
         val total = _vlcStatus.value.lengthSeconds
         val target = (fraction * total).toLong().coerceIn(0L, total)
-
-        _vlcStatus.update {
-            it.copy(timeSeconds = target, positionPercent = fraction)
-        }
-        syncNotification()
-        dispatchVlcCommand("seek", mapOf("val" to target.toString()))
+        applyLocalSeek(target, fraction)
     }
 
     fun seekToSeconds(seconds: Long) {
         val total = _vlcStatus.value.lengthSeconds
         val target = seconds.coerceIn(0L, if (total > 0) total else Long.MAX_VALUE)
         val fraction = if (total > 0) target.toFloat() / total.toFloat() else 0f
-
-        _vlcStatus.update {
-            it.copy(timeSeconds = target, positionPercent = fraction)
-        }
-        syncNotification()
-        dispatchVlcCommand("seek", mapOf("val" to target.toString()))
+        applyLocalSeek(target, fraction)
     }
 
     fun setVolume(percent: Int) {
@@ -537,7 +574,7 @@ class VlcPlaybackRepository internal constructor(
 
     fun fetchPlaylist() {
         if (isSimulatedMode) {
-            _playlist.value = VlcSimulationDefaults.playlist()
+            simulationController.fetchPlaylist()
             return
         }
 
@@ -557,16 +594,7 @@ class VlcPlaybackRepository internal constructor(
 
     fun playPlaylistItem(itemId: String) {
         if (isSimulatedMode) {
-            _playlist.update { list -> list.map { it.copy(isCurrent = it.id == itemId) } }
-            _vlcStatus.update { state ->
-                state.copy(
-                    title = _playlist.value.find { it.id == itemId }?.name ?: state.title,
-                    state = PlaybackState.PLAYING,
-                    timeSeconds = 0
-                )
-            }
-            ensureTickerState()
-            syncNotification()
+            simulationController.playPlaylistItem(itemId)
             return
         }
 
@@ -594,16 +622,11 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun removePlaylistItem(itemId: String) {
-        val removed = _playlist.value.find { it.id == itemId }
-        val updatedList = _playlist.value.filterNot { it.id == itemId }
-        _playlist.value = updatedList
-
         if (isSimulatedMode) {
-            if (removed?.isCurrent == true && updatedList.isEmpty()) {
-                applyStoppedEmptyPlaylistState()
-            }
+            simulationController.removePlaylistItem(itemId)
             return
         }
+        _playlist.update { list -> list.filterNot { it.id == itemId } }
 
         dispatchVlcCommand("pl_delete", mapOf("id" to itemId)) { profile ->
             refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
@@ -611,10 +634,12 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun clearPlaylist() {
+        if (isSimulatedMode) {
+            simulationController.clearPlaylist()
+            return
+        }
         _playlist.value = emptyList()
         applyStoppedEmptyPlaylistState()
-
-        if (isSimulatedMode) return
 
         dispatchVlcCommand("pl_empty") { profile ->
             refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
@@ -723,9 +748,7 @@ class VlcPlaybackRepository internal constructor(
                 videoToolsMutex.withLock {
                     val profile = resolveDefaultProfile()
                     if (profile == null) {
-                        val msg = "No PC profile selected. Add or select a PC in Devices."
-                        AppLogger.w("VlcPlayback", "Cannot send VLC command '$command': $msg")
-                        _commandErrors.tryEmit(msg)
+                        reportMissingProfile(command)
                         return@withLock
                     }
                     val (devId, devName) = ensureDeviceIdentity()
@@ -737,14 +760,7 @@ class VlcPlaybackRepository internal constructor(
                                 )
                             }
                         }
-                        .onFailure { err ->
-                            val detail = err.message ?: "Could not reach PC"
-                            AppLogger.e(
-                                "VlcPlayback",
-                                "VLC command '$command' failed on ${profile.name} (${profile.host}:${profile.agentPort}): $detail"
-                            )
-                            _commandErrors.tryEmit("VLC command failed: $detail")
-                        }
+                        .onFailure { err -> reportVlcCommandFailure(command, profile, err) }
                 }
             } finally {
                 if (pendingVideoToolsOps.decrementAndGet() < 0) {
@@ -796,8 +812,7 @@ class VlcPlaybackRepository internal constructor(
 
     fun launchVlc(onResult: ((Boolean, String) -> Unit)? = null) {
         if (isSimulatedMode) {
-            _vlcStatus.update { it.copy(isConnected = true, vlcInstalled = true) }
-            onResult?.invoke(true, "VLC ready [Simulated]")
+            simulationController.launchVlc(onResult)
             return
         }
         withDefaultProfile(
@@ -837,7 +852,7 @@ class VlcPlaybackRepository internal constructor(
 
     fun browseMedia(folder: String? = null) {
         if (isSimulatedMode) {
-            _mediaBrowseResult.value = VlcSimulationDefaults.browseResult(folder)
+            simulationController.browseMedia(folder)
             return
         }
 
@@ -882,6 +897,10 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun removeRecentMedia(target: String, mediaType: String) {
+        if (isSimulatedMode) {
+            simulationController.removeRecentMedia(target, mediaType)
+            return
+        }
         _mediaBrowseResult.update { current ->
             current.copy(
                 recent = current.recent.filterNot {
@@ -889,13 +908,15 @@ class VlcPlaybackRepository internal constructor(
                 }.take(4)
             )
         }
-        if (isSimulatedMode) return
         syncRecentRemoval(target = target, mediaType = mediaType, clearAll = false, failureMessage = "Failed to remove recent item")
     }
 
     fun clearRecentMedia() {
+        if (isSimulatedMode) {
+            simulationController.clearRecentMedia()
+            return
+        }
         _mediaBrowseResult.update { it.copy(recent = emptyList()) }
-        if (isSimulatedMode) return
         syncRecentRemoval(clearAll = true, failureMessage = "Failed to clear recent items")
     }
 
@@ -906,22 +927,7 @@ class VlcPlaybackRepository internal constructor(
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         if (isSimulatedMode) {
-            val label = path?.substringAfterLast('/')?.substringAfterLast('\\')
-                ?: url
-                ?: "Media"
-            if (!enqueue) {
-                updateStatus(
-                    _vlcStatus.value.copy(
-                        isConnected = true,
-                        state = PlaybackState.PLAYING,
-                        title = label,
-                        filename = path ?: url.orEmpty(),
-                        timeSeconds = 0,
-                        lengthSeconds = 360
-                    )
-                )
-            }
-            onResult?.invoke(true, if (enqueue) "Queued $label [Simulated]" else "Playing $label [Simulated]")
+            simulationController.openMedia(path, url, enqueue, onResult)
             return
         }
 
@@ -960,16 +966,7 @@ class VlcPlaybackRepository internal constructor(
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         if (isSimulatedMode) {
-            val newEndState = VlcEndActionState(
-                armed = true,
-                action = action,
-                mode = mode,
-                graceSeconds = graceSeconds.coerceIn(0, 120),
-                warning = VlcSimulationDefaults.endActionWarning(_vlcStatus.value, mode)
-            )
-            _vlcStatus.update { it.copy(endAction = newEndState) }
-            syncEndActionNotification(newEndState)
-            onResult?.invoke(true, "${action.title} armed (${mode.label}) [Simulated]")
+            simulationController.armEndAction(action, mode, graceSeconds, onResult)
             return
         }
 
@@ -990,46 +987,12 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
-    fun cancelEndAction(onResult: ((Boolean, String) -> Unit)? = null) {
+    private fun performCancelEndAction(
+        onComplete: (() -> Unit)? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
         if (isSimulatedMode) {
-            val cleared = VlcEndActionState()
-            _vlcStatus.update { it.copy(endAction = cleared) }
-            syncEndActionNotification(cleared)
-            onResult?.invoke(true, "VLC finish action cancelled [Simulated]")
-            return
-        }
-
-        scope.launch {
-            val profile = resolveDefaultProfile()
-            if (profile == null) {
-                val cleared = VlcEndActionState()
-                _vlcStatus.update { it.copy(endAction = cleared) }
-                syncEndActionNotification(cleared)
-                onResult?.invoke(false, "No PC profile selected.")
-                return@launch
-            }
-            val (devId, devName) = ensureDeviceIdentity()
-            mediaRepo.cancelVlcEndAction(profile, devId, devName)
-                .onSuccess { cancelled ->
-                    _vlcStatus.update { it.copy(endAction = cancelled) }
-                    syncEndActionNotification(cancelled)
-                    onResult?.invoke(true, "VLC finish action cancelled")
-                }
-                .onFailure { err ->
-                    val detail = err.message ?: "Failed to cancel VLC finish action"
-                    _commandErrors.tryEmit(detail)
-                    onResult?.invoke(false, detail)
-                }
-        }
-    }
-
-    fun cancelEndActionFromNotification(onComplete: () -> Unit) {
-        if (isSimulatedMode) {
-            val cleared = VlcEndActionState()
-            _vlcStatus.update { it.copy(endAction = cleared) }
-            syncEndActionNotification(cleared)
-            AppToast.show(appContext, "VLC finish action cancelled [Simulated]")
-            onComplete()
+            simulationController.cancelEndAction(onComplete, onResult)
             return
         }
 
@@ -1040,7 +1003,7 @@ class VlcPlaybackRepository internal constructor(
                     val cleared = VlcEndActionState()
                     _vlcStatus.update { it.copy(endAction = cleared) }
                     syncEndActionNotification(cleared)
-                    AppToast.show(appContext, "No PC profile selected.", isError = true)
+                    onResult(false, "No PC profile selected.")
                     return@launch
                 }
                 val (devId, devName) = ensureDeviceIdentity()
@@ -1048,16 +1011,26 @@ class VlcPlaybackRepository internal constructor(
                     .onSuccess { cancelled ->
                         _vlcStatus.update { it.copy(endAction = cancelled) }
                         syncEndActionNotification(cancelled)
-                        AppToast.show(appContext, "VLC finish action cancelled")
+                        onResult(true, "VLC finish action cancelled")
                     }
                     .onFailure { err ->
                         val detail = err.message ?: "Failed to cancel VLC finish action"
                         _commandErrors.tryEmit(detail)
-                        AppToast.show(appContext, detail, isError = true)
+                        onResult(false, detail)
                     }
             } finally {
-                onComplete()
+                onComplete?.invoke()
             }
+        }
+    }
+
+    fun cancelEndAction(onResult: ((Boolean, String) -> Unit)? = null) {
+        performCancelEndAction { ok, msg -> onResult?.invoke(ok, msg) }
+    }
+
+    fun cancelEndActionFromNotification(onComplete: () -> Unit) {
+        performCancelEndAction(onComplete = onComplete) { ok, msg ->
+            AppToast.show(appContext, msg, isError = !ok)
         }
     }
 

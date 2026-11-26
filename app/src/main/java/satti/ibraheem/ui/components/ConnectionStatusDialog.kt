@@ -70,7 +70,7 @@ fun ConnectionStatusDialog(
     onRetrustCert: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val profile = state.selectedProfile
+    val profile = state.effectiveProfile
 
     val infiniteTransition = rememberInfiniteTransition(label = "refresh_spin")
     val spinAngle by infiniteTransition.animateFloat(
@@ -263,7 +263,7 @@ fun ConnectionStatusDialog(
                 ServiceStatusRow(
                     name = "PC Companion Agent",
                     endpoint = "${profile?.host ?: "127.0.0.1"}:${profile?.agentPort ?: 5000}",
-                    isOnline = state.isCompanionOnline || state.isSimulatedMode,
+                    isOnline = state.isCompanionOnline,
                     latencyMs = state.companionLatencyMs,
                     icon = Icons.Default.Terminal
                 )
@@ -272,15 +272,14 @@ fun ConnectionStatusDialog(
                 ServiceStatusRow(
                     name = "VLC Media Player",
                     endpoint = "Proxied via Agent :${profile?.agentPort ?: 5000}",
-                    isOnline = state.isVlcOnline || state.isSimulatedMode,
+                    isOnline = state.isVlcOnline,
                     latencyMs = state.vlcLatencyMs,
                     icon = Icons.Default.OndemandVideo
                 )
 
-                // Service 3: Security & E2EE Status Card
+                // Service 3: Transport & Auth Security Status Card
                 val isHttps = profile?.useHttps == true
-                val isE2ee = !isHttps && (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank())
-                val isAuth = !isE2ee && (profile?.authToken?.isNotBlank() == true)
+                val isAuth = profile?.authToken?.isNotBlank() == true
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -288,8 +287,7 @@ fun ConnectionStatusDialog(
                     colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
                     border = CardDefaults.outlinedCardBorder().copy(
                         brush = Brush.horizontalGradient(
-                            if (isE2ee) listOf(PulseEmerald.copy(alpha = 0.5f), PulseBorder)
-                            else if (isHttps) listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder)
+                            if (isHttps) listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder)
                             else listOf(PulseBorder, PulseBorder)
                         )
                     )
@@ -315,7 +313,7 @@ fun ConnectionStatusDialog(
                                         .size(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(
-                                            if (isE2ee || isAuth || isHttps) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(
+                                            if (isAuth || isHttps) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(
                                                 alpha = 0.4f
                                             )
                                         ),
@@ -324,7 +322,7 @@ fun ConnectionStatusDialog(
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = null,
-                                        tint = if (isE2ee || isAuth || isHttps) PulseEmerald else TextMutedDark,
+                                        tint = if (isAuth || isHttps) PulseEmerald else TextMutedDark,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -345,7 +343,6 @@ fun ConnectionStatusDialog(
                                     .background(
                                         when {
                                             isHttps -> PulseCyan.copy(alpha = 0.2f)
-                                            isE2ee -> PulseAmber.copy(alpha = 0.2f)
                                             isAuth -> PulseCyan.copy(alpha = 0.2f)
                                             else -> PulseEmerald.copy(alpha = 0.15f)
                                         }
@@ -353,9 +350,9 @@ fun ConnectionStatusDialog(
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = if (isHttps) "HTTPS TLS" else if (isE2ee) "E2EE ACTIVE" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
+                                    text = if (isHttps) "HTTPS TLS" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (isHttps) PulseCyan else if (isE2ee) PulseAmber else if (isAuth) PulseCyan else PulseEmerald,
+                                        color = if (isHttps || isAuth) PulseCyan else PulseEmerald,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp
                                     ),
@@ -368,11 +365,11 @@ fun ConnectionStatusDialog(
                         Text(
                             text = buildString {
                                 append("• Security Tier: ")
-                                append(if (isE2ee) "End-to-End Encrypted (AES-256-GCM AEAD)\n" else if (isAuth) "Token Authenticated (HMAC-SHA256)\n" else "Non-Secure Connection (Open LAN - zero overhead)\n")
-                                append("• Payload Encryption: ")
-                                append(if (isE2ee) "AES-256-GCM (12-byte random IVs + 128-bit tag)\n" else "None (Plaintext JSON for home LAN)\n")
+                                append(if (isAuth) "Token Authenticated (HMAC-SHA256)\n" else "Open LAN (no token configured)\n")
+                                append("• Certificate Trust: ")
+                                append(if (isHttps) "TLS with TOFU Fingerprint Pinning\n" else "None (Plaintext HTTP)\n")
                                 append("• Transport Protocol: ")
-                                append(if (isHttps) "HTTPS (TLS encrypted tunnel)" else "HTTP (Direct socket, cleartext allowed)")
+                                append(if (isHttps) "HTTPS (TLS 1.2+ encrypted tunnel)" else "HTTP (Direct LAN socket)")
                             },
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextSecondaryDark,

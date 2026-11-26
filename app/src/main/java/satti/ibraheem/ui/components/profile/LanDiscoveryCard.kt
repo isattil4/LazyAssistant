@@ -403,7 +403,7 @@ private fun DiscoveredPcRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${pc.ip}:${pc.port}",
+                            text = "${pc.ip}:${pc.port} · /${pc.subnetPrefixLength}",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = PulseCyan,
                                 fontSize = 11.sp
@@ -411,24 +411,7 @@ private fun DiscoveredPcRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (pc.isE2eeEnabled) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(PulseEmerald.copy(alpha = 0.2f))
-                                    .border(0.6.dp, PulseEmerald.copy(alpha = 0.4f), RoundedCornerShape(3.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                            ) {
-                                Text(
-                                    text = "E2EE",
-                                    fontSize = 8.sp,
-                                    color = PulseEmerald,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        } else if (pc.isAuthenticated) {
+                        if (pc.isAuthenticated) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(3.dp))

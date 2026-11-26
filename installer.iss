@@ -3,6 +3,7 @@
 ;   1. Build the --onedir distribution with PyInstaller:
 ;        python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
 ;          --icon=app_icon.ico --version-file=version_info.txt `
+;          --add-data "server/static;server/static" `
 ;          --collect-submodules pystray --collect-submodules PIL `
 ;          --name LazyAssistantServer lazy_assistant_server.py
 ;   2. (Optional / Recommended) Sign dist\LazyAssistantServer\LazyAssistantServer.exe with signtool.exe.

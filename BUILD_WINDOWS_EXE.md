@@ -24,8 +24,8 @@ This guide explains how to package `lazy_assistant_server.py` into a standalone 
 
 ## 2. Dashboard Favicon vs. `.exe` File Icon
 
-* **Browser Dashboard Favicon (`/favicon.ico`)**:
-  The web management dashboard favicon is already embedded inline inside `server/dashboard_ui.py` (`FAVICON_SVG`) and served at `/favicon.ico` with `200 OK`. You do **not** need `--add-data` for the web favicon—rebuilding includes it automatically.
+* **Browser Dashboard Assets (`/favicon.ico` & `/static/*`)**:
+  Dashboard UI files live under `server/static/` (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`, `favicon.svg`) and are rendered by `server/dashboard_ui.py`. Include `--add-data "server/static;server/static"` (Windows) when packaging with PyInstaller so frozen `.exe` builds serve `/`, `/favicon.ico`, and `/static/*` cleanly.
 * **System Tray Icon**:
   `server/tray.py` renders a crisp high-DPI Lazy Assistant bolt icon dynamically via `Pillow` (so no external `.ico` path failures happen inside frozen builds).
 * **Windows `.exe` File & Installer Icon (`app_icon.ico`)**:
@@ -83,6 +83,7 @@ VSVersionInfo(
 python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
+  --add-data "server/static;server/static" `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
@@ -94,11 +95,13 @@ python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
 python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
+  --add-data "server/static;server/static" `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
   lazy_assistant_server.py
 ```
+> *Note*: On macOS/Linux PyInstaller builds, use a colon separator instead of a semicolon: `--add-data "server/static:server/static"`.
 
 > **Important Flags & CLI Options:**
 > - Using `python -m PyInstaller` guarantees PyInstaller uses the **same** Python environment/venv where `pystray` and `pillow` were installed via `pip`.
@@ -108,6 +111,7 @@ python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
 > - Runtime CLI flags supported by the `.exe`:
 >   - `--no-browser`: Starts silently in the system tray without opening a browser tab (used automatically by the **Launch at Login** registry entry).
 >   - `--no-tray`: Runs without a tray icon (useful for headless/CLI debugging).
+>   - `--data-dir <DIR>`: Overrides the default `%LOCALAPPDATA%\LazyAssistant\` user data directory.
 
 Output binary will be written to `.\dist\LazyAssistantServer\LazyAssistantServer.exe` (`--onedir`) or `.\dist\LazyAssistantServer.exe` (`--onefile`).
 

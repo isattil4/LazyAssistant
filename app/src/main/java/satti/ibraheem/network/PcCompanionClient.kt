@@ -23,8 +23,6 @@ data class CompanionStatusResult(
     val hostname: String = "",
     val os: String = "",
     val isAuthenticated: Boolean = false,
-    val isE2eeEnabled: Boolean = false,
-    val isOnlyE2ee: Boolean = false,
     val modeMismatchWarning: String? = null,
     val stateVersion: Long = 0L,
     val deviceRole: String = "admin",
@@ -33,7 +31,8 @@ data class CompanionStatusResult(
     val isAuthRejected: Boolean = false,
     val isRevoked: Boolean = false,
     val scheduledPowerAction: PowerAction? = null,
-    val scheduledPowerSecondsRemaining: Int? = null
+    val scheduledPowerSecondsRemaining: Int? = null,
+    val subnetPrefixLength: Int? = null
 )
 
 class PcCompanionClient(
@@ -72,6 +71,9 @@ class PcCompanionClient(
             val schedObj = json.optJSONObject("scheduled_power")
             val schedAction = parseScheduledPowerAction(schedObj?.optString("action"))
             val schedRemaining = schedObj?.optInt("seconds_remaining", 0)?.takeIf { it > 0 && schedAction != null }
+            val subnetPrefix = if (json.has("subnet_prefix")) {
+                json.optInt("subnet_prefix", -1).takeIf { it in 1..32 }
+            } else null
 
             val mismatch = if (isAuth && profile.authToken.isBlank()) {
                 "Server requires an Auth Token, but none is configured in your app profile."
@@ -84,15 +86,14 @@ class PcCompanionClient(
                 hostname = hostname,
                 os = os,
                 isAuthenticated = isAuth,
-                isE2eeEnabled = false,
-                isOnlyE2ee = false,
                 modeMismatchWarning = mismatch,
                 stateVersion = stateVersion,
                 deviceRole = deviceRole,
                 activeClients = activeClients,
                 pairedClients = pairedClients,
                 scheduledPowerAction = schedAction,
-                scheduledPowerSecondsRemaining = schedRemaining
+                scheduledPowerSecondsRemaining = schedRemaining,
+                subnetPrefixLength = subnetPrefix
             )
         }.fold(
             onSuccess = { it },
@@ -442,8 +443,7 @@ class PcCompanionClient(
                 deviceId = json.optString("device_id", deviceId),
                 deviceName = json.optString("device_name", deviceName),
                 role = json.optString("role", "guest"),
-                token = json.optString("token", ""),
-                e2eeKey = null
+                token = json.optString("token", "")
             )
         }
     }

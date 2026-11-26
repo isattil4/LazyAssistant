@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="csrf-token" content="__CSRF_TOKEN__">
+<title>Lazy Assistant - PC Companion Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.ico">
+<link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="header-left">
+      <div class="logo-icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <div>
+        <h1>Lazy Assistant Companion</h1>
+        <div class="subtitle" id="headerSubtitle">Initializing companion runtime...</div>
+      </div>
+    </div>
+    <div class="header-badges">
+      <div class="pill status-pill"><span class="status-dot"></span> Active &amp; Listening</div>
+      <div class="pill localhost-badge">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        Localhost Admin
+      </div>
+      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        Shut Down
+      </button>
+    </div>
+  </header>
+
+  <div class="stats-strip">
+    <div class="stat-tile">
+      <div class="stat-icon" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">Host Endpoint</div>
+        <div class="stat-value" id="metricEndpoint">-</div>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-icon emerald" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">Transport &amp; Auth</div>
+        <div class="stat-value">TLS 1.2+ &bull; HMAC</div>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-icon amber" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">VLC Bridge</div>
+        <div class="stat-value" id="metricVlc">Checking...</div>
+      </div>
+    </div>
+    <div class="stat-tile">
+      <div class="stat-icon blue" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="stat-label">Connected Clients</div>
+        <div class="stat-value"><span id="activeDeviceCount">0</span> active</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ipAlertBanner" class="banner banner-amber" style="display:none;">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div>
+        <strong>Network IP Shift Detected:</strong>
+        <span id="ipAlertText">Your host IP address changed. The pairing QR code and configuration have automatically updated.</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <button class="btn btn-secondary btn-sm" onclick="dismissIpAlert()">Dismiss</button>
+    </div>
+  </div>
+
+  <div id="powerTimerBanner" class="banner banner-rose" style="display:none;">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+      <div>
+        <strong id="powerTimerTitle">Scheduled Power Action:</strong>
+        <span id="powerTimerText">Executing soon...</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <button class="btn btn-danger btn-sm" id="btnCancelPowerTimer" onclick="cancelWebPowerTimer()">Cancel Timer</button>
+    </div>
+  </div>
+
+  <div id="vlcEndActionBanner" class="banner banner-amber" style="display:none;">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <div>
+        <strong id="vlcEndActionTitle">VLC Finish Timer Active:</strong>
+        <span id="vlcEndActionText">Monitoring VLC playback...</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <button class="btn btn-danger btn-sm" onclick="cancelWebVlcEndAction()">Cancel Finish Timer</button>
+    </div>
+  </div>
+
+  <div id="vlcAlertBanner" class="banner banner-rose" style="display:none;">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <div>
+        <strong>VLC Media Player Not Detected:</strong>
+        <span>VLC is required for remote media playback control. Install VLC or skip setup.</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Download VLC</a>
+      <button class="btn btn-secondary btn-sm" onclick="skipVlcSetup()">Skip VLC Setup</button>
+      <button class="btn btn-danger btn-sm" onclick="shutdownServer()">Shut Down</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="col-stack">
+      <div class="card" id="pairingCard">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M17 17h4v4h-4z"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Scan &amp; Go Pairing QR</div>
+              <div class="card-subtitle">Auto-configures Host IP, Subnet, Port, HTTPS, Tokens &amp; Role</div>
+            </div>
+          </div>
+          <button class="btn btn-secondary btn-sm" onclick="refreshQrCode()" title="Generate a fresh QR signature now">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            Refresh QR
+          </button>
+        </div>
+
+        <div class="qr-tab-bar">
+          <button class="qr-tab active" id="tabAdmin" onclick="setQrRole('admin')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Admin (Full Access)
+          </button>
+          <button class="qr-tab" id="tabGuest" onclick="setQrRole('guest')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            Guest (Media Only)
+          </button>
+        </div>
+
+        <div class="qr-stage">
+          <div class="qr-container">
+            <div id="qrcode"></div>
+          </div>
+        </div>
+
+        <div class="info-chips">
+          <div class="chip">Host: <strong id="chipHost">-</strong></div>
+          <div class="chip">Port: <strong id="chipPort">-</strong></div>
+          <div class="chip">Transport: <strong>HTTPS</strong></div>
+          <div class="chip">Auth: <strong>HMAC-SHA256</strong></div>
+        </div>
+
+        <div class="helper-note">
+          Open the Lazy Assistant mobile app and tap <strong>Scan QR</strong> to import this profile instantly.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Network Adapter Selection</div>
+              <div class="card-subtitle">Physical interfaces prioritized with Wi-Fi first</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="adapterSelect">Active Host Interface / IP</label>
+          <div class="input-with-button">
+            <select id="adapterSelect"></select>
+            <button class="btn btn-primary" onclick="applyAdapter()">Apply</button>
+          </div>
+        </div>
+
+        <div class="live-indicator">
+          <span class="live-indicator-dot"></span>
+          <span>Live dashboard stream &amp; dynamic IP monitor active.</span>
+        </div>
+      </div>
+
+      <div class="card" id="updatesCard">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Companion Server Updates</div>
+              <div class="card-subtitle">Ed25519-signed manifest verification (<code>latest.json</code>)</div>
+            </div>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnCheckUpdates" onclick="checkForUpdatesNow()">Check for Updates</button>
+        </div>
+
+        <div class="update-meta-row">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="chip">Installed: <strong id="updateCurrentVersion">-</strong></span>
+            <span class="badge badge-guest" id="updateStatusBadge">Not checked</span>
+          </div>
+          <span class="label-hint" id="updateLastChecked">Offline-safe best-effort</span>
+        </div>
+
+        <div id="updateAvailableBox" class="update-callout" style="display:none;">
+          <div class="update-callout-header">
+            <strong id="updateAvailableTitle" style="color:#6ee7b7;font-size:13px;">Update Available</strong>
+            <a id="updateDownloadLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Download Update</a>
+          </div>
+          <div id="updateReleaseNotes" class="update-notes"></div>
+          <div class="chip" id="updateArtifactSha" style="font-size:11px;word-break:break-all;"></div>
+        </div>
+
+        <div class="update-controls-grid">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="updateChannelSelect">Release Channel</label>
+            <select id="updateChannelSelect" onchange="saveUpdateConfig()">
+              <option value="stable">Stable (Default)</option>
+              <option value="beta">Beta</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="updatePolicySelect">Check Policy</label>
+            <select id="updatePolicySelect" onchange="saveUpdateConfig()">
+              <option value="notify">Notify every 24h</option>
+              <option value="manual">Manual Only</option>
+            </select>
+          </div>
+        </div>
+
+        <details class="manual-guide">
+          <summary>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            Manifest &amp; Ed25519 Signing Key Source
+          </summary>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <div>
+              <label for="updateManifestUrlInput">Manifest URL (latest.json)</label>
+              <input type="url" id="updateManifestUrlInput" class="mono" placeholder="https://github.com/&lt;org&gt;/&lt;repo&gt;/releases/latest/download/latest.json">
+            </div>
+            <div>
+              <label for="updatePublicKeyInput">Ed25519 Public Key (Base64 / Hex)</label>
+              <input type="text" id="updatePublicKeyInput" class="mono" placeholder="32-byte raw or SPKI Ed25519 public key">
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="saveUpdateConfig()">Save Update Source</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="col-stack">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Security &amp; Access Controls</div>
+              <div class="card-subtitle">HMAC token rotation and 4-digit admin pairing PIN</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="pinInput">
+            <span>4-Digit Admin Pairing PIN</span>
+            <span class="label-hint">Used for PIN pairing</span>
+          </label>
+          <div class="input-with-button">
+            <input type="password" id="pinInput" class="mono" value="__INITIAL_PIN__" readonly>
+            <button class="btn btn-secondary btn-sm" id="btnRevealPin" onclick="togglePinVisibility()">Reveal</button>
+            <button class="btn btn-secondary btn-sm" onclick="copyFieldValue('pinInput', 'Admin PIN')">Copy</button>
+            <button class="btn btn-secondary btn-sm" onclick="randomizePin()">Randomize</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="tokenInput">
+            <span>Master Authentication Token</span>
+            <span class="label-hint">48-char hex secret</span>
+          </label>
+          <div class="input-with-button">
+            <input type="password" id="tokenInput" class="mono" value="__INITIAL_TOKEN__" readonly>
+            <button class="btn btn-secondary btn-sm" id="btnRevealToken" onclick="toggleTokenVisibility()">Reveal</button>
+            <button class="btn btn-secondary btn-sm" onclick="copyFieldValue('tokenInput', 'Master Token')">Copy</button>
+            <button class="btn btn-primary btn-sm" onclick="rotateToken()">Rotate Token</button>
+          </div>
+        </div>
+
+        <div class="autostart-row">
+          <div>
+            <div class="autostart-title">Launch at Login</div>
+            <div class="autostart-sub" id="autostartSubtitle">Checking startup registration...</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnToggleAutostart" onclick="toggleWebAutostart()">Checking...</button>
+        </div>
+
+        <div style="font-size: 12px; color: var(--text-muted);">
+          All mobile client requests require valid bearer tokens and timestamped HMAC-SHA256 signatures over TLS 1.2+.
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+            </div>
+            <div>
+              <div class="card-title">VLC Remote Connection Setup</div>
+              <div class="card-subtitle" id="vlcStatusSubtitle">Detecting VLC status...</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="vlc-spotlight">
+          <div class="vlc-spotlight-row">
+            <div>
+              <div style="font-weight: 700; color: var(--primary-bright); font-size: 13px;">Automatic 1-Click VLC Setup</div>
+              <div style="font-size: 12px; color: var(--text-sub); margin-top: 2px;">
+                Generates a secure password and configures VLC Lua HTTP automatically.
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">Auto-Configure VLC</button>
+          </div>
+          <div id="vlcAutoconfigAlert" style="display: none; margin-top: 10px; font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--emerald-soft); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7;"></div>
+        </div>
+
+        <div class="vlc-grid">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="vlcPortInput">HTTP Port</label>
+            <input type="number" id="vlcPortInput" value="8080">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="vlcPasswordInput">HTTP Password</label>
+            <div class="input-with-button">
+              <input type="password" id="vlcPasswordInput" placeholder="Password from VLC / Auto-config">
+              <button class="btn btn-secondary btn-sm" id="btnRevealVlc" onclick="toggleVlcPasswordVisibility()">Reveal</button>
+              <button class="btn btn-secondary btn-sm" onclick="copyVlcPassword()">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 12px; gap: 8px;">
+          <button class="btn btn-secondary btn-sm" onclick="saveVlcConfig()">Save Custom Settings</button>
+        </div>
+
+        <div style="border-top: 1px solid var(--border); padding-top: 14px; margin-bottom: 10px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;">
+            <div>
+              <label class="field-label" style="margin-bottom: 2px;">Allowed Media Folders (Phone Browser)</label>
+              <div style="font-size: 12px; color: var(--text-muted);">
+                Only folders explicitly selected here can be browsed or played from your phone.
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPickMediaFolder" onclick="pickAndAddMediaFolder()">Select Folder...</button>
+          </div>
+          <div class="input-group" id="vlcMediaFolderFallback" style="display: none; margin-bottom: 8px;">
+            <input type="text" id="vlcMediaFolderInput" placeholder="e.g. D:\Movies or /home/user/Videos" autocomplete="off">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnAddMediaFolder" onclick="addMediaFolder()">Add Folder</button>
+          </div>
+          <div id="vlcMediaFoldersList" style="display: flex; flex-direction: column; gap: 6px;"></div>
+        </div>
+
+        <details class="manual-guide">
+          <summary>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            Manual setup instructions (if not using 1-Click)
+          </summary>
+          <ol>
+            <li>In VLC, go to <strong>Tools &gt; Preferences</strong> (Ctrl+P).</li>
+            <li>At bottom-left, select <strong>All</strong> under &ldquo;Show settings&rdquo;.</li>
+            <li>Navigate to <strong>Interface &gt; Main interfaces</strong> and check <strong>Web</strong>.</li>
+            <li>Click <strong>Main interfaces &gt; Lua</strong>, and set a password in <strong>Lua HTTP</strong>.</li>
+            <li>Click <strong>Save</strong> and restart VLC.</li>
+          </ol>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title-row">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Paired Mobile Devices</div>
+              <div class="card-subtitle">Authorized clients paired via PIN or QR scan</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>Role</th>
+                <th>IP Address</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTableBody">
+              <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No devices paired yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+<script src="/static/qrcode.min.js"></script>
+<script src="/static/dashboard.js"></script>
+</body>
+</html>

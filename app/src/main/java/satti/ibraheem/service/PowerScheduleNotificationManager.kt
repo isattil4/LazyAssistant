@@ -143,28 +143,14 @@ object PowerScheduleNotificationManager {
                     ?: return@runOnMainThread
                 ensureChannel(appContext, nm)
 
-                val smallIconRes = when (action) {
-                    PowerAction.RESTART -> R.drawable.ic_qs_restart
-                    PowerAction.SLEEP -> R.drawable.ic_qs_sleep
-                    PowerAction.HIBERNATE -> R.drawable.ic_qs_hibernate
-                    PowerAction.LOCK -> R.drawable.ic_qs_lock
-                    else -> R.drawable.ic_qs_shutdown
-                }
                 val targetLabel = pcName?.takeIf { it.isNotBlank() } ?: "PC"
                 val formatted = formatRemainingDuration(secondsRemaining)
                 val title = "${action.title} Scheduled"
                 val body = "$targetLabel • in $formatted — tap Cancel to abort"
                 val triggerAtMs = System.currentTimeMillis() + (secondsRemaining * 1000L)
 
-                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    Notification.Builder(appContext, CHANNEL_ID)
-                } else {
-                    @Suppress("DEPRECATION")
-                    Notification.Builder(appContext)
-                }
-
-                val notification = builder.apply {
-                    setSmallIcon(smallIconRes)
+                val notification = createNotificationBuilder(appContext, CHANNEL_ID).apply {
+                    setSmallIcon(smallIconForPowerAction(action))
                     setContentTitle(title)
                     setContentText(body)
                     setWhen(triggerAtMs)
@@ -206,28 +192,17 @@ object PowerScheduleNotificationManager {
                     ?: return@runOnMainThread
                 ensureWarningChannel(appContext, nm)
 
-                val smallIconRes = when (action) {
-                    PowerAction.RESTART -> R.drawable.ic_qs_restart
-                    PowerAction.SLEEP -> R.drawable.ic_qs_sleep
-                    PowerAction.HIBERNATE -> R.drawable.ic_qs_hibernate
-                    PowerAction.LOCK -> R.drawable.ic_qs_lock
-                    else -> R.drawable.ic_qs_shutdown
-                }
                 val targetLabel = pcName?.takeIf { it.isNotBlank() } ?: "PC"
                 val timePhrase = if (secondsRemaining == 60) "1 minute" else formatRemainingDuration(secondsRemaining)
                 val title = "${action.title} in $timePhrase"
                 val body = "$targetLabel will ${action.title.lowercase()} soon — tap Cancel to abort"
                 val triggerAtMs = System.currentTimeMillis() + (secondsRemaining * 1000L)
 
-                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    Notification.Builder(appContext, CHANNEL_WARNING_ID)
-                } else {
-                    @Suppress("DEPRECATION")
-                    Notification.Builder(appContext).setPriority(Notification.PRIORITY_HIGH)
-                }
+                @Suppress("DEPRECATION")
+                val builder = createNotificationBuilder(appContext, CHANNEL_WARNING_ID, Notification.PRIORITY_HIGH)
 
                 val notification = builder.apply {
-                    setSmallIcon(smallIconRes)
+                    setSmallIcon(smallIconForPowerAction(action))
                     setContentTitle(title)
                     setContentText(body)
                     setWhen(triggerAtMs)
@@ -302,14 +277,7 @@ object PowerScheduleNotificationManager {
                     body = "$targetLabel will ${powerTitle.lowercase()} $modePhrase$repeatTag"
                 }
 
-                val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    Notification.Builder(appContext, CHANNEL_ID)
-                } else {
-                    @Suppress("DEPRECATION")
-                    Notification.Builder(appContext)
-                }
-
-                val notification = builder.apply {
+                val notification = createNotificationBuilder(appContext, CHANNEL_ID).apply {
                     setSmallIcon(R.drawable.ic_vlc_notification)
                     setContentTitle(title)
                     setContentText(body)
@@ -350,6 +318,27 @@ object PowerScheduleNotificationManager {
                 nm?.cancel(NOTIFICATION_ID_VLC_END_ACTION)
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun smallIconForPowerAction(action: PowerAction): Int = when (action) {
+        PowerAction.RESTART -> R.drawable.ic_qs_restart
+        PowerAction.SLEEP -> R.drawable.ic_qs_sleep
+        PowerAction.HIBERNATE -> R.drawable.ic_qs_hibernate
+        PowerAction.LOCK -> R.drawable.ic_qs_lock
+        else -> R.drawable.ic_qs_shutdown
+    }
+
+    private fun createNotificationBuilder(
+        context: Context,
+        channelId: String,
+        legacyPriority: Int? = null
+    ): Notification.Builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Notification.Builder(context, channelId)
+    } else {
+        @Suppress("DEPRECATION")
+        Notification.Builder(context).apply {
+            if (legacyPriority != null) setPriority(legacyPriority)
         }
     }
 }

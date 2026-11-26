@@ -22,21 +22,31 @@ object WakeOnLanUtil {
         return octets
     }
 
-    internal fun deriveDirectedBroadcast(hostIp: String): String? {
+    internal fun deriveDirectedBroadcast(
+        hostIp: String,
+        subnetPrefixLength: Int = 24
+    ): String? {
         val octets = parseIpv4Octets(hostIp) ?: return null
         // Skip unspecified (0.x.x.x) and loopback (127.x.x.x) addresses
         if (octets[0] == 0 || octets[0] == 127) return null
-        return "${octets[0]}.${octets[1]}.${octets[2]}.255"
+        val prefix = if (subnetPrefixLength in 1..32) subnetPrefixLength else 24
+        // /31 (point-to-point RFC 3021) and /32 (host route) have no directed broadcast address
+        if (prefix >= 31) return null
+        val ipInt = (octets[0] shl 24) or (octets[1] shl 16) or (octets[2] shl 8) or octets[3]
+        val hostMask = -1 ushr prefix
+        val broadcastInt = ipInt or hostMask
+        return "${(broadcastInt ushr 24) and 0xFF}.${(broadcastInt ushr 16) and 0xFF}.${(broadcastInt ushr 8) and 0xFF}.${broadcastInt and 0xFF}"
     }
 
     internal fun resolveBroadcastTargets(
         hostIp: String = "",
+        subnetPrefixLength: Int = 24,
         fallbackBroadcast: String = "255.255.255.255",
         interfaceBroadcasts: List<String> = emptyList()
     ): List<String> {
         val targets = LinkedHashSet<String>()
 
-        deriveDirectedBroadcast(hostIp)?.let { targets.add(it) }
+        deriveDirectedBroadcast(hostIp, subnetPrefixLength)?.let { targets.add(it) }
 
         for (rawBcast in interfaceBroadcasts) {
             val cleaned = rawBcast.trim()
@@ -76,7 +86,8 @@ object WakeOnLanUtil {
         macAddress: String,
         broadcastIp: String = "255.255.255.255",
         port: Int = 9,
-        hostIp: String = ""
+        hostIp: String = "",
+        subnetPrefixLength: Int = 24
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val cleanMac = macAddress.replace(":", "").replace("-", "").trim()
@@ -100,6 +111,7 @@ object WakeOnLanUtil {
 
             val targets = resolveBroadcastTargets(
                 hostIp = hostIp,
+                subnetPrefixLength = subnetPrefixLength,
                 fallbackBroadcast = broadcastIp,
                 interfaceBroadcasts = getActiveInterfaceBroadcasts()
             )

@@ -62,8 +62,16 @@ class PcSystemRepository(
         return client.executeSystemMediaAction(profile, action)
     }
 
-    suspend fun sendWakeOnLan(macAddress: String, hostIp: String = ""): Result<String> {
-        return WakeOnLanUtil.sendWakeOnLan(macAddress = macAddress, hostIp = hostIp)
+    suspend fun sendWakeOnLan(
+        macAddress: String,
+        hostIp: String = "",
+        subnetPrefixLength: Int = 24
+    ): Result<String> {
+        return WakeOnLanUtil.sendWakeOnLan(
+            macAddress = macAddress,
+            hostIp = hostIp,
+            subnetPrefixLength = subnetPrefixLength
+        )
     }
 
     suspend fun pairDevice(

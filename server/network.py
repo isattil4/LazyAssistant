@@ -179,6 +179,14 @@ class AdapterManager:
             score += 10
         return -score
 
+    @staticmethod
+    def _clamp_prefix(value, default=24):
+        try:
+            prefix = int(value)
+            return prefix if 1 <= prefix <= 32 else default
+        except (TypeError, ValueError):
+            return default
+
     def _scan_adapters(self):
         adapters = []
         try:
@@ -187,8 +195,22 @@ class AdapterManager:
             for iface_name, addrs in psutil.net_if_addrs().items():
                 for addr in addrs:
                     if addr.family == socket.AF_INET and addr.address != "127.0.0.1":
-                        bcast = addr.broadcast or "255.255.255.255"
-                        adapters.append({"name": iface_name, "ip": addr.address, "broadcast": bcast})
+                        bcast = addr.broadcast
+                        prefix = 24
+                        if addr.netmask:
+                            try:
+                                net = ipaddress.IPv4Network(f"{addr.address}/{addr.netmask}", strict=False)
+                                prefix = self._clamp_prefix(net.prefixlen)
+                                if not bcast:
+                                    bcast = str(net.broadcast_address)
+                            except Exception:
+                                pass
+                        adapters.append({
+                            "name": iface_name,
+                            "ip": addr.address,
+                            "broadcast": bcast or "255.255.255.255",
+                            "subnet_prefix": prefix,
+                        })
             if adapters:
                 return self._finalize(adapters)
         except Exception:
@@ -213,14 +235,20 @@ class AdapterManager:
                     for item in items:
                         ip = item.get("IPAddress")
                         alias = item.get("InterfaceAlias", "Adapter")
-                        prefix = item.get("PrefixLength", 24)
+                        prefix = self._clamp_prefix(item.get("PrefixLength", 24))
                         if ip and ip != "127.0.0.1" and "loopback" not in alias.lower():
                             try:
                                 net = ipaddress.IPv4Network(f"{ip}/{prefix}", strict=False)
                                 bcast = str(net.broadcast_address)
+                                prefix = self._clamp_prefix(net.prefixlen, prefix)
                             except Exception:
                                 bcast = "255.255.255.255"
-                            adapters.append({"name": alias, "ip": ip, "broadcast": bcast})
+                            adapters.append({
+                                "name": alias,
+                                "ip": ip,
+                                "broadcast": bcast,
+                                "subnet_prefix": prefix,
+                            })
             except Exception:
                 pass
 
@@ -244,12 +272,19 @@ class AdapterManager:
                             if m:
                                 current_mask = m.group(1)
                         if current_ip and current_ip != "127.0.0.1":
+                            prefix = 24
                             try:
                                 net = ipaddress.IPv4Network(f"{current_ip}/{current_mask}", strict=False)
                                 bcast = str(net.broadcast_address)
+                                prefix = self._clamp_prefix(net.prefixlen)
                             except Exception:
                                 bcast = "255.255.255.255"
-                            adapters.append({"name": current_adapter, "ip": current_ip, "broadcast": bcast})
+                            adapters.append({
+                                "name": current_adapter,
+                                "ip": current_ip,
+                                "broadcast": bcast,
+                                "subnet_prefix": prefix,
+                            })
                             current_ip = None
                 except Exception:
                     pass
@@ -268,8 +303,28 @@ class AdapterManager:
                             bcast = "255.255.255.255"
                             if "broadcast" in parts and parts.index("broadcast") + 1 < len(parts):
                                 bcast = parts[parts.index("broadcast") + 1]
+                            prefix = 24
+                            if "netmask" in parts and parts.index("netmask") + 1 < len(parts):
+                                mask_tok = parts[parts.index("netmask") + 1]
+                                try:
+                                    mask_str = (
+                                        str(ipaddress.IPv4Address(int(mask_tok, 16)))
+                                        if mask_tok.startswith("0x")
+                                        else mask_tok
+                                    )
+                                    net = ipaddress.IPv4Network(f"{ip}/{mask_str}", strict=False)
+                                    prefix = self._clamp_prefix(net.prefixlen)
+                                    if bcast == "255.255.255.255":
+                                        bcast = str(net.broadcast_address)
+                                except Exception:
+                                    pass
                             if ip != "127.0.0.1":
-                                adapters.append({"name": current_iface, "ip": ip, "broadcast": bcast})
+                                adapters.append({
+                                    "name": current_iface,
+                                    "ip": ip,
+                                    "broadcast": bcast,
+                                    "subnet_prefix": prefix,
+                                })
             except Exception:
                 pass
 
@@ -280,12 +335,25 @@ class AdapterManager:
                     parts = line.strip().split()
                     if len(parts) >= 4:
                         iface = parts[1]
-                        ip = parts[3].split("/")[0]
+                        cidr = parts[3]
+                        ip = cidr.split("/")[0]
+                        prefix = 24
                         bcast = "255.255.255.255"
+                        try:
+                            net = ipaddress.IPv4Network(cidr, strict=False)
+                            prefix = self._clamp_prefix(net.prefixlen)
+                            bcast = str(net.broadcast_address)
+                        except Exception:
+                            pass
                         if "brd" in parts and parts.index("brd") + 1 < len(parts):
                             bcast = parts[parts.index("brd") + 1]
                         if iface != "lo" and ip != "127.0.0.1":
-                            adapters.append({"name": iface, "ip": ip, "broadcast": bcast})
+                            adapters.append({
+                                "name": iface,
+                                "ip": ip,
+                                "broadcast": bcast,
+                                "subnet_prefix": prefix,
+                            })
             except Exception:
                 pass
 
@@ -294,7 +362,12 @@ class AdapterManager:
                 host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
                 for i, ip in enumerate(host_ips):
                     if ip != "127.0.0.1":
-                        adapters.append({"name": f"Interface {i + 1}", "ip": ip, "broadcast": "255.255.255.255"})
+                        adapters.append({
+                            "name": f"Interface {i + 1}",
+                            "ip": ip,
+                            "broadcast": "255.255.255.255",
+                            "subnet_prefix": 24,
+                        })
             except Exception:
                 pass
 
@@ -308,7 +381,9 @@ class AdapterManager:
                 continue
             seen_ips.add(ad["ip"])
             if not self._is_virtual_adapter(ad):
-                filtered.append(ad)
+                normalized = dict(ad)
+                normalized["subnet_prefix"] = self._clamp_prefix(ad.get("subnet_prefix", 24))
+                filtered.append(normalized)
         filtered.sort(key=self._adapter_rank)
         return filtered
 
@@ -614,10 +689,15 @@ class NetworkDiscoveryService:
                         if ad["broadcast"] != "255.255.255.255":
                             broadcast_targets.append("255.255.255.255")
                         adapter_ip = ad.get("ip", "")
+                        subnet_prefix = AdapterManager._clamp_prefix(ad.get("subnet_prefix", 24))
                     else:
                         broadcast_targets = ["255.255.255.255", "<broadcast>"]
                         cached_ads = detect_adapters()
                         adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
+                        matched_ad = next((c for c in cached_ads if c.get("ip") == adapter_ip), None)
+                        subnet_prefix = AdapterManager._clamp_prefix(
+                            (matched_ad or (cached_ads[0] if cached_ads else {})).get("subnet_prefix", 24)
+                        )
 
                     restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
                     if restarted and idle_sec > 0:
@@ -629,7 +709,7 @@ class NetworkDiscoveryService:
                     with runtime_state._lock:
                         port = runtime_state.port
 
-                    payload_dict = {"service": "lazyass", "port": port}
+                    payload_dict = {"service": "lazyass", "port": port, "subnet_prefix": subnet_prefix}
                     if adapter_ip:
                         payload_dict["ip"] = adapter_ip
                     payload_bytes = json.dumps(payload_dict).encode("utf-8")

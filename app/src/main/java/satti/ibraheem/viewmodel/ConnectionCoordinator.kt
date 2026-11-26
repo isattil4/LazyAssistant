@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
@@ -21,7 +22,6 @@ import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.DisplayBrightnessState
-import satti.ibraheem.model.DisplayMonitor
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.CompanionHttpHelper
@@ -43,7 +43,8 @@ internal class ConnectionCoordinator(
     private val onTriggerErrorHaptic: () -> Unit,
     private val onShowNotification: (String, Boolean) -> Unit,
     private val onPowerTimerScheduled: (PowerAction, Int) -> Unit = { _, _ -> },
-    private val onPowerTimerCancelled: () -> Unit = {}
+    private val onPowerTimerCancelled: () -> Unit = {},
+    private val onSyncDemoOverride: (Boolean?) -> Unit = {}
 ) {
     private var pingJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -64,6 +65,157 @@ internal class ConnectionCoordinator(
 
     fun incrementStateVersion() {
         lastKnownStateVersion++
+        uiState.update { it.copy(stateVersion = lastKnownStateVersion) }
+    }
+
+    fun populateDemoTelemetry(forceDefaults: Boolean = false) {
+        if (!uiState.value.isSimulatedMode) return
+        if (lastKnownStateVersion < 1L) {
+            lastKnownStateVersion = 1L
+        }
+        val state = uiState.value
+        val devId = state.deviceId
+        val devName = state.deviceName
+        val role = if (forceDefaults) "admin" else state.deviceRole.ifBlank { "admin" }
+        val nextClients = if (forceDefaults || state.connectedClients.isEmpty()) {
+            DemoSimulationDefaults.defaultConnectedClients(devId, devName, role)
+        } else {
+            state.connectedClients
+        }
+        val nextBrightness = if (forceDefaults || state.displayBrightnessState.monitors.isEmpty() && state.displayBrightnessState.isSupported) {
+            DemoSimulationDefaults.defaultDisplayBrightnessState()
+        } else {
+            state.displayBrightnessState
+        }
+
+        uiState.update {
+            it.copy(
+                isCompanionOnline = true,
+                companionLatencyMs = 8L,
+                isVlcOnline = forceDefaults || vlcPlaybackRepo.vlcStatus.value.isConnected,
+                vlcLatencyMs = if (forceDefaults || vlcPlaybackRepo.vlcStatus.value.isConnected) 10L else null,
+                isSseConnected = true,
+                deviceRole = role,
+                connectedClients = nextClients,
+                displayBrightnessState = nextBrightness,
+                displayBrightness = nextBrightness.effectiveBrightness,
+                stateVersion = lastKnownStateVersion,
+                lastCheckedTimestamp = System.currentTimeMillis(),
+                connectionError = null,
+                modeMismatchWarning = null
+            )
+        }
+    }
+
+    fun clearDemoTelemetryIfNoProfile() {
+        if (uiState.value.selectedProfile != null) return
+        uiState.update {
+            it.copy(
+                isCompanionOnline = false,
+                companionLatencyMs = null,
+                isVlcOnline = false,
+                vlcLatencyMs = null,
+                isSseConnected = false,
+                connectedClients = emptyList(),
+                displayBrightnessState = DisplayBrightnessState(),
+                lastCheckedTimestamp = null,
+                connectionError = null,
+                modeMismatchWarning = null
+            )
+        }
+    }
+
+    fun toggleDemoRole() {
+        if (!uiState.value.isSimulatedMode) return
+        onTriggerClickHaptic()
+        val nextRole = if (uiState.value.deviceRole.equals("admin", ignoreCase = true)) "guest" else "admin"
+        lastKnownStateVersion++
+        uiState.update { state ->
+            val updatedClients = state.connectedClients.map { client ->
+                if (client.deviceId == state.deviceId) client.copy(role = nextRole) else client
+            }
+            state.copy(
+                deviceRole = nextRole,
+                connectedClients = updatedClients,
+                stateVersion = lastKnownStateVersion
+            )
+        }
+        onShowNotification(
+            if (nextRole == "guest") {
+                "Demo switched to GUEST role (power actions locked)"
+            } else {
+                "Demo switched to ADMIN role (full control unlocked)"
+            },
+            false
+        )
+    }
+
+    fun toggleDemoPcOnline() {
+        if (!uiState.value.isSimulatedMode) return
+        onTriggerClickHaptic()
+        val nextOnline = !uiState.value.isCompanionOnline
+        lastKnownStateVersion++
+        uiState.update {
+            it.copy(
+                isCompanionOnline = nextOnline,
+                companionLatencyMs = if (nextOnline) 8L else null,
+                isSseConnected = nextOnline,
+                stateVersion = lastKnownStateVersion,
+                lastCheckedTimestamp = System.currentTimeMillis()
+            )
+        }
+        onShowNotification(
+            if (nextOnline) "Demo Workstation is ONLINE" else "Demo Workstation in Standby — test Wake-on-LAN!",
+            false
+        )
+    }
+
+    fun cycleDemoVlcShowcase() {
+        if (!uiState.value.isSimulatedMode) return
+        onTriggerClickHaptic()
+        val nextSample = vlcPlaybackRepo.cycleDemoShowcase()
+        lastKnownStateVersion++
+        uiState.update {
+            it.copy(
+                isVlcOnline = nextSample != satti.ibraheem.data.DemoVlcSampleMode.OFFLINE,
+                vlcLatencyMs = if (nextSample != satti.ibraheem.data.DemoVlcSampleMode.OFFLINE) 10L else null,
+                stateVersion = lastKnownStateVersion
+            )
+        }
+        onShowNotification("Demo VLC preset: ${nextSample.label}", false)
+    }
+
+    fun toggleDemoBrightnessSupported() {
+        if (!uiState.value.isSimulatedMode) return
+        onTriggerClickHaptic()
+        val nextSupported = !uiState.value.displayBrightnessState.isSupported
+        val nextState = if (nextSupported) {
+            DemoSimulationDefaults.defaultDisplayBrightnessState()
+        } else {
+            DemoSimulationDefaults.unsupportedDisplayBrightnessState()
+        }
+        lastKnownStateVersion++
+        uiState.update {
+            it.copy(
+                displayBrightnessState = nextState,
+                displayBrightness = nextState.effectiveBrightness,
+                stateVersion = lastKnownStateVersion
+            )
+        }
+        onShowNotification(
+            if (nextSupported) "Display preview: Dual Monitors (LG + Dell)" else "Display preview: Unsupported Hardware State",
+            false
+        )
+    }
+
+    fun resetDemoSession() {
+        if (!uiState.value.isSimulatedMode) return
+        onTriggerClickHaptic()
+        onPowerTimerCancelled()
+        vlcPlaybackRepo.resetDemoSimulation()
+        lastKnownStateVersion = 1L
+        populateDemoTelemetry(forceDefaults = true)
+        onShowNotification("Demo session reset to default showcase", false)
     }
 
     fun resetTrackingForProfileSwitch() {
@@ -161,27 +313,11 @@ internal class ConnectionCoordinator(
             try {
                 if (uiState.value.isSimulatedMode) {
                     delay(250)
-                    uiState.update {
-                        it.copy(
-                            isCompanionOnline = true,
-                            companionLatencyMs = 8L,
-                            isVlcOnline = true,
-                            vlcLatencyMs = 12L,
-                            isCheckingConnection = false,
-                            isManualRefreshing = false,
-                            lastCheckedTimestamp = System.currentTimeMillis(),
-                            connectionError = null,
-                            displayBrightnessState = DisplayBrightnessState(
-                                isSupported = true,
-                                currentBrightness = 80,
-                                selectedMonitorId = null,
-                                monitors = listOf(
-                                    DisplayMonitor("0", "LG UltraWide 34\"", 80),
-                                    DisplayMonitor("1", "Dell 27\" 4K", 65)
-                                )
-                            )
-                        )
+                    if (!uiState.value.isSimulatedMode) {
+                        uiState.update { it.copy(isCheckingConnection = false, isManualRefreshing = false) }
+                        return@launch
                     }
+                    populateDemoTelemetry(forceDefaults = false)
                     if (isManual) {
                         onTriggerSuccessHaptic()
                         onShowNotification("Connection active: 8ms latency [Simulator]", false)
@@ -265,8 +401,21 @@ internal class ConnectionCoordinator(
                     onPowerTimerScheduled(schedAction, schedSec)
                 }
 
-                if (online && statusResult.deviceRole.isNotBlank() && statusResult.deviceRole != targetProfile.role) {
-                    val updatedProfile = targetProfile.copy(role = statusResult.deviceRole)
+                val resolvedRole = if (online && statusResult.deviceRole.isNotBlank()) {
+                    statusResult.deviceRole
+                } else {
+                    targetProfile.role
+                }
+                val resolvedPrefix = if (online && statusResult.subnetPrefixLength != null) {
+                    statusResult.subnetPrefixLength
+                } else {
+                    targetProfile.subnetPrefixLength
+                }
+                if (online && (resolvedRole != targetProfile.role || resolvedPrefix != targetProfile.subnetPrefixLength)) {
+                    val updatedProfile = targetProfile.copy(
+                        role = resolvedRole,
+                        subnetPrefixLength = resolvedPrefix
+                    )
                     dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                     uiState.update { it.copy(selectedProfile = updatedProfile) }
                     vlcPlaybackRepo.setActiveProfile(updatedProfile, uiState.value.isSimulatedMode)
@@ -454,7 +603,7 @@ internal class ConnectionCoordinator(
         sseEventsJob?.cancel()
         sseEventsJob = null
         activeSseProfileKey = null
-        if (uiState.value.isSseConnected) {
+        if (uiState.value.isSseConnected && !uiState.value.isSimulatedMode) {
             uiState.update { it.copy(isSseConnected = false) }
         }
     }
@@ -538,6 +687,45 @@ internal class ConnectionCoordinator(
     }
 
     fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) {
+        if (uiState.value.isSimulatedMode) {
+            onTriggerClickHaptic()
+            scope.launch {
+                val cleanPin = pin.trim()
+                val targetRole = when {
+                    cleanPin == DemoSimulationDefaults.DEMO_ADMIN_PIN || cleanPin == DemoSimulationDefaults.DEMO_ADMIN_ALT_PIN -> "admin"
+                    cleanPin == DemoSimulationDefaults.DEMO_GUEST_PIN || cleanPin.equals("guest", ignoreCase = true) -> "guest"
+                    else -> null
+                }
+                if (targetRole == null) {
+                    onTriggerErrorHaptic()
+                    onShowNotification("Invalid PIN. Demo tip: use 4242 for Admin or 0000 for Guest.", true)
+                    return@launch
+                }
+                onTriggerSuccessHaptic()
+                lastKnownStateVersion++
+                uiState.update { state ->
+                    val existingClients = if (state.connectedClients.isEmpty()) {
+                        DemoSimulationDefaults.defaultConnectedClients(state.deviceId, state.deviceName, targetRole)
+                    } else {
+                        state.connectedClients.map { client ->
+                            if (client.deviceId == state.deviceId) client.copy(role = targetRole) else client
+                        }
+                    }
+                    state.copy(
+                        deviceRole = targetRole,
+                        connectedClients = existingClients,
+                        stateVersion = lastKnownStateVersion,
+                        modeMismatchWarning = null
+                    )
+                }
+                onShowNotification(
+                    "Paired with ${DemoSimulationDefaults.demoProfile.name} as ${targetRole.uppercase()} [Simulated]",
+                    false
+                )
+            }
+            return
+        }
+
         val profile = uiState.value.selectedProfile ?: return
         onTriggerClickHaptic()
         scope.launch {
@@ -555,8 +743,6 @@ internal class ConnectionCoordinator(
                 }
                 val updatedProfile = profile.copy(
                     authToken = newAuthToken,
-                    isE2eeEnabled = false,
-                    encryptionKey = "",
                     role = pairRes.role
                 )
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
@@ -595,8 +781,6 @@ internal class ConnectionCoordinator(
                 id = 0L,
                 name = uniqueName,
                 isDefault = existingList.isEmpty(),
-                isE2eeEnabled = false,
-                encryptionKey = "",
                 useHttps = payload.useHttps,
                 role = payload.role
             )
@@ -604,6 +788,7 @@ internal class ConnectionCoordinator(
             val finalProfile = profileToSave.copy(id = newId)
 
             resetTrackingForProfileSwitch()
+            onSyncDemoOverride(false)
 
             uiState.update {
                 it.copy(
@@ -633,6 +818,19 @@ internal class ConnectionCoordinator(
     }
 
     fun revokeClient(targetDeviceId: String) {
+        if (uiState.value.isSimulatedMode) {
+            onTriggerClickHaptic()
+            lastKnownStateVersion++
+            uiState.update { state ->
+                state.copy(
+                    connectedClients = state.connectedClients.filterNot { it.deviceId == targetDeviceId },
+                    stateVersion = lastKnownStateVersion
+                )
+            }
+            onTriggerSuccessHaptic()
+            onShowNotification("Revoked device remote access [Simulated]", false)
+            return
+        }
         val profile = uiState.value.selectedProfile ?: return
         onTriggerClickHaptic()
         scope.launch {
@@ -658,15 +856,43 @@ internal class ConnectionCoordinator(
             val resolvedId = uiState.value.deviceId.ifBlank { prefsRepo.getDeviceId() }
             CompanionHttpHelper.setDefaultDeviceIdentity(resolvedId, newName)
             vlcPlaybackRepo.setDeviceIdentity(resolvedId, newName)
-            uiState.update { it.copy(deviceId = resolvedId, deviceName = newName) }
+            uiState.update { state ->
+                val updatedClients = state.connectedClients.map { client ->
+                    if (client.deviceId == resolvedId) client.copy(name = newName) else client
+                }
+                state.copy(
+                    deviceId = resolvedId,
+                    deviceName = newName,
+                    connectedClients = updatedClients
+                )
+            }
             onShowNotification("Device name updated to '$newName'", false)
             refreshConnectedClients()
         }
     }
 
     fun refreshConnectedClients() {
+        if (uiState.value.isSimulatedMode) {
+            lastKnownStateVersion++
+            uiState.update { state ->
+                val list = state.connectedClients.ifEmpty {
+                    DemoSimulationDefaults.defaultConnectedClients(
+                        state.deviceId,
+                        state.deviceName,
+                        state.deviceRole
+                    )
+                }.map { client ->
+                    if (client.deviceId == state.deviceId) {
+                        client.copy(name = state.deviceName.ifBlank { client.name }, role = state.deviceRole)
+                    } else {
+                        client
+                    }
+                }
+                state.copy(connectedClients = list, stateVersion = lastKnownStateVersion)
+            }
+            return
+        }
         val profile = uiState.value.selectedProfile ?: return
-        if (uiState.value.isSimulatedMode) return
         clientsJob?.cancel()
         clientsJob = scope.launch {
             val devId = prefsRepo.getDeviceId()

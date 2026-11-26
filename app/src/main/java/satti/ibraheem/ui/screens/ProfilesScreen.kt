@@ -245,6 +245,7 @@ fun ProfilesScreen(
             ) {
                 EmptyProfilesCard(
                     isDark = isDark,
+                    isSimulatedMode = state.isSimulatedMode,
                     onScanQr = { showQrScanDialog = true },
                     onScanLan = {
                         editingProfileId = null
@@ -255,7 +256,9 @@ fun ProfilesScreen(
                         editingProfileId = null
                         autoScanOnOpen = false
                         showEditDialog = true
-                    }
+                    },
+                    onTryDemo = actions.onTryDemo,
+                    onExitDemo = actions.onExitDemo
                 )
             }
         } else {
@@ -302,6 +305,7 @@ fun ProfilesScreen(
         ProfileEditDialog(
             initialProfile = editingProfile,
             autoStartScan = autoScanOnOpen,
+            isSimulatedMode = state.isSimulatedMode,
             onSave = { savedProfile ->
                 actions.onSaveProfile(savedProfile)
                 showEditDialog = false

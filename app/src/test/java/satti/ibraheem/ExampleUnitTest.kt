@@ -167,55 +167,6 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun testAes256GcmEncryptionDecryptionRoundtrip() {
-        val secret = "my-super-secret-lazyass-passkey-2026"
-        val originalPlaintext = """{"action":"shutdown","delay":60,"volume":80}"""
-
-        val encrypted = satti.ibraheem.util.CryptoUtil.encryptAesGcm(originalPlaintext, secret)
-        assertTrue(encrypted.isEncrypted)
-        assertTrue(encrypted.iv.isNotBlank())
-        assertTrue(encrypted.ciphertext.isNotBlank())
-
-        val decrypted =
-            satti.ibraheem.util.CryptoUtil.decryptAesGcm(encrypted.iv, encrypted.ciphertext, secret)
-        assertEquals(originalPlaintext, decrypted)
-    }
-
-    @Test
-    fun testAes256GcmRandomIvDifferentCiphertext() {
-        val secret = "shared-secret"
-        val plaintext = "same-payload"
-
-        val enc1 = satti.ibraheem.util.CryptoUtil.encryptAesGcm(plaintext, secret)
-        val enc2 = satti.ibraheem.util.CryptoUtil.encryptAesGcm(plaintext, secret)
-
-        // Random IVs guarantee different ciphertexts even for identical plaintexts
-        org.junit.Assert.assertNotEquals(enc1.iv, enc2.iv)
-        org.junit.Assert.assertNotEquals(enc1.ciphertext, enc2.ciphertext)
-
-        // Both decrypt to the same original text
-        assertEquals(
-            plaintext,
-            satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc1.iv, enc1.ciphertext, secret)
-        )
-        assertEquals(
-            plaintext,
-            satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc2.iv, enc2.ciphertext, secret)
-        )
-    }
-
-    @Test(expected = Exception::class)
-    fun testAes256GcmWrongKeyThrowsException() {
-        val secret = "correct-key"
-        val wrongSecret = "wrong-key"
-        val plaintext = "classified-command"
-
-        val enc = satti.ibraheem.util.CryptoUtil.encryptAesGcm(plaintext, secret)
-        // Decrypting with wrong key must fail (AEAD authentication tag mismatch)
-        satti.ibraheem.util.CryptoUtil.decryptAesGcm(enc.iv, enc.ciphertext, wrongSecret)
-    }
-
-    @Test
     fun testHmacSha256SignatureComputation() {
         val token = "lazyass_auth_token_xyz"
         val payload = "1774261800000\nPOST\n/power/shutdown\n{\"delay\":0}"
@@ -232,62 +183,34 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun testJsonWrappingAndUnwrapping() {
-        val key = "encryption-passphrase"
-        val plainJson = """{"volume":75}"""
-
-        val wrapped =
-            satti.ibraheem.util.CryptoUtil.wrapJsonIfEncrypted(plainJson, key, isE2eeEnabled = true)
-        assertTrue(wrapped.contains("\"encrypted\":true"))
-
-        val unwrapped = satti.ibraheem.util.CryptoUtil.unwrapJsonIfEncrypted(wrapped, key)
-        assertEquals(plainJson, unwrapped)
-
-        // If E2EE is disabled, it leaves JSON plaintext
-        val plainWrapped = satti.ibraheem.util.CryptoUtil.wrapJsonIfEncrypted(
-            plainJson,
-            key,
-            isE2eeEnabled = false
-        )
-        assertEquals(plainJson, plainWrapped)
-    }
-
-    @Test
-    fun testTokenAndKeyGenerators() {
+    fun testTokenGenerator() {
         val token = satti.ibraheem.util.CryptoUtil.generateRandomToken()
         assertEquals(32, token.length) // 16 bytes = 32 hex chars
-
-        val strongKey = satti.ibraheem.util.CryptoUtil.generateStrongEncryptionKey()
-        assertEquals(64, strongKey.length) // 32 bytes = 64 hex chars
     }
 
     @Test
-    fun testPcProfileSecurityFields() {
+    fun testPcProfileSecurityAndSubnetFields() {
         val profile = PcProfile(
             name = "Secure Gaming Rig",
             host = "192.168.1.150",
             authToken = "tok_abc123",
-            isE2eeEnabled = true,
-            encryptionKey = "key_xyz789",
-            useHttps = true
+            useHttps = true,
+            subnetPrefixLength = 22
         )
 
         assertEquals("tok_abc123", profile.authToken)
-        assertTrue(profile.isE2eeEnabled)
-        assertEquals("key_xyz789", profile.encryptionKey)
         assertTrue(profile.useHttps)
+        assertEquals(22, profile.subnetPrefixLength)
 
         val entity = satti.ibraheem.data.PcProfileEntity.fromDomain(profile)
         assertEquals("tok_abc123", entity.authToken)
-        assertTrue(entity.isE2eeEnabled)
-        assertEquals("key_xyz789", entity.encryptionKey)
         assertTrue(entity.useHttps)
+        assertEquals(22, entity.subnetPrefixLength)
 
         val domainBack = entity.toDomain()
         assertEquals(profile.authToken, domainBack.authToken)
-        assertEquals(profile.isE2eeEnabled, domainBack.isE2eeEnabled)
-        assertEquals(profile.encryptionKey, domainBack.encryptionKey)
         assertEquals(profile.useHttps, domainBack.useHttps)
+        assertEquals(22, domainBack.subnetPrefixLength)
     }
 
     @Test
@@ -296,29 +219,22 @@ class ExampleUnitTest {
             name = "Living Room HTPC",
             host = "192.168.1.105",
             authToken = "",
-            isE2eeEnabled = false,
-            encryptionKey = "",
             useHttps = false
         )
 
-        // Verify non-secure profile has empty auth/key and plaintext HTTP
+        // Verify non-secure profile has empty auth and plaintext HTTP
         assertTrue(
             "Auth token must be blank for non-secure mode",
             nonSecureProfile.authToken.isBlank()
         )
-        assertFalse("E2EE must be disabled for non-secure mode", nonSecureProfile.isE2eeEnabled)
-        assertTrue(
-            "Encryption key must be blank for non-secure mode",
-            nonSecureProfile.encryptionKey.isBlank()
-        )
         assertFalse("HTTPS must be false for non-secure mode", nonSecureProfile.useHttps)
+        assertEquals(24, nonSecureProfile.subnetPrefixLength)
 
         // Verify entity roundtrip
         val entity = satti.ibraheem.data.PcProfileEntity.fromDomain(nonSecureProfile)
         assertEquals("", entity.authToken)
-        assertFalse(entity.isE2eeEnabled)
-        assertEquals("", entity.encryptionKey)
         assertFalse(entity.useHttps)
+        assertEquals(24, entity.subnetPrefixLength)
 
         val restored = entity.toDomain()
         assertEquals(nonSecureProfile, restored)
@@ -588,35 +504,25 @@ class ExampleUnitTest {
 
     @Test
     fun testModeMismatchDetection() {
-        val unencryptedProfile = PcProfile(
-            name = "Plain PC",
+        val openProfile = PcProfile(
+            name = "Open PC",
             host = "192.168.1.50",
-            isE2eeEnabled = false
+            authToken = ""
         )
-        val encryptedProfile = PcProfile(
+        val authedProfile = PcProfile(
             name = "Secure PC",
             host = "192.168.1.50",
-            isE2eeEnabled = true,
-            encryptionKey = "secret123"
+            authToken = "secret_token_123"
         )
 
-        // Case 1: Server in E2EE mode, app unencrypted -> mismatch
-        val serverRequiresE2ee = true
-        val mismatchCase1 = if (serverRequiresE2ee && !unencryptedProfile.isE2eeEnabled) {
-            "Server is in End-to-End Encrypted (E2EE) mode, but your app profile has E2EE disabled."
+        val serverRequiresAuth = true
+        val mismatchCase1 = if (serverRequiresAuth && openProfile.authToken.isBlank()) {
+            "Server requires an Auth Token, but none is configured in your app profile."
         } else null
         assertTrue(mismatchCase1 != null)
 
-        // Case 2: Server in Open LAN mode, app encrypted -> mismatch
-        val serverIsE2ee = false
-        val mismatchCase2 = if (!serverIsE2ee && encryptedProfile.isE2eeEnabled) {
-            "Server is in Unencrypted (Open LAN) mode, but your app profile has E2EE enabled."
-        } else null
-        assertTrue(mismatchCase2 != null)
-
-        // Case 3: Matching modes -> no mismatch
-        val matchingMismatch = if (serverRequiresE2ee && !encryptedProfile.isE2eeEnabled) {
-            "Mismatch"
+        val matchingMismatch = if (serverRequiresAuth && authedProfile.authToken.isBlank()) {
+            "Server requires an Auth Token, but none is configured in your app profile."
         } else null
         assertTrue(matchingMismatch == null)
     }
@@ -656,6 +562,7 @@ class ExampleUnitTest {
 
     @Test
     fun testWakeOnLanDirectedSubnetBroadcastTargets() {
+        // Default /24
         assertEquals(
             "192.168.1.255",
             satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.1.50")
@@ -664,6 +571,31 @@ class ExampleUnitTest {
             "10.0.2.255",
             satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast(" 10.0.2.15 ")
         )
+        // Arbitrary CIDR subnets
+        assertEquals(
+            "10.0.255.255",
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("10.0.2.15", 16)
+        )
+        assertEquals(
+            "192.168.3.255",
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.1.50", 22)
+        )
+        assertEquals(
+            "192.168.1.255",
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.0.50", 23)
+        )
+        assertEquals(
+            "192.168.1.127",
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.1.50", 25)
+        )
+        assertEquals(
+            null,
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.1.50", 31)
+        )
+        assertEquals(
+            null,
+            satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("192.168.1.50", 32)
+        )
         assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("127.0.0.1"))
         assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("0.0.0.0"))
         assertEquals(null, satti.ibraheem.network.WakeOnLanUtil.deriveDirectedBroadcast("not-an-ip"))
@@ -671,15 +603,17 @@ class ExampleUnitTest {
 
         val targets = satti.ibraheem.network.WakeOnLanUtil.resolveBroadcastTargets(
             hostIp = "192.168.1.50",
+            subnetPrefixLength = 22,
             fallbackBroadcast = "255.255.255.255",
-            interfaceBroadcasts = listOf("192.168.1.255", "192.168.56.255", "127.255.255.255", "invalid")
+            interfaceBroadcasts = listOf("192.168.3.255", "192.168.56.255", "127.255.255.255", "invalid")
         )
         assertEquals(
-            listOf("192.168.1.255", "192.168.56.255", "255.255.255.255"),
+            listOf("192.168.3.255", "192.168.56.255", "255.255.255.255"),
             targets
         )
     }
 }
+
 
 
 

@@ -29,12 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -115,8 +117,7 @@ fun VlcScreen(
 
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
-        val videoExts = listOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv")
-        vlc.isFullscreen || vlc.subtitleTracks.isNotEmpty() || videoExts.any { lower.endsWith(it) }
+        vlc.isFullscreen || vlc.subtitleTracks.isNotEmpty() || VIDEO_EXTENSIONS.any { lower.endsWith(it) }
     }
 
     // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
@@ -161,6 +162,17 @@ fun VlcScreen(
             )
         }
 
+        // Compact Interactive Demo Switcher Strip
+        if (state.isSimulatedMode) {
+            item {
+                VlcDemoShowcaseStrip(
+                    vlc = vlc,
+                    onCycleSample = actions.onCycleDemoVlc,
+                    onExitDemo = actions.onExitDemo
+                )
+            }
+        }
+
         // Controlled Exponential Backoff Reconnection Banner
         if (state.reconnectionState.isReconnecting || state.reconnectionState.hasExhaustedRetries) {
             item {
@@ -175,7 +187,7 @@ fun VlcScreen(
         if (!vlc.vlcInstanceWarning.isNullOrBlank() || vlc.vlcInstanceCount > 1) {
             item {
                 val fallbackMsg = if (vlc.isConnected) {
-                    "${vlc.vlcInstanceCount} VLC windows open — controlling the first window (port ${vlc.vlcPort ?: state.selectedProfile?.vlcPort ?: 8080})."
+                    "${vlc.vlcInstanceCount} VLC windows open — controlling the first window (port ${vlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080})."
                 } else {
                     "${vlc.vlcInstanceCount} VLC windows open without an active HTTP listener."
                 }
@@ -200,12 +212,12 @@ fun VlcScreen(
         }
 
         // Launch VLC & Media Quick-Launch Card when VLC is Offline
-        if (!vlc.isConnected && !state.isSimulatedMode) {
+        if (!vlc.isConnected) {
             item {
                 VlcOfflineLaunchCard(
                     vlcInstalled = vlc.vlcInstalled,
                     isLaunching = state.isLaunchingVlc,
-                    hasSelectedProfile = state.selectedProfile != null,
+                    hasSelectedProfile = state.effectiveProfile != null,
                     onLaunchVlc = actions.onLaunchVlc,
                     onOpenMediaBrowser = {
                         actions.onBrowseMedia(null)
@@ -559,8 +571,8 @@ private fun VlcTargetHeader(
     onOpenDetails: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    val profile = state.selectedProfile
-    val isOnline = state.isVlcOnline || state.isSimulatedMode
+    val profile = state.effectiveProfile
+    val isOnline = state.isVlcOnline
 
     Row(
         modifier = Modifier
@@ -639,6 +651,87 @@ private fun VlcTargetHeader(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VlcDemoShowcaseStrip(
+    vlc: satti.ibraheem.model.VlcStatus,
+    onCycleSample: () -> Unit,
+    onExitDemo: () -> Unit
+) {
+    val sampleLabel = when {
+        !vlc.isConnected -> "Offline"
+        vlc.subtitleTracks.isEmpty() -> "Music (FLAC)"
+        else -> "Video (MKV)"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PulseAmber.copy(alpha = 0.12f))
+            .border(1.dp, PulseAmber.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("vlc_demo_strip"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Science,
+                contentDescription = null,
+                tint = PulseAmber,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Demo: $sampleLabel",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = PulseAmber,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilledTonalButton(
+                onClick = onCycleSample,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = PulseAmber.copy(alpha = 0.2f),
+                    contentColor = PulseAmber
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("vlc_demo_cycle_chip")
+            ) {
+                Text(
+                    text = "Switch Sample",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+            IconButton(
+                onClick = onExitDemo,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("vlc_demo_exit_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Exit Demo Mode",
+                    tint = PulseRose,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -970,4 +1063,7 @@ fun VlcOfflineLaunchCard(
         }
     }
 }
+
+private val VIDEO_EXTENSIONS = listOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv")
+
 

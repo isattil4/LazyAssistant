@@ -4,25 +4,20 @@ Recommendations for updating the **Lazy Assistant PC Companion Server** (`lazy_a
 
 ---
 
-## 1. Separate Mutable User Data from Application Binaries
+## 1. Separate Mutable User Data from Application Binaries *(Implemented Foundation)*
 
-Right now, `server/config.py` stores configuration and security artifacts relative to `BASE_DIR`:
-- `settings.json`
-- `clients.json` (paired device tokens, roles, aliases)
-- `cert.pem` & `key.pem` (TLS identity used by Android TOFU pinning)
-
-**Recommendation:** Move mutable state to OS-standard per-user data directories so replacing binaries/files never overwrites paired devices or TLS identity:
+`server/config.py` stores configuration, credentials, certificates, and logs in OS-standard per-user data directories (`USER_DATA_DIR`, overridable via `--data-dir` or `LAZY_ASSISTANT_DATA_DIR`) so replacing binaries never overwrites paired devices or TLS identity:
 - **Windows:** `%LOCALAPPDATA%\LazyAssistant\`
 - **macOS:** `~/Library/Application Support/LazyAssistant/`
 - **Linux:** `${XDG_DATA_HOME:-~/.local/share}/lazy-assistant/`
 
-Include a one-time startup migration that moves existing `settings.json`, `clients.json`, `cert.pem`, and `key.pem` from `BASE_DIR` into the user data directory if present. Preserving `cert.pem` across upgrades ensures paired Android phones reconnect without triggering TOFU certificate-mismatch warnings.
+Stored artifacts (`settings.json`, `clients.json`, `cert.pem`, `key.pem`, `lazy_assistant_server.log`) are automatically migrated at startup (`migrate_legacy_user_files()`) if legacy sidecar files exist next to the script/executable. Preserving `cert.pem` across upgrades ensures paired Android phones reconnect without triggering TOFU certificate-mismatch warnings.
 
 ---
 
-## 2. Publish a Signed Release Manifest (`latest.json`)
+## 2. Signed Release Manifest (`latest.json`) *(Implemented)*
 
-Host build artifacts on GitHub Releases (or a CDN) alongside a small JSON manifest checked periodically by the server (e.g., on startup and every 24 hours, with a manual **Check for Updates** button in the web dashboard):
+`server/updates.py` checks a configured `latest.json` manifest (on startup when a feed URL is configured, every `24` hours in the background via `UpdateChecker`, and manually via **Check Now** in the Web Dashboard):
 
 ```json
 {
@@ -45,13 +40,15 @@ Host build artifacts on GitHub Releases (or a CDN) alongside a small JSON manife
       "url": "https://github.com/<org>/<repo>/releases/download/v1.2.0/LazyAssistantServer-linux-x64.tar.gz",
       "sha256": "..."
     }
-  }
+  },
+  "signature": "<base64_ed25519_signature_over_canonical_json>"
 }
 ```
 
-**Security rules:**
-- Always verify **both** the artifact's `sha256` hash and a cryptographic signature on `latest.json` (e.g., **Ed25519** signature with the public key embedded in the server binary) before extracting or running anything.
-- Reject version downgrades (`new_version <= current_version`) unless the user explicitly opts into a rollback.
+**Implemented security rules (`server/updates.py`):**
+- Verifies **Ed25519** signatures (`cryptography` when installed, with a pure-Python RFC 8032 Ed25519 verifier fallback) against the canonical sorted JSON payload (excluding `signature`/`sig`) using the configured verifying public key, alongside artifact `sha256` format validation and artifact checksum verification helper (`verify_artifact_sha256`).
+- Rejects version downgrades and equal versions (`is_newer_version()` requires strict `candidate_version > SERVER_VERSION` semver ordering).
+- Enforces minimum `api_version` compatibility checks and matches the host's platform artifact (`win-x64`, `macos-arm64`, `macos-x64`, `linux-x64`).
 
 ---
 
@@ -60,9 +57,9 @@ Host build artifacts on GitHub Releases (or a CDN) alongside a small JSON manife
 On Windows (and locked shared libraries in general), a running `.exe` or loaded `.pyd`/DLL cannot overwrite itself in place. Choose one of these distribution models depending on target users:
 
 ### Option A: Packaged Desktop Bundle + Two-Stage Updater (Recommended for Windows/macOS End Users)
-- **Packaging:** Use PyInstaller `--onedir` (faster startup than `--onefile`, no temp extraction delay) or **MSIX / Inno Setup** on Windows and a signed `.app` bundle + **Sparkle** on macOS.
-- **Two-stage self-update flow:**
-  1. **Background stage:** While the server keeps running normally, download the new archive to a `staging/` folder under user data, verify the Ed25519 signature + SHA-256, and extract to `staging/app/`.
+- **Packaging *(Implemented for Windows)*:** Built with PyInstaller `--onedir --windowed --noupx` and packaged via Inno Setup (`installer.iss`) with `AppMutex=LazyAssistantSingleInstanceMutex` + `CloseApplications=yes` so upgrades cleanly close a running tray server before replacing binaries. For macOS, ship a signed `.app` bundle + **Sparkle**.
+- **Two-stage self-update flow *(Next Phase)*:**
+  1. **Background stage:** While the server keeps running normally, download the new archive to a `staging/` folder under `USER_DATA_DIR`, verify the Ed25519 signature + SHA-256, and extract to `staging/app/`.
   2. **Trigger:** Notify the user in the Web Dashboard (**"Restart to Update to v1.2.0"**) or auto-apply when idle (if the user enabled auto-updates).
   3. **Handoff:** Spawn a small external updater/launcher executable (`updater.exe` / `updater`) passing `--pid <server_pid>`, `--target <install_dir>`, `--source <staging_dir>`, and `--relaunch <executable>`.
   4. **Graceful shutdown:** Close active WSGI listeners (`server.shutdown()` / `server.server_close()`) and UDP discovery sockets so ports `5000`/`5001` are released immediately, then exit cleanly.
@@ -82,23 +79,23 @@ On Windows (and locked shared libraries in general), a running `.exe` or loaded 
 ## 4. Code Signing to Prevent AV / SmartScreen Quarantine
 
 Unsigned binaries downloaded by an auto-updater are frequently quarantined by Windows Defender SmartScreen or macOS Gatekeeper:
-- **Windows:** Sign both the main server binary (`LazyAssistantServer.exe`) and the external `updater.exe` with **Microsoft Authenticode** (see `BUILD_WINDOWS_EXE.md`).
+- **Windows:** Sign `LazyAssistantServer.exe`, `LazyAssistantSetup.exe`, and any future `updater.exe` with **Microsoft Authenticode** (self-signed LAN or commercial OV/EV / Azure Trusted Signing — see `BUILD_WINDOWS_EXE.md`).
 - **macOS:** Code-sign with Developer ID and notarize via `notarytool`.
 
 ---
 
-## 5. Android App & Server Protocol Compatibility
+## 5. Android App & Server Protocol Compatibility *(Implemented Status Surface)*
 
 Keep Android and PC server updates decoupled so updating one does not break the other:
-- Expose `server_version`, `api_version`, and optional `update_available` metadata in `/status`.
+- `GET /status` exposes `server_version`, `api_version`, and optional `update_available` metadata (`version`, `channel`, `published_at`, `release_notes`, `artifact_url`, `sha256`, `min_android_version_code`) when a verified newer release is detected.
 - Follow **additive-only** JSON responses for endpoints within the same `api_version` (old Android builds ignore unknown fields; new Android builds tolerate missing optional fields with defaults).
 - Only bump `min_android_version_code` or `api_version` for breaking protocol changes, and surface a clear prompt in the Android app if the user needs to update the app or PC server.
 
 ---
 
-## 6. Safe UX Defaults & Channels
+## 6. Safe UX Defaults & Channels *(Implemented)*
 
-- **Update channels:** Offer `stable` (default) and `beta` in `settings.json` / Web Dashboard.
-- **User control:** Provide an update policy toggle (**Auto-install when idle**, **Notify only**, or **Manual**).
-- **Never interrupt active actions:** Wait until active requests, scheduled shutdowns, or streaming SSE actions are idle before applying an automatic restart.
-- **Offline / LAN-only resilience:** Treat update checks as best-effort with short timeouts and fail silently when the PC has no internet access.
+- **Update channels:** `stable` (default) and `beta` persisted in `settings.json` and configurable via Web Dashboard (`/api/web/updates/config`).
+- **User control:** Configurable update policy (`notify` automatic background 24h checks vs. `manual` check-only mode) plus manual `POST /api/web/updates/check`.
+- **Never interrupt active actions:** Future automatic restart/install applies updates only when active requests, scheduled shutdowns, and streaming SSE actions are idle.
+- **Offline / LAN-only resilience:** `UpdateChecker` treats checks as best-effort with a short `4.0s` network timeout and fails gracefully when offline or when no update feed URL is configured.

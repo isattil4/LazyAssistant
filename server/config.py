@@ -377,6 +377,10 @@ class ConfigStore:
             "master_token": "",
             "vlc_media_folders": [],
             "vlc_recent_media": [],
+            "update_channel": "stable",
+            "update_policy": "notify",
+            "update_manifest_url": "",
+            "update_public_key": "",
         }
 
     @staticmethod

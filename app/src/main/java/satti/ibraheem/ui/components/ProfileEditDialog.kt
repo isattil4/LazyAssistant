@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
@@ -81,6 +82,7 @@ import satti.ibraheem.util.CryptoUtil
 fun ProfileEditDialog(
     initialProfile: PcProfile? = null,
     autoStartScan: Boolean = false,
+    isSimulatedMode: Boolean = false,
     onSave: (PcProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -94,6 +96,7 @@ fun ProfileEditDialog(
     var name by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.name ?: "Desktop PC") }
     var host by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.host ?: "192.168.1.100") }
     var agentPort by rememberSaveable(initialProfile?.id) { mutableStateOf((initialProfile?.agentPort ?: 5000).toString()) }
+    var subnetPrefixLength by rememberSaveable(initialProfile?.id) { mutableStateOf((initialProfile?.subnetPrefixLength ?: 24).toString()) }
     var macAddress by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.macAddress ?: "") }
     var isWolEnabled by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.isWolEnabled ?: true) }
     var osType by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.osType ?: OsType.WINDOWS) }
@@ -120,12 +123,16 @@ fun ProfileEditDialog(
         discoveredPcs = emptyList()
         autoConfiguredBanner = null
         coroutineScope.launch {
-            discoveryRepo.scanForPcs(
-                timeoutMs = 3500L,
-                onPcFound = { pc ->
-                    discoveredPcs = (discoveredPcs + pc).distinctBy { it.ip }
-                }
-            )
+            if (isSimulatedMode) {
+                discoveredPcs = listOf(DemoSimulationDefaults.defaultDiscoveredPc())
+            } else {
+                discoveryRepo.scanForPcs(
+                    timeoutMs = 3500L,
+                    onPcFound = { pc ->
+                        discoveredPcs = (discoveredPcs + pc).distinctBy { it.ip }
+                    }
+                )
+            }
             isScanning = false
             hasScanned = true
         }
@@ -187,8 +194,9 @@ fun ProfileEditDialog(
                         name = pc.hostname
                         host = pc.ip
                         agentPort = pc.port.toString()
+                        subnetPrefixLength = pc.subnetPrefixLength.toString()
                         osType = pc.osType
-                        autoConfiguredBanner = "${pc.hostname} (${pc.ip})"
+                        autoConfiguredBanner = "${pc.hostname} (${pc.ip}/${pc.subnetPrefixLength})"
                         hostError = false
                     }
                 )
@@ -220,17 +228,34 @@ fun ProfileEditDialog(
                     colors = textFieldColors()
                 )
 
-                OutlinedTextField(
-                    value = agentPort,
-                    onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Agent Port") },
-                    placeholder = { Text("5000") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pc_agent_port_input"),
-                    colors = textFieldColors()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = agentPort,
+                        onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Agent Port") },
+                        placeholder = { Text("5000") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pc_agent_port_input"),
+                        colors = textFieldColors()
+                    )
+
+                    OutlinedTextField(
+                        value = subnetPrefixLength,
+                        onValueChange = { subnetPrefixLength = it.filter { ch -> ch.isDigit() }.take(2) },
+                        label = { Text("Subnet /CIDR") },
+                        placeholder = { Text("24") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .testTag("pc_subnet_prefix_input"),
+                        colors = textFieldColors()
+                    )
+                }
 
                 // Wake-on-LAN (WOL) Configuration Card
                 Card(
@@ -542,6 +567,7 @@ fun ProfileEditDialog(
                         return@Button
                     }
                     val validAgentPort = agentPort.toIntOrNull() ?: 5000
+                    val validPrefix = subnetPrefixLength.toIntOrNull()?.coerceIn(1, 32) ?: 24
 
                     val profile = PcProfile(
                         id = initialProfile?.id ?: 0L,
@@ -555,9 +581,9 @@ fun ProfileEditDialog(
                         osType = osType,
                         isDefault = isDefault,
                         authToken = authToken.trim(),
-                        isE2eeEnabled = false,
-                        encryptionKey = "",
-                        useHttps = true
+                        useHttps = true,
+                        role = initialProfile?.role ?: "admin",
+                        subnetPrefixLength = validPrefix
                     )
                     onSave(profile)
                     onDismiss()
