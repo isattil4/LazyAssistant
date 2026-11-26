@@ -173,11 +173,19 @@ def _install_flask_test_shim_if_missing():
         return Response(str(result), status=200)
 
     class Flask:
-        def __init__(self, import_name):
+        def __init__(self, import_name, static_folder="static", static_url_path="/static"):
             self.import_name = import_name
+            self.static_folder = static_folder
             self._before_request_funcs = []
             self._routes = []
             self._errorhandlers = {}
+            if static_folder is not None:
+                prefix = (static_url_path or "/static").rstrip("/") or "/static"
+
+                def _default_static_404(filename=""):
+                    return Response("Not found", status=404, mimetype="text/plain")
+
+                self._routes.append((f"{prefix}/<path:filename>", {"GET"}, _default_static_404))
 
         def before_request(self, fn):
             self._before_request_funcs.append(fn)
@@ -1872,6 +1880,7 @@ class ServerIntegrationTests(unittest.TestCase):
             _cancel_pending_power_timer(abort_windows=False)
 
     def test_static_dashboard_assets_and_guards(self):
+        self.assertIsNone(getattr(lazy_assistant_server.app, "static_folder", "unset"))
         expected = {
             "dashboard.css": "text/css",
             "dashboard.js": "application/javascript",

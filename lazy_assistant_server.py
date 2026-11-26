@@ -180,7 +180,7 @@ def _acquire_windows_app_mutex():
 
 
 def create_app():
-    flask_app = Flask(__name__)
+    flask_app = Flask(__name__, static_folder=None)
     register_auth_hooks(flask_app)
     register_mobile_routes(flask_app)
     register_web_routes(flask_app)
