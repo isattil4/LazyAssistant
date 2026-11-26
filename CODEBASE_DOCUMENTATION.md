@@ -207,6 +207,9 @@ python lazy_assistant_server.py
 | `--no-tray` | — | `False` | Force headless server mode without system tray icon. |
 | `--pick-folder` | — | `False` | Internal helper mode to launch a clean Tk folder picker subprocess. |
 
+### Version Management (`version.json` & `scripts/bump_version.py`)
+`version.json` is the single source of truth for both the Android app (`versionName`, `versionCode` read in `app/build.gradle.kts`) and the PC companion server (`SERVER_VERSION` in `server/config.py`). Run `python3 scripts/bump_version.py --both --patch` (or `--app` / `--server` independently) to bump versions and automatically sync `app/build.gradle.kts`, `server/config.py`, `version_info.txt`, and `installer.iss`.
+
 ### Building & Signing the Windows `.exe` & Installer
 See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md) for the complete PyInstaller (`--onedir --windowed --noupx`), `app_icon.ico`, `version_info.txt`, `installer.iss` (Inno Setup 6), and Microsoft Authenticode (`signtool.exe`) instructions.
 

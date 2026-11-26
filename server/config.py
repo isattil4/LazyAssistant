@@ -29,7 +29,36 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = _PROJECT_ROOT
 
-SERVER_VERSION = "1.0.4"
+_DEFAULT_SERVER_VERSION = "1.0.4"
+
+
+def resolve_server_version(fallback=_DEFAULT_SERVER_VERSION):
+    """Load the server version string from root/bundled version.json with safe fallback."""
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "version.json"))
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        candidates.append(os.path.join(exe_dir, "version.json"))
+        candidates.append(os.path.join(exe_dir, "_internal", "version.json"))
+    candidates.append(os.path.join(_PROJECT_ROOT, "version.json"))
+
+    for candidate in candidates:
+        if not os.path.isfile(candidate):
+            continue
+        try:
+            with open(candidate, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+            srv_ver = str((payload.get("server") or {}).get("version", "")).strip()
+            if srv_ver:
+                return srv_ver
+        except Exception:
+            pass
+    return fallback
+
+
+SERVER_VERSION = resolve_server_version()
 API_VERSION = 1
 DEFAULT_PORT = 5000
 DEFAULT_TOKEN = ""

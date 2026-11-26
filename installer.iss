@@ -3,15 +3,17 @@
 ;   1. Build the --onedir distribution with PyInstaller:
 ;        python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
 ;          --icon=app_icon.ico --version-file=version_info.txt `
-;          --add-data "server/static;server/static" `
+;          --add-data "server/static;server/static" --add-data "version.json;." `
 ;          --collect-submodules pystray --collect-submodules PIL `
 ;          --name LazyAssistantServer lazy_assistant_server.py
 ;   2. (Optional / Recommended) Sign dist\LazyAssistantServer\LazyAssistantServer.exe with signtool.exe.
-;   3. Compile this script with Inno Setup 6 (ISCC.exe installer.iss).
+;   3. Compile this script with Inno Setup 6 (ISCC.exe installer.iss or ISCC.exe /DMyAppVersion=x.y.z installer.iss).
 ;   4. Sign the resulting dist\installer\LazyAssistantSetup.exe with signtool.exe.
 
 #define MyAppName "Lazy Assistant Companion"
-#define MyAppVersion "1.0.4"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.4"
+#endif
 #define MyAppPublisher "Lazy Assistant"
 #define MyAppExeName "LazyAssistantServer.exe"
 #define MyAppMutexName "LazyAssistantSingleInstanceMutex"

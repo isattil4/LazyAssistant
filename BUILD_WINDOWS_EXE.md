@@ -37,9 +37,19 @@ This guide explains how to package `lazy_assistant_server.py` into a standalone 
 
 ---
 
-## 3. Recommended PyInstaller Metadata (`version_info.txt`)
+## 3. Unified Version Metadata (`version.json` & `version_info.txt`)
 
-Adding PE version metadata reduces antivirus/SmartScreen false positives and displays proper file details in Windows **Properties > Details**. `version_info.txt` (matching `1.0.4.0`):
+Versions for both the Android app (`versionName`, `versionCode`) and PC companion server (`SERVER_VERSION`, `version_info.txt`, `installer.iss`) are managed from **`version.json`** at the repository root:
+```powershell
+# Bump both Android + Server together (auto-increments Android versionCode)
+python scripts/bump_version.py --both --patch
+
+# Or bump only one platform independently (API compatibility uses API_VERSION = 1)
+python scripts/bump_version.py --server 1.0.5
+python scripts/bump_version.py --app --patch
+```
+
+Adding PE version metadata reduces antivirus/SmartScreen false positives and displays proper file details in Windows **Properties > Details**. `version_info.txt` (kept in sync by `scripts/bump_version.py`, matching `1.0.4.0`):
 
 ```python
 VSVersionInfo(
@@ -84,6 +94,7 @@ python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
   --add-data "server/static;server/static" `
+  --add-data "version.json;." `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
@@ -96,12 +107,13 @@ python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
   --add-data "server/static;server/static" `
+  --add-data "version.json;." `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
   lazy_assistant_server.py
 ```
-> *Note*: On macOS/Linux PyInstaller builds, use a colon separator instead of a semicolon: `--add-data "server/static:server/static"`.
+> *Note*: On macOS/Linux PyInstaller builds, use a colon separator instead of a semicolon: `--add-data "server/static:server/static" --add-data "version.json:."`.
 
 > **Important Flags & CLI Options:**
 > - Using `python -m PyInstaller` guarantees PyInstaller uses the **same** Python environment/venv where `pystray` and `pillow` were installed via `pip`.

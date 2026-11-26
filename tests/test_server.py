@@ -2155,6 +2155,64 @@ class ServerIntegrationTests(unittest.TestCase):
             ).get_json()["updates"]
         self.assertEqual(off_resp["status"], "offline")
 
+    def test_version_files_consistency_and_bump_script(self):
+        import re
+        import shutil
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        version_meta = json.loads((root / "version.json").read_text(encoding="utf-8"))
+        android_ver = version_meta["android"]["versionName"]
+        android_code = int(version_meta["android"]["versionCode"])
+        server_ver = version_meta["server"]["version"]
+
+        self.assertEqual(SERVER_VERSION, server_ver)
+
+        # Verify installer.iss, version_info.txt, server/config.py, and app/build.gradle.kts match version.json
+        iss_text = (root / "installer.iss").read_text(encoding="utf-8")
+        self.assertIn(f'#define MyAppVersion "{server_ver}"', iss_text)
+
+        vi_text = (root / "version_info.txt").read_text(encoding="utf-8")
+        m_parts = server_ver.split("-")[0].split(".")
+        self.assertIn(f"filevers=({m_parts[0]}, {m_parts[1]}, {m_parts[2]}, 0)", vi_text)
+        self.assertIn(f"StringStruct('FileVersion', '{m_parts[0]}.{m_parts[1]}.{m_parts[2]}.0')", vi_text)
+
+        gradle_text = (root / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('rootProject.file("version.json")', gradle_text)
+        self.assertIsNotNone(re.search(rf'resolvedVersionCode\s*=.*\?:\s*{android_code}\b', gradle_text))
+        self.assertIn(f'"{android_ver}"', gradle_text)
+
+        # Exercise scripts/bump_version.py in an isolated temp workspace
+        sys.path.insert(0, str(root / "scripts"))
+        try:
+            import bump_version
+        finally:
+            sys.path.pop(0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            (tmp_root / "app").mkdir()
+            (tmp_root / "server").mkdir()
+            for rel in ("version.json", "version_info.txt", "installer.iss", "app/build.gradle.kts", "server/config.py"):
+                shutil.copy2(root / rel, tmp_root / rel)
+
+            # 1. Android-only bump increments versionCode and leaves server untouched
+            res_app = bump_version.apply_version_updates(tmp_root, android_version="1.1.0")
+            self.assertEqual(res_app["android"]["versionName"], "1.1.0")
+            self.assertEqual(res_app["android"]["versionCode"], android_code + 1)
+            self.assertEqual(res_app["server"]["version"], server_ver)
+
+            # 2. Server-only bump updates config.py, version_info.txt, installer.iss and leaves Android untouched
+            res_srv = bump_version.apply_version_updates(tmp_root, server_version="2.3.4")
+            self.assertEqual(res_srv["server"]["version"], "2.3.4")
+            self.assertEqual(res_srv["android"]["versionName"], "1.1.0")
+            self.assertEqual(res_srv["android"]["versionCode"], android_code + 1)
+            self.assertIn('#define MyAppVersion "2.3.4"', (tmp_root / "installer.iss").read_text(encoding="utf-8"))
+            self.assertIn("filevers=(2, 3, 4, 0)", (tmp_root / "version_info.txt").read_text(encoding="utf-8"))
+            self.assertIn('_DEFAULT_SERVER_VERSION = "2.3.4"', (tmp_root / "server" / "config.py").read_text(encoding="utf-8"))
+            self.assertIn(f'?: {android_code + 1}', (tmp_root / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
+            self.assertIn('?: "1.1.0"', (tmp_root / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
