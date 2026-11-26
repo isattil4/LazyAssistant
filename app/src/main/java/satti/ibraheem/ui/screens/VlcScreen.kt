@@ -150,7 +150,7 @@ fun VlcScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 16.dp)
             ) {
         // Target Header Card
