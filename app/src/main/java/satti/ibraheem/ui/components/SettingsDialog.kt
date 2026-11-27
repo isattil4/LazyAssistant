@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.components.settings.AboutSettingsSection
 import satti.ibraheem.ui.components.settings.AppearanceSettingsSection
 import satti.ibraheem.ui.components.settings.DiagnosticsSettingsSection
 import satti.ibraheem.ui.components.settings.HapticsSettingsSection
@@ -337,6 +338,8 @@ fun SettingsDialog(
                                 onSetLogLevel = actions.onSetLogLevel,
                                 onViewLogs = { showLoggingDialog = true }
                             )
+
+                            AboutSettingsSection()
                         }
                     }
                 }

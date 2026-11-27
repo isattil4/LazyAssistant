@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.ButtonDefaults
@@ -389,6 +390,35 @@ fun VlcTrackSelectorSheet(
                         )
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PulseCardBgElevated)
+                    .border(0.8.dp, PulseBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .testTag("vlc_subtitle_scale_sync_hint"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = null,
+                    tint = TextMutedDark,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Tracked from app commands — value may differ if changed directly in VLC (uses 10% steps).",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = TextMutedDark,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))

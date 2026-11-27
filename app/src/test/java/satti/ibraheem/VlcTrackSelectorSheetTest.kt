@@ -33,8 +33,10 @@ import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 import satti.ibraheem.ui.actions.DashboardActions
+import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.components.PowerConfirmationDialog
+import satti.ibraheem.ui.components.SettingsDialog
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
 import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
 import satti.ibraheem.ui.screens.DashboardScreen
@@ -704,5 +706,71 @@ class VlcTrackSelectorSheetTest {
         composeRule.waitForIdle()
 
         assertEquals(45, confirmedDelay)
+    }
+
+    @Test
+    fun vlcTrackSelectorSheet_showsSubtitleScaleSyncHint() {
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            subtitleScalePercent = 125
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcTrackSelectorSheet(
+                    show = true,
+                    vlc = status,
+                    onDismiss = {},
+                    onSetAudioTrack = {},
+                    onSetSubtitleTrack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_subtitle_scale_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_subtitle_scale_sync_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Tracked from app commands — value may differ if changed directly in VLC (uses 10% steps)."
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsDialog_systemCategoryShowsAboutSectionWithAppVersion() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_settings_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_app_version_badge").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_app_version_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("v${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        composeRule.onNodeWithText("${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+            .assertIsDisplayed()
     }
 }
