@@ -11,7 +11,7 @@
 ;   4. Sign the resulting dist\installer\LazyAssistantSetup.exe with signtool.exe.
 
 #define MyAppName "Lazy Assistant Companion"
-#define MyAppVersion "1.0.5"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Lazy Assistant"
 #define MyAppExeName "LazyAssistantServer.exe"
 #define MyAppMutexName "LazyAssistantSingleInstanceMutex"
