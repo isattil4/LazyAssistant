@@ -1,5 +1,8 @@
 <resources>
     <string name="app_name">Lazy Assistant</string>
+    <string name="app_tagline">Local Wi-Fi PC &amp; VLC remote companion</string>
+
+    <!-- Quick Settings Tiles & Notifications -->
     <string name="tile_sleep_label">Sleep PC</string>
     <string name="tile_mute_label">Mute PC</string>
     <string name="tile_hibernate_label">Hibernate PC</string>
@@ -9,4 +12,437 @@
     <string name="notif_channel_power_schedule">Scheduled Power &amp; VLC Timers</string>
     <string name="notif_channel_power_warning">Power Timer Warnings</string>
     <string name="notif_action_cancel">Cancel</string>
+
+    <!-- Common Actions & Labels -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_save">Save</string>
+    <string name="common_done">Done</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_reset">Reset</string>
+    <string name="common_default">Default</string>
+    <string name="common_selected">Selected</string>
+    <string name="common_offline">Offline</string>
+    <string name="common_demo">Demo</string>
+    <string name="common_partial">Partial</string>
+    <string name="common_guest_badge">GUEST</string>
+    <string name="common_admin_badge">ADMIN</string>
+    <string name="common_seconds_short">%1$ds</string>
+    <string name="common_percent">%1$d%%</string>
+
+    <!-- Navigation & Top Bar -->
+    <string name="nav_control">Control</string>
+    <string name="nav_vlc">VLC</string>
+    <string name="nav_devices">Devices</string>
+    <string name="nav_guide">Guide</string>
+    <string name="topbar_logo_cd">Lazy Assistant Logo</string>
+    <string name="topbar_select_pc">Select PC</string>
+    <string name="topbar_choose_pc_cd">Choose PC</string>
+    <string name="topbar_manage_computers">+ Manage Computers</string>
+    <string name="topbar_settings_cd">Settings</string>
+    <string name="topbar_latency_ms">%1$dms</string>
+
+    <!-- Settings Dialog & Categories -->
+    <string name="settings_close_cd">Close Settings</string>
+    <string name="settings_title">App Settings</string>
+    <string name="settings_subtitle">Theme, quick tiles, haptics &amp; pairing</string>
+    <string name="settings_cat_all">All</string>
+    <string name="settings_cat_theme">Theme</string>
+    <string name="settings_cat_controls">Controls</string>
+    <string name="settings_cat_pairing">Pairing</string>
+    <string name="settings_cat_system">System</string>
+    <string name="settings_edit_device_name_title">Edit Remote Device Name</string>
+    <string name="settings_device_friendly_name_label">Device Friendly Name</string>
+
+    <!-- About Section -->
+    <string name="about_section_title">ABOUT</string>
+    <string name="about_version_badge">v%1$s</string>
+    <string name="about_app_version_label">App Version</string>
+    <string name="about_app_version_value">%1$s (Build %2$d)</string>
+    <string name="about_pc_companion_label">PC Companion</string>
+    <string name="about_companion_version_demo">v%1$s [Demo]</string>
+    <string name="about_companion_connected_unknown">Connected (version unknown)</string>
+    <string name="about_companion_not_connected">Not connected</string>
+    <string name="about_update_available">PC Update Available: v%1$s (%2$s)</string>
+    <string name="about_requires_android_build">Requires Android app build %1$d+</string>
+    <string name="about_view_release">View Release</string>
+    <string name="about_unable_open_release">Unable to open release link</string>
+    <string name="about_version_mismatch_hint">Version mismatch: PC companion is v%1$s while app is v%2$s. Update both sides for full feature parity.</string>
+    <string name="about_checking_updates">Checking PC Updates...</string>
+    <string name="about_check_pc_update">Check for PC Update</string>
+    <string name="about_check_update_connect_hint">Connect to your PC companion to check for server updates.</string>
+    <string name="about_check_update_admin_hint">Admin role required to trigger a PC companion update check.</string>
+    <string name="about_copy_diagnostics">Copy Version &amp; Diagnostics</string>
+    <string name="about_diagnostics_label">Lazy Assistant Diagnostics</string>
+    <string name="about_diagnostics_copied">Version &amp; diagnostics copied</string>
+    <string name="about_clipboard_unavailable">Clipboard unavailable</string>
+
+    <!-- Appearance Settings -->
+    <string name="appearance_section_title">APPEARANCE &amp; THEME</string>
+    <string name="appearance_amoled_title">AMOLED Dark Mode</string>
+    <string name="appearance_amoled_desc_dark">Pure black (#000000) surfaces for OLED battery savings</string>
+    <string name="appearance_amoled_desc_light">Applies pure black (#000000) whenever dark mode is active</string>
+    <string name="appearance_dynamic_color_title">Dynamic Color (Material You)</string>
+    <string name="appearance_dynamic_color_desc">Adapt app accents and surfaces to your Android wallpaper palette</string>
+    <string name="appearance_dynamic_color_unsupported">Requires Android 12 or higher</string>
+    <string name="appearance_theme_mode_header">THEME MODE PREFERENCE</string>
+    <string name="appearance_theme_auto">Auto</string>
+    <string name="appearance_theme_light">Light</string>
+    <string name="appearance_theme_dark">Dark</string>
+    <string name="appearance_portrait_title">Lock to Portrait Mode</string>
+    <string name="appearance_portrait_desc_on">Orientation is locked to portrait mode (auto-rotation disabled)</string>
+    <string name="appearance_portrait_desc_off">Lock display strictly to portrait orientation and prevent auto-rotation</string>
+
+    <!-- Quick Tiles Settings -->
+    <string name="qs_section_title">QUICK SETTINGS TILES</string>
+    <string name="qs_require_unlock_title">Require Device Unlock</string>
+    <string name="qs_require_unlock_on">Quick tiles will prompt to unlock phone before sending commands to PC</string>
+    <string name="qs_require_unlock_off">Quick tiles can be activated directly from phone lockscreen without unlocking</string>
+    <string name="qs_shutdown_delay_title">Quick Shutdown Delay</string>
+    <string name="qs_shutdown_delay_subtitle">Delay countdown before PC powers off from notification shade tile</string>
+    <string name="qs_shutdown_fine_tune">Fine Tune Shutdown Delay</string>
+    <string name="qs_decrease_shutdown_cd">Decrease shutdown delay</string>
+    <string name="qs_increase_shutdown_cd">Increase shutdown delay</string>
+    <string name="qs_restart_delay_title">Quick Restart Delay</string>
+    <string name="qs_restart_delay_subtitle">Delay countdown before PC restarts when triggered from Quick Settings tile</string>
+    <string name="qs_restart_fine_tune">Fine Tune Restart Delay</string>
+    <string name="qs_decrease_restart_cd">Decrease restart delay</string>
+    <string name="qs_increase_restart_cd">Increase restart delay</string>
+    <string name="qs_immediate_zero">Immediate (0s)</string>
+
+    <!-- Haptics Settings -->
+    <string name="haptics_section_title">HAPTIC FEEDBACK</string>
+    <string name="haptics_enable_title">Enable Haptics</string>
+    <string name="haptics_enable_desc">Vibrations on taps, volume sliders, and power actions</string>
+    <string name="haptics_intensity_header">VIBRATION INTENSITY</string>
+    <string name="haptics_buttons_title">Buttons &amp; Controls</string>
+    <string name="haptics_buttons_desc">Play/pause, next, mute, and steppers</string>
+    <string name="haptics_sliders_title">Volume &amp; Timeline Sliders</string>
+    <string name="haptics_sliders_desc">Tactile tick during scrubbing</string>
+    <string name="haptics_power_title">Power Commands</string>
+    <string name="haptics_power_desc">Strong pulse for Shutdown, Sleep &amp; WOL</string>
+
+    <!-- Monitoring & Diagnostics Settings -->
+    <string name="monitoring_section_title">CONNECTION MONITORING</string>
+    <string name="monitoring_auto_heartbeat_title">Auto-Heartbeat Status</string>
+    <string name="monitoring_auto_heartbeat_desc">Periodically ping PC to detect online/offline state</string>
+    <string name="monitoring_polling_interval">POLLING INTERVAL</string>
+    <string name="monitoring_fine_tune">Fine Tune Interval</string>
+    <string name="monitoring_decrease_cd">Decrease interval</string>
+    <string name="monitoring_increase_cd">Increase interval</string>
+    <string name="monitoring_demo_title">Interactive Demo Mode</string>
+    <string name="monitoring_demo_desc">Simulates PC and VLC responses when testing without a physical PC nearby</string>
+    <string name="diagnostics_section_title">DIAGNOSTICS &amp; LOGGING</string>
+    <string name="diagnostics_debug_title">Debug Mode</string>
+    <string name="diagnostics_debug_on">Capturing network requests, pairing events, and heartbeat telemetry</string>
+    <string name="diagnostics_debug_off">Paused — enable Debug Mode to capture new app &amp; network logs</string>
+    <string name="diagnostics_verbosity_header">LOGGING VERBOSITY LEVEL</string>
+    <string name="diagnostics_verbosity_desc">Filter messages displayed and stored in the application log buffer</string>
+    <string name="diagnostics_view_logs">View App &amp; System Messages (%1$d)</string>
+
+    <!-- Pairing Settings -->
+    <string name="pairing_section_title">MULTI-DEVICE &amp; REMOTE PAIRING</string>
+    <string name="pairing_this_device">This Remote Device</string>
+    <string name="pairing_device_meta">%1$s • ID: %2$s...</string>
+    <string name="pairing_sse_connected">Live Pub/Sub Stream Connected (v%1$d)</string>
+    <string name="pairing_sse_idle">Polling / Idle Standby Mode</string>
+    <string name="pairing_change_name">Change Remote Name</string>
+    <string name="pairing_pair_header">PAIR DEVICE (ADMIN PRIVILEGES)</string>
+    <string name="pairing_pair_desc">Enter the 4-digit PIN displayed on the PC server terminal or logs to authorize administrative power controls.</string>
+    <string name="pairing_demo_pin_hint">Demo PINs: 4242 (Admin) · 0000 (Guest)</string>
+    <string name="pairing_pin_label">4-digit PIN</string>
+    <string name="pairing_pair_button">Pair</string>
+    <string name="pairing_invite_qr">Invite via QR</string>
+    <string name="pairing_scan_qr">Scan QR Code</string>
+    <string name="pairing_connected_remotes">CONNECTED REMOTES (%1$d)</string>
+    <string name="pairing_refresh_clients_cd">Refresh connected devices</string>
+    <string name="pairing_no_clients">No other active remotes registered with PC server.</string>
+    <string name="pairing_remote_client_fallback">Remote Client</string>
+    <string name="pairing_you_suffix">(You)</string>
+    <string name="pairing_client_status_active">Active</string>
+    <string name="pairing_client_status_idle">Idle</string>
+    <string name="pairing_client_meta">%1$s • %2$s • %3$s</string>
+    <string name="pairing_revoke">Revoke</string>
+
+    <!-- VLC Settings Card -->
+    <string name="vlc_settings_title">VLC PLAYBACK CONTROLS</string>
+    <string name="vlc_settings_seek_title">Rewind / Fast-Forward Step</string>
+    <string name="vlc_settings_seek_desc">Time skipped when tapping rewind or forward buttons in VLC remote</string>
+    <string name="vlc_settings_seek_badge">±%1$ds</string>
+    <string name="vlc_settings_custom_seek">Custom Seek Interval</string>
+    <string name="vlc_settings_decrease_seek_cd">Decrease seek time</string>
+    <string name="vlc_settings_increase_seek_cd">Increase seek time</string>
+
+    <!-- Connection Status Dialog & Cards -->
+    <string name="conn_dialog_title">Connection Status</string>
+    <string name="conn_dialog_no_target">No Target PC</string>
+    <string name="conn_banner_all_title">All Services Connected</string>
+    <string name="conn_banner_all_sub">Companion Agent &amp; VLC HTTP reachable</string>
+    <string name="conn_banner_partial_title">Partial Connection</string>
+    <string name="conn_banner_partial_companion">Companion online, VLC offline</string>
+    <string name="conn_banner_partial_vlc">VLC online, Companion offline</string>
+    <string name="conn_banner_offline_title">Disconnected / Standby</string>
+    <string name="conn_banner_offline_sub">Cannot reach %1$s</string>
+    <string name="conn_banner_target_host">target host</string>
+    <string name="conn_banner_sim_title">Simulator Demo Mode</string>
+    <string name="conn_banner_sim_sub">Using simulated response for testing</string>
+    <string name="conn_security_rejection_title">SECURITY REJECTION / MODE MISMATCH</string>
+    <string name="conn_retrust_cert">Re-trust PC Certificate</string>
+    <string name="conn_service_companion">PC Companion Agent</string>
+    <string name="conn_companion_update_notice">PC companion update v%1$s (%2$s) is available. See Settings → About or PC tray.</string>
+    <string name="conn_service_vlc">VLC Media Player</string>
+    <string name="conn_vlc_proxied">Proxied via Agent :%1$d</string>
+    <string name="conn_heartbeat_every">Auto-heartbeat: Every %1$ds</string>
+    <string name="conn_heartbeat_paused">Auto-heartbeat: Paused</string>
+    <string name="conn_checked_just_now">Checked just now</string>
+    <string name="conn_checked_ago">Checked %1$ds ago</string>
+    <string name="conn_checking">Checking...</string>
+    <string name="conn_test_connection">Test Connection</string>
+    <string name="conn_setup_guide">Setup Guide</string>
+    <string name="conn_latency_ms">%1$d ms</string>
+    <string name="conn_api_security_title">API Security</string>
+    <string name="conn_tier_https">HTTPS TLS</string>
+    <string name="conn_tier_token">TOKEN AUTH</string>
+    <string name="conn_tier_open">OPEN LAN</string>
+    <string name="conn_checklist_title">Connection Checklist:</string>
+    <string name="conn_checklist_1">1. Make sure PC and phone are on the same Wi-Fi.</string>
+    <string name="conn_checklist_2">2. Start Lazy Assistant on your PC (or run lazy_assistant_server.py).</string>
+    <string name="conn_checklist_3">3. Allow Lazy Assistant through Windows Firewall if prompted.</string>
+
+    <!-- Dashboard Screen & Cards -->
+    <string name="dashboard_power_header">POWER CONTROL</string>
+    <string name="dashboard_power_guest_sub">Admin access required</string>
+    <string name="dashboard_power_admin_sub">Remote shutdown, hibernate, and session management</string>
+    <string name="dashboard_quick_controls">QUICK CONTROLS</string>
+    <string name="dashboard_edit_layout">Edit Layout</string>
+    <string name="dashboard_drop_here">DROP HERE (POSITION %1$d)</string>
+    <string name="dashboard_target_pc_fallback">Target PC</string>
+    <string name="dashboard_no_target">No Target Selected</string>
+    <string name="dashboard_tap_add_pc">Tap to add PC</string>
+    <string name="dashboard_tls_cd">TLS secured connection</string>
+    <string name="dashboard_refresh_cd">Refresh connection status</string>
+    <string name="dashboard_sim_online">Simulator (8ms)</string>
+    <string name="dashboard_sim_standby">Simulator (Standby)</string>
+    <string name="dashboard_connected_ms">Connected (%1$dms)</string>
+    <string name="dashboard_partial_ms">Partial (%1$dms)</string>
+    <string name="dashboard_pc_agent">PC Agent</string>
+    <string name="dashboard_mode_mismatch_title">CONNECTION MODE MISMATCH</string>
+    <string name="dashboard_mode_mismatch_cd">Mode Mismatch Warning</string>
+    <string name="dashboard_edit_pc_profile">Edit PC Profile</string>
+    <string name="dashboard_wake_wol">Wake PC via Wake-on-LAN</string>
+    <string name="dashboard_timer_scheduled">%1$s Scheduled</string>
+    <string name="dashboard_timer_executing">Executing in %1$s</string>
+
+    <!-- Dashboard Onboarding & Demo Banner -->
+    <string name="onboarding_title">Connect Your PC</string>
+    <string name="onboarding_body">Launch Lazy Assistant Server on your computer, then scan its pairing QR code or search your local network to unlock power, audio, brightness, and VLC controls.</string>
+    <string name="onboarding_scan_qr">Scan Server QR Code</string>
+    <string name="onboarding_scan_lan">Scan LAN or Add Manually</string>
+    <string name="onboarding_try_demo">Try Interactive Demo</string>
+    <string name="onboarding_footer">Explore power timers, Wake-on-LAN, brightness, and VLC controls without a PC.</string>
+    <string name="demo_banner_title">INTERACTIVE DEMO</string>
+    <string name="demo_banner_exit">Exit Demo</string>
+    <string name="demo_banner_collapse_cd">Collapse Demo Controls</string>
+    <string name="demo_banner_expand_cd">Expand Demo Controls</string>
+    <string name="demo_role_admin">Role: Admin</string>
+    <string name="demo_role_guest">Role: Guest</string>
+    <string name="demo_pc_online">PC: Online</string>
+    <string name="demo_pc_standby">PC: Standby</string>
+    <string name="demo_vlc_label">VLC: %1$s</string>
+    <string name="demo_displays_2x">Displays: 2x</string>
+    <string name="demo_displays_na">Displays: N/A</string>
+    <string name="demo_timer_chip">65s Timer</string>
+    <string name="demo_reset_chip">Reset Demo</string>
+
+    <!-- Power Grid & Confirmation Dialog -->
+    <string name="power_guest_banner">Power Controls Disabled (Admin access required)</string>
+    <string name="power_hide_controls_cd">Hide locked controls</string>
+    <string name="power_show_controls_cd">Show locked controls</string>
+    <string name="power_shutdown">Shutdown</string>
+    <string name="power_shutdown_sub">Turn off PC safely</string>
+    <string name="power_hibernate">Hibernate</string>
+    <string name="power_hibernate_sub">Save session to disk</string>
+    <string name="power_admin_only">Admin only</string>
+    <string name="power_sleep">Sleep</string>
+    <string name="power_restart">Restart</string>
+    <string name="power_lock_pc">Lock PC</string>
+    <string name="power_locked_cd">Locked</string>
+    <string name="power_confirm_title">Confirm %1$s</string>
+    <string name="power_confirm_target">Target: %1$s</string>
+    <string name="power_admin_req_title">Admin Authorization Required</string>
+    <string name="power_admin_req_body">This device is connected as Guest. Power operations (%1$s) are restricted to Admin devices. Enter the PC\'s 4-digit PIN in App Settings to pair as Admin.</string>
+    <string name="power_confirm_shutdown">Are you sure you want to shut down this computer? Any unsaved files may be lost.</string>
+    <string name="power_confirm_hibernate">Are you sure you want to hibernate this computer? Current sessions and windows will be saved to disk before powering down.</string>
+    <string name="power_confirm_sleep">Put this computer into sleep standby mode?</string>
+    <string name="power_confirm_restart">Are you sure you want to restart this computer? Any unsaved work may be lost.</string>
+    <string name="power_confirm_lock">Lock the user session on this computer?</string>
+    <string name="power_confirm_wol">Broadcast Wake-on-LAN magic packet to wake this computer?</string>
+    <string name="power_schedule_timer">SCHEDULE TIMER</string>
+    <string name="power_timer_custom">Custom</string>
+    <string name="power_timer_minus5">-5m</string>
+    <string name="power_timer_plus5">+5m</string>
+    <string name="power_timer_minutes">Minutes</string>
+    <string name="power_timer_exec_hm">Executes in %1$dh %2$dm (%3$d min)</string>
+    <string name="power_timer_exec_m">Executes in %1$d min</string>
+    <string name="power_timer_range_error">Enter 1–1440 min (up to 24 hours)</string>
+    <string name="power_admin_privileges_required">Admin Privileges Required</string>
+    <string name="power_schedule_action">Schedule %1$s</string>
+    <string name="power_execute_action">Execute %1$s</string>
+
+    <!-- Volume, Brightness, Media & Quick VLC Dashboard Cards -->
+    <string name="volume_icon_cd">System Volume Icon</string>
+    <string name="volume_muted">MUTED</string>
+    <string name="volume_master_title">PC Master Volume</string>
+    <string name="volume_mute">Mute</string>
+    <string name="volume_unmute">Unmute</string>
+    <string name="brightness_icon_cd">Display Brightness Icon</string>
+    <string name="brightness_unsupported">Unsupported</string>
+    <string name="brightness_disabled_sub">Hardware control disabled</string>
+    <string name="brightness_all_displays_count">All Displays (%1$d)</string>
+    <string name="brightness_all_displays">All Displays</string>
+    <string name="brightness_monitor_title">Monitor Brightness</string>
+    <string name="brightness_dim">Dim (25%)</string>
+    <string name="brightness_max">Max (100%)</string>
+    <string name="brightness_min_cd">Min Brightness</string>
+    <string name="brightness_max_cd">Max Brightness</string>
+    <string name="brightness_off">Off</string>
+    <string name="brightness_fallback_unsupported">Display brightness control is not supported by this PC\'s hardware or connected display.</string>
+    <string name="media_cd">System Media Controls</string>
+    <string name="media_title">Universal Media Remote</string>
+    <string name="media_subtitle">Windows System-Wide Media Keys</string>
+    <string name="media_global_badge">GLOBAL</string>
+    <string name="media_prev_cd">Previous Track</string>
+    <string name="media_play_pause_cd">Play or Pause Media</string>
+    <string name="media_next_cd">Next Track</string>
+    <string name="media_stop_cd">Stop Playback</string>
+    <string name="media_compat_hint">Controls Spotify, YouTube, Chrome, Apple Music, Tidal &amp; PC Players</string>
+    <string name="vlc_quick_no_media">No media playing</string>
+    <string name="vlc_quick_open_full_cd">Open Full VLC Remote</string>
+    <string name="vlc_quick_vol">VLC Vol: %1$d%%</string>
+    <string name="vlc_quick_vol_boost">VLC Vol: %1$d%% (BOOST)</string>
+    <string name="vlc_play">Play</string>
+    <string name="vlc_pause">Pause</string>
+
+    <!-- VLC Screen & Sheets -->
+    <string name="vlc_header_label">VLC • %1$s</string>
+    <string name="vlc_ready">Ready</string>
+    <string name="vlc_refresh_cd">Refresh VLC Connection</string>
+    <string name="vlc_demo_strip_label">Demo: %1$s</string>
+    <string name="vlc_demo_switch_sample">Switch Sample</string>
+    <string name="vlc_demo_exit_cd">Exit Demo Mode</string>
+    <string name="vlc_reconnecting_in">Reconnecting in %1$ds...</string>
+    <string name="vlc_reconnect_exhausted">Auto-reconnect exhausted (%1$d attempts)</string>
+    <string name="vlc_reconnect_attempt">Attempt %1$d of %2$d with exponential backoff</string>
+    <string name="vlc_reconnect_lost">Connection lost after %1$d attempts. Tap Refresh.</string>
+    <string name="vlc_instances_offline_multi">VLC HTTP Offline (%1$d Windows Open)</string>
+    <string name="vlc_instances_offline_single">VLC HTTP Interface Disabled</string>
+    <string name="vlc_instances_open_multi">%1$d VLC Windows Open</string>
+    <string name="vlc_instances_notice">VLC Instance Notice</string>
+    <string name="vlc_end_action_countdown">%1$s in %2$ds</string>
+    <string name="vlc_end_action_armed">On Finish: %1$s Armed</string>
+    <string name="vlc_end_action_finished">Playback finished (%1$s). Tap Cancel to abort.</string>
+    <string name="vlc_end_action_grace">%1$s • %2$ds grace countdown</string>
+    <string name="vlc_offline_title_installed">VLC is offline on your PC</string>
+    <string name="vlc_offline_title_missing">VLC not detected on PC</string>
+    <string name="vlc_offline_desc_no_pc">Add or select a PC in Devices to launch VLC or browse media.</string>
+    <string name="vlc_offline_desc_installed">Launch VLC remotely with HTTP control enabled, or open a file or stream URL straight into VLC.</string>
+    <string name="vlc_offline_desc_missing">Install VLC Media Player on your PC to enable remote launch and playback.</string>
+    <string name="vlc_launching">Launching...</string>
+    <string name="vlc_launch_button">Launch VLC</string>
+    <string name="vlc_not_detected_button">VLC Not Detected</string>
+    <string name="vlc_open_media_button">Open Media</string>
+    <string name="vlc_badge_video">VIDEO STREAM</string>
+    <string name="vlc_badge_audio">AUDIO TRACK</string>
+    <string name="vlc_no_media_loaded">No media loaded</string>
+    <string name="vlc_chip_subtitles">Subtitles</string>
+    <string name="vlc_chip_playlist">Playlist</string>
+    <string name="vlc_chip_timer_on">%1$s On</string>
+    <string name="vlc_chip_on_finish">On Finish</string>
+    <string name="vlc_chip_browse">Browse &amp; Stream</string>
+    <string name="vlc_chip_tools">Video Tools</string>
+    <string name="vlc_ctrl_stop_cd">Stop</string>
+    <string name="vlc_ctrl_fullscreen_cd">Toggle Fullscreen</string>
+    <string name="vlc_ctrl_seek_interval">Seek Interval</string>
+    <string name="vlc_ctrl_volume_title">VLC Player Volume</string>
+    <string name="vlc_ctrl_volume_boost_sub">Audio Boost Active (up to 200%)</string>
+    <string name="vlc_ctrl_volume_std_sub">Standard Volume (0-100%)</string>
+    <string name="vlc_ctrl_volume_boost_val">%1$d%% BOOST</string>
+    <string name="vlc_ctrl_volume_max">200% Max</string>
+    <string name="vlc_ctrl_speed_title">Playback Speed</string>
+
+    <!-- VLC Track Selector Sheet -->
+    <string name="vlc_tracks_title">Subtitles &amp; Audio</string>
+    <string name="vlc_tracks_subtitle">Switch subtitles, adjust subtitle text scale, or select an audio stream</string>
+    <string name="vlc_tracks_subtitles_header">SUBTITLES</string>
+    <string name="vlc_tracks_subtitles_empty">No subtitle streams detected for current media</string>
+    <string name="vlc_tracks_subtitle_unreported">Active subtitle state is not reported by VLC — tap a track or Disable Subtitles to sync</string>
+    <string name="vlc_tracks_subtitle_disable">Disable Subtitles</string>
+    <string name="vlc_tracks_scale_header">SUBTITLE TEXT SCALE</string>
+    <string name="vlc_tracks_scale_down_cd">Decrease subtitle text scale</string>
+    <string name="vlc_tracks_scale_smaller">Smaller</string>
+    <string name="vlc_tracks_scale_reset_cd">Reset subtitle text scale to 100%</string>
+    <string name="vlc_tracks_scale_up_cd">Increase subtitle text scale</string>
+    <string name="vlc_tracks_scale_larger">Larger</string>
+    <string name="vlc_tracks_scale_sync_hint">Tracked from app commands — value may differ if changed directly in VLC (uses 10% steps).</string>
+    <string name="vlc_tracks_audio_header">AUDIO STREAMS</string>
+    <string name="vlc_tracks_audio_empty">No audio streams detected for current media</string>
+
+    <!-- VLC End Action Sheet -->
+    <string name="vlc_end_sheet_title">Sleep / Shutdown on Finish</string>
+    <string name="vlc_end_sheet_subtitle">Automatically run a PC power action when VLC finishes</string>
+    <string name="vlc_end_sheet_admin_req">Admin role required to schedule PC power actions. Pair via Admin QR or PIN on your PC.</string>
+    <string name="vlc_end_sheet_when_header">WHEN TO TRIGGER</string>
+    <string name="vlc_end_sheet_after_track_sub">Triggers when the current video or track ends (pauses next track cleanly)</string>
+    <string name="vlc_end_sheet_after_playlist_sub">Triggers when VLC reaches the end of the queue and stops</string>
+    <string name="vlc_end_sheet_repeat_one_warn">Repeat One is enabled in VLC — the current track will loop instead of finishing.</string>
+    <string name="vlc_end_sheet_repeat_loop_warn">Repeat or Loop is enabled in VLC — playback will repeat instead of stopping.</string>
+    <string name="vlc_end_sheet_power_header">PC POWER ACTION</string>
+    <string name="vlc_end_sheet_grace_note">A 30-second cancellable countdown starts as soon as playback finishes so you can abort before the PC powers off.</string>
+    <string name="vlc_end_sheet_update_btn">Update Finish Timer (%1$s)</string>
+    <string name="vlc_end_sheet_arm_btn">Arm %1$s Timer</string>
+    <string name="vlc_end_sheet_cancel_btn">Cancel Active Finish Timer</string>
+
+    <!-- VLC Tools & Playlist Sheets -->
+    <string name="vlc_tools_title">VLC Video Tools</string>
+    <string name="vlc_tools_subtitle">Adjust video aspect ratio and crop frame presets</string>
+    <string name="vlc_tools_aspect_header">ASPECT RATIO</string>
+    <string name="vlc_tools_cycle">Cycle</string>
+    <string name="vlc_tools_crop_header">VIDEO CROP</string>
+    <string name="vlc_tools_cycle_value">Cycle (%1$s)</string>
+    <string name="vlc_playlist_title">VLC Playlist</string>
+    <string name="vlc_playlist_count">%1$d items queued</string>
+    <string name="vlc_playlist_clear_all">Clear all</string>
+    <string name="vlc_playlist_refresh_cd">Refresh Playlist</string>
+    <string name="vlc_playlist_loading">Loading playlist...</string>
+    <string name="vlc_playlist_empty">No items found in VLC playlist</string>
+    <string name="vlc_playlist_playing_badge">PLAYING</string>
+    <string name="vlc_playlist_remove_cd">Remove %1$s from playlist</string>
+
+    <!-- Profiles Screen & Backup Dialog -->
+    <string name="profiles_header">TARGET COMPUTERS</string>
+    <string name="profiles_count">%1$d saved computer profiles</string>
+    <string name="profiles_backup_cd">Backup or Restore Profiles</string>
+    <string name="profiles_scan_qr">Scan QR</string>
+    <string name="profiles_scan_lan">Scan LAN</string>
+    <string name="profiles_add">Add</string>
+    <string name="profiles_add_cd">Add PC Manually</string>
+    <string name="backup_title">PROFILE BACKUP &amp; RESTORE</string>
+    <string name="backup_subtitle">Export and import your configured PC setups via JSON</string>
+    <string name="backup_close_cd">Close Dialog</string>
+    <string name="backup_tab_export">Export Backup</string>
+    <string name="backup_tab_import">Import Backup</string>
+    <string name="backup_ready_count">%1$d computer profile(s) ready to export</string>
+    <string name="backup_copied">Copied!</string>
+    <string name="backup_copy_json">Copy JSON</string>
+    <string name="backup_share">Share Backup</string>
+    <string name="backup_paste_label">Paste Backup JSON</string>
+    <string name="backup_paste_button">Paste from Clipboard</string>
+    <string name="backup_valid_found">Valid Backup: Found %1$d profile(s)</string>
+    <string name="backup_invalid_json">Invalid JSON backup format</string>
+    <string name="backup_import_mode">IMPORT MODE</string>
+    <string name="backup_merge_title">Merge with existing profiles</string>
+    <string name="backup_merge_desc">Keep existing profiles and add imported ones</string>
+    <string name="backup_replace_title">Replace all existing profiles</string>
+    <string name="backup_replace_desc">Overwrite existing database with the imported profiles</string>
+    <string name="backup_restore_count">Restore %1$d Profiles</string>
+    <string name="backup_paste_to_restore">Paste Valid Backup to Restore</string>
 </resources>

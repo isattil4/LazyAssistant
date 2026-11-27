@@ -289,7 +289,8 @@ class MainActivity : ComponentActivity() {
                         onScanQr = { viewModel.connectFromQrPayload(it) },
                         onToggleDebugMode = { viewModel.setDebugMode(it) },
                         onSetLogLevel = { viewModel.setLogLevel(it) },
-                        onClearLogs = { viewModel.clearLogs() }
+                        onClearLogs = { viewModel.clearLogs() },
+                        onCheckCompanionUpdate = { viewModel.checkForCompanionUpdate() }
                     )
                 }
 

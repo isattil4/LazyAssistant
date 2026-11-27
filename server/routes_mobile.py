@@ -123,6 +123,22 @@ def register_mobile_routes(app):
             status_payload["update_available"] = update_summary
         return jsonify(status_payload)
 
+    @app.route("/updates/check", methods=["POST"])
+    @require_admin("Checking for PC Companion updates")
+    def check_mobile_updates():
+        snap = update_checker.check_for_updates(force=True)
+        update_summary = update_checker.get_mobile_update_summary()
+        payload = {
+            "status": snap.get("status", "idle"),
+            "current_version": snap.get("current_version", SERVER_VERSION),
+            "api_version": snap.get("api_version", API_VERSION),
+            "last_checked_at": snap.get("last_checked_at"),
+            "error": snap.get("error"),
+        }
+        if update_summary is not None:
+            payload["update_available"] = update_summary
+        return jsonify(payload), 200
+
     @app.route("/events", methods=["GET"])
     def system_events_stream():
         client_queue = queue.Queue(maxsize=50)

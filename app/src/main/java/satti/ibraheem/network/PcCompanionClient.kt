@@ -47,6 +47,13 @@ data class CompanionUpdateInfo(
     val url: String = ""
 )
 
+data class CompanionUpdateCheckResult(
+    val status: String,
+    val currentVersion: String? = null,
+    val availableUpdate: CompanionUpdateInfo? = null,
+    val error: String? = null
+)
+
 class PcCompanionClient(
     private val client: OkHttpClient = NetworkClientProvider.sharedClient,
     private val sseClient: OkHttpClient = NetworkClientProvider.sharedSseClient
@@ -90,23 +97,7 @@ class PcCompanionClient(
             val apiVersion = if (json.has("api_version")) {
                 json.optInt("api_version", -1).takeIf { it > 0 }
             } else null
-            val updateObj = json.optJSONObject("update_available")
-            val availableUpdate = updateObj?.let { upd ->
-                val ver = upd.optString("version", "").trim()
-                if (ver.isNotEmpty()) {
-                    val minBuild = if (upd.has("min_android_version_code") && !upd.isNull("min_android_version_code")) {
-                        upd.optInt("min_android_version_code", -1).takeIf { it > 0 }
-                    } else null
-                    CompanionUpdateInfo(
-                        version = ver,
-                        channel = upd.optString("channel", "stable").ifBlank { "stable" },
-                        publishedAt = upd.optString("published_at", ""),
-                        releaseNotes = upd.optString("release_notes", ""),
-                        minAndroidVersionCode = minBuild,
-                        url = upd.optString("url", "")
-                    )
-                } else null
-            }
+            val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
 
             val mismatch = if (isAuth && profile.authToken.isBlank()) {
                 "Server requires an Auth Token, but none is configured in your app profile."
@@ -597,7 +588,59 @@ class PcCompanionClient(
         }
     )
 
+    suspend fun checkCompanionUpdates(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<CompanionUpdateCheckResult> = withContext(Dispatchers.IO) {
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/updates/check",
+            jsonBody = "{}",
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val body = response.body?.string() ?: "{}"
+            val json = try {
+                JSONObject(body)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val status = json.optString("status", "idle").trim().ifBlank { "idle" }
+            val currentVersion = json.optString("current_version", "").trim().takeIf { it.isNotEmpty() }
+            val error = json.optString("error", "").trim().takeIf { it.isNotEmpty() && !json.isNull("error") }
+            val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
+            CompanionUpdateCheckResult(
+                status = status,
+                currentVersion = currentVersion,
+                availableUpdate = availableUpdate,
+                error = error
+            )
+        }
+    }
+
     companion object {
+        internal fun parseCompanionUpdateInfo(upd: JSONObject?): CompanionUpdateInfo? {
+            if (upd == null) return null
+            val ver = upd.optString("version", "").trim()
+            if (ver.isEmpty()) return null
+            val minBuild = if (upd.has("min_android_version_code") && !upd.isNull("min_android_version_code")) {
+                upd.optInt("min_android_version_code", -1).takeIf { it > 0 }
+            } else null
+            return CompanionUpdateInfo(
+                version = ver,
+                channel = upd.optString("channel", "stable").ifBlank { "stable" },
+                publishedAt = upd.optString("published_at", ""),
+                releaseNotes = upd.optString("release_notes", ""),
+                minAndroidVersionCode = minBuild,
+                url = upd.optString("url", "")
+            )
+        }
+
         internal fun parseScheduledPowerAction(raw: String?): PowerAction? {
             return when (raw?.trim()?.lowercase()) {
                 "shutdown" -> PowerAction.SHUTDOWN

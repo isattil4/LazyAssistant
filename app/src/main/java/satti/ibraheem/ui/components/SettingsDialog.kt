@@ -339,7 +339,10 @@ fun SettingsDialog(
                                 onViewLogs = { showLoggingDialog = true }
                             )
 
-                            AboutSettingsSection(state = state)
+                            AboutSettingsSection(
+                                state = state,
+                                onCheckCompanionUpdate = actions.onCheckCompanionUpdate
+                            )
                         }
                     }
                 }

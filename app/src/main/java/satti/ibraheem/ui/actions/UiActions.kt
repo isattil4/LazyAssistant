@@ -123,5 +123,6 @@ data class SettingsActions(
     val onScanQr: (QrConnectionPayload) -> Unit = {},
     val onToggleDebugMode: (Boolean) -> Unit = {},
     val onSetLogLevel: (LogLevel) -> Unit = {},
-    val onClearLogs: () -> Unit = {}
+    val onClearLogs: () -> Unit = {},
+    val onCheckCompanionUpdate: () -> Unit = {}
 )

@@ -3,19 +3,16 @@ package satti.ibraheem.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
-import satti.ibraheem.data.PcProfileEntity
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.data.VlcMediaRepository
@@ -33,7 +30,6 @@ import satti.ibraheem.service.VlcMediaNotificationManager
 import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.HapticIntensity
-import satti.ibraheem.util.ProfileBackupUtil
 import satti.ibraheem.util.QrConnectionPayload
 
 class LazyAssViewModel(
@@ -91,6 +87,34 @@ class LazyAssViewModel(
         }
     )
 
+    private val vlcControlCoordinator = VlcControlCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        vlcPlaybackRepo = vlcPlaybackRepo,
+        onTriggerClickHaptic = ::triggerClickHaptic,
+        onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
+        onTriggerPowerHaptic = ::triggerPowerHaptic,
+        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+        onTriggerErrorHaptic = ::triggerErrorHaptic,
+        onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
+        onShowNotification = ::showNotification
+    )
+
+    private val profileCoordinator = ProfileCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        isAppInForeground = _isAppInForeground.asStateFlow(),
+        prefsRepo = prefsRepo,
+        dao = dao,
+        vlcPlaybackRepo = vlcPlaybackRepo,
+        powerScheduleRepo = powerScheduleRepo,
+        connectionCoordinator = connectionCoordinator,
+        onTriggerClickHaptic = ::triggerClickHaptic,
+        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+        onTriggerErrorHaptic = ::triggerErrorHaptic,
+        onShowNotification = ::showNotification
+    )
+
     init {
         systemControlCoordinator = SystemControlCoordinator(
             scope = viewModelScope,
@@ -108,30 +132,11 @@ class LazyAssViewModel(
             onWakeOnLanSent = { connectionCoordinator.startWakeReconnectPolling() }
         )
         NetworkClientProvider.init(application)
-        observeVlcTargetSync()
+        vlcControlCoordinator.startObserving()
         observeSettings()
-        observeProfiles()
-        observePlaybackState()
+        profileCoordinator.observeProfiles()
         initDeviceIdentity()
         connectionCoordinator.startHeartbeat()
-    }
-
-    private fun observeVlcTargetSync() {
-        viewModelScope.launch {
-            _uiState
-                .map { it.selectedProfile to it.isSimulatedMode }
-                .distinctUntilChanged()
-                .collect { (profile, simulated) ->
-                    vlcPlaybackRepo.setActiveProfile(profile, simulated)
-                }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.commandErrors.collect { errMsg ->
-                triggerErrorHaptic()
-                connectionCoordinator.handleRejectionError(errMsg)
-                showNotification(errMsg, isError = true)
-            }
-        }
     }
 
     fun setForegroundState(inForeground: Boolean) {
@@ -212,128 +217,6 @@ class LazyAssViewModel(
                 } else {
                     connectionCoordinator.clearDemoTelemetryIfNoProfile()
                 }
-            }
-        }
-    }
-
-    private fun observeProfiles() {
-        viewModelScope.launch {
-            dao.getAllProfiles().distinctUntilChanged().collectLatest { entities ->
-                if (!prefsRepo.hasInitializedProfiles()) {
-                    prefsRepo.markProfilesInitialized()
-                }
-                if (entities.isEmpty()) {
-                    _uiState.update { current ->
-                        if (current.demoModeUserExplicitlyEnabled) {
-                            current.copy(
-                                profiles = emptyList(),
-                                selectedProfile = null
-                            )
-                        } else {
-                            current.copy(
-                                profiles = emptyList(),
-                                selectedProfile = null,
-                                isCompanionOnline = false,
-                                companionLatencyMs = null,
-                                companionServerVersion = null,
-                                companionApiVersion = null,
-                                companionUpdateAvailable = null,
-                                isSseConnected = false,
-                                connectionError = null,
-                                scheduledShutdownSecondsRemaining = null
-                            )
-                        }
-                    }
-                    connectionCoordinator.stopSystemEventStream()
-                    connectionCoordinator.stopVlcEventStream()
-                    vlcPlaybackRepo.setActiveProfile(null, _uiState.value.demoModeUserExplicitlyEnabled)
-                    if (!_uiState.value.demoModeUserExplicitlyEnabled) {
-                        powerScheduleRepo.clearLocalTimer()
-                        connectionCoordinator.clearDemoTelemetryIfNoProfile()
-                    } else {
-                        connectionCoordinator.populateDemoTelemetry()
-                    }
-                } else {
-                    val domainProfiles = entities.map { it.toDomain() }
-                    val currentSelected = _uiState.value.selectedProfile
-                    val selected = domainProfiles.find { it.id == currentSelected?.id }
-                        ?: domainProfiles.find { it.isDefault }
-                        ?: domainProfiles.firstOrNull()
-
-                    val isSimulated = _uiState.value.demoModeUserExplicitlyEnabled
-                    val profileChanged = currentSelected == null ||
-                        currentSelected.id != selected?.id ||
-                        currentSelected.host != selected?.host ||
-                        currentSelected.agentPort != selected?.agentPort ||
-                        currentSelected.useHttps != selected?.useHttps ||
-                        currentSelected.authToken != selected?.authToken
-
-                    val repoOutOfSync = vlcPlaybackRepo.activeProfile != selected ||
-                        vlcPlaybackRepo.isSimulatedMode != isSimulated
-
-                    _uiState.update {
-                        it.copy(
-                            profiles = domainProfiles,
-                            selectedProfile = selected,
-                            isSimulatedMode = isSimulated
-                        )
-                    }
-
-                    if (profileChanged || repoOutOfSync) {
-                        vlcPlaybackRepo.setActiveProfile(selected, isSimulated)
-                    }
-
-                    if (profileChanged) {
-                        connectionCoordinator.resetTrackingForProfileSwitch()
-                        if (_isAppInForeground.value) {
-                            refreshConnectionStatus(isManual = false)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun observePlaybackState() {
-        viewModelScope.launch {
-            vlcPlaybackRepo.vlcStatus.collectLatest { status ->
-                _uiState.update { current ->
-                    current.copy(
-                        vlcStatus = status,
-                        isVlcOnline = status.isConnected,
-                        vlcLatencyMs = status.latencyMs ?: current.vlcLatencyMs
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.playlist.collectLatest { list ->
-                _uiState.update { it.copy(vlcPlaylist = list) }
-            }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.isLoadingPlaylist.collectLatest { loading ->
-                _uiState.update { it.copy(isLoadingPlaylist = loading) }
-            }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.reconnectionState.collectLatest { recon ->
-                _uiState.update { it.copy(reconnectionState = recon) }
-            }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.mediaBrowseResult.collectLatest { browse ->
-                _uiState.update { it.copy(vlcMediaBrowse = browse) }
-            }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.isBrowsingMedia.collectLatest { loading ->
-                _uiState.update { it.copy(isBrowsingVlcMedia = loading) }
-            }
-        }
-        viewModelScope.launch {
-            vlcPlaybackRepo.isLaunchingVlc.collectLatest { launching ->
-                _uiState.update { it.copy(isLaunchingVlc = launching) }
             }
         }
     }
@@ -533,7 +416,7 @@ class LazyAssViewModel(
         triggerClickHaptic()
     }
 
-    // --- CONNECTION MONITORING & PAIRING DELEGATES ---
+    // --- CONNECTION MONITORING, UPDATES & PAIRING DELEGATES ---
 
     fun selectProfile(profile: PcProfile) = connectionCoordinator.selectProfile(profile)
 
@@ -546,6 +429,8 @@ class LazyAssViewModel(
 
     fun refreshConnectionStatus(isManual: Boolean = false) =
         connectionCoordinator.refreshConnectionStatus(isManual)
+
+    fun checkForCompanionUpdate() = connectionCoordinator.checkForCompanionUpdate()
 
     fun dismissModeMismatchWarning() {
         _uiState.update { it.copy(modeMismatchWarning = null) }
@@ -613,266 +498,84 @@ class LazyAssViewModel(
 
     // --- VLC PLAYER DELEGATES ---
 
-    fun syncVlcNotification() = vlcPlaybackRepo.syncNotification()
+    fun syncVlcNotification() = vlcControlCoordinator.syncNotification()
 
-    fun vlcTogglePlayPause() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.togglePlayPause()
-    }
+    fun vlcTogglePlayPause() = vlcControlCoordinator.togglePlayPause()
 
-    fun vlcStop() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.stop()
-    }
+    fun vlcStop() = vlcControlCoordinator.stop()
 
-    fun vlcNext() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.next()
-    }
+    fun vlcNext() = vlcControlCoordinator.next()
 
-    fun vlcPrevious() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.previous()
-    }
+    fun vlcPrevious() = vlcControlCoordinator.previous()
 
-    fun vlcSeekDelta(deltaSeconds: Int) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.seekDelta(deltaSeconds)
-    }
+    fun vlcSeekDelta(deltaSeconds: Int) = vlcControlCoordinator.seekDelta(deltaSeconds)
 
-    fun vlcSeekPosition(fraction: Float) {
-        triggerSliderTickHaptic()
-        vlcPlaybackRepo.seekPosition(fraction)
-    }
+    fun vlcSeekPosition(fraction: Float) = vlcControlCoordinator.seekPosition(fraction)
 
-    fun vlcSetVolume(percent: Int) {
-        triggerSliderTickHaptic()
-        vlcPlaybackRepo.setVolume(percent)
-    }
+    fun vlcSetVolume(percent: Int) = vlcControlCoordinator.setVolume(percent)
 
-    fun vlcToggleFullscreen() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.toggleFullscreen()
-    }
+    fun vlcToggleFullscreen() = vlcControlCoordinator.toggleFullscreen()
 
-    fun vlcSetPlaybackRate(rate: Float) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.setPlaybackRate(rate)
-    }
+    fun vlcSetPlaybackRate(rate: Float) = vlcControlCoordinator.setPlaybackRate(rate)
 
-    fun fetchVlcPlaylist() = vlcPlaybackRepo.fetchPlaylist()
+    fun fetchVlcPlaylist() = vlcControlCoordinator.fetchPlaylist()
 
-    fun playVlcPlaylistItem(itemId: String) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.playPlaylistItem(itemId)
-    }
+    fun playVlcPlaylistItem(itemId: String) = vlcControlCoordinator.playPlaylistItem(itemId)
 
-    fun removeVlcPlaylistItem(itemId: String) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.removePlaylistItem(itemId)
-    }
+    fun removeVlcPlaylistItem(itemId: String) = vlcControlCoordinator.removePlaylistItem(itemId)
 
-    fun clearVlcPlaylist() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.clearPlaylist()
-        showNotification("Playlist cleared")
-    }
+    fun clearVlcPlaylist() = vlcControlCoordinator.clearPlaylist()
 
-    fun setVlcAudioTrack(trackId: Int) {
-        triggerClickHaptic()
-        _uiState.update { it.copy(selectedAudioTrackId = trackId) }
-        vlcPlaybackRepo.setAudioTrack(trackId)
-        val trackName = _uiState.value.vlcStatus.audioTracks.find { it.id == trackId }?.name
-        showNotification(if (trackName != null) "Audio: $trackName" else "Audio track changed")
-    }
+    fun setVlcAudioTrack(trackId: Int) = vlcControlCoordinator.setAudioTrack(trackId)
 
-    fun setVlcSubtitleTrack(trackId: Int) {
-        triggerClickHaptic()
-        _uiState.update { it.copy(selectedSubtitleTrackId = trackId) }
-        vlcPlaybackRepo.setSubtitleTrack(trackId)
-        val trackName = _uiState.value.vlcStatus.subtitleTracks.find { it.id == trackId }?.name
-        showNotification(
-            when {
-                trackId < 0 -> "Subtitles disabled"
-                trackName != null -> "Subtitles: $trackName"
-                else -> "Subtitle track changed"
-            }
-        )
-    }
+    fun setVlcSubtitleTrack(trackId: Int) = vlcControlCoordinator.setSubtitleTrack(trackId)
 
-    fun setVlcSubtitleScale(scalePercent: Int) {
-        triggerClickHaptic()
-        val clamped = scalePercent.coerceIn(10, 500)
-        vlcPlaybackRepo.setSubtitleScale(clamped)
-        showNotification("Subtitle scale: $clamped%")
-    }
+    fun setVlcSubtitleScale(scalePercent: Int) = vlcControlCoordinator.setSubtitleScale(scalePercent)
 
-    fun stepVlcSubtitleScale(deltaPercent: Int) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.stepSubtitleScale(deltaPercent)
-    }
+    fun stepVlcSubtitleScale(deltaPercent: Int) = vlcControlCoordinator.stepSubtitleScale(deltaPercent)
 
-    fun resetVlcSubtitleScale() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.resetSubtitleScale()
-        showNotification("Subtitle scale reset to 100%")
-    }
+    fun resetVlcSubtitleScale() = vlcControlCoordinator.resetSubtitleScale()
 
-    fun setVlcAspectRatio(ratio: String) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.setAspectRatio(ratio)
-        val displayLabel = if (ratio.equals("default", ignoreCase = true)) "Default" else ratio
-        showNotification("Aspect ratio: $displayLabel")
-    }
+    fun setVlcAspectRatio(ratio: String) = vlcControlCoordinator.setAspectRatio(ratio)
 
-    fun cycleVlcAspectRatio() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.cycleAspectRatio()
-    }
+    fun cycleVlcAspectRatio() = vlcControlCoordinator.cycleAspectRatio()
 
-    fun cycleVlcCrop() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.cycleCrop()
-    }
+    fun cycleVlcCrop() = vlcControlCoordinator.cycleCrop()
 
-    fun resetVlcCrop() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.resetCrop()
-    }
+    fun resetVlcCrop() = vlcControlCoordinator.resetCrop()
 
-    private fun notifyOperationResult(success: Boolean, message: String) {
-        if (success) {
-            triggerSuccessHaptic()
-            showNotification(message, isError = false)
-        } else {
-            triggerErrorHaptic()
-            showNotification(message, isError = true)
-        }
-    }
+    fun launchVlcOnPc() = vlcControlCoordinator.launchVlcOnPc()
 
-    fun launchVlcOnPc() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.launchVlc(::notifyOperationResult)
-    }
+    fun browseVlcMedia(folder: String? = null) = vlcControlCoordinator.browseMedia(folder)
 
-    fun browseVlcMedia(folder: String? = null) {
-        vlcPlaybackRepo.browseMedia(folder)
-    }
+    fun removeVlcRecentMedia(target: String, mediaType: String) =
+        vlcControlCoordinator.removeRecentMedia(target, mediaType)
 
-    fun removeVlcRecentMedia(target: String, mediaType: String) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.removeRecentMedia(target, mediaType)
-    }
+    fun clearVlcRecentMedia() = vlcControlCoordinator.clearRecentMedia()
 
-    fun clearVlcRecentMedia() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.clearRecentMedia()
-        showNotification("Recent list cleared")
-    }
+    fun openVlcMediaPath(path: String, enqueue: Boolean = false) =
+        vlcControlCoordinator.openMediaPath(path, enqueue)
 
-    fun openVlcMediaPath(path: String, enqueue: Boolean = false) {
-        triggerClickHaptic()
-        vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
-    }
+    fun openVlcStreamUrl(url: String, enqueue: Boolean = false) =
+        vlcControlCoordinator.openStreamUrl(url, enqueue)
 
-    fun openVlcStreamUrl(url: String, enqueue: Boolean = false) {
-        val cleaned = url.trim()
-        if (cleaned.isBlank()) {
-            showNotification("Enter a valid stream URL.", isError = true)
-            return
-        }
-        triggerClickHaptic()
-        vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue, onResult = ::notifyOperationResult)
-    }
+    fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) =
+        vlcControlCoordinator.armEndAction(action, mode)
 
-    fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        val state = _uiState.value
-        if (!state.isSimulatedMode && !state.deviceRole.equals("admin", ignoreCase = true)) {
-            triggerErrorHaptic()
-            showNotification("Admin role required to schedule PC power actions.", isError = true)
-            return
-        }
-        triggerPowerHaptic()
-        vlcPlaybackRepo.armEndAction(action, mode, onResult = ::notifyOperationResult)
-    }
+    fun cancelVlcEndAction() = vlcControlCoordinator.cancelEndAction()
 
-    fun cancelVlcEndAction() {
-        triggerClickHaptic()
-        vlcPlaybackRepo.cancelEndAction(::notifyOperationResult)
-    }
+    // --- PROFILE CRUD & BACKUP DELEGATES ---
 
-    // --- PROFILE CRUD & BACKUP ---
+    fun exportProfilesJson(): String = profileCoordinator.exportProfilesJson()
 
-    fun exportProfilesJson(): String = ProfileBackupUtil.exportToJson(_uiState.value.profiles)
+    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) =
+        profileCoordinator.importProfiles(imported, replaceExisting)
 
-    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (replaceExisting) {
-                    dao.deleteAllProfiles()
-                }
-                var hasDefault = false
-                val entities = imported.mapIndexed { idx, p ->
-                    val makeDefault = if (!hasDefault && (p.isDefault || (idx == 0 && replaceExisting))) {
-                        hasDefault = true
-                        true
-                    } else {
-                        false
-                    }
-                    PcProfileEntity.fromDomain(p.copy(id = 0, isDefault = makeDefault))
-                }
-                dao.insertAll(entities)
-                triggerSuccessHaptic()
-                showNotification("Successfully imported ${imported.size} PC profile(s)!")
-            } catch (e: Exception) {
-                triggerErrorHaptic()
-                showNotification("Failed to import profiles: ${e.localizedMessage ?: "Database error"}", isError = true)
-            }
-        }
-    }
+    fun saveProfile(profile: PcProfile) = profileCoordinator.saveProfile(profile)
 
-    fun saveProfile(profile: PcProfile) {
-        triggerClickHaptic()
-        viewModelScope.launch {
-            val entity = PcProfileEntity.fromDomain(profile)
-            if (profile.id == 0L) {
-                val newId = dao.insertProfile(entity)
-                if (profile.isDefault) {
-                    dao.clearDefaultFlags()
-                    dao.setDefaultProfile(newId)
-                }
-                showNotification("Added PC profile: ${profile.name}")
-            } else {
-                dao.updateProfile(entity)
-                if (profile.isDefault) {
-                    dao.clearDefaultFlags()
-                    dao.setDefaultProfile(profile.id)
-                }
-                showNotification("Updated PC profile: ${profile.name}")
-            }
-            if (!_uiState.value.demoModeUserExplicitlyEnabled) {
-                _uiState.update { it.copy(isSimulatedMode = false) }
-                refreshConnectionStatus(isManual = false)
-            }
-        }
-    }
+    fun deleteProfile(profile: PcProfile) = profileCoordinator.deleteProfile(profile)
 
-    fun deleteProfile(profile: PcProfile) {
-        triggerClickHaptic()
-        viewModelScope.launch {
-            dao.deleteProfile(PcProfileEntity.fromDomain(profile))
-            showNotification("Deleted ${profile.name}")
-        }
-    }
-
-    fun setDefaultProfile(profile: PcProfile) {
-        triggerClickHaptic()
-        viewModelScope.launch {
-            dao.clearDefaultFlags()
-            dao.setDefaultProfile(profile.id)
-            showNotification("${profile.name} set as primary PC")
-        }
-    }
+    fun setDefaultProfile(profile: PcProfile) = profileCoordinator.setDefaultProfile(profile)
 
     // --- NOTIFICATIONS, LOGGING & NAVIGATION ---
 

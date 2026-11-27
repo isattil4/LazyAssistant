@@ -18,20 +18,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,8 +55,12 @@ import satti.ibraheem.util.AppToast
 import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
-internal fun AboutSettingsSection(state: LazyAssUiState) {
+internal fun AboutSettingsSection(
+    state: LazyAssUiState,
+    onCheckCompanionUpdate: () -> Unit = {}
+) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     SectionHeaderLabel(title = "ABOUT", icon = Icons.Default.Info)
 
     SettingsCard(modifier = Modifier.testTag("about_settings_card")) {
@@ -165,7 +174,11 @@ internal fun AboutSettingsSection(state: LazyAssUiState) {
 
         val availableUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
         if (availableUpdate != null) {
-            Row(
+            val releaseUrl = availableUpdate.url.trim().takeIf {
+                it.startsWith("https://", ignoreCase = true) ||
+                    it.startsWith("http://", ignoreCase = true)
+            }
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
@@ -173,47 +186,80 @@ internal fun AboutSettingsSection(state: LazyAssUiState) {
                     .border(0.8.dp, PulseEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .testTag("about_companion_update_banner"),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.SystemUpdateAlt,
-                    contentDescription = null,
-                    tint = PulseEmerald,
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .size(15.dp)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "PC Update Available: v${availableUpdate.version} (${availableUpdate.channel})",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = PulseEmerald,
-                            fontWeight = FontWeight.Bold
-                        )
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdateAlt,
+                        contentDescription = null,
+                        tint = PulseEmerald,
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(15.dp)
                     )
-                    if (availableUpdate.releaseNotes.isNotBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = availableUpdate.releaseNotes.trim(),
+                            text = "PC Update Available: v${availableUpdate.version} (${availableUpdate.channel})",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextSecondaryDark,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                                color = PulseEmerald,
+                                fontWeight = FontWeight.Bold
+                            )
                         )
+                        if (availableUpdate.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = availableUpdate.releaseNotes.trim(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = TextSecondaryDark,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (availableUpdate.minAndroidVersionCode != null &&
+                            availableUpdate.minAndroidVersionCode > BuildConfig.VERSION_CODE
+                        ) {
+                            Text(
+                                text = "Requires Android app build ${availableUpdate.minAndroidVersionCode}+",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PulseAmber,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
                     }
-                    if (availableUpdate.minAndroidVersionCode != null &&
-                        availableUpdate.minAndroidVersionCode > BuildConfig.VERSION_CODE
+                }
+                if (releaseUrl != null) {
+                    TextButton(
+                        onClick = {
+                            runCatching { uriHandler.openUri(releaseUrl) }.onFailure {
+                                AppToast.show(context, "Unable to open release link", isError = true)
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .heightIn(min = 48.dp)
+                            .testTag("about_view_release_button")
                     ) {
                         Text(
-                            text = "Requires Android app build ${availableUpdate.minAndroidVersionCode}+",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = PulseAmber,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp
+                            text = "View Release",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = PulseEmerald,
+                                fontWeight = FontWeight.Bold
                             )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = PulseEmerald,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -250,6 +296,73 @@ internal fun AboutSettingsSection(state: LazyAssUiState) {
         }
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
+
+        val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
+        val canCheckUpdate = !state.isCheckingCompanionUpdate &&
+            (state.isSimulatedMode || (state.isCompanionOnline && isAdmin))
+
+        OutlinedButton(
+            onClick = onCheckCompanionUpdate,
+            enabled = canCheckUpdate,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("about_check_update_button")
+        ) {
+            if (state.isCheckingCompanionUpdate) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = PulseCyan
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = if (canCheckUpdate) PulseCyan else TextMutedDark,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (state.isCheckingCompanionUpdate) {
+                    "Checking PC Updates..."
+                } else {
+                    "Check for PC Update"
+                },
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = if (canCheckUpdate) TextPrimaryDark else TextMutedDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+
+        val statusNote = state.lastCompanionUpdateCheckStatus
+        if (!statusNote.isNullOrBlank()) {
+            Text(
+                text = statusNote,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_update_status")
+            )
+        } else if (!state.isSimulatedMode && (!state.isCompanionOnline || !isAdmin)) {
+            Text(
+                text = if (!state.isCompanionOnline) {
+                    "Connect to your PC companion to check for server updates."
+                } else {
+                    "Admin role required to trigger a PC companion update check."
+                },
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextMutedDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_update_hint")
+            )
+        }
 
         OutlinedButton(
             onClick = {

@@ -5,6 +5,7 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.network.CompanionStatusResult
+import satti.ibraheem.network.CompanionUpdateCheckResult
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.WakeOnLanUtil
 
@@ -17,6 +18,14 @@ class PcSystemRepository(
         deviceName: String = ""
     ): CompanionStatusResult {
         return client.checkStatus(profile, deviceId, deviceName)
+    }
+
+    suspend fun checkCompanionUpdates(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<CompanionUpdateCheckResult> {
+        return client.checkCompanionUpdates(profile, deviceId, deviceName)
     }
 
     suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> {

@@ -36,6 +36,8 @@ data class LazyAssUiState(
     val companionServerVersion: String? = null,
     val companionApiVersion: Int? = null,
     val companionUpdateAvailable: CompanionUpdateInfo? = null,
+    val isCheckingCompanionUpdate: Boolean = false,
+    val lastCompanionUpdateCheckStatus: String? = null,
     val isVlcOnline: Boolean = false,
     val vlcLatencyMs: Long? = null,
     val isCheckingConnection: Boolean = false,

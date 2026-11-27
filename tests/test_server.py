@@ -461,8 +461,8 @@ class ServerIntegrationTests(unittest.TestCase):
             _FakeHttpResponse(200, {"state": "playing", "title": "Sample"}),
         ]
 
-        with patch("server.vlc.http.client.HTTPConnection", return_value=mock_conn) as mock_http_cls, \
-             patch("server.vlc.time.sleep") as mock_sleep:
+        with patch("server.vlc_state.http.client.HTTPConnection", return_value=mock_conn) as mock_http_cls, \
+             patch("server.vlc_state.time.sleep") as mock_sleep:
             data, code = server_vlc._execute_vlc_subtitle_scale(130, 8080, "vlcpass")
 
         self.assertEqual(code, 200)
@@ -572,7 +572,7 @@ class ServerIntegrationTests(unittest.TestCase):
         resp2.will_close = False
         conn1.getresponse.side_effect = [resp1, resp2]
 
-        with patch("server.vlc.http.client.HTTPConnection", return_value=conn1) as mock_http_cls:
+        with patch("server.vlc_state.http.client.HTTPConnection", return_value=conn1) as mock_http_cls:
             d1, c1 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
             d2, c2 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
 
@@ -589,7 +589,7 @@ class ServerIntegrationTests(unittest.TestCase):
         resp3.will_close = True
         conn_fresh.getresponse.return_value = resp3
 
-        with patch("server.vlc.http.client.HTTPConnection", return_value=conn_fresh):
+        with patch("server.vlc_state.http.client.HTTPConnection", return_value=conn_fresh):
             d3, c3 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
 
         self.assertEqual((c3, d3["state"]), (200, "stopped"))
@@ -671,8 +671,8 @@ class ServerIntegrationTests(unittest.TestCase):
         with open(vlcrc_path, "w", encoding="utf-8") as f:
             f.write("[core]\n#extraintf=\n#one-instance=0\n[lua]\n#http-password=\n#http-port=8080\n")
 
-        with patch("server.vlc.get_vlcrc_path", return_value=vlcrc_path), patch(
-            "server.vlc.is_vlc_process_running", return_value=False
+        with patch("server.vlc_desktop.get_vlcrc_path", return_value=vlcrc_path), patch(
+            "server.vlc_desktop.is_vlc_process_running", return_value=False
         ):
             pwd, port, written_path, running = server_vlc.autoconfig_vlc_lua_http(
                 custom_password="vlcpass123", port=8085
@@ -695,7 +695,7 @@ class ServerIntegrationTests(unittest.TestCase):
             "X-LazyAssistant-Device-Name": "Pixel",
         }
 
-        with patch("server.vlc._count_vlc_processes_and_owner", return_value=(2, 4321)):
+        with patch("server.vlc_desktop._count_vlc_processes_and_owner", return_value=(2, 4321)):
             with patch(
                 "server.routes_mobile._fetch_vlc_http",
                 return_value=({"state": "playing", "time": 10, "length": 100, "volume": 256}, 200),
@@ -1208,10 +1208,10 @@ class ServerIntegrationTests(unittest.TestCase):
         }
 
         mock_proc = unittest.mock.MagicMock(pid=43210)
-        with patch("server.vlc._find_vlc_executable", return_value=[r"C:\Program Files\VideoLAN\VLC\vlc.exe"]), patch(
-            "server.vlc.subprocess.Popen", return_value=mock_proc
-        ) as mock_popen, patch("server.vlc.check_vlc_http_running", return_value=True), patch(
-            "server.vlc.bring_vlc_window_to_front", return_value=True
+        with patch("server.vlc_desktop._find_vlc_executable", return_value=[r"C:\Program Files\VideoLAN\VLC\vlc.exe"]), patch(
+            "server.vlc_desktop.subprocess.Popen", return_value=mock_proc
+        ) as mock_popen, patch("server.vlc_desktop.check_vlc_http_running", return_value=True), patch(
+            "server.vlc_desktop.bring_vlc_window_to_front", return_value=True
         ) as mock_bring:
             launch_resp = self.client.post(
                 "/vlc/launch",
@@ -1227,7 +1227,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         # Audio delay step +100ms, subtitle delay step -50ms, aspectratio=16:9, key=crop
         with patch(
-            "server.vlc._fetch_vlc_http",
+            "server.vlc_state._fetch_vlc_http",
             return_value=({"state": "playing", "length": 500, "information": {"category": {"meta": {"title": "Film"}}}}, 200),
         ) as mock_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
             r_audio = self.client.get(
@@ -1421,7 +1421,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         # 1. Setting aspectratio=default must send val="" to VLC HTTP (not "default")
         with patch(
-            "server.vlc._fetch_vlc_http",
+            "server.vlc_state._fetch_vlc_http",
             return_value=({"state": "playing", "aspectratio": "", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
         ) as mock_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
             resp = self.client.get(
@@ -1435,13 +1435,13 @@ class ServerIntegrationTests(unittest.TestCase):
 
         # 2. If VLC ignores empty val="" and keeps "16:9", fallback steps key=aspect-ratio until default
         with patch(
-            "server.vlc._fetch_vlc_http",
+            "server.vlc_state._fetch_vlc_http",
             side_effect=[
                 ({"state": "playing", "aspectratio": "16:9", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
                 ({"state": "playing", "aspectratio": "4:3", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
                 ({"state": "playing", "aspectratio": "", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
             ],
-        ) as mock_http_fb, patch("server.vlc.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+        ) as mock_http_fb, patch("server.vlc_state.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
             resp_fb = self.client.get(
                 "/vlc/command?command=aspectratio&val=default",
                 headers=mob_headers,
@@ -1457,9 +1457,9 @@ class ServerIntegrationTests(unittest.TestCase):
 
         # 3. Cycle crop twice (step=2 -> "16:9"), then crop_reset must step remaining 9 times back to "Default"
         with patch(
-            "server.vlc._fetch_vlc_http",
+            "server.vlc_state._fetch_vlc_http",
             return_value=({"state": "playing", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
-        ) as mock_crop_http, patch("server.vlc.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+        ) as mock_crop_http, patch("server.vlc_state.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
             for _ in range(2):
                 c_resp = self.client.get(
                     "/vlc/command?command=key&val=crop",
@@ -1536,46 +1536,48 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(rem_all.get_json()["recent"], [])
 
     def test_bring_vlc_window_to_front_platforms(self):
+        import server.vlc_desktop as server_vlc_desktop
+
         # Windows retries briefly until VLC window appears and succeeds on match
-        with patch.object(server_vlc.sys, "platform", "win32"), patch(
-            "server.vlc._bring_vlc_window_to_front_windows", side_effect=[False, True]
-        ) as mock_win_front, patch("server.vlc.time.sleep"):
+        with patch.object(server_vlc_desktop.sys, "platform", "win32"), patch(
+            "server.vlc_desktop._bring_vlc_window_to_front_windows", side_effect=[False, True]
+        ) as mock_win_front, patch("server.vlc_desktop.time.sleep"):
             self.assertTrue(server_vlc.bring_vlc_window_to_front(preferred_pid=9001, wait_timeout=0.5))
         self.assertEqual(mock_win_front.call_count, 2)
         mock_win_front.assert_called_with(preferred_pid=9001)
 
         # Windows launch_vlc configures STARTF_USESHOWWINDOW + SW_SHOWMAXIMIZED (3)
         fake_si = types.SimpleNamespace(dwFlags=0, wShowWindow=0)
-        with patch.object(server_vlc.os, "name", "nt"), patch.object(
-            server_vlc.subprocess, "STARTUPINFO", return_value=fake_si, create=True
+        with patch.object(server_vlc_desktop.os, "name", "nt"), patch.object(
+            server_vlc_desktop.subprocess, "STARTUPINFO", return_value=fake_si, create=True
         ), patch.object(
-            server_vlc.subprocess, "STARTF_USESHOWWINDOW", 1, create=True
+            server_vlc_desktop.subprocess, "STARTF_USESHOWWINDOW", 1, create=True
         ), patch(
-            "server.vlc._find_vlc_executable", return_value=["C:\\VLC\\vlc.exe"]
+            "server.vlc_desktop._find_vlc_executable", return_value=["C:\\VLC\\vlc.exe"]
         ), patch(
-            "server.vlc.subprocess.Popen", return_value=types.SimpleNamespace(pid=4321)
+            "server.vlc_desktop.subprocess.Popen", return_value=types.SimpleNamespace(pid=4321)
         ) as mock_popen, patch(
-            "server.vlc.check_vlc_http_running", return_value=True
+            "server.vlc_desktop.check_vlc_http_running", return_value=True
         ), patch(
-            "server.vlc.bring_vlc_window_to_front", return_value=True
+            "server.vlc_desktop.bring_vlc_window_to_front", return_value=True
         ), patch.object(server_vlc.vlc_event_broker, "notify_command"):
             launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="pass")
         self.assertTrue(launch_res["launched"])
         self.assertEqual(mock_popen.call_args.kwargs["startupinfo"].wShowWindow, 3)
 
         # macOS calls osascript to activate & zoom VLC
-        with patch.object(server_vlc.sys, "platform", "darwin"), patch(
-            "server.vlc.subprocess.run", return_value=unittest.mock.MagicMock(returncode=0)
+        with patch.object(server_vlc_desktop.sys, "platform", "darwin"), patch(
+            "server.vlc_desktop.subprocess.run", return_value=unittest.mock.MagicMock(returncode=0)
         ) as mock_mac_run:
             self.assertTrue(server_vlc.bring_vlc_window_to_front())
         self.assertEqual(mock_mac_run.call_args.args[0][0], "osascript")
         self.assertIn("AXZoomed", mock_mac_run.call_args.args[0][2])
 
         # Linux wmctrl raises and maximizes VLC
-        with patch.object(server_vlc.sys, "platform", "linux"), patch(
-            "server.vlc.os.name", "posix"
+        with patch.object(server_vlc_desktop.sys, "platform", "linux"), patch(
+            "server.vlc_desktop.os.name", "posix"
         ), patch(
-            "server.vlc.subprocess.run",
+            "server.vlc_desktop.subprocess.run",
             return_value=unittest.mock.MagicMock(returncode=0),
         ) as mock_wmctrl_run:
             self.assertTrue(server_vlc.bring_vlc_window_to_front())
@@ -1586,10 +1588,10 @@ class ServerIntegrationTests(unittest.TestCase):
         )
 
         # Linux falls back from wmctrl to xdotool (with 100% 100% size) when wmctrl is unavailable
-        with patch.object(server_vlc.sys, "platform", "linux"), patch(
-            "server.vlc.os.name", "posix"
+        with patch.object(server_vlc_desktop.sys, "platform", "linux"), patch(
+            "server.vlc_desktop.os.name", "posix"
         ), patch(
-            "server.vlc.subprocess.run",
+            "server.vlc_desktop.subprocess.run",
             side_effect=[FileNotFoundError("no wmctrl"), unittest.mock.MagicMock(returncode=0)],
         ) as mock_lin_run:
             self.assertTrue(server_vlc.bring_vlc_window_to_front())
@@ -1618,7 +1620,7 @@ class ServerIntegrationTests(unittest.TestCase):
                 200,
             )
 
-        with patch("server.vlc._fetch_vlc_http", side_effect=fake_vlc_http) as mock_vlc_http, patch(
+        with patch("server.vlc_state._fetch_vlc_http", side_effect=fake_vlc_http) as mock_vlc_http, patch(
             "server.routes_mobile._fetch_vlc_http", side_effect=fake_vlc_http
         ) as mock_route_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
             aspect_resp = self.client.get(
@@ -2109,6 +2111,13 @@ class ServerIntegrationTests(unittest.TestCase):
             "token": "tok_upd_1",
             "paired_at": 1.0,
         }
+        cdata["devices"]["upd-guest-1"] = {
+            "device_id": "upd-guest-1",
+            "name": "GuestUpd",
+            "role": "guest",
+            "token": "tok_upd_guest",
+            "paired_at": 1.0,
+        }
         config_store.save_clients(cdata)
         mob_status = self.client.get(
             "/status",
@@ -2116,6 +2125,29 @@ class ServerIntegrationTests(unittest.TestCase):
             environ_base={"REMOTE_ADDR": "192.168.1.40"},
         ).get_json()
         self.assertEqual(mob_status["update_available"]["version"], "1.0.5")
+
+        # Guest device cannot trigger POST /updates/check (403); admin device gets 200 summary
+        guest_upd_resp = self.client.post(
+            "/updates/check",
+            headers={"Authorization": "Bearer tok_upd_guest", "X-LazyAssistant-Device-Id": "upd-guest-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(guest_upd_resp.status_code, 403)
+
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(signed_105).encode("utf-8"),
+        ):
+            admin_upd_resp = self.client.post(
+                "/updates/check",
+                headers={"Authorization": "Bearer tok_upd_1", "X-LazyAssistant-Device-Id": "upd-dev-1"},
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(admin_upd_resp.status_code, 200)
+        admin_upd_json = admin_upd_resp.get_json()
+        self.assertEqual(admin_upd_json["status"], "update_available")
+        self.assertEqual(admin_upd_json["update_available"]["version"], "1.0.5")
 
         # 2. Tampered manifest fails Ed25519 signature verification
         tampered = dict(signed_105)

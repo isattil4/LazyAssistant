@@ -2,7 +2,6 @@ package satti.ibraheem.ui.components.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +111,7 @@ internal fun QuickTilesSettingsSection(
             accentColor = PulseRose,
             decreaseDesc = "Decrease shutdown delay",
             increaseDesc = "Increase shutdown delay",
+            testTagPrefix = "qs_shutdown_delay",
             onChangeSeconds = onSetQuickTilesShutdownDelay
         )
 
@@ -123,6 +125,7 @@ internal fun QuickTilesSettingsSection(
             accentColor = PulseAmber,
             decreaseDesc = "Decrease restart delay",
             increaseDesc = "Increase restart delay",
+            testTagPrefix = "qs_restart_delay",
             onChangeSeconds = onSetQuickTilesRestartDelay
         )
     }
@@ -137,6 +140,7 @@ private fun TileDelayControl(
     accentColor: Color,
     decreaseDesc: String,
     increaseDesc: String,
+    testTagPrefix: String,
     onChangeSeconds: (Int) -> Unit
 ) {
     Row(
@@ -174,11 +178,12 @@ private fun TileDelayControl(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        listOf(0 to "0s", 5 to "5s", 10 to "10s", 30 to "30s", 60 to "60s").forEach { (seconds, label) ->
+        DELAY_PRESETS.forEach { (seconds, label) ->
             val isSelected = currentSeconds == seconds
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isSelected) accentColor.copy(alpha = 0.25f) else PulseCardBg)
                     .border(
@@ -186,8 +191,12 @@ private fun TileDelayControl(
                         if (isSelected) accentColor else PulseBorder,
                         RoundedCornerShape(8.dp)
                     )
-                    .clickable { onChangeSeconds(seconds) }
-                    .padding(vertical = 7.dp),
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.Tab,
+                        onClick = { onChangeSeconds(seconds) }
+                    )
+                    .testTag("${testTagPrefix}_chip_$seconds"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -220,7 +229,7 @@ private fun TileDelayControl(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Remove, contentDescription = decreaseDesc, modifier = Modifier.size(16.dp))
             }
@@ -237,10 +246,12 @@ private fun TileDelayControl(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = increaseDesc, modifier = Modifier.size(16.dp))
             }
         }
     }
 }
+
+private val DELAY_PRESETS = listOf(0 to "0s", 5 to "5s", 10 to "10s", 30 to "30s", 60 to "60s")
