@@ -79,6 +79,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
@@ -313,7 +314,7 @@ fun ProfileExportImportDialog(
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = PulseCyan,
-                                contentColor = Color.Black
+                                contentColor = PulseOnCyan
                             )
                         ) {
                             Icon(
@@ -550,7 +551,7 @@ fun ProfileExportImportDialog(
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (replaceAllExisting) PulseRose else PulseCyan,
-                            contentColor = Color.Black,
+                            contentColor = if (replaceAllExisting) Color.White else PulseOnCyan,
                             disabledContainerColor = PulseCardBgElevated,
                             disabledContentColor = TextMutedDark
                         )

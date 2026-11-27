@@ -146,6 +146,11 @@ val PulseCyan: Color
     @ReadOnlyComposable
     get() = LocalLazyAssColors.current.cyan
 
+val PulseOnCyan: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (LocalLazyAssColors.current.isDark) Color.Black else Color.White
+
 val PulseCyanGlow: Color
     @Composable
     @ReadOnlyComposable

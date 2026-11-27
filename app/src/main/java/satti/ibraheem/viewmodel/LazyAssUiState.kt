@@ -12,6 +12,7 @@ import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.util.HapticIntensity
 
 data class UiNotification(
@@ -32,6 +33,9 @@ data class LazyAssUiState(
     val selectedProfile: PcProfile? = null,
     val isCompanionOnline: Boolean = false,
     val companionLatencyMs: Long? = null,
+    val companionServerVersion: String? = null,
+    val companionApiVersion: Int? = null,
+    val companionUpdateAvailable: CompanionUpdateInfo? = null,
     val isVlcOnline: Boolean = false,
     val vlcLatencyMs: Long? = null,
     val isCheckingConnection: Boolean = false,

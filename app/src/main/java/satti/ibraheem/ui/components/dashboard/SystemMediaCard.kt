@@ -46,6 +46,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -168,7 +169,7 @@ fun SystemMediaCard(
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
-                        contentColor = Color.Black
+                        contentColor = PulseOnCyan
                     ),
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier
@@ -189,7 +190,7 @@ fun SystemMediaCard(
                                 .padding(horizontal = 2.dp)
                                 .width(1.dp)
                                 .height(14.dp)
-                                .background(Color.Black.copy(alpha = 0.35f))
+                                .background(PulseOnCyan.copy(alpha = 0.35f))
                         )
                         Icon(
                             imageVector = Icons.Default.Pause,

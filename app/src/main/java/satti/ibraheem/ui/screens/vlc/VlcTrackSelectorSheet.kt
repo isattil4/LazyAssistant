@@ -131,85 +131,26 @@ fun VlcTrackSelectorSheet(
                                 .testTag("vlc_subtitle_unreported_hint")
                         )
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isNoneSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated)
-                            .border(
-                                1.dp,
-                                if (isNoneSelected) PulseCyan else Color.Transparent,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable {
-                                onSetSubtitleTrack(-1)
-                            }
-                            .testTag("vlc_subtitle_disable")
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Disable Subtitles",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = if (isNoneSelected) PulseCyan else TextSecondaryDark,
-                                fontWeight = if (isNoneSelected) FontWeight.Bold else FontWeight.Normal
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (isNoneSelected) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selected",
-                                tint = PulseCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
+                    TrackOptionRow(
+                        label = "Disable Subtitles",
+                        isSelected = isNoneSelected,
+                        accentColor = PulseCyan,
+                        inactiveTextColor = TextSecondaryDark,
+                        maxLines = 1,
+                        testTag = "vlc_subtitle_disable",
+                        onClick = { onSetSubtitleTrack(-1) }
+                    )
 
                     vlc.subtitleTracks.forEach { track ->
-                        val isSelected = track.id == vlc.currentSubtitleTrackId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) PulseCyan else Color.Transparent,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable {
-                                    onSetSubtitleTrack(track.id)
-                                }
-                                .testTag("vlc_subtitle_track_${track.id}")
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = track.name,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    color = if (isSelected) PulseCyan else TextPrimaryDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = PulseCyan,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        TrackOptionRow(
+                            label = track.name,
+                            isSelected = track.id == vlc.currentSubtitleTrackId,
+                            accentColor = PulseCyan,
+                            inactiveTextColor = TextPrimaryDark,
+                            maxLines = 2,
+                            testTag = "vlc_subtitle_track_${track.id}",
+                            onClick = { onSetSubtitleTrack(track.id) }
+                        )
                     }
                 }
             }
@@ -445,48 +386,66 @@ fun VlcTrackSelectorSheet(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     vlc.audioTracks.forEach { track ->
-                        val isSelected = track.id == vlc.currentAudioTrackId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) PulseAmber.copy(alpha = 0.15f) else PulseCardBgElevated)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) PulseAmber else Color.Transparent,
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .clickable {
-                                    onSetAudioTrack(track.id)
-                                }
-                                .testTag("vlc_audio_track_${track.id}")
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = track.name,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    color = if (isSelected) PulseAmber else TextPrimaryDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = PulseAmber,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        TrackOptionRow(
+                            label = track.name,
+                            isSelected = track.id == vlc.currentAudioTrackId,
+                            accentColor = PulseAmber,
+                            inactiveTextColor = TextPrimaryDark,
+                            maxLines = 2,
+                            testTag = "vlc_audio_track_${track.id}",
+                            onClick = { onSetAudioTrack(track.id) }
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TrackOptionRow(
+    label: String,
+    isSelected: Boolean,
+    accentColor: Color,
+    inactiveTextColor: Color,
+    maxLines: Int,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) accentColor.copy(alpha = 0.15f) else PulseCardBgElevated)
+            .border(
+                1.dp,
+                if (isSelected) accentColor else Color.Transparent,
+                RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                color = if (isSelected) accentColor else inactiveTextColor,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+            ),
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Selected",
+                tint = accentColor,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

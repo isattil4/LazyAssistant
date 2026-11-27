@@ -339,7 +339,7 @@ fun SettingsDialog(
                                 onViewLogs = { showLoggingDialog = true }
                             )
 
-                            AboutSettingsSection()
+                            AboutSettingsSection(state = state)
                         }
                     }
                 }

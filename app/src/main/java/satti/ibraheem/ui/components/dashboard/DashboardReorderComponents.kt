@@ -46,6 +46,7 @@ import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -167,7 +168,7 @@ fun ReorderDragHandle(
                 Icon(
                     imageVector = Icons.Default.DragHandle,
                     contentDescription = "Drag to reorder ${element.title}",
-                    tint = if (isBeingDragged) Color.Black else PulseCyan,
+                    tint = if (isBeingDragged) PulseOnCyan else PulseCyan,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -271,13 +272,13 @@ fun DropIndicatorLine(
                 Icon(
                     imageVector = Icons.Default.DragIndicator,
                     contentDescription = null,
-                    tint = Color.Black,
+                    tint = PulseOnCyan,
                     modifier = Modifier.size(12.dp)
                 )
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = Color.Black,
+                        color = PulseOnCyan,
                         fontWeight = FontWeight.Black,
                         fontSize = 9.sp,
                         letterSpacing = 0.8.sp
@@ -289,3 +290,87 @@ fun DropIndicatorLine(
         }
     }
 }
+
+@Composable
+internal fun DashboardControlCard(
+    element: DashboardControlElement,
+    state: satti.ibraheem.viewmodel.LazyAssUiState,
+    actions: satti.ibraheem.ui.actions.DashboardActions
+) {
+    when (element) {
+        DashboardControlElement.SYSTEM_VOLUME -> {
+            SystemVolumeCard(
+                volume = state.systemAudio.volume,
+                isMuted = state.systemAudio.isMuted,
+                onVolumeChange = actions.onSetVolume,
+                onStepVolume = actions.onStepVolume,
+                onToggleMute = actions.onToggleMute
+            )
+        }
+
+        DashboardControlElement.UNIVERSAL_MEDIA -> {
+            SystemMediaCard(onAction = actions.onSystemMediaAction)
+        }
+
+        DashboardControlElement.DISPLAY_BRIGHTNESS -> {
+            DisplayBrightnessCard(
+                brightnessState = state.displayBrightnessState,
+                onBrightnessChange = actions.onSetBrightness,
+                onStepBrightness = actions.onStepBrightness,
+                onSelectMonitor = actions.onSelectBrightnessMonitor
+            )
+        }
+
+        DashboardControlElement.VLC_PLAYER -> {
+            VlcQuickPlayerCard(
+                state = state,
+                onTogglePlayPause = actions.onVlcTogglePlayPause,
+                onStop = actions.onVlcStop,
+                onNext = actions.onVlcNext,
+                onPrevious = actions.onVlcPrevious,
+                onSeekDelta = actions.onVlcSeekDelta,
+                onOpenFullVlc = actions.onNavigateToVlc
+            )
+        }
+    }
+}
+
+internal fun computeDropIndex(
+    controlList: List<DashboardControlElement>,
+    fromIndex: Int,
+    dragOffsetY: Float,
+    itemHeights: Map<DashboardControlElement, Int>,
+    spacingPx: Float,
+    defaultHeightPx: Float
+): Int {
+    if (kotlin.math.abs(dragOffsetY) < 12f) return fromIndex
+
+    var target = fromIndex
+    if (dragOffsetY > 0f) {
+        var remaining = dragOffsetY
+        for (i in (fromIndex + 1) until controlList.size) {
+            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
+            val threshold = (neighborHeight + spacingPx) * 0.55f
+            if (remaining >= threshold) {
+                remaining -= (neighborHeight + spacingPx)
+                target = i
+            } else {
+                break
+            }
+        }
+    } else {
+        var remaining = -dragOffsetY
+        for (i in (fromIndex - 1) downTo 0) {
+            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
+            val threshold = (neighborHeight + spacingPx) * 0.55f
+            if (remaining >= threshold) {
+                remaining -= (neighborHeight + spacingPx)
+                target = i
+            } else {
+                break
+            }
+        }
+    }
+    return target.coerceIn(0, controlList.size - 1)
+}
+

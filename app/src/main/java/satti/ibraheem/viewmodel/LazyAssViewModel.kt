@@ -235,6 +235,9 @@ class LazyAssViewModel(
                                 selectedProfile = null,
                                 isCompanionOnline = false,
                                 companionLatencyMs = null,
+                                companionServerVersion = null,
+                                companionApiVersion = null,
+                                companionUpdateAvailable = null,
                                 isSseConnected = false,
                                 connectionError = null,
                                 scheduledShutdownSecondsRemaining = null

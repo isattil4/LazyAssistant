@@ -1159,4 +1159,82 @@ class VlcPlaybackSyncTest {
         assertTrue(cancelResult.isSuccess)
         assertEquals("Scheduled restart cancelled", cancelResult.getOrNull())
     }
+
+    @Test
+    fun vlcPlaybackRepository_resetsSubtitleScaleTo100OnDisconnect() {
+        val client = fakeHttpClient()
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                subtitleScalePercent = 175,
+                hasReportedSubtitleScale = true
+            )
+        )
+        assertEquals(175, playbackRepo.vlcStatus.value.subtitleScalePercent)
+        assertTrue(playbackRepo.vlcStatus.value.hasReportedSubtitleScale)
+
+        // Subsequent connected poll without reported scale keeps 175%
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                subtitleScalePercent = 100,
+                hasReportedSubtitleScale = false
+            )
+        )
+        assertEquals(175, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        // Disconnect resets tracked scale back to 100%
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(isConnected = false)
+        )
+        assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+        assertFalse(playbackRepo.vlcStatus.value.hasReportedSubtitleScale)
+
+        // Reconnect without reported scale starts cleanly at 100%
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                hasReportedSubtitleScale = false
+            )
+        )
+        assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+    }
+
+    @Test
+    fun pcCompanionClient_parsesServerVersionAndApiVersionFromStatus() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"status":"online","server_version":"1.0.4","api_version":1,"state_version":3,"update_available":{"version":"1.0.5","channel":"stable","release_notes":"Bug fixes","min_android_version_code":5,"url":"https://example.com/release"}}"""
+                            .toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+
+        val pcClient = PcCompanionClient(client = client, sseClient = client)
+        val status = pcClient.checkStatus(
+            PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50", agentPort = 5000)
+        )
+
+        assertTrue(status.isOnline)
+        assertEquals("1.0.4", status.serverVersion)
+        assertEquals(1, status.apiVersion)
+        assertNotNull(status.availableUpdate)
+        assertEquals("1.0.5", status.availableUpdate!!.version)
+        assertEquals("stable", status.availableUpdate!!.channel)
+        assertEquals("Bug fixes", status.availableUpdate!!.releaseNotes)
+        assertEquals(5, status.availableUpdate!!.minAndroidVersionCode)
+    }
 }

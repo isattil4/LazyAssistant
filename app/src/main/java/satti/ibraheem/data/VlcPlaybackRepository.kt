@@ -221,11 +221,14 @@ class VlcPlaybackRepository internal constructor(
         val mergedSubtitleReported = status.hasReportedSubtitleTrack ||
             (sameMedia && current.hasReportedSubtitleTrack)
 
-        val mergedScale = if (status.hasReportedSubtitleScale) {
-            status.subtitleScalePercent
-        } else {
-            current.subtitleScalePercent
+        val mergedScale = when {
+            !status.isConnected -> 100
+            status.hasReportedSubtitleScale -> status.subtitleScalePercent
+            current.isConnected -> current.subtitleScalePercent
+            else -> 100
         }
+        val mergedScaleReported = status.isConnected &&
+            (status.hasReportedSubtitleScale || (current.isConnected && current.hasReportedSubtitleScale))
 
         val keepPendingVideoTools = pendingVideoToolsOps.get() > 0 && sameMedia
         val mergedStatus = status.copy(
@@ -236,7 +239,7 @@ class VlcPlaybackRepository internal constructor(
             cropRatio = if (keepPendingVideoTools) current.cropRatio else status.cropRatio,
             hasReportedAudioTrack = mergedAudioReported,
             hasReportedSubtitleTrack = mergedSubtitleReported,
-            hasReportedSubtitleScale = status.hasReportedSubtitleScale || current.hasReportedSubtitleScale,
+            hasReportedSubtitleScale = mergedScaleReported,
             audioTracks = status.audioTracks.map { it.copy(isSelected = it.id == mergedAudioId) },
             subtitleTracks = status.subtitleTracks.map { it.copy(isSelected = it.id == mergedSubtitleId) }
         )

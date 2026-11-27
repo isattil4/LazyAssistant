@@ -72,6 +72,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -549,7 +550,7 @@ fun ProfileEditDialog(
                         onCheckedChange = { isDefault = it },
                         colors = CheckboxDefaults.colors(
                             checkedColor = PulseCyan,
-                            checkmarkColor = Color.Black
+                            checkmarkColor = PulseOnCyan
                         )
                     )
                     Text(
@@ -590,7 +591,7 @@ fun ProfileEditDialog(
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PulseCyan,
-                    contentColor = Color.Black
+                    contentColor = PulseOnCyan
                 ),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.testTag("save_profile_button")

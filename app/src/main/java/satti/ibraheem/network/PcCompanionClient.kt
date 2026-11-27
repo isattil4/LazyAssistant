@@ -32,7 +32,19 @@ data class CompanionStatusResult(
     val isRevoked: Boolean = false,
     val scheduledPowerAction: PowerAction? = null,
     val scheduledPowerSecondsRemaining: Int? = null,
-    val subnetPrefixLength: Int? = null
+    val subnetPrefixLength: Int? = null,
+    val serverVersion: String? = null,
+    val apiVersion: Int? = null,
+    val availableUpdate: CompanionUpdateInfo? = null
+)
+
+data class CompanionUpdateInfo(
+    val version: String,
+    val channel: String = "stable",
+    val publishedAt: String = "",
+    val releaseNotes: String = "",
+    val minAndroidVersionCode: Int? = null,
+    val url: String = ""
 )
 
 class PcCompanionClient(
@@ -74,6 +86,27 @@ class PcCompanionClient(
             val subnetPrefix = if (json.has("subnet_prefix")) {
                 json.optInt("subnet_prefix", -1).takeIf { it in 1..32 }
             } else null
+            val serverVersion = json.optString("server_version", "").trim().takeIf { it.isNotEmpty() }
+            val apiVersion = if (json.has("api_version")) {
+                json.optInt("api_version", -1).takeIf { it > 0 }
+            } else null
+            val updateObj = json.optJSONObject("update_available")
+            val availableUpdate = updateObj?.let { upd ->
+                val ver = upd.optString("version", "").trim()
+                if (ver.isNotEmpty()) {
+                    val minBuild = if (upd.has("min_android_version_code") && !upd.isNull("min_android_version_code")) {
+                        upd.optInt("min_android_version_code", -1).takeIf { it > 0 }
+                    } else null
+                    CompanionUpdateInfo(
+                        version = ver,
+                        channel = upd.optString("channel", "stable").ifBlank { "stable" },
+                        publishedAt = upd.optString("published_at", ""),
+                        releaseNotes = upd.optString("release_notes", ""),
+                        minAndroidVersionCode = minBuild,
+                        url = upd.optString("url", "")
+                    )
+                } else null
+            }
 
             val mismatch = if (isAuth && profile.authToken.isBlank()) {
                 "Server requires an Auth Token, but none is configured in your app profile."
@@ -93,7 +126,10 @@ class PcCompanionClient(
                 pairedClients = pairedClients,
                 scheduledPowerAction = schedAction,
                 scheduledPowerSecondsRemaining = schedRemaining,
-                subnetPrefixLength = subnetPrefix
+                subnetPrefixLength = subnetPrefix,
+                serverVersion = serverVersion,
+                apiVersion = apiVersion,
+                availableUpdate = availableUpdate
             )
         }.fold(
             onSuccess = { it },

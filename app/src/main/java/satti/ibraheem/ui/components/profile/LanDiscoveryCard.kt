@@ -49,6 +49,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -132,7 +133,7 @@ fun LanDiscoveryCard(
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isScanning) PulseCyan.copy(alpha = 0.3f) else PulseCyan,
-                        contentColor = Color.Black
+                        contentColor = PulseOnCyan
                     ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("scan_local_pcs_button")
@@ -141,7 +142,7 @@ fun LanDiscoveryCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(13.dp),
                             strokeWidth = 2.dp,
-                            color = Color.Black
+                            color = PulseOnCyan
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -154,7 +155,7 @@ fun LanDiscoveryCard(
                             imageVector = Icons.Default.Radar,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = Color.Black
+                            tint = PulseOnCyan
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(

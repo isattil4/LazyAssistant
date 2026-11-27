@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import satti.ibraheem.BuildConfig
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcProfileDao
@@ -92,6 +93,9 @@ internal class ConnectionCoordinator(
             it.copy(
                 isCompanionOnline = true,
                 companionLatencyMs = 8L,
+                companionServerVersion = BuildConfig.VERSION_NAME,
+                companionApiVersion = 1,
+                companionUpdateAvailable = null,
                 isVlcOnline = forceDefaults || vlcPlaybackRepo.vlcStatus.value.isConnected,
                 vlcLatencyMs = if (forceDefaults || vlcPlaybackRepo.vlcStatus.value.isConnected) 10L else null,
                 isSseConnected = true,
@@ -113,6 +117,9 @@ internal class ConnectionCoordinator(
             it.copy(
                 isCompanionOnline = false,
                 companionLatencyMs = null,
+                companionServerVersion = null,
+                companionApiVersion = null,
+                companionUpdateAvailable = null,
                 isVlcOnline = false,
                 vlcLatencyMs = null,
                 isSseConnected = false,
@@ -224,6 +231,13 @@ internal class ConnectionCoordinator(
         wakeReconnectJob = null
         stopSystemEventStream()
         stopVlcEventStream()
+        uiState.update {
+            it.copy(
+                companionServerVersion = null,
+                companionApiVersion = null,
+                companionUpdateAvailable = null
+            )
+        }
     }
 
     fun pauseMonitoring() {
@@ -363,9 +377,16 @@ internal class ConnectionCoordinator(
                     it.copy(
                         isCompanionOnline = online,
                         companionLatencyMs = latency,
+                        companionServerVersion = if (online) statusResult.serverVersion else null,
+                        companionApiVersion = if (online) statusResult.apiVersion else null,
+                        companionUpdateAvailable = if (online) statusResult.availableUpdate else null,
                         isVlcOnline = vlcRes.isConnected,
                         vlcLatencyMs = vlcRes.latencyMs ?: if (vlcStreamAlreadyActive) it.vlcLatencyMs else null,
-                        vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(isConnected = false),
+                        vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(
+                            isConnected = false,
+                            subtitleScalePercent = 100,
+                            hasReportedSubtitleScale = false
+                        ),
                         isCheckingConnection = false,
                         isManualRefreshing = false,
                         lastCheckedTimestamp = System.currentTimeMillis(),
@@ -516,7 +537,11 @@ internal class ConnectionCoordinator(
                 uiState.update {
                     it.copy(
                         isVlcOnline = false,
-                        vlcStatus = it.vlcStatus.copy(isConnected = false)
+                        vlcStatus = it.vlcStatus.copy(
+                            isConnected = false,
+                            subtitleScalePercent = 100,
+                            hasReportedSubtitleScale = false
+                        )
                     )
                 }
                 AppLogger.w("VlcStream", errMsg)
@@ -587,6 +612,9 @@ internal class ConnectionCoordinator(
             it.copy(
                 selectedProfile = if (it.selectedProfile?.id == revokedProfile.id) revokedProfile else it.selectedProfile,
                 isCompanionOnline = false,
+                companionServerVersion = null,
+                companionApiVersion = null,
+                companionUpdateAvailable = null,
                 isVlcOnline = false,
                 isSseConnected = false,
                 deviceRole = "guest",

@@ -32,9 +32,11 @@ import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.components.ConnectionStatusDialog
 import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.SettingsDialog
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
@@ -769,8 +771,121 @@ class VlcTrackSelectorSheetTest {
         composeRule.onNodeWithTag("about_settings_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("about_app_version_badge").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("about_app_version_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_companion_version_value").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("v${BuildConfig.VERSION_NAME}").assertIsDisplayed()
         composeRule.onNodeWithText("${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
             .assertIsDisplayed()
+        composeRule.onNodeWithText("Not connected").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_mismatch_hint").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsDialog_aboutSectionShowsCompanionVersionAndMismatchHint() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        companionServerVersion = "1.0.2"
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_companion_version_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("v1.0.2").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_mismatch_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_copy_diagnostics_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsDialog_aboutSectionShowsUpdateBannerAndCopiesDiagnostics() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        companionServerVersion = BuildConfig.VERSION_NAME,
+                        companionApiVersion = 1,
+                        companionUpdateAvailable = CompanionUpdateInfo(
+                            version = "1.0.5",
+                            channel = "stable",
+                            releaseNotes = "Improved pairing stability",
+                            minAndroidVersionCode = 5
+                        )
+                    ),
+                    isDarkTheme = false,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_companion_update_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("PC Update Available: v1.0.5 (stable)").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_copy_diagnostics_button").performScrollTo().performClick()
+    }
+
+    @Test
+    fun connectionStatusDialog_displaysCompanionVersionAndUpdateNotice() {
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50", agentPort = 5000)
+        composeRule.setContent {
+            LazyAssTheme(darkTheme = false) {
+                ConnectionStatusDialog(
+                    state = LazyAssUiState(
+                        selectedProfile = profile,
+                        profiles = listOf(profile),
+                        isCompanionOnline = true,
+                        companionLatencyMs = 12L,
+                        companionServerVersion = "1.0.4",
+                        companionUpdateAvailable = CompanionUpdateInfo(version = "1.0.5")
+                    ),
+                    onRefresh = {},
+                    onOpenGuide = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("192.168.1.50:5000 • v1.0.4").assertIsDisplayed()
+        composeRule.onNodeWithTag("connection_dialog_update_notice").assertIsDisplayed()
     }
 }

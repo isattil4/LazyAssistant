@@ -59,23 +59,20 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.dashboard.ConnectionStatusCard
+import satti.ibraheem.ui.components.dashboard.DashboardControlCard
 import satti.ibraheem.ui.components.dashboard.DashboardEmptyOnboardingCard
 import satti.ibraheem.ui.components.dashboard.DemoShowcaseBanner
-import satti.ibraheem.ui.components.dashboard.DisplayBrightnessCard
 import satti.ibraheem.ui.components.dashboard.DropIndicatorLine
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
 import satti.ibraheem.ui.components.dashboard.ReorderDragHandle
 import satti.ibraheem.ui.components.dashboard.SectionHeader
 import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
-import satti.ibraheem.ui.components.dashboard.SystemMediaCard
-import satti.ibraheem.ui.components.dashboard.SystemVolumeCard
-import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
+import satti.ibraheem.ui.components.dashboard.computeDropIndex
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -338,7 +335,7 @@ fun DashboardScreen(
                                 else -> 0f
                             }
 
-                            val animatedShiftY by animateFloatAsState(
+                            val animatedShiftYState = animateFloatAsState(
                                 targetValue = targetShiftY,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -359,7 +356,7 @@ fun DashboardScreen(
                                             shadowElevation = 16.dp.toPx()
                                             alpha = 0.94f
                                         } else {
-                                            translationY = animatedShiftY
+                                            translationY = animatedShiftYState.value
                                         }
                                     }
                                     .onSizeChanged { size ->
@@ -466,87 +463,4 @@ fun DashboardScreen(
             onDismiss = { pendingPowerAction = null }
         )
     }
-}
-
-@Composable
-private fun DashboardControlCard(
-    element: DashboardControlElement,
-    state: LazyAssUiState,
-    actions: DashboardActions
-) {
-    when (element) {
-        DashboardControlElement.SYSTEM_VOLUME -> {
-            SystemVolumeCard(
-                volume = state.systemAudio.volume,
-                isMuted = state.systemAudio.isMuted,
-                onVolumeChange = actions.onSetVolume,
-                onStepVolume = actions.onStepVolume,
-                onToggleMute = actions.onToggleMute
-            )
-        }
-
-        DashboardControlElement.UNIVERSAL_MEDIA -> {
-            SystemMediaCard(onAction = actions.onSystemMediaAction)
-        }
-
-        DashboardControlElement.DISPLAY_BRIGHTNESS -> {
-            DisplayBrightnessCard(
-                brightnessState = state.displayBrightnessState,
-                onBrightnessChange = actions.onSetBrightness,
-                onStepBrightness = actions.onStepBrightness,
-                onSelectMonitor = actions.onSelectBrightnessMonitor
-            )
-        }
-
-        DashboardControlElement.VLC_PLAYER -> {
-            VlcQuickPlayerCard(
-                state = state,
-                onTogglePlayPause = actions.onVlcTogglePlayPause,
-                onStop = actions.onVlcStop,
-                onNext = actions.onVlcNext,
-                onPrevious = actions.onVlcPrevious,
-                onSeekDelta = actions.onVlcSeekDelta,
-                onOpenFullVlc = actions.onNavigateToVlc
-            )
-        }
-    }
-}
-
-private fun computeDropIndex(
-    controlList: List<DashboardControlElement>,
-    fromIndex: Int,
-    dragOffsetY: Float,
-    itemHeights: Map<DashboardControlElement, Int>,
-    spacingPx: Float,
-    defaultHeightPx: Float
-): Int {
-    if (abs(dragOffsetY) < 12f) return fromIndex
-
-    var target = fromIndex
-    if (dragOffsetY > 0f) {
-        var remaining = dragOffsetY
-        for (i in (fromIndex + 1) until controlList.size) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    } else {
-        var remaining = -dragOffsetY
-        for (i in (fromIndex - 1) downTo 0) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    }
-    return target.coerceIn(0, controlList.size - 1)
 }
