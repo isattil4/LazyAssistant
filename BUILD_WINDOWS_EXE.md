@@ -22,18 +22,16 @@ This guide explains how to package `lazy_assistant_server.py` into a standalone 
 
 ---
 
-## 2. Dashboard Favicon vs. `.exe` File Icon
+## 2. Shared Icon (`app_icon.ico`) & Dashboard Assets
 
-* **Browser Dashboard Assets (`/favicon.ico` & `/static/*`)**:
-  Dashboard UI files live under `server/static/` (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`, `favicon.svg`) and are rendered by `server/dashboard_ui.py`. Include `--add-data "server/static;server/static"` (Windows) when packaging with PyInstaller so frozen `.exe` builds serve `/`, `/favicon.ico`, and `/static/*` cleanly.
-* **System Tray Icon**:
-  `server/tray.py` renders a crisp high-DPI Lazy Assistant bolt icon dynamically via `Pillow` (so no external `.ico` path failures happen inside frozen builds).
-* **Windows `.exe` File & Installer Icon (`app_icon.ico`)**:
-  To give the `.exe` and installer a custom icon in Windows Explorer and shortcuts, create a multi-resolution `.ico` file (`16, 32, 48, 64, 128, 256` px) named `app_icon.ico` in the repo root:
+* **Application, Tray Icon & Favicon (`app_icon.ico`)**:
+  `app_icon.ico` (multi-resolution `16, 32, 48, 64, 128, 256` px in the repository root) powers the Windows `.exe`/installer icon, the `pystray` system tray icon (`server/tray.py`), and the browser dashboard `/favicon.ico` (`server/dashboard_ui.py`). Include `--add-data "app_icon.ico;."` when packaging with PyInstaller so frozen `.exe` builds load `app_icon.ico` at runtime (with a Pillow/SVG fallback if omitted):
   ```powershell
   # Optional: convert an SVG/PNG to a multi-size .ico using ImageMagick
   magick -background none icon.svg -define icon:auto-resize=256,128,64,48,32,16 app_icon.ico
   ```
+* **Browser Dashboard Assets (`/favicon.ico` & `/static/*`)**:
+  Dashboard UI files live under `server/static/` (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`) and are rendered by `server/dashboard_ui.py`. Include `--add-data "server/static;server/static"` (Windows) when packaging with PyInstaller so frozen `.exe` builds serve `/`, `/favicon.ico`, and `/static/*` cleanly.
 
 ---
 
@@ -95,6 +93,7 @@ python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
   --version-file=version_info.txt `
   --add-data "server/static;server/static" `
   --add-data "version.json;." `
+  --add-data "app_icon.ico;." `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
@@ -108,12 +107,13 @@ python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
   --version-file=version_info.txt `
   --add-data "server/static;server/static" `
   --add-data "version.json;." `
+  --add-data "app_icon.ico;." `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
   lazy_assistant_server.py
 ```
-> *Note*: On macOS/Linux PyInstaller builds, use a colon separator instead of a semicolon: `--add-data "server/static:server/static" --add-data "version.json:."`.
+> *Note*: On macOS/Linux PyInstaller builds, use a colon separator instead of a semicolon: `--add-data "server/static:server/static" --add-data "version.json:." --add-data "app_icon.ico:."`.
 
 > **Important Flags & CLI Options:**
 > - Using `python -m PyInstaller` guarantees PyInstaller uses the **same** Python environment/venv where `pystray` and `pillow` were installed via `pip`.

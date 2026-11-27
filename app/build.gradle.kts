@@ -8,6 +8,16 @@ plugins {
     // alias(libs.plugins.google.services)
 }
 
+val versionFile = rootProject.file("version.json")
+val versionMeta: Map<*, *>? = if (versionFile.exists()) {
+    @Suppress("UNCHECKED_CAST")
+    groovy.json.JsonSlurper().parse(versionFile) as? Map<*, *>
+} else null
+@Suppress("UNCHECKED_CAST")
+val androidVersionMeta = versionMeta?.get("android") as? Map<*, *>
+val resolvedVersionCode = (androidVersionMeta?.get("versionCode") as? Number)?.toInt() ?: 4
+val resolvedVersionName = (androidVersionMeta?.get("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0.4"
+
 android {
     namespace = "satti.ibraheem"
     compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +26,8 @@ android {
         applicationId = "satti.ibraheem.lazyassistant"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -61,8 +71,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
     }
     buildFeatures {
         compose = true
@@ -82,12 +92,6 @@ android {
     dependenciesInfo {
         includeInApk = false
         includeInBundle = true
-    }
-}
-
-java {
-    toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
     }
 }
 

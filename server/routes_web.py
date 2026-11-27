@@ -28,7 +28,7 @@ from server.config import (
     save_settings,
 )
 from server.autostart import get_autostart_status, set_autostart_enabled
-from server.dashboard_ui import FAVICON_SVG, load_static_asset, render_dashboard_html
+from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
 from server.network import detect_adapters
 from server.system_controls import _dispatch_power_action, get_scheduled_power_state
 from server.updates import update_checker
@@ -51,10 +51,11 @@ def register_web_routes(app):
 
     @app.route("/favicon.ico", methods=["GET"])
     def favicon():
+        icon_bytes, mimetype = load_favicon_bytes()
         return Response(
-            FAVICON_SVG,
+            icon_bytes,
             status=200,
-            mimetype="image/svg+xml",
+            mimetype=mimetype,
             headers={"Cache-Control": "public, max-age=86400"},
         )
 

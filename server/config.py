@@ -29,7 +29,7 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = _PROJECT_ROOT
 
-_DEFAULT_SERVER_VERSION = "1.0.0"
+_DEFAULT_SERVER_VERSION = "1.0.4"
 
 
 def resolve_server_version(fallback=_DEFAULT_SERVER_VERSION):

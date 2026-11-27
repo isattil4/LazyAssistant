@@ -164,9 +164,9 @@ A standalone, cross-platform Python server (`Windows`, `macOS`, `Linux`) structu
    - `auth.py`: Enforces Bearer + HMAC-SHA256 replay-protected auth, `@require_admin` RBAC, and localhost + Origin + `X-CSRF-Token` dashboard isolation.
    - `system_controls.py`: OS volume/mute, brightness, media keys, and power actions (including `scheduled_power` timer state & Windows `shutdown /a` abort support).
    - `vlc.py` / `vlc_media.py` / `vlc_end_action.py`: HTTP keep-alive connection pooling, shared `VlcEventBroker` SSE stream, window maximization/z-order raising, allowlisted folder browsing + native OS folder dialog, and end-of-playback power scheduler.
-   - `tray.py`, `autostart.py` & `updates.py`: Native `pystray` tray menu (showing live IP, PIN, VLC status, active power/finish timer **Cancel** options, and Login Autostart toggle), OS autostart registration, and Ed25519 + SHA-256 signed `latest.json` update checking (`UpdateChecker`).
+   - `tray.py`, `autostart.py` & `updates.py`: Native `pystray` tray menu (using `app_icon.ico`, showing live IP, PIN, VLC status, active power/finish timer **Cancel** options, and Login Autostart toggle), OS autostart registration, and Ed25519 + SHA-256 signed `latest.json` update checking (`UpdateChecker`).
 5. **Extracted Localhost Web Dashboard (`server/dashboard_ui.py` + `server/static/*`, `/`, `/static/*`, `/api/web/*`, `/favicon.ico`)**:
-   - HTML, CSS, JS, QR generator, and SVG favicon live in `server/static/` (PyInstaller `_MEIPASS` aware) and are served strictly to `127.0.0.1` / `::1` / `::ffff:127.*` with per-session CSRF token exposed in `/api/web/state` for seamless `fetchWithCsrfRetry()` recovery.
+   - HTML, CSS, JS, and QR generator live in `server/static/` while `/favicon.ico` and `/static/app_icon.ico` serve `app_icon.ico` (`PyInstaller` `_MEIPASS` aware), served strictly to `127.0.0.1` / `::1` / `::ffff:127.*` with per-session CSRF token exposed in `/api/web/state` for seamless `fetchWithCsrfRetry()` recovery.
 
 ---
 

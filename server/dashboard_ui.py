@@ -8,8 +8,14 @@ STATIC_ASSET_MIME_TYPES = {
     "dashboard.css": "text/css; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
     "qrcode.min.js": "application/javascript; charset=utf-8",
-    "favicon.svg": "image/svg+xml",
+    "app_icon.ico": "image/x-icon",
 }
+
+_FALLBACK_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<rect width="64" height="64" rx="16" fill="#06b6d4"/>'
+    "</svg>"
+)
 
 
 def resolve_static_dir():
@@ -34,14 +40,54 @@ def resolve_static_dir():
 STATIC_DIR = resolve_static_dir()
 
 
+def resolve_app_icon_path():
+    """Locate app_icon.ico under source checkout or PyInstaller (_MEIPASS / exe dir)."""
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "app_icon.ico"))
+        candidates.append(os.path.join(meipass, "server", "static", "app_icon.ico"))
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        candidates.append(os.path.join(exe_dir, "app_icon.ico"))
+        candidates.append(os.path.join(exe_dir, "_internal", "app_icon.ico"))
+        candidates.append(os.path.join(exe_dir, "server", "static", "app_icon.ico"))
+    candidates.append(os.path.join(project_root, "app_icon.ico"))
+    candidates.append(os.path.join(STATIC_DIR, "app_icon.ico"))
+
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def load_favicon_bytes():
+    """Load app_icon.ico bytes for /favicon.ico with SVG fallback if the .ico asset is absent."""
+    icon_path = resolve_app_icon_path()
+    if icon_path:
+        try:
+            with open(icon_path, "rb") as f:
+                return f.read(), "image/x-icon"
+        except OSError:
+            pass
+    return _FALLBACK_FAVICON_SVG.encode("utf-8"), "image/svg+xml"
+
+
 def load_static_asset(filename):
-    """Read an allowlisted static asset file from STATIC_DIR and return (content, mimetype) or (None, None)."""
+    """Read an allowlisted static asset file and return (content, mimetype) or (None, None)."""
     clean_name = os.path.basename((filename or "").strip())
     if not clean_name or clean_name != (filename or "").strip():
         return None, None
     mimetype = STATIC_ASSET_MIME_TYPES.get(clean_name)
     if not mimetype:
         return None, None
+    if clean_name == "app_icon.ico":
+        icon_path = resolve_app_icon_path()
+        if not icon_path:
+            return None, None
+        with open(icon_path, "rb") as f:
+            return f.read(), mimetype
     full_path = os.path.join(STATIC_DIR, clean_name)
     if not os.path.isfile(full_path):
         return None, None
@@ -57,11 +103,6 @@ def _read_template(name, fallback=""):
     except OSError:
         return fallback
 
-
-FAVICON_SVG = _read_template(
-    "favicon.svg",
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#06b6d4"/></svg>',
-)
 
 DASHBOARD_HTML_TEMPLATE = _read_template("dashboard.html", "")
 

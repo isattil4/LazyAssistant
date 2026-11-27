@@ -61,7 +61,7 @@ internal fun LazyListScope.guideServerItems() {
             GuideBadgeRow(
                 badge = "SYSTEM TRAY",
                 badgeColor = PulseCyan,
-                title = "Find the Lightning Icon Near the Clock",
+                title = "Find the Lazy Assistant Icon Near the Clock",
                 desc = "Click the small '^' arrow near your Windows clock if you don't see it. Right-click the icon anytime to reopen the QR code & settings page."
             )
             GuideBadgeRow(

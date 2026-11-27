@@ -33,9 +33,9 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 |      server/vlc_media.py      (Folder Allowlist, Native Picker, Safe Browse)|
 |      server/vlc_end_action.py (After-Track/Playlist Power Timer & Grace)    |
 |      server/autostart.py      (Win Registry + StartupApproved, Mac, Linux)  |
-|      server/tray.py           (pystray Menu, Pillow Vector Icon, Notify)    |
+|      server/tray.py           (pystray Menu, app_icon.ico Icon, Notify)   |
 |      server/updates.py        (Signed latest.json Ed25519 + SHA-256)      |
-|      server/dashboard_ui.py   (+ server/static/* HTML/CSS/JS/SVG assets)  |
+|      server/dashboard_ui.py   (+ server/static/* HTML/CSS/JS & favicon)   |
 |      server/routes_mobile.py  (Mobile REST + SSE)                           |
 |      server/routes_web.py     (Localhost Dashboard API + Static + SSE)      |
 +-----------------------------------------------------------------------------+
@@ -106,7 +106,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
   - Windows writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LazyAssistantCompanion` (with `pythonw.exe` in dev script mode or `.exe` in frozen mode + `--no-browser`) and synchronizes `Explorer\StartupApproved\Run` bytes (`0x02...` enabled).
   - macOS manages `~/Library/LaunchAgents/com.lazyassistant.server.plist`.
   - Linux manages `$XDG_CONFIG_HOME/autostart/lazy-assistant.desktop`.
-- **Desktop Tray, Signed Updates & Static Dashboard Assets (`tray.py`, `updates.py`, `dashboard_ui.py`, `server/static/*`)**: Uses `pystray` + programmatically rendered high-DPI `Pillow` icon; shows live LAN IP, Admin PIN, active client count, VLC port/window status, and active power/finish-timer Cancel actions. `UpdateChecker` polls signed `latest.json` manifests (24h interval + manual `/api/web/updates/check`) verifying Ed25519 signatures (with pure-Python RFC 8032 fallback) and rejecting downgrades. Web dashboard assets (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`, `favicon.svg`) live in `server/static/` and use `fetchWithCsrfRetry()` to resync `csrf_token` from `/api/web/state` after server restarts, while `is_localhost_ip()` accepts IPv4/IPv6 loopback and `::ffff:127.*`.
+- **Desktop Tray, Signed Updates & Static Dashboard Assets (`tray.py`, `updates.py`, `dashboard_ui.py`, `server/static/*`)**: Uses `pystray` + Pillow loading `app_icon.ico` (with Pillow bolt fallback); shows live LAN IP, Admin PIN, active client count, VLC port/window status, and active power/finish-timer Cancel actions. `UpdateChecker` polls signed `latest.json` manifests (24h interval + manual `/api/web/updates/check`) verifying Ed25519 signatures (with pure-Python RFC 8032 fallback) and rejecting downgrades. Web dashboard assets (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`) live in `server/static/` while `/favicon.ico` and `/static/app_icon.ico` serve `app_icon.ico` (`image/x-icon`), and the UI uses `fetchWithCsrfRetry()` to resync `csrf_token` from `/api/web/state` after server restarts while `is_localhost_ip()` accepts IPv4/IPv6 loopback and `::ffff:127.*`.
 
 ---
 
@@ -169,8 +169,8 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 
 ### 5.2 Building the Windows Setup Installer (`installer.iss`, `version.json`, `app_icon.ico`, `version_info.txt`, `BUILD_WINDOWS_EXE.md`)
 1. *(Optional)* Bump or sync versions across Android and Windows packaging files in one command using `python scripts/bump_version.py --both --patch` (or `--app` / `--server` independently) backed by `version.json`.
-2. Package `--onedir --windowed --noupx` with PyInstaller (`--icon=app_icon.ico --version-file=version_info.txt --add-data "server/static;server/static" --add-data "version.json;." --collect-submodules pystray --collect-submodules PIL`) into `dist\LazyAssistantServer\`.
-   - `app_icon.ico` provides a multi-resolution (`16..256px`) Windows icon generated from `ic_launcher_foreground_asset.ico`.
+2. Package `--onedir --windowed --noupx` with PyInstaller (`--icon=app_icon.ico --version-file=version_info.txt --add-data "server/static;server/static" --add-data "version.json;." --add-data "app_icon.ico;." --collect-submodules pystray --collect-submodules PIL`) into `dist\LazyAssistantServer\`.
+   - `app_icon.ico` provides the multi-resolution (`16..256px`) icon shared across the Windows `.exe`/installer, system tray, and web `/favicon.ico`.
    - `version_info.txt` embeds matching PE version metadata (`1.0.4.0`), kept synchronized with `version.json`, `installer.iss` (`MyAppVersion`), and `server.config.SERVER_VERSION` (`1.0.4`).
 3. *(Recommended)* Sign `dist\LazyAssistantServer\LazyAssistantServer.exe` with `signtool.exe`.
 4. Compile `installer.iss` via Inno Setup 6 (`ISCC.exe installer.iss`) to output `dist\installer\LazyAssistantSetup.exe`.

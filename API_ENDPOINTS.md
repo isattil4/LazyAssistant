@@ -211,8 +211,8 @@ In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_n
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/` | Serves the single-page management dashboard HTML (`server/static/dashboard.html`, `Cache-Control: no-store`) with injected `__CSRF_TOKEN__`, `__INITIAL_PIN__`, and `__INITIAL_TOKEN__`. |
-| `GET` | `/static/<asset_name>` | Serves allowlisted extracted dashboard assets (`dashboard.css`, `dashboard.js`, `qrcode.min.js`, `favicon.svg`) strictly on localhost (`404` for unallowlisted or traversal paths). |
-| `GET` | `/favicon.ico` | Serves `server/static/favicon.svg` (`image/svg+xml`, 24h cache). |
+| `GET` | `/static/<asset_name>` | Serves allowlisted dashboard assets (`dashboard.css`, `dashboard.js`, `qrcode.min.js`, `app_icon.ico`) strictly on localhost (`404` for unallowlisted or traversal paths). |
+| `GET` | `/favicon.ico` | Serves `app_icon.ico` (`image/x-icon`, 24h cache; SVG fallback if missing). |
 | `GET` | `/api/web/events` | Localhost SSE stream pushing `connected`, `client_activity`, `client_revoked`, `network_change`, `adapter_changed`, `pin_randomized`, `vlc_changed`, `vlc_end_action`, `vlc_folders_changed`, `autostart_changed`, `ip_alert_dismissed`, `update_status`, `server_shutdown`. |
 | `GET` | `/api/web/state` | Full dashboard state JSON: `server_version`, `api_version`, `csrf_token`, `subnet_prefix`, adapters (with CIDR `subnet_prefix`), active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=1` QR payloads (including `subnet_prefix`) + signatures, paired clients, autostart status, `scheduled_power`, end-action state, allowlisted media folders, and `updates` status snapshot. Optional `?refresh_qr=1` rotates QR timestamp. |
 | `POST` | `/api/web/adapter` | Sets active physical adapter (`{"ip": "..."}`), persists `selected_adapter_ip` in `settings.json`. Returns `400` if adapter not found. |

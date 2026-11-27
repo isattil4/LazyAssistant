@@ -92,14 +92,13 @@ def should_run_tray(args=None, os_name=None, env=None):
     return is_tray_dependencies_available(os_name=plat)
 
 
-def create_tray_icon_image(size=64, badge_color=None):
-    """Render the Lazy Assistant lightning-bolt icon programmatically via Pillow."""
+def _create_fallback_tray_icon_image(size=64):
+    """Fallback lightning-bolt icon rendered via Pillow if app_icon.ico is unavailable."""
     from PIL import Image, ImageDraw  # type: ignore
 
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Rounded cyan-to-blue gradient card background matching FAVICON_SVG
     radius = max(4, int(size * 0.25))
     bg = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     bg_draw = ImageDraw.Draw(bg)
@@ -115,7 +114,6 @@ def create_tray_icon_image(size=64, badge_color=None):
     mask_draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
     img.paste(bg, (0, 0), mask)
 
-    # Crisp white lightning bolt scaled from 64x64 viewBox: M36 12 L18 36 h13 l-3 16 L46 28 H33 z
     s = size / 64.0
     bolt = [
         (36 * s, 12 * s),
@@ -126,8 +124,40 @@ def create_tray_icon_image(size=64, badge_color=None):
         (33 * s, 28 * s),
     ]
     draw.polygon(bolt, fill=(255, 255, 255, 255))
+    return img
+
+
+def create_tray_icon_image(size=64, badge_color=None):
+    """Load the Lazy Assistant system tray icon from app_icon.ico (with Pillow fallback)."""
+    from PIL import Image, ImageDraw  # type: ignore
+
+    from server.dashboard_ui import resolve_app_icon_path
+
+    img = None
+    icon_path = resolve_app_icon_path()
+    if icon_path:
+        try:
+            with Image.open(icon_path) as ico_img:
+                target_size = (size, size)
+                ico_container = getattr(ico_img, "ico", None)
+                if ico_container is not None and target_size in ico_container.sizes():
+                    img = ico_container.getimage(target_size).convert("RGBA")
+                else:
+                    rgba = ico_img.convert("RGBA")
+                    if rgba.size != target_size:
+                        resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+                        img = rgba.resize(target_size, resampling)
+                    else:
+                        img = rgba.copy()
+        except Exception as exc:
+            logger.warning("[Tray] Could not load %s (%s); using fallback icon.", icon_path, exc)
+            img = None
+
+    if img is None:
+        img = _create_fallback_tray_icon_image(size=size)
 
     if badge_color:
+        draw = ImageDraw.Draw(img)
         dot_r = max(4, int(size * 0.14))
         pad = max(2, int(size * 0.05))
         cx, cy = size - dot_r - pad, size - dot_r - pad

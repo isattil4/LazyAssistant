@@ -45,14 +45,14 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 @Composable
-fun GuideScreen() {
+fun GuideScreen(modifier: Modifier = Modifier) {
     var selectedTab by rememberSaveable { mutableStateOf(GuideTab.START) }
 
     LazyColumn(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {

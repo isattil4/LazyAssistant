@@ -438,9 +438,7 @@ class MainActivity : ComponentActivity() {
                                                 modifier = contentModifier
                                             )
 
-                                            LazyAssNavTab.GUIDE -> Box(modifier = contentModifier) {
-                                                GuideScreen()
-                                            }
+                                            LazyAssNavTab.GUIDE -> GuideScreen(modifier = contentModifier)
                                         }
                                     }
                                 }

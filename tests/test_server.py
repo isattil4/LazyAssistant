@@ -1880,12 +1880,15 @@ class ServerIntegrationTests(unittest.TestCase):
             _cancel_pending_power_timer(abort_windows=False)
 
     def test_static_dashboard_assets_and_guards(self):
+        from pathlib import Path
+        from server.dashboard_ui import resolve_app_icon_path
+
         self.assertIsNone(getattr(lazy_assistant_server.app, "static_folder", "unset"))
         expected = {
             "dashboard.css": "text/css",
             "dashboard.js": "application/javascript",
             "qrcode.min.js": "application/javascript",
-            "favicon.svg": "image/svg+xml",
+            "app_icon.ico": "image/x-icon",
         }
         for name, mime in expected.items():
             resp = self.client.get(f"/static/{name}", environ_base={"REMOTE_ADDR": "127.0.0.1"})
@@ -1895,12 +1898,20 @@ class ServerIntegrationTests(unittest.TestCase):
                 f"Expected mimetype starting with {mime}, got {resp.mimetype}",
             )
 
+        # /favicon.ico serves app_icon.ico bytes with image/x-icon mimetype
+        fav_resp = self.client.get("/favicon.ico", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertEqual(fav_resp.mimetype, "image/x-icon")
+        expected_ico = Path(__file__).resolve().parent.parent / "app_icon.ico"
+        self.assertEqual(os.path.abspath(resolve_app_icon_path()), os.path.abspath(expected_ico))
+        self.assertEqual(fav_resp._data, expected_ico.read_bytes())
+
         # Remote hosts must be blocked from localhost-only dashboard static assets
         remote_resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "192.168.1.99"})
         self.assertEqual(remote_resp.status_code, 403)
 
         # Path traversal or unallowlisted asset names return 404
-        for bad in ("../config.py", "dashboard.html", "unknown.js"):
+        for bad in ("../config.py", "dashboard.html", "favicon.svg", "unknown.js"):
             bad_resp = self.client.get(f"/static/{bad}", environ_base={"REMOTE_ADDR": "127.0.0.1"})
             self.assertEqual(bad_resp.status_code, 404)
 
