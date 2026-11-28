@@ -45,10 +45,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
@@ -127,14 +130,14 @@ fun ConnectionStatusDialog(
 
                 Column {
                     Text(
-                        text = "Connection Status",
+                        text = stringResource(R.string.conn_dialog_title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = profile?.name ?: "No Target PC",
+                        text = profile?.name ?: stringResource(R.string.conn_dialog_no_target),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -147,37 +150,40 @@ fun ConnectionStatusDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val targetHost = profile?.host ?: stringResource(R.string.conn_banner_target_host)
                 val banner = when (state.overallStatus) {
                     OverallConnectionStatus.ONLINE -> OverallStatusBannerInfo(
                         background = PulseEmerald.copy(alpha = 0.15f),
                         border = PulseEmerald.copy(alpha = 0.4f),
-                        title = "All Services Connected",
-                        subtitle = "Companion Agent & VLC HTTP reachable"
+                        title = stringResource(R.string.conn_banner_all_title),
+                        subtitle = stringResource(R.string.conn_banner_all_sub)
                     )
 
                     OverallConnectionStatus.PARTIAL -> OverallStatusBannerInfo(
                         background = PulseAmber.copy(alpha = 0.15f),
                         border = PulseAmber.copy(alpha = 0.4f),
-                        title = "Partial Connection",
-                        subtitle = if (state.isCompanionOnline) {
-                            "Companion online, VLC offline"
-                        } else {
-                            "VLC online, Companion offline"
-                        }
+                        title = stringResource(R.string.conn_banner_partial_title),
+                        subtitle = stringResource(
+                            if (state.isCompanionOnline) {
+                                R.string.conn_banner_partial_companion
+                            } else {
+                                R.string.conn_banner_partial_vlc
+                            }
+                        )
                     )
 
                     OverallConnectionStatus.OFFLINE -> OverallStatusBannerInfo(
                         background = PulseRose.copy(alpha = 0.15f),
                         border = PulseRose.copy(alpha = 0.4f),
-                        title = "Disconnected / Standby",
-                        subtitle = "Cannot reach ${profile?.host ?: "target host"}"
+                        title = stringResource(R.string.conn_banner_offline_title),
+                        subtitle = stringResource(R.string.conn_banner_offline_sub, targetHost)
                     )
 
                     OverallConnectionStatus.SIMULATED -> OverallStatusBannerInfo(
                         background = PulseCyan.copy(alpha = 0.15f),
                         border = PulseCyan.copy(alpha = 0.4f),
-                        title = "Simulator Demo Mode",
-                        subtitle = "Using simulated response for testing"
+                        title = stringResource(R.string.conn_banner_sim_title),
+                        subtitle = stringResource(R.string.conn_banner_sim_sub)
                     )
                 }
 
@@ -238,7 +244,7 @@ fun ConnectionStatusDialog(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "SECURITY REJECTION / MODE MISMATCH",
+                                    text = stringResource(R.string.conn_security_rejection_title),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         color = PulseRose,
                                         fontWeight = FontWeight.Bold,
@@ -254,10 +260,12 @@ fun ConnectionStatusDialog(
                                         onClick = onRetrustCert,
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseAmber),
-                                        modifier = Modifier.testTag("retrust_tls_cert_button")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("retrust_tls_cert_button")
                                     ) {
                                         Text(
-                                            text = "Re-trust PC Certificate",
+                                            text = stringResource(R.string.conn_retrust_cert),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -275,7 +283,7 @@ fun ConnectionStatusDialog(
                     }
                 }
                 ServiceStatusRow(
-                    name = "PC Companion Agent",
+                    name = stringResource(R.string.conn_service_companion),
                     endpoint = companionEndpoint,
                     isOnline = state.isCompanionOnline,
                     latencyMs = state.companionLatencyMs,
@@ -294,7 +302,11 @@ fun ConnectionStatusDialog(
                             .testTag("connection_dialog_update_notice")
                     ) {
                         Text(
-                            text = "PC companion update v${companionUpdate.version} (${companionUpdate.channel}) is available. See Settings → About or PC tray.",
+                            text = stringResource(
+                                R.string.conn_companion_update_notice,
+                                companionUpdate.version,
+                                companionUpdate.channel
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = PulseEmerald,
                                 fontWeight = FontWeight.SemiBold,
@@ -305,8 +317,8 @@ fun ConnectionStatusDialog(
                 }
 
                 ServiceStatusRow(
-                    name = "VLC Media Player",
-                    endpoint = "Proxied via Agent :${profile?.agentPort ?: 5000}",
+                    name = stringResource(R.string.conn_service_vlc),
+                    endpoint = stringResource(R.string.conn_vlc_proxied, profile?.agentPort ?: 5000),
                     isOnline = state.isVlcOnline,
                     latencyMs = state.vlcLatencyMs,
                     icon = Icons.Default.OndemandVideo
@@ -324,9 +336,9 @@ fun ConnectionStatusDialog(
                 ) {
                     Text(
                         text = if (state.autoHeartbeatEnabled) {
-                            "Auto-heartbeat: Every ${state.heartbeatIntervalSeconds}s"
+                            stringResource(R.string.conn_heartbeat_every, state.heartbeatIntervalSeconds)
                         } else {
-                            "Auto-heartbeat: Paused"
+                            stringResource(R.string.conn_heartbeat_paused)
                         },
                         style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                     )
@@ -335,7 +347,11 @@ fun ConnectionStatusDialog(
                         val secondsAgo =
                             (System.currentTimeMillis() - state.lastCheckedTimestamp) / 1000
                         Text(
-                            text = if (secondsAgo < 5) "Checked just now" else "Checked ${secondsAgo}s ago",
+                            text = if (secondsAgo < 5) {
+                                stringResource(R.string.conn_checked_just_now)
+                            } else {
+                                stringResource(R.string.conn_checked_ago, secondsAgo)
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                         )
                     }
@@ -355,7 +371,9 @@ fun ConnectionStatusDialog(
                 ),
                 shape = RoundedCornerShape(8.dp),
                 enabled = !state.isCheckingConnection,
-                modifier = Modifier.testTag("test_connection_dialog_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_connection_dialog_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
@@ -368,7 +386,9 @@ fun ConnectionStatusDialog(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (state.isCheckingConnection) "Checking..." else "Test Connection",
+                    text = stringResource(
+                        if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
+                    ),
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -380,9 +400,10 @@ fun ConnectionStatusDialog(
                     onOpenGuide()
                 },
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark)
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Setup Guide")
+                Text(stringResource(R.string.conn_setup_guide))
             }
         }
     )

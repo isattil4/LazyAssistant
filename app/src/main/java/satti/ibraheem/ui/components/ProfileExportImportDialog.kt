@@ -65,8 +65,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -167,7 +171,7 @@ fun ProfileExportImportDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "PROFILE BACKUP & RESTORE",
+                                text = stringResource(R.string.backup_title),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = PulseCyan,
@@ -175,7 +179,7 @@ fun ProfileExportImportDialog(
                                 )
                             )
                             Text(
-                                text = "Export and import your configured PC setups via JSON",
+                                text = stringResource(R.string.backup_subtitle),
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                             )
                         }
@@ -185,7 +189,7 @@ fun ProfileExportImportDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Close Dialog",
+                                contentDescription = stringResource(R.string.backup_close_cd),
                                 tint = TextMutedDark
                             )
                         }
@@ -217,7 +221,7 @@ fun ProfileExportImportDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Export Backup", fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.backup_tab_export), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     )
@@ -230,7 +234,7 @@ fun ProfileExportImportDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Import Backup", fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.backup_tab_import), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     )
@@ -246,7 +250,7 @@ fun ProfileExportImportDialog(
                             .weight(1f, fill = false)
                     ) {
                         Text(
-                            text = "${profiles.size} computer profile(s) ready to export",
+                            text = stringResource(R.string.backup_ready_count, profiles.size),
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 color = TextPrimaryDark,
                                 fontWeight = FontWeight.SemiBold
@@ -299,7 +303,7 @@ fun ProfileExportImportDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (copiedToClipboard) "Copied!" else "Copy JSON",
+                                text = stringResource(if (copiedToClipboard) R.string.backup_copied else R.string.backup_copy_json),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -324,7 +328,7 @@ fun ProfileExportImportDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Share Backup",
+                                text = stringResource(R.string.backup_share),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -347,7 +351,7 @@ fun ProfileExportImportDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Paste Backup JSON",
+                                text = stringResource(R.string.backup_paste_label),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     color = TextSecondaryDark,
                                     fontWeight = FontWeight.SemiBold
@@ -355,13 +359,14 @@ fun ProfileExportImportDialog(
                             )
                             OutlinedButton(
                                 onClick = { pasteFromClipboard() },
+                                modifier = Modifier.heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan)
                             ) {
                                 Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Paste from Clipboard", fontSize = 11.sp)
+                                Text(stringResource(R.string.backup_paste_button), fontSize = 11.sp)
                             }
                         }
 
@@ -420,7 +425,7 @@ fun ProfileExportImportDialog(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = "Valid Backup: Found ${parsedProfiles.size} profile(s)",
+                                                text = stringResource(R.string.backup_valid_found, parsedProfiles.size),
                                                 style = MaterialTheme.typography.bodySmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     color = PulseEmerald
@@ -452,7 +457,7 @@ fun ProfileExportImportDialog(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = err.localizedMessage ?: "Invalid JSON backup format",
+                                            text = err.localizedMessage ?: stringResource(R.string.backup_invalid_json),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = PulseRose
@@ -467,7 +472,7 @@ fun ProfileExportImportDialog(
 
                         // Import Mode Selection
                         Text(
-                            text = "IMPORT MODE",
+                            text = stringResource(R.string.backup_import_mode),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = TextMutedDark,
                                 fontWeight = FontWeight.Bold
@@ -479,8 +484,13 @@ fun ProfileExportImportDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { replaceAllExisting = false }
+                                .selectable(
+                                    selected = !replaceAllExisting,
+                                    role = Role.RadioButton,
+                                    onClick = { replaceAllExisting = false }
+                                )
                                 .padding(vertical = 4.dp)
                         ) {
                             RadioButton(
@@ -491,14 +501,14 @@ fun ProfileExportImportDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Column {
                                 Text(
-                                    text = "Merge with existing profiles",
+                                    text = stringResource(R.string.backup_merge_title),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = TextPrimaryDark
                                     )
                                 )
                                 Text(
-                                    text = "Keep existing profiles and add imported ones",
+                                    text = stringResource(R.string.backup_merge_desc),
                                     style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                                 )
                             }
@@ -508,8 +518,13 @@ fun ProfileExportImportDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { replaceAllExisting = true }
+                                .selectable(
+                                    selected = replaceAllExisting,
+                                    role = Role.RadioButton,
+                                    onClick = { replaceAllExisting = true }
+                                )
                                 .padding(vertical = 4.dp)
                         ) {
                             RadioButton(
@@ -520,14 +535,14 @@ fun ProfileExportImportDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Column {
                                 Text(
-                                    text = "Replace all existing profiles",
+                                    text = stringResource(R.string.backup_replace_title),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = TextPrimaryDark
                                     )
                                 )
                                 Text(
-                                    text = "Overwrite existing database with the imported profiles",
+                                    text = stringResource(R.string.backup_replace_desc),
                                     style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                                 )
                             }
@@ -559,7 +574,11 @@ fun ProfileExportImportDialog(
                         Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isValid) "Restore ${parseResult.getOrNull()?.size ?: 0} Profiles" else "Paste Valid Backup to Restore",
+                            text = if (isValid) {
+                                stringResource(R.string.backup_restore_count, parseResult.getOrNull()?.size ?: 0)
+                            } else {
+                                stringResource(R.string.backup_paste_to_restore)
+                            },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

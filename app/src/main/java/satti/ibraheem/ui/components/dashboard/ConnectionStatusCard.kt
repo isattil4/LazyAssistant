@@ -47,10 +47,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.LocalLazyAssColors
@@ -147,7 +149,7 @@ fun ConnectionStatusCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = profile?.name ?: "No Target Selected",
+                                text = profile?.name ?: stringResource(R.string.dashboard_no_target),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
@@ -159,26 +161,30 @@ fun ConnectionStatusCard(
                             if (profile?.useHttps == true) {
                                 Icon(
                                     imageVector = Icons.Default.Lock,
-                                    contentDescription = "TLS secured connection",
+                                    contentDescription = stringResource(R.string.dashboard_tls_cd),
                                     tint = PulseCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
                         val metaSubtitle = if (profile != null) {
-                            val osLabel = when (profile.osType) {
-                                OsType.WINDOWS -> "Windows"
-                                OsType.LINUX -> "Linux"
-                                OsType.MACOS -> "macOS"
-                            }
-                            val securityLabel = when {
-                                profile.useHttps -> "HTTPS"
-                                profile.authToken.isNotBlank() -> "Auth"
-                                else -> "Open LAN"
-                            }
+                            val osLabel = stringResource(
+                                when (profile.osType) {
+                                    OsType.WINDOWS -> R.string.conn_os_windows
+                                    OsType.LINUX -> R.string.conn_os_linux
+                                    OsType.MACOS -> R.string.conn_os_macos
+                                }
+                            )
+                            val securityLabel = stringResource(
+                                when {
+                                    profile.useHttps -> R.string.conn_sec_https
+                                    profile.authToken.isNotBlank() -> R.string.conn_sec_auth
+                                    else -> R.string.conn_sec_open_lan
+                                }
+                            )
                             "${profile.host}:${profile.agentPort} · $osLabel · $securityLabel"
                         } else {
-                            "Tap to add PC"
+                            stringResource(R.string.dashboard_tap_add_pc)
                         }
                         Text(
                             text = metaSubtitle,
@@ -196,7 +202,7 @@ fun ConnectionStatusCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh connection status",
+                        contentDescription = stringResource(R.string.dashboard_refresh_cd),
                         tint = if (state.isCheckingConnection) PulseCyan.copy(alpha = 0.5f) else PulseCyan
                     )
                 }
@@ -215,24 +221,24 @@ fun ConnectionStatusCard(
                 // Overall Status Pill
                 val (statusColor, statusText) = when (state.overallStatus) {
                     satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> if (state.isCompanionOnline) {
-                        Pair(PulseCyan, "Simulator (8ms)")
+                        Pair(PulseCyan, stringResource(R.string.dashboard_sim_online))
                     } else {
-                        Pair(PulseAmber, "Simulator (Standby)")
+                        Pair(PulseAmber, stringResource(R.string.dashboard_sim_standby))
                     }
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> Pair(
                         PulseEmerald,
-                        "Connected (${state.primaryLatencyMs ?: 8}ms)"
+                        stringResource(R.string.dashboard_connected_ms, state.primaryLatencyMs ?: 8)
                     )
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.PARTIAL -> Pair(
                         PulseAmber,
-                        "Partial (${state.primaryLatencyMs ?: 0}ms)"
+                        stringResource(R.string.dashboard_partial_ms, state.primaryLatencyMs ?: 0)
                     )
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.OFFLINE -> Pair(
                         PulseRose,
-                        "Offline"
+                        stringResource(R.string.common_offline)
                     )
                 }
 
@@ -284,7 +290,7 @@ fun ConnectionStatusCard(
                                 .background(if (companionOnline) PulseEmerald else PulseRose)
                         )
                         Text(
-                            text = "PC Agent",
+                            text = stringResource(R.string.dashboard_pc_agent),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (companionOnline) TextPrimaryDark else TextMutedDark,
                                 fontSize = 10.sp
@@ -314,7 +320,7 @@ fun ConnectionStatusCard(
                                 .background(if (vlcOnline) PulseAmber else PulseRose)
                         )
                         Text(
-                            text = "VLC",
+                            text = stringResource(R.string.nav_vlc),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (vlcOnline) TextPrimaryDark else TextMutedDark,
                                 fontSize = 10.sp
@@ -336,7 +342,7 @@ fun ConnectionStatusCard(
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "GUEST",
+                            text = stringResource(R.string.common_guest_badge),
                             color = if (isDark) Color(0xFFFDE68A) else PulseAmber,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,
@@ -368,12 +374,12 @@ fun ConnectionStatusCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Warning,
-                                contentDescription = "Mode Mismatch Warning",
+                                contentDescription = stringResource(R.string.dashboard_mode_mismatch_cd),
                                 tint = PulseRose,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "CONNECTION MODE MISMATCH",
+                                text = stringResource(R.string.dashboard_mode_mismatch_title),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = PulseRose,
@@ -401,7 +407,7 @@ fun ConnectionStatusCard(
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("fix_mode_mismatch_button")
                             ) {
                                 Icon(
@@ -411,7 +417,7 @@ fun ConnectionStatusCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    "Edit PC Profile",
+                                    stringResource(R.string.dashboard_edit_pc_profile),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -443,7 +449,7 @@ fun ConnectionStatusCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Wake PC via Wake-on-LAN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.dashboard_wake_wol), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -500,14 +506,14 @@ fun ShutdownTimerBanner(
                 }
                 Column {
                     Text(
-                        text = "${action.title} Scheduled",
+                        text = stringResource(R.string.dashboard_timer_scheduled, action.title),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = accentColor
                         )
                     )
                     Text(
-                        text = "Executing in $formattedTime",
+                        text = stringResource(R.string.dashboard_timer_executing, formattedTime),
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimaryDark
@@ -524,7 +530,9 @@ fun ShutdownTimerBanner(
                 ),
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("cancel_shutdown_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_shutdown_button")
             ) {
                 Icon(
                     Icons.Default.Cancel,
@@ -532,7 +540,7 @@ fun ShutdownTimerBanner(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Cancel", fontSize = 12.sp)
+                Text(stringResource(R.string.common_cancel), fontSize = 12.sp)
             }
         }
     }

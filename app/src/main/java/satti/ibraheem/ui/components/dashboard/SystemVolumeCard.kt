@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,9 +38,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -47,6 +52,9 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+
+private val VOLUME_STEP_DELTAS = listOf(-10, -5, 5, 10)
+private val VOLUME_PERCENT_PRESETS = listOf(0, 25, 50, 75, 100)
 
 @Composable
 fun SystemVolumeCard(
@@ -94,7 +102,7 @@ fun SystemVolumeCard(
                                 volume < 40 -> Icons.AutoMirrored.Filled.VolumeDown
                                 else -> Icons.AutoMirrored.Filled.VolumeUp
                             },
-                            contentDescription = "System Volume Icon",
+                            contentDescription = stringResource(R.string.volume_icon_cd),
                             tint = if (isMuted) PulseRose else PulseCyan,
                             modifier = Modifier.size(20.dp)
                         )
@@ -102,14 +110,14 @@ fun SystemVolumeCard(
 
                     Column {
                         Text(
-                            text = if (isMuted) "MUTED" else "$volume%",
+                            text = if (isMuted) stringResource(R.string.volume_muted) else stringResource(R.string.common_percent, volume),
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isMuted) PulseRose else TextPrimaryDark
                             )
                         )
                         Text(
-                            text = "PC Master Volume",
+                            text = stringResource(R.string.volume_master_title),
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                         )
                     }
@@ -124,7 +132,9 @@ fun SystemVolumeCard(
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("mute_toggle_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("mute_toggle_button")
                 ) {
                     Icon(
                         imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -133,7 +143,7 @@ fun SystemVolumeCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isMuted) "Unmute" else "Mute",
+                        text = stringResource(if (isMuted) R.string.volume_unmute else R.string.volume_mute),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
@@ -164,27 +174,13 @@ fun SystemVolumeCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Stepper -5%
-                VolumeStepChip(
-                    label = "-10%",
-                    onClick = { onStepVolume(-10) },
-                    modifier = Modifier.weight(1f)
-                )
-                VolumeStepChip(
-                    label = "-5%",
-                    onClick = { onStepVolume(-5) },
-                    modifier = Modifier.weight(1f)
-                )
-                VolumeStepChip(
-                    label = "+5%",
-                    onClick = { onStepVolume(5) },
-                    modifier = Modifier.weight(1f)
-                )
-                VolumeStepChip(
-                    label = "+10%",
-                    onClick = { onStepVolume(10) },
-                    modifier = Modifier.weight(1f)
-                )
+                VOLUME_STEP_DELTAS.forEach { delta ->
+                    VolumeStepChip(
+                        label = if (delta > 0) "+$delta%" else "$delta%",
+                        onClick = { onStepVolume(delta) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -194,25 +190,23 @@ fun SystemVolumeCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(
-                    0 to "0%",
-                    25 to "25%",
-                    50 to "50%",
-                    75 to "75%",
-                    100 to "100%"
-                ).forEach { (targetVol, label) ->
+                VOLUME_PERCENT_PRESETS.forEach { targetVol ->
                     val isSelected = !isMuted && volume == targetVol
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .clickable { onVolumeChange(targetVol) }
-                            .padding(vertical = 8.dp),
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = { onVolumeChange(targetVol) }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = label,
+                            text = stringResource(R.string.common_percent, targetVol),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (isSelected) PulseCyan else TextMutedDark,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
@@ -226,19 +220,24 @@ fun SystemVolumeCard(
 }
 
 @Composable
-fun VolumeStepChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun VolumeStepChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
     Box(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(PulseCardBgElevated)
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                color = TextSecondaryDark,
+                color = if (enabled) TextSecondaryDark else TextMutedDark.copy(alpha = 0.4f),
                 fontWeight = FontWeight.Bold
             )
         )

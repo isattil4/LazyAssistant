@@ -1,8 +1,8 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -49,9 +50,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcStatus
@@ -67,15 +71,15 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private data class EndPowerChoice(
     val action: PowerAction,
-    val label: String,
+    @StringRes val labelRes: Int,
     val icon: ImageVector
 )
 
 private val END_POWER_CHOICES = listOf(
-    EndPowerChoice(PowerAction.SLEEP, "Sleep", Icons.Default.Bedtime),
-    EndPowerChoice(PowerAction.SHUTDOWN, "Shutdown", Icons.Default.PowerSettingsNew),
-    EndPowerChoice(PowerAction.HIBERNATE, "Hibernate", Icons.Default.Save),
-    EndPowerChoice(PowerAction.LOCK, "Lock PC", Icons.Default.Lock)
+    EndPowerChoice(PowerAction.SLEEP, R.string.power_sleep, Icons.Default.Bedtime),
+    EndPowerChoice(PowerAction.SHUTDOWN, R.string.power_shutdown, Icons.Default.PowerSettingsNew),
+    EndPowerChoice(PowerAction.HIBERNATE, R.string.power_hibernate, Icons.Default.Save),
+    EndPowerChoice(PowerAction.LOCK, R.string.power_lock_pc, Icons.Default.Lock)
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -99,15 +103,13 @@ fun VlcEndActionSheet(
     }
 
     val canSchedule = isAdmin || isSimulatedMode
-    val repeatLoopWarning = remember(selectedMode, vlc.repeatEnabled, vlc.loopEnabled, vlc.endAction.warning) {
-        when {
-            selectedMode == VlcEndActionMode.AFTER_TRACK && vlc.repeatEnabled ->
-                "Repeat One is enabled in VLC — the current track will loop instead of finishing."
-            selectedMode == VlcEndActionMode.AFTER_PLAYLIST && (vlc.repeatEnabled || vlc.loopEnabled) ->
-                "Repeat or Loop is enabled in VLC — playback will repeat instead of stopping."
-            !vlc.endAction.warning.isNullOrBlank() -> vlc.endAction.warning
-            else -> null
-        }
+    val repeatOneWarn = stringResource(R.string.vlc_end_sheet_repeat_one_warn)
+    val repeatLoopWarn = stringResource(R.string.vlc_end_sheet_repeat_loop_warn)
+    val repeatLoopWarning = when {
+        selectedMode == VlcEndActionMode.AFTER_TRACK && vlc.repeatEnabled -> repeatOneWarn
+        selectedMode == VlcEndActionMode.AFTER_PLAYLIST && (vlc.repeatEnabled || vlc.loopEnabled) -> repeatLoopWarn
+        !vlc.endAction.warning.isNullOrBlank() -> vlc.endAction.warning
+        else -> null
     }
 
     ModalBottomSheet(
@@ -136,14 +138,14 @@ fun VlcEndActionSheet(
                 )
                 Column {
                     Text(
-                        text = "Sleep / Shutdown on Finish",
+                        text = stringResource(R.string.vlc_end_sheet_title),
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Automatically run a PC power action when VLC finishes",
+                        text = stringResource(R.string.vlc_end_sheet_subtitle),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                     )
                 }
@@ -169,7 +171,7 @@ fun VlcEndActionSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Admin role required to schedule PC power actions. Pair via Admin QR or PIN on your PC.",
+                        text = stringResource(R.string.vlc_end_sheet_admin_req),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextPrimaryDark)
                     )
                 }
@@ -178,7 +180,7 @@ fun VlcEndActionSheet(
             Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = "WHEN TO TRIGGER",
+                text = stringResource(R.string.vlc_end_sheet_when_header),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = PulseCyan,
@@ -192,9 +194,9 @@ fun VlcEndActionSheet(
                     val isSelected = mode == selectedMode
                     val subtitle = when (mode) {
                         VlcEndActionMode.AFTER_TRACK ->
-                            "Triggers when the current video or track ends (pauses next track cleanly)"
+                            stringResource(R.string.vlc_end_sheet_after_track_sub)
                         VlcEndActionMode.AFTER_PLAYLIST ->
-                            "Triggers when VLC reaches the end of the queue and stops"
+                            stringResource(R.string.vlc_end_sheet_after_playlist_sub)
                     }
                     Row(
                         modifier = Modifier
@@ -207,7 +209,11 @@ fun VlcEndActionSheet(
                                 if (isSelected) PulseCyan else Color.Transparent,
                                 RoundedCornerShape(12.dp)
                             )
-                            .clickable { selectedMode = mode }
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { selectedMode = mode }
+                            )
                             .testTag("vlc_end_mode_${mode.wireValue}")
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -230,7 +236,7 @@ fun VlcEndActionSheet(
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Default.Check,
-                                contentDescription = "Selected mode",
+                                contentDescription = stringResource(R.string.vlc_end_selected_mode_cd),
                                 tint = PulseCyan,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -270,7 +276,7 @@ fun VlcEndActionSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "PC POWER ACTION",
+                text = stringResource(R.string.vlc_end_sheet_power_header),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = PulseAmber,
@@ -296,7 +302,11 @@ fun VlcEndActionSheet(
                                 if (isSelected) PulseAmber else PulseBorder,
                                 RoundedCornerShape(12.dp)
                             )
-                            .clickable { selectedAction = choice.action }
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { selectedAction = choice.action }
+                            )
                             .testTag("vlc_end_action_choice_${choice.action.name.lowercase()}")
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -309,7 +319,7 @@ fun VlcEndActionSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = choice.label,
+                            text = stringResource(choice.labelRes),
                             style = MaterialTheme.typography.labelLarge.copy(
                                 color = if (isSelected) PulseAmber else TextPrimaryDark,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
@@ -321,7 +331,7 @@ fun VlcEndActionSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "A 30-second cancellable countdown starts as soon as playback finishes so you can abort before the PC powers off.",
+                text = stringResource(R.string.vlc_end_sheet_grace_note),
                 style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
             )
 
@@ -345,7 +355,11 @@ fun VlcEndActionSheet(
                     .testTag("vlc_end_action_arm_button")
             ) {
                 Text(
-                    text = if (vlc.endAction.armed) "Update Finish Timer (${selectedAction.title})" else "Arm ${selectedAction.title} Timer",
+                    text = if (vlc.endAction.armed) {
+                        stringResource(R.string.vlc_end_sheet_update_btn, selectedAction.title)
+                    } else {
+                        stringResource(R.string.vlc_end_sheet_arm_btn, selectedAction.title)
+                    },
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -366,7 +380,7 @@ fun VlcEndActionSheet(
                         .testTag("vlc_end_action_sheet_cancel_button")
                 ) {
                     Text(
-                        text = "Cancel Active Finish Timer",
+                        text = stringResource(R.string.vlc_end_sheet_cancel_btn),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }

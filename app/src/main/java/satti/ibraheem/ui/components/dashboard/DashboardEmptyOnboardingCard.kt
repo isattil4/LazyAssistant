@@ -31,9 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -85,7 +87,7 @@ fun DashboardEmptyOnboardingCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Connect Your PC",
+                    text = stringResource(R.string.onboarding_title),
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.ExtraBold,
                         color = TextPrimaryDark
@@ -93,7 +95,7 @@ fun DashboardEmptyOnboardingCard(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Launch Lazy Assistant Server on your computer, then scan its pairing QR code or search your local network to unlock power, audio, brightness, and VLC controls.",
+                    text = stringResource(R.string.onboarding_body),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         color = TextSecondaryDark,
                         textAlign = TextAlign.Center
@@ -123,7 +125,7 @@ fun DashboardEmptyOnboardingCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scan Server QR Code", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.onboarding_scan_qr), fontWeight = FontWeight.Bold)
                 }
 
                 OutlinedButton(
@@ -142,7 +144,7 @@ fun DashboardEmptyOnboardingCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scan LAN or Add Manually", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.onboarding_scan_lan), fontWeight = FontWeight.SemiBold)
                 }
 
                 OutlinedButton(
@@ -161,12 +163,12 @@ fun DashboardEmptyOnboardingCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Try Interactive Demo", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.onboarding_try_demo), fontWeight = FontWeight.SemiBold)
                 }
             }
 
             Text(
-                text = "Explore power timers, Wake-on-LAN, brightness, and VLC controls without a PC.",
+                text = stringResource(R.string.onboarding_footer),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = TextMutedDark,
                     textAlign = TextAlign.Center

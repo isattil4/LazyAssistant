@@ -39,10 +39,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -85,14 +87,14 @@ fun VlcPlaylistSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "VLC Playlist",
+                        text = stringResource(R.string.vlc_playlist_title),
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "${playlist.size} items queued",
+                        text = stringResource(R.string.vlc_playlist_count, playlist.size),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                     )
                 }
@@ -110,7 +112,7 @@ fun VlcPlaylistSheet(
                                 .testTag("vlc_playlist_clear_all")
                         ) {
                             Text(
-                                text = "Clear all",
+                                text = stringResource(R.string.vlc_playlist_clear_all),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     color = PulseRose,
                                     fontWeight = FontWeight.SemiBold
@@ -134,7 +136,7 @@ fun VlcPlaylistSheet(
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh Playlist",
+                                contentDescription = stringResource(R.string.vlc_playlist_refresh_cd),
                                 tint = PulseAmber
                             )
                         }
@@ -153,7 +155,9 @@ fun VlcPlaylistSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (isLoading) "Loading playlist..." else "No items found in VLC playlist",
+                        text = stringResource(
+                            if (isLoading) R.string.vlc_playlist_loading else R.string.vlc_playlist_empty
+                        ),
                         style = MaterialTheme.typography.bodyMedium.copy(color = TextMutedDark)
                     )
                 }
@@ -231,7 +235,7 @@ fun VlcPlaylistSheet(
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = "PLAYING",
+                                            text = stringResource(R.string.vlc_playlist_playing_badge),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 color = Color.Black,
                                                 fontWeight = FontWeight.Bold,
@@ -248,7 +252,7 @@ fun VlcPlaylistSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = "Remove ${item.name} from playlist",
+                                        contentDescription = stringResource(R.string.vlc_playlist_remove_cd, item.name),
                                         tint = TextMutedDark
                                     )
                                 }

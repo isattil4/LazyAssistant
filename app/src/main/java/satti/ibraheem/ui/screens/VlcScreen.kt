@@ -19,7 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VLC_VIDEO_EXTENSIONS
@@ -123,9 +125,13 @@ fun VlcScreen(
         if (!vlc.vlcInstanceWarning.isNullOrBlank() || vlc.vlcInstanceCount > 1) {
             item(key = "vlc_instance_warning") {
                 val fallbackMsg = if (vlc.isConnected) {
-                    "${vlc.vlcInstanceCount} VLC windows open — controlling the first window (port ${vlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080})."
+                    stringResource(
+                        R.string.vlc_fallback_multi_online,
+                        vlc.vlcInstanceCount,
+                        vlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080
+                    )
                 } else {
-                    "${vlc.vlcInstanceCount} VLC windows open without an active HTTP listener."
+                    stringResource(R.string.vlc_fallback_multi_offline, vlc.vlcInstanceCount)
                 }
                 VlcInstanceWarningBanner(
                     instanceCount = vlc.vlcInstanceCount,

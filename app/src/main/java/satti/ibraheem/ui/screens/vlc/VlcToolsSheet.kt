@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,9 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -52,12 +56,12 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private val ASPECT_RATIO_PRESETS = listOf(
-    "default" to "Default",
-    "16:9" to "16:9",
-    "4:3" to "4:3",
-    "16:10" to "16:10",
-    "221:100" to "2.21:1",
-    "1:1" to "1:1"
+    "default",
+    "16:9",
+    "4:3",
+    "16:10",
+    "221:100",
+    "1:1"
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -99,14 +103,14 @@ fun VlcToolsSheet(
                 )
                 Column {
                     Text(
-                        text = "VLC Video Tools",
+                        text = stringResource(R.string.vlc_tools_title),
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Adjust video aspect ratio and crop frame presets",
+                        text = stringResource(R.string.vlc_tools_subtitle),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                     )
                 }
@@ -131,7 +135,7 @@ fun VlcToolsSheet(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "ASPECT RATIO",
+                        text = stringResource(R.string.vlc_tools_aspect_header),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = PulseCyan,
@@ -149,7 +153,7 @@ fun VlcToolsSheet(
                         .testTag("vlc_aspect_ratio_cycle")
                 ) {
                     Text(
-                        text = "Cycle",
+                        text = stringResource(R.string.vlc_tools_cycle),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
@@ -162,7 +166,12 @@ fun VlcToolsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ASPECT_RATIO_PRESETS.forEach { (wireValue, label) ->
+                ASPECT_RATIO_PRESETS.forEach { wireValue ->
+                    val label = when (wireValue) {
+                        "default" -> stringResource(R.string.common_default)
+                        "221:100" -> "2.21:1"
+                        else -> wireValue
+                    }
                     val isSelected = vlc.aspectRatio.equals(wireValue, ignoreCase = true)
                     Box(
                         modifier = Modifier
@@ -174,7 +183,11 @@ fun VlcToolsSheet(
                                 if (isSelected) PulseCyan else PulseBorder,
                                 RoundedCornerShape(10.dp)
                             )
-                            .clickable { onSetAspectRatio(wireValue) }
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = { onSetAspectRatio(wireValue) }
+                            )
                             .testTag("vlc_aspect_ratio_${wireValue.replace(':', '_')}")
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center
@@ -212,7 +225,7 @@ fun VlcToolsSheet(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "VIDEO CROP",
+                        text = stringResource(R.string.vlc_tools_crop_header),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = PulseAmber,
@@ -263,7 +276,7 @@ fun VlcToolsSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Default",
+                        text = stringResource(R.string.common_default),
                         style = MaterialTheme.typography.labelLarge.copy(
                             color = if (isDefaultCrop) PulseAmber else TextSecondaryDark,
                             fontWeight = if (isDefaultCrop) FontWeight.Bold else FontWeight.SemiBold
@@ -291,7 +304,7 @@ fun VlcToolsSheet(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = "Cycle (${vlc.cropRatio})",
+                        text = stringResource(R.string.vlc_tools_cycle_value, vlc.cropRatio),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }

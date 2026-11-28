@@ -445,4 +445,66 @@
     <string name="backup_replace_desc">Overwrite existing database with the imported profiles</string>
     <string name="backup_restore_count">Restore %1$d Profiles</string>
     <string name="backup_paste_to_restore">Paste Valid Backup to Restore</string>
+
+    <!-- VLC Media Browser Sheet -->
+    <string name="vlc_media_title">Play Media &amp; Streams</string>
+    <string name="vlc_media_subtitle">Browse allowed PC folders, recent items, or open a stream URL</string>
+    <string name="vlc_media_refresh_cd">Refresh Media Browser</string>
+    <string name="vlc_media_tab_folders">Folders</string>
+    <string name="vlc_media_tab_recent">Recent</string>
+    <string name="vlc_media_tab_stream">Stream URL</string>
+    <string name="vlc_media_up_cd">Up to parent folder</string>
+    <string name="vlc_media_up">Up</string>
+    <string name="vlc_media_no_folders_title">No allowed media folders configured</string>
+    <string name="vlc_media_no_folders_body">On your PC Web Dashboard, add folders under Allowed Media Folders (Phone Browser) to browse movies and music from your phone.</string>
+    <string name="vlc_media_paste_stream_cta">Paste Stream URL Instead</string>
+    <string name="vlc_media_entries_empty">No playable media files or subfolders in this folder.</string>
+    <string name="vlc_media_folder_type">Folder</string>
+    <string name="vlc_media_file_type">Media file</string>
+    <string name="vlc_media_queue_cd">Queue %1$s in VLC</string>
+    <string name="vlc_media_recent_empty">No recently opened files or streams yet. Play a file or paste a stream link to build history.</string>
+    <string name="vlc_media_recent_header">RECENT (%1$d/4)</string>
+    <string name="vlc_media_local_file">Local file</string>
+    <string name="vlc_media_recent_remove_cd">Remove %1$s from recent</string>
+    <string name="vlc_media_stream_header">OPEN STREAM URL</string>
+    <string name="vlc_media_stream_desc">Paste an HTTP, HTTPS, RTSP, RTP, UDP, or MMS stream URL to play directly in VLC.</string>
+    <string name="vlc_media_stream_label">Stream URL</string>
+    <string name="vlc_media_stream_placeholder">https://example.com/stream.m3u8 or rtsp://...</string>
+    <string name="vlc_media_clear_url_cd">Clear URL</string>
+    <string name="vlc_media_play_now">Play Now</string>
+    <string name="vlc_media_queue">Queue</string>
+
+    <!-- Additional VLC, Power Timer & Connection Details -->
+    <string name="vlc_sample_music_flac">Music (FLAC)</string>
+    <string name="vlc_sample_video_mkv">Video (MKV)</string>
+    <string name="vlc_end_action_fallback">Power Action</string>
+    <string name="vlc_end_mode_fallback">When VLC finishes</string>
+    <string name="vlc_end_selected_mode_cd">Selected mode</string>
+    <string name="vlc_player_name">VLC Media Player</string>
+    <string name="vlc_timer_fallback">Timer</string>
+    <string name="vlc_fallback_multi_online">%1$d VLC windows open — controlling the first window (port %2$d).</string>
+    <string name="vlc_fallback_multi_offline">%1$d VLC windows open without an active HTTP listener.</string>
+    <string name="power_timer_now">Immediately</string>
+    <string name="power_timer_15m">in 15 min</string>
+    <string name="power_timer_30m">in 30 min</string>
+    <string name="power_timer_1h">in 1 hour</string>
+    <string name="demo_summary_line">%1$s • %2$s • VLC %3$s</string>
+    <string name="demo_role_name_admin">Admin</string>
+    <string name="demo_role_name_guest">Guest</string>
+    <string name="demo_pc_state_online">Online</string>
+    <string name="demo_pc_state_standby">Standby</string>
+    <string name="demo_vlc_music">Music</string>
+    <string name="demo_vlc_video">Video</string>
+    <string name="conn_tier_details_auth">• Security Tier: Token Authenticated (HMAC-SHA256)\n</string>
+    <string name="conn_tier_details_open">• Security Tier: Open LAN (no token configured)\n</string>
+    <string name="conn_cert_details_tls">• Certificate Trust: TLS with TOFU Fingerprint Pinning\n</string>
+    <string name="conn_cert_details_plain">• Certificate Trust: None (Plaintext HTTP)\n</string>
+    <string name="conn_transport_https">• Transport Protocol: HTTPS (TLS 1.2+ encrypted tunnel)</string>
+    <string name="conn_transport_http">• Transport Protocol: HTTP (Direct LAN socket)</string>
+    <string name="conn_os_windows">Windows</string>
+    <string name="conn_os_linux">Linux</string>
+    <string name="conn_os_macos">macOS</string>
+    <string name="conn_sec_https">HTTPS</string>
+    <string name="conn_sec_auth">Auth</string>
+    <string name="conn_sec_open_lan">Open LAN</string>
 </resources>

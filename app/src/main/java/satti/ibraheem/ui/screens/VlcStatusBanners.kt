@@ -44,9 +44,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import satti.ibraheem.R
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcStatus
@@ -91,7 +93,7 @@ internal fun VlcTargetHeader(
                     .background(if (isOnline) PulseAmber else PulseRose)
             )
             Text(
-                text = "VLC • $profileLabel",
+                text = stringResource(R.string.vlc_header_label, profileLabel),
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondaryDark
@@ -107,7 +109,7 @@ internal fun VlcTargetHeader(
         ) {
             if (isOnline && latencyMs != null) {
                 Text(
-                    text = "${latencyMs}ms",
+                    text = stringResource(R.string.topbar_latency_ms, latencyMs),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = PulseAmber,
                         fontWeight = FontWeight.SemiBold
@@ -116,7 +118,7 @@ internal fun VlcTargetHeader(
                 )
             }
             Text(
-                text = if (isOnline) "Ready" else "Offline",
+                text = stringResource(if (isOnline) R.string.vlc_ready else R.string.common_offline),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     color = if (isOnline) PulseAmber else PulseRose
@@ -139,7 +141,7 @@ internal fun VlcTargetHeader(
                 } else {
                     Icon(
                         imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh VLC Connection",
+                        contentDescription = stringResource(R.string.vlc_refresh_cd),
                         tint = PulseAmber,
                         modifier = Modifier.size(18.dp)
                     )
@@ -156,9 +158,9 @@ internal fun VlcDemoShowcaseStrip(
     onExitDemo: () -> Unit
 ) {
     val sampleLabel = when {
-        !vlc.isConnected -> "Offline"
-        vlc.subtitleTracks.isEmpty() -> "Music (FLAC)"
-        else -> "Video (MKV)"
+        !vlc.isConnected -> stringResource(R.string.common_offline)
+        vlc.subtitleTracks.isEmpty() -> stringResource(R.string.vlc_sample_music_flac)
+        else -> stringResource(R.string.vlc_sample_video_mkv)
     }
     Row(
         modifier = Modifier
@@ -183,7 +185,7 @@ internal fun VlcDemoShowcaseStrip(
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Demo: $sampleLabel",
+                text = stringResource(R.string.vlc_demo_strip_label, sampleLabel),
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = PulseAmber,
                     fontWeight = FontWeight.Bold
@@ -209,7 +211,7 @@ internal fun VlcDemoShowcaseStrip(
                     .testTag("vlc_demo_cycle_chip")
             ) {
                 Text(
-                    text = "Switch Sample",
+                    text = stringResource(R.string.vlc_demo_switch_sample),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -221,7 +223,7 @@ internal fun VlcDemoShowcaseStrip(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Exit Demo Mode",
+                    contentDescription = stringResource(R.string.vlc_demo_exit_cd),
                     tint = PulseRose,
                     modifier = Modifier.size(18.dp)
                 )
@@ -279,9 +281,9 @@ fun VlcReconnectionBanner(
                 Column {
                     Text(
                         text = if (reconnectionState.isReconnecting) {
-                            "Reconnecting in ${reconnectionState.nextRetrySeconds}s..."
+                            stringResource(R.string.vlc_reconnecting_in, reconnectionState.nextRetrySeconds)
                         } else {
-                            "Auto-reconnect exhausted (${reconnectionState.maxAttempts} attempts)"
+                            stringResource(R.string.vlc_reconnect_exhausted, reconnectionState.maxAttempts)
                         },
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.Bold,
@@ -290,9 +292,13 @@ fun VlcReconnectionBanner(
                     )
                     Text(
                         text = if (reconnectionState.isReconnecting) {
-                            "Attempt ${reconnectionState.attempt} of ${reconnectionState.maxAttempts} with exponential backoff"
+                            stringResource(
+                                R.string.vlc_reconnect_attempt,
+                                reconnectionState.attempt,
+                                reconnectionState.maxAttempts
+                            )
                         } else {
-                            "Connection lost after ${reconnectionState.maxAttempts} attempts. Tap Refresh."
+                            stringResource(R.string.vlc_reconnect_lost, reconnectionState.maxAttempts)
                         },
                         style = MaterialTheme.typography.labelSmall.copy(color = TextSecondaryDark)
                     )
@@ -303,9 +309,10 @@ fun VlcReconnectionBanner(
                 onClick = onRefresh,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = if (reconnectionState.isReconnecting) PulseAmber else PulseRose
-                )
+                ),
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Text("Refresh", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.common_refresh), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -321,13 +328,13 @@ fun VlcInstanceWarningBanner(
     val accent = if (isVlcHttpConnected) PulseAmber else PulseRose
     val title = when {
         !isVlcHttpConnected && instanceCount > 1 ->
-            "VLC HTTP Offline ($instanceCount Windows Open)"
+            stringResource(R.string.vlc_instances_offline_multi, instanceCount)
         !isVlcHttpConnected && instanceCount == 1 ->
-            "VLC HTTP Interface Disabled"
+            stringResource(R.string.vlc_instances_offline_single)
         instanceCount > 1 ->
-            "$instanceCount VLC Windows Open"
+            stringResource(R.string.vlc_instances_open_multi, instanceCount)
         else ->
-            "VLC Instance Notice"
+            stringResource(R.string.vlc_instances_notice)
     }
 
     Box(
@@ -369,7 +376,7 @@ fun VlcInstanceWarningBanner(
                 colors = ButtonDefaults.textButtonColors(contentColor = accent),
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Text("Refresh", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.common_refresh), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -381,20 +388,20 @@ fun VlcEndActionBanner(
     onOpenSheet: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val actionTitle = endAction.action?.title ?: "Power Action"
-    val modeLabel = endAction.mode?.label ?: "When VLC finishes"
-    val isCountingDown = endAction.countdownSecondsRemaining != null
-    val accent = if (isCountingDown) PulseRose else PulseAmber
+    val actionTitle = endAction.action?.title ?: stringResource(R.string.vlc_end_action_fallback)
+    val modeLabel = endAction.mode?.label ?: stringResource(R.string.vlc_end_mode_fallback)
+    val countdown = endAction.countdownSecondsRemaining
+    val accent = if (countdown != null) PulseRose else PulseAmber
 
-    val headline = if (isCountingDown) {
-        "$actionTitle in ${endAction.countdownSecondsRemaining}s"
+    val headline = if (countdown != null) {
+        stringResource(R.string.vlc_end_action_countdown, actionTitle, countdown)
     } else {
-        "On Finish: $actionTitle Armed"
+        stringResource(R.string.vlc_end_action_armed, actionTitle)
     }
     val subtitle = when {
-        isCountingDown -> "Playback finished ($modeLabel). Tap Cancel to abort."
+        countdown != null -> stringResource(R.string.vlc_end_action_finished, modeLabel)
         !endAction.warning.isNullOrBlank() -> "${endAction.warning}"
-        else -> "$modeLabel • ${endAction.graceSeconds}s grace countdown"
+        else -> stringResource(R.string.vlc_end_action_grace, modeLabel, endAction.graceSeconds)
     }
 
     Box(
@@ -439,7 +446,7 @@ fun VlcEndActionBanner(
                     .minimumInteractiveComponentSize()
                     .testTag("vlc_end_action_cancel_button")
             ) {
-                Text("Cancel", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -469,7 +476,9 @@ fun VlcOfflineLaunchCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = if (vlcInstalled) "VLC is offline on your PC" else "VLC not detected on PC",
+                text = stringResource(
+                    if (vlcInstalled) R.string.vlc_offline_title_installed else R.string.vlc_offline_title_missing
+                ),
                 style = MaterialTheme.typography.titleSmall.copy(
                     color = TextPrimaryDark,
                     fontWeight = FontWeight.Bold
@@ -477,9 +486,9 @@ fun VlcOfflineLaunchCard(
             )
             Text(
                 text = when {
-                    !hasSelectedProfile -> "Add or select a PC in Devices to launch VLC or browse media."
-                    vlcInstalled -> "Launch VLC remotely with HTTP control enabled, or open a file or stream URL straight into VLC."
-                    else -> "Install VLC Media Player on your PC to enable remote launch and playback."
+                    !hasSelectedProfile -> stringResource(R.string.vlc_offline_desc_no_pc)
+                    vlcInstalled -> stringResource(R.string.vlc_offline_desc_installed)
+                    else -> stringResource(R.string.vlc_offline_desc_missing)
                 },
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
             )
@@ -509,7 +518,7 @@ fun VlcOfflineLaunchCard(
                         )
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
-                            text = "Launching...",
+                            text = stringResource(R.string.vlc_launching),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     } else {
@@ -520,7 +529,9 @@ fun VlcOfflineLaunchCard(
                         )
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
-                            text = if (vlcInstalled) "Launch VLC" else "VLC Not Detected",
+                            text = stringResource(
+                                if (vlcInstalled) R.string.vlc_launch_button else R.string.vlc_not_detected_button
+                            ),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -546,7 +557,7 @@ fun VlcOfflineLaunchCard(
                     )
                     Spacer(modifier = Modifier.size(6.dp))
                     Text(
-                        text = "Open Media",
+                        text = stringResource(R.string.vlc_open_media_button),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,10 +44,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -88,14 +92,14 @@ fun VlcTrackSelectorSheet(
                 .padding(bottom = 24.dp)
         ) {
             Text(
-                text = "Subtitles & Audio",
+                text = stringResource(R.string.vlc_tracks_title),
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontWeight = FontWeight.Bold,
                     color = TextPrimaryDark
                 )
             )
             Text(
-                text = "Switch subtitles, adjust subtitle text scale, or select an audio stream",
+                text = stringResource(R.string.vlc_tracks_subtitle),
                 style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
             )
 
@@ -103,7 +107,7 @@ fun VlcTrackSelectorSheet(
 
             // Subtitle Tracks Section
             Text(
-                text = "SUBTITLES",
+                text = stringResource(R.string.vlc_tracks_subtitles_header),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = PulseCyan,
@@ -114,7 +118,7 @@ fun VlcTrackSelectorSheet(
 
             if (vlc.subtitleTracks.isEmpty()) {
                 Text(
-                    text = "No subtitle streams detected for current media",
+                    text = stringResource(R.string.vlc_tracks_subtitles_empty),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
@@ -124,7 +128,7 @@ fun VlcTrackSelectorSheet(
                     val isSubtitleStateUnreported = !vlc.hasReportedSubtitleTrack && vlc.currentSubtitleTrackId == -1
                     if (isSubtitleStateUnreported) {
                         Text(
-                            text = "Active subtitle state is not reported by VLC — tap a track or Disable Subtitles to sync",
+                            text = stringResource(R.string.vlc_tracks_subtitle_unreported),
                             style = MaterialTheme.typography.bodySmall.copy(color = PulseAmber),
                             modifier = Modifier
                                 .padding(bottom = 2.dp)
@@ -132,7 +136,7 @@ fun VlcTrackSelectorSheet(
                         )
                     }
                     TrackOptionRow(
-                        label = "Disable Subtitles",
+                        label = stringResource(R.string.vlc_tracks_subtitle_disable),
                         isSelected = isNoneSelected,
                         accentColor = PulseCyan,
                         inactiveTextColor = TextSecondaryDark,
@@ -176,7 +180,7 @@ fun VlcTrackSelectorSheet(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "SUBTITLE TEXT SCALE",
+                        text = stringResource(R.string.vlc_tracks_scale_header),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = PulseCyan,
@@ -193,7 +197,7 @@ fun VlcTrackSelectorSheet(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "${vlc.subtitleScalePercent}%",
+                        text = stringResource(R.string.common_percent, vlc.subtitleScalePercent),
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = PulseCyan,
                             fontWeight = FontWeight.Bold
@@ -221,13 +225,13 @@ fun VlcTrackSelectorSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Remove,
-                        contentDescription = "Decrease subtitle text scale",
+                        contentDescription = stringResource(R.string.vlc_tracks_scale_down_cd),
                         modifier = Modifier.size(18.dp),
                         tint = TextPrimaryDark
                     )
                     Spacer(modifier = Modifier.size(4.dp))
                     Text(
-                        text = "Smaller",
+                        text = stringResource(R.string.vlc_tracks_scale_smaller),
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = TextPrimaryDark,
                             fontWeight = FontWeight.SemiBold
@@ -255,12 +259,12 @@ fun VlcTrackSelectorSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Default.RestartAlt,
-                        contentDescription = "Reset subtitle text scale to 100%",
+                        contentDescription = stringResource(R.string.vlc_tracks_scale_reset_cd),
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.size(4.dp))
                     Text(
-                        text = "100%",
+                        text = stringResource(R.string.common_percent, 100),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1
                     )
@@ -277,13 +281,13 @@ fun VlcTrackSelectorSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
-                        contentDescription = "Increase subtitle text scale",
+                        contentDescription = stringResource(R.string.vlc_tracks_scale_up_cd),
                         modifier = Modifier.size(18.dp),
                         tint = TextPrimaryDark
                     )
                     Spacer(modifier = Modifier.size(4.dp))
                     Text(
-                        text = "Larger",
+                        text = stringResource(R.string.vlc_tracks_scale_larger),
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = TextPrimaryDark,
                             fontWeight = FontWeight.SemiBold
@@ -316,13 +320,17 @@ fun VlcTrackSelectorSheet(
                                 if (isSelected) PulseCyan else PulseBorder,
                                 RoundedCornerShape(10.dp)
                             )
-                            .clickable { onSetSubtitleScale(preset) }
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = { onSetSubtitleScale(preset) }
+                            )
                             .testTag("vlc_subtitle_scale_preset_$preset")
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$preset%",
+                            text = stringResource(R.string.common_percent, preset),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = if (isSelected) PulseCyan else TextSecondaryDark,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
@@ -353,7 +361,7 @@ fun VlcTrackSelectorSheet(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Tracked from app commands — value may differ if changed directly in VLC (uses 10% steps).",
+                    text = stringResource(R.string.vlc_tracks_scale_sync_hint),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = TextMutedDark,
                         fontSize = 11.sp,
@@ -368,7 +376,7 @@ fun VlcTrackSelectorSheet(
 
             // Audio Streams Section
             Text(
-                text = "AUDIO STREAMS",
+                text = stringResource(R.string.vlc_tracks_audio_header),
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = PulseAmber,
@@ -379,7 +387,7 @@ fun VlcTrackSelectorSheet(
 
             if (vlc.audioTracks.isEmpty()) {
                 Text(
-                    text = "No audio streams detected for current media",
+                    text = stringResource(R.string.vlc_tracks_audio_empty),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
@@ -423,7 +431,11 @@ private fun TrackOptionRow(
                 if (isSelected) accentColor else Color.Transparent,
                 RoundedCornerShape(10.dp)
             )
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
             .testTag(testTag)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -442,7 +454,7 @@ private fun TrackOptionRow(
         if (isSelected) {
             Icon(
                 imageVector = Icons.Default.Check,
-                contentDescription = "Selected",
+                contentDescription = stringResource(R.string.common_selected),
                 tint = accentColor,
                 modifier = Modifier.size(18.dp)
             )

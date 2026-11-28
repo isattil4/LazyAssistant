@@ -46,10 +46,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -117,7 +119,7 @@ fun DemoShowcaseBanner(
                     }
                     Column {
                         Text(
-                            text = "INTERACTIVE DEMO",
+                            text = stringResource(R.string.demo_banner_title),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = PulseAmber,
                                 fontWeight = FontWeight.ExtraBold,
@@ -126,8 +128,14 @@ fun DemoShowcaseBanner(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val roleText = stringResource(
+                            if (isAdmin) R.string.demo_role_name_admin else R.string.demo_role_name_guest
+                        )
+                        val pcStateText = stringResource(
+                            if (isCompanionOnline) R.string.demo_pc_state_online else R.string.demo_pc_state_standby
+                        )
                         Text(
-                            text = "${if (isAdmin) "Admin" else "Guest"} • ${if (isCompanionOnline) "Online" else "Standby"} • VLC $vlcModeLabel",
+                            text = stringResource(R.string.demo_summary_line, roleText, pcStateText, vlcModeLabel),
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -143,7 +151,7 @@ fun DemoShowcaseBanner(
                             .heightIn(min = 48.dp)
                             .testTag("demo_exit_button")
                     ) {
-                        Text("Exit Demo", fontWeight = FontWeight.Bold, softWrap = false)
+                        Text(stringResource(R.string.demo_banner_exit), fontWeight = FontWeight.Bold, softWrap = false)
                     }
                     IconButton(
                         onClick = { expanded = !expanded },
@@ -153,7 +161,9 @@ fun DemoShowcaseBanner(
                     ) {
                         Icon(
                             imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (expanded) "Collapse Demo Controls" else "Expand Demo Controls",
+                            contentDescription = stringResource(
+                                if (expanded) R.string.demo_banner_collapse_cd else R.string.demo_banner_expand_cd
+                            ),
                             tint = TextSecondaryDark
                         )
                     }
@@ -172,7 +182,7 @@ fun DemoShowcaseBanner(
                         val roleAccent = if (isAdmin) PulseEmerald else PulseAmber
                         DemoControlChip(
                             icon = Icons.Default.AdminPanelSettings,
-                            label = if (isAdmin) "Role: Admin" else "Role: Guest",
+                            label = stringResource(if (isAdmin) R.string.demo_role_admin else R.string.demo_role_guest),
                             containerColor = roleAccent.copy(alpha = 0.16f),
                             contentColor = roleAccent,
                             testTag = "demo_toggle_role_chip",
@@ -183,7 +193,7 @@ fun DemoShowcaseBanner(
                         val pcAccent = if (isCompanionOnline) PulseCyan else PulseRose
                         DemoControlChip(
                             icon = Icons.Default.PowerSettingsNew,
-                            label = if (isCompanionOnline) "PC: Online" else "PC: Standby",
+                            label = stringResource(if (isCompanionOnline) R.string.demo_pc_online else R.string.demo_pc_standby),
                             containerColor = pcAccent.copy(alpha = 0.16f),
                             contentColor = pcAccent,
                             testTag = "demo_toggle_pc_standby_chip",
@@ -198,7 +208,7 @@ fun DemoShowcaseBanner(
                     ) {
                         DemoControlChip(
                             icon = Icons.Default.Movie,
-                            label = "VLC: $vlcModeLabel",
+                            label = stringResource(R.string.demo_vlc_label, vlcModeLabel),
                             containerColor = PulseAmber.copy(alpha = 0.16f),
                             contentColor = PulseAmber,
                             testTag = "demo_cycle_vlc_state_chip",
@@ -208,7 +218,7 @@ fun DemoShowcaseBanner(
 
                         DemoControlChip(
                             icon = Icons.Default.DisplaySettings,
-                            label = if (hasMonitors) "Displays: 2x" else "Displays: N/A",
+                            label = stringResource(if (hasMonitors) R.string.demo_displays_2x else R.string.demo_displays_na),
                             containerColor = PulseCyan.copy(alpha = 0.14f),
                             contentColor = PulseCyan,
                             testTag = "demo_toggle_monitors_chip",
@@ -223,7 +233,7 @@ fun DemoShowcaseBanner(
                     ) {
                         DemoControlChip(
                             icon = Icons.Default.Timer,
-                            label = "65s Timer",
+                            label = stringResource(R.string.demo_timer_chip),
                             containerColor = PulseAmber.copy(alpha = 0.16f),
                             contentColor = PulseAmber,
                             testTag = "demo_trigger_timer_chip",
@@ -233,7 +243,7 @@ fun DemoShowcaseBanner(
 
                         DemoControlChip(
                             icon = Icons.Default.RestartAlt,
-                            label = "Reset Demo",
+                            label = stringResource(R.string.demo_reset_chip),
                             containerColor = PulseCardBg,
                             contentColor = TextSecondaryDark,
                             testTag = "demo_reset_chip",

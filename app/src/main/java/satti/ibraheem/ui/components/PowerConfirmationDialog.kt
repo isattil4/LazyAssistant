@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -69,10 +70,10 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private val POWER_TIMER_OPTIONS = listOf(
-    0 to "Immediately",
-    15 to "in 15 min",
-    30 to "in 30 min",
-    60 to "in 1 hour"
+    0 to R.string.power_timer_now,
+    15 to R.string.power_timer_15m,
+    30 to R.string.power_timer_30m,
+    60 to R.string.power_timer_1h
 )
 
 private const val MAX_CUSTOM_TIMER_MINUTES = 1440
@@ -138,14 +139,14 @@ fun PowerConfirmationDialog(
                 }
                 Column {
                     Text(
-                        text = "Confirm ${action.title}",
+                        text = stringResource(R.string.power_confirm_title, action.title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Target: $pcName",
+                        text = stringResource(R.string.power_confirm_target, pcName),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -181,14 +182,14 @@ fun PowerConfirmationDialog(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Admin Authorization Required",
+                                    text = stringResource(R.string.power_admin_req_title),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontWeight = FontWeight.Bold,
                                         color = PulseRose
                                     )
                                 )
                                 Text(
-                                    text = "This device is connected as Guest. Power operations (${action.title}) are restricted to Admin devices. Enter the PC's 4-digit PIN in App Settings to pair as Admin.",
+                                    text = stringResource(R.string.power_admin_req_body, action.title),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         color = TextSecondaryDark,
                                         lineHeight = 16.sp
@@ -200,14 +201,16 @@ fun PowerConfirmationDialog(
                 }
 
                 Text(
-                    text = when (action) {
-                        PowerAction.SHUTDOWN -> "Are you sure you want to shut down this computer? Any unsaved files may be lost."
-                        PowerAction.HIBERNATE -> "Are you sure you want to hibernate this computer? Current sessions and windows will be saved to disk before powering down."
-                        PowerAction.SLEEP -> "Put this computer into sleep standby mode?"
-                        PowerAction.RESTART -> "Are you sure you want to restart this computer? Any unsaved work may be lost."
-                        PowerAction.LOCK -> "Lock the user session on this computer?"
-                        PowerAction.WAKE_ON_LAN -> "Broadcast Wake-on-LAN magic packet to wake this computer?"
-                    },
+                    text = stringResource(
+                        when (action) {
+                            PowerAction.SHUTDOWN -> R.string.power_confirm_shutdown
+                            PowerAction.HIBERNATE -> R.string.power_confirm_hibernate
+                            PowerAction.SLEEP -> R.string.power_confirm_sleep
+                            PowerAction.RESTART -> R.string.power_confirm_restart
+                            PowerAction.LOCK -> R.string.power_confirm_lock
+                            PowerAction.WAKE_ON_LAN -> R.string.power_confirm_wol
+                        }
+                    ),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         color = TextSecondaryDark,
                         lineHeight = 20.sp
@@ -217,7 +220,7 @@ fun PowerConfirmationDialog(
                 if (action.supportsTimer && !isRestrictedByRole) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "SCHEDULE TIMER",
+                        text = stringResource(R.string.power_schedule_timer),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = PulseCyan,
                             fontWeight = FontWeight.Bold,
@@ -231,7 +234,7 @@ fun PowerConfirmationDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        POWER_TIMER_OPTIONS.forEach { (mins, label) ->
+                        POWER_TIMER_OPTIONS.forEach { (mins, labelRes) ->
                             val isSelected = !isCustomSelected && selectedDelayMinutes == mins
                             Box(
                                 modifier = Modifier
@@ -251,7 +254,7 @@ fun PowerConfirmationDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = label,
+                                    text = stringResource(labelRes),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         color = if (isSelected) PulseCyan else TextMutedDark,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
@@ -282,7 +285,7 @@ fun PowerConfirmationDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Custom",
+                                text = stringResource(R.string.power_timer_custom),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (isCustomSelected) PulseCyan else TextMutedDark,
                                     fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Normal
@@ -312,7 +315,7 @@ fun PowerConfirmationDialog(
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("power_timer_custom_minus_5")
                             ) {
-                                Text("-5m", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.power_timer_minus5), fontWeight = FontWeight.Bold)
                             }
 
                             OutlinedTextField(
@@ -327,7 +330,7 @@ fun PowerConfirmationDialog(
                                             .toString()
                                     }
                                 },
-                                label = { Text("Minutes") },
+                                label = { Text(stringResource(R.string.power_timer_minutes)) },
                                 singleLine = true,
                                 isError = parsedCustomMinutes == null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -356,7 +359,7 @@ fun PowerConfirmationDialog(
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("power_timer_custom_plus_5")
                             ) {
-                                Text("+5m", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.power_timer_plus5), fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -365,12 +368,12 @@ fun PowerConfirmationDialog(
                             val hours = parsedCustomMinutes / 60
                             val mins = parsedCustomMinutes % 60
                             if (hours > 0) {
-                                "Executes in ${hours}h ${mins}m ($parsedCustomMinutes min)"
+                                stringResource(R.string.power_timer_exec_hm, hours, mins, parsedCustomMinutes)
                             } else {
-                                "Executes in $parsedCustomMinutes min"
+                                stringResource(R.string.power_timer_exec_m, parsedCustomMinutes)
                             }
                         } else {
-                            "Enter 1–1440 min (up to 24 hours)"
+                            stringResource(R.string.power_timer_range_error)
                         }
                         Text(
                             text = customHelper,
@@ -400,10 +403,16 @@ fun PowerConfirmationDialog(
                     disabledContentColor = Color(0xFF94A3B8)
                 ),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("confirm_power_action_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_power_action_button")
             ) {
                 Text(
-                    text = if (isRestrictedByRole) "Admin Privileges Required" else if (effectiveDelayMinutes > 0) "Schedule ${action.title}" else "Execute ${action.title}",
+                    text = when {
+                        isRestrictedByRole -> stringResource(R.string.power_admin_privileges_required)
+                        effectiveDelayMinutes > 0 -> stringResource(R.string.power_schedule_action, action.title)
+                        else -> stringResource(R.string.power_execute_action, action.title)
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -412,9 +421,10 @@ fun PowerConfirmationDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark)
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.common_cancel))
             }
         }
     )

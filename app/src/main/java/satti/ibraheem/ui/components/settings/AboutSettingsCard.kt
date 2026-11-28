@@ -38,11 +38,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.BuildConfig
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -61,7 +63,7 @@ internal fun AboutSettingsSection(
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    SectionHeaderLabel(title = "ABOUT", icon = Icons.Default.Info)
+    SectionHeaderLabel(title = stringResource(R.string.about_section_title), icon = Icons.Default.Info)
 
     SettingsCard(modifier = Modifier.testTag("about_settings_card")) {
         Row(
@@ -76,14 +78,14 @@ internal fun AboutSettingsSection(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Lazy Assistant",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
                 )
                 Text(
-                    text = "Local Wi-Fi PC & VLC remote companion",
+                    text = stringResource(R.string.app_tagline),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
             }
@@ -96,7 +98,7 @@ internal fun AboutSettingsSection(
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
+                    text = stringResource(R.string.about_version_badge, BuildConfig.VERSION_NAME),
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = PulseCyan,
                         fontWeight = FontWeight.Bold
@@ -114,14 +116,18 @@ internal fun AboutSettingsSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "App Version",
+                text = stringResource(R.string.about_app_version_label),
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondaryDark,
                     fontWeight = FontWeight.Medium
                 )
             )
             Text(
-                text = "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                text = stringResource(
+                    R.string.about_app_version_value,
+                    BuildConfig.VERSION_NAME,
+                    BuildConfig.VERSION_CODE
+                ),
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextMutedDark,
                     fontWeight = FontWeight.SemiBold
@@ -138,12 +144,15 @@ internal fun AboutSettingsSection(
             !serverVer.equals(BuildConfig.VERSION_NAME, ignoreCase = true)
 
         val companionLabel = when {
-            state.isCompanionOnline && serverVer != null -> buildString {
-                append("v$serverVer")
-                if (state.isSimulatedMode) append(" [Demo]")
+            state.isCompanionOnline && serverVer != null -> {
+                if (state.isSimulatedMode) {
+                    stringResource(R.string.about_companion_version_demo, serverVer)
+                } else {
+                    stringResource(R.string.about_version_badge, serverVer)
+                }
             }
-            state.isCompanionOnline -> "Connected (version unknown)"
-            else -> "Not connected"
+            state.isCompanionOnline -> stringResource(R.string.about_companion_connected_unknown)
+            else -> stringResource(R.string.about_companion_not_connected)
         }
 
         Row(
@@ -152,7 +161,7 @@ internal fun AboutSettingsSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "PC Companion",
+                text = stringResource(R.string.about_pc_companion_label),
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondaryDark,
                     fontWeight = FontWeight.Medium
@@ -178,6 +187,7 @@ internal fun AboutSettingsSection(
                 it.startsWith("https://", ignoreCase = true) ||
                     it.startsWith("http://", ignoreCase = true)
             }
+            val openErrorMsg = stringResource(R.string.about_unable_open_release)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -202,7 +212,11 @@ internal fun AboutSettingsSection(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "PC Update Available: v${availableUpdate.version} (${availableUpdate.channel})",
+                            text = stringResource(
+                                R.string.about_update_available,
+                                availableUpdate.version,
+                                availableUpdate.channel
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = PulseEmerald,
                                 fontWeight = FontWeight.Bold
@@ -224,7 +238,10 @@ internal fun AboutSettingsSection(
                             availableUpdate.minAndroidVersionCode > BuildConfig.VERSION_CODE
                         ) {
                             Text(
-                                text = "Requires Android app build ${availableUpdate.minAndroidVersionCode}+",
+                                text = stringResource(
+                                    R.string.about_requires_android_build,
+                                    availableUpdate.minAndroidVersionCode
+                                ),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseAmber,
                                     fontWeight = FontWeight.SemiBold,
@@ -238,7 +255,7 @@ internal fun AboutSettingsSection(
                     TextButton(
                         onClick = {
                             runCatching { uriHandler.openUri(releaseUrl) }.onFailure {
-                                AppToast.show(context, "Unable to open release link", isError = true)
+                                AppToast.show(context, openErrorMsg, isError = true)
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -248,7 +265,7 @@ internal fun AboutSettingsSection(
                             .testTag("about_view_release_button")
                     ) {
                         Text(
-                            text = "View Release",
+                            text = stringResource(R.string.about_view_release),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = PulseEmerald,
                                 fontWeight = FontWeight.Bold
@@ -266,7 +283,7 @@ internal fun AboutSettingsSection(
             }
         }
 
-        if (isVersionMismatch) {
+        if (isVersionMismatch && serverVer != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -285,7 +302,11 @@ internal fun AboutSettingsSection(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "Version mismatch: PC companion is v$serverVer while app is v${BuildConfig.VERSION_NAME}. Update both sides for full feature parity.",
+                    text = stringResource(
+                        R.string.about_version_mismatch_hint,
+                        serverVer,
+                        BuildConfig.VERSION_NAME
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = PulseAmber,
                         fontSize = 11.sp,
@@ -328,9 +349,9 @@ internal fun AboutSettingsSection(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = if (state.isCheckingCompanionUpdate) {
-                    "Checking PC Updates..."
+                    stringResource(R.string.about_checking_updates)
                 } else {
-                    "Check for PC Update"
+                    stringResource(R.string.about_check_pc_update)
                 },
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = if (canCheckUpdate) TextPrimaryDark else TextMutedDark,
@@ -352,9 +373,9 @@ internal fun AboutSettingsSection(
         } else if (!state.isSimulatedMode && (!state.isCompanionOnline || !isAdmin)) {
             Text(
                 text = if (!state.isCompanionOnline) {
-                    "Connect to your PC companion to check for server updates."
+                    stringResource(R.string.about_check_update_connect_hint)
                 } else {
-                    "Admin role required to trigger a PC companion update check."
+                    stringResource(R.string.about_check_update_admin_hint)
                 },
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = TextMutedDark,
@@ -364,15 +385,19 @@ internal fun AboutSettingsSection(
             )
         }
 
+        val diagnosticsLabel = stringResource(R.string.about_diagnostics_label)
+        val diagnosticsCopiedMsg = stringResource(R.string.about_diagnostics_copied)
+        val clipboardUnavailableMsg = stringResource(R.string.about_clipboard_unavailable)
+
         OutlinedButton(
             onClick = {
                 val summary = buildDiagnosticsSummary(state)
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Lazy Assistant Diagnostics", summary))
-                    AppToast.show(context, "Version & diagnostics copied", isError = false)
+                    clipboard.setPrimaryClip(ClipData.newPlainText(diagnosticsLabel, summary))
+                    AppToast.show(context, diagnosticsCopiedMsg, isError = false)
                 } else {
-                    AppToast.show(context, "Clipboard unavailable", isError = true)
+                    AppToast.show(context, clipboardUnavailableMsg, isError = true)
                 }
             },
             shape = RoundedCornerShape(10.dp),
@@ -390,7 +415,7 @@ internal fun AboutSettingsSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Copy Version & Diagnostics",
+                text = stringResource(R.string.about_copy_diagnostics),
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = TextPrimaryDark,
                     fontWeight = FontWeight.SemiBold

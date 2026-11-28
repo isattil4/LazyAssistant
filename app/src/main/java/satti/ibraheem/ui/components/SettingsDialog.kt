@@ -55,7 +55,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import satti.ibraheem.R
 import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.components.settings.AboutSettingsSection
 import satti.ibraheem.ui.components.settings.AppearanceSettingsSection
@@ -73,12 +76,12 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
 import satti.ibraheem.viewmodel.LazyAssUiState
 
-private enum class SettingsCategory(val label: String) {
-    ALL("All"),
-    THEME("Theme"),
-    CONTROLS("Controls"),
-    PAIRING("Pairing"),
-    SYSTEM("System")
+private enum class SettingsCategory(@StringRes val labelRes: Int) {
+    ALL(R.string.settings_cat_all),
+    THEME(R.string.settings_cat_theme),
+    CONTROLS(R.string.settings_cat_controls),
+    PAIRING(R.string.settings_cat_pairing),
+    SYSTEM(R.string.settings_cat_system)
 }
 
 @Composable
@@ -175,7 +178,7 @@ fun SettingsDialog(
                                     IconButton(onClick = onDismiss) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Close Settings",
+                                            contentDescription = stringResource(R.string.settings_close_cd),
                                             tint = TextSecondaryDark
                                         )
                                     }
@@ -195,14 +198,14 @@ fun SettingsDialog(
                                     }
                                     Column {
                                         Text(
-                                            text = "App Settings",
+                                            text = stringResource(R.string.settings_title),
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 color = TextPrimaryDark
                                             )
                                         )
                                         Text(
-                                            text = "Theme, quick tiles, haptics & pairing",
+                                            text = stringResource(R.string.settings_subtitle),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = TextSecondaryDark
                                             )
@@ -219,10 +222,10 @@ fun SettingsDialog(
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("settings_done_button")
                                 ) {
-                                    Text("Done", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -239,9 +242,10 @@ fun SettingsDialog(
                                     FilterChip(
                                         selected = selected,
                                         onClick = { selectedCategory = category },
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                         label = {
                                             Text(
-                                                text = category.label,
+                                                text = stringResource(category.labelRes),
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                             )
                                         },
@@ -356,7 +360,7 @@ fun SettingsDialog(
             onDismissRequest = { showEditNameDialog = false },
             title = {
                 Text(
-                    text = "Edit Remote Device Name",
+                    text = stringResource(R.string.settings_edit_device_name_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
@@ -367,7 +371,7 @@ fun SettingsDialog(
                 OutlinedTextField(
                     value = editedDeviceName,
                     onValueChange = { editedDeviceName = it },
-                    label = { Text("Device Friendly Name") },
+                    label = { Text(stringResource(R.string.settings_device_friendly_name_label)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -393,12 +397,12 @@ fun SettingsDialog(
                         contentColor = if (isDarkTheme) Color.Black else Color.White
                     )
                 ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.common_save), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showEditNameDialog = false }) {
-                    Text("Cancel", color = TextSecondaryDark)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondaryDark)
                 }
             }
         )

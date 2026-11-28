@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,10 +50,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.components.SeekJumpIcon
@@ -108,7 +115,7 @@ fun VlcPlayerControls(
             ) {
                 Icon(
                     imageVector = Icons.Default.Stop,
-                    contentDescription = "Stop",
+                    contentDescription = stringResource(R.string.vlc_ctrl_stop_cd),
                     tint = TextSecondaryDark,
                     modifier = Modifier.size(28.dp)
                 )
@@ -121,7 +128,7 @@ fun VlcPlayerControls(
             ) {
                 Icon(
                     imageVector = Icons.Default.SkipPrevious,
-                    contentDescription = "Previous Track",
+                    contentDescription = stringResource(R.string.media_prev_cd),
                     tint = TextPrimaryDark,
                     modifier = Modifier.size(32.dp)
                 )
@@ -155,7 +162,9 @@ fun VlcPlayerControls(
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    contentDescription = stringResource(
+                        if (isPlaying) R.string.vlc_pause else R.string.vlc_play
+                    ),
                     modifier = Modifier.size(38.dp)
                 )
             }
@@ -180,7 +189,7 @@ fun VlcPlayerControls(
             ) {
                 Icon(
                     imageVector = Icons.Default.SkipNext,
-                    contentDescription = "Next Track",
+                    contentDescription = stringResource(R.string.media_next_cd),
                     tint = TextPrimaryDark,
                     modifier = Modifier.size(32.dp)
                 )
@@ -193,7 +202,7 @@ fun VlcPlayerControls(
             ) {
                 Icon(
                     imageVector = if (vlc.isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                    contentDescription = "Toggle Fullscreen",
+                    contentDescription = stringResource(R.string.vlc_ctrl_fullscreen_cd),
                     tint = if (vlc.isFullscreen) PulseAmber else TextSecondaryDark,
                     modifier = Modifier.size(28.dp)
                 )
@@ -209,40 +218,28 @@ fun VlcPlayerControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Seek Interval",
+                text = stringResource(R.string.vlc_ctrl_seek_interval),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = TextMutedDark,
                     fontWeight = FontWeight.SemiBold
                 )
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(5, 10, 15, 30, 60).forEach { sec ->
+                VLC_SEEK_INTERVAL_PRESETS.forEach { sec ->
                     val isSelected = vlcSeekSeconds == sec
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .border(
-                                1.dp,
-                                if (isSelected) PulseAmber else Color.Transparent,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable { onSetSeekSeconds?.invoke(sec) }
-                            .heightIn(min = 36.dp)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${sec}s",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (isSelected) PulseAmber else TextSecondaryDark,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 11.sp
-                            ),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    VlcControlChip(
+                        label = stringResource(R.string.common_seconds_short, sec),
+                        isSelected = isSelected,
+                        selectedContainerColor = PulseAmber.copy(alpha = 0.25f),
+                        selectedContentColor = PulseAmber,
+                        unselectedContentColor = TextSecondaryDark,
+                        shape = RoundedCornerShape(6.dp),
+                        showSelectedBorder = true,
+                        horizontalPadding = 10.dp,
+                        fontSize = 11.sp,
+                        selectableRole = Role.Tab,
+                        onClick = { onSetSeekSeconds?.invoke(sec) }
+                    )
                 }
             }
         }
@@ -277,14 +274,20 @@ fun VlcPlayerControls(
                         )
                         Column {
                             Text(
-                                text = "VLC Player Volume",
+                                text = stringResource(R.string.vlc_ctrl_volume_title),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
                                 )
                             )
                             Text(
-                                text = if (displayVolume > 100) "Audio Boost Active (up to 200%)" else "Standard Volume (0-100%)",
+                                text = stringResource(
+                                    if (displayVolume > 100) {
+                                        R.string.vlc_ctrl_volume_boost_sub
+                                    } else {
+                                        R.string.vlc_ctrl_volume_std_sub
+                                    }
+                                ),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (displayVolume > 100) PulseRose else TextMutedDark,
                                     fontSize = 10.sp
@@ -294,7 +297,11 @@ fun VlcPlayerControls(
                     }
 
                     Text(
-                        text = if (displayVolume > 100) "$displayVolume% BOOST" else "$displayVolume%",
+                        text = if (displayVolume > 100) {
+                            stringResource(R.string.vlc_ctrl_volume_boost_val, displayVolume)
+                        } else {
+                            stringResource(R.string.common_percent, displayVolume)
+                        },
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = if (displayVolume > 100) PulseRose else PulseAmber
@@ -334,34 +341,21 @@ fun VlcPlayerControls(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        -10 to "-10%",
-                        -5 to "-5%",
-                        5 to "+5%",
-                        10 to "+10%"
-                    ).forEach { (delta, label) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(PulseCardBgElevated)
-                                .clickable {
-                                    val newVol = (vlc.volumePercent + delta).coerceIn(0, 200)
-                                    localVolume = newVol.toFloat()
-                                    onSetVlcVolume(newVol)
-                                }
-                                .heightIn(min = 40.dp)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondaryDark,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
+                    VLC_VOLUME_STEP_DELTAS.forEach { (delta, label) ->
+                        VlcControlChip(
+                            label = label,
+                            isSelected = false,
+                            selectedContainerColor = PulseAmber.copy(alpha = 0.25f),
+                            selectedContentColor = PulseAmber,
+                            unselectedContentColor = TextSecondaryDark,
+                            unselectedFontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val newVol = (vlc.volumePercent + delta).coerceIn(0, 200)
+                                localVolume = newVol.toFloat()
+                                onSetVlcVolume(newVol)
+                            }
+                        )
                     }
                 }
 
@@ -372,42 +366,28 @@ fun VlcPlayerControls(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        0 to "Mute",
-                        50 to "50%",
-                        100 to "100%",
-                        150 to "150%",
-                        200 to "200% Max"
-                    ).forEach { (vol, label) ->
+                    VLC_VOLUME_PRESETS.forEach { vol ->
                         val isSelected = displayVolume == vol
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isSelected) {
-                                        if (vol > 100) PulseRose.copy(alpha = 0.25f) else PulseAmber.copy(alpha = 0.25f)
-                                    } else PulseCardBgElevated
-                                )
-                                .clickable {
-                                    localVolume = vol.toFloat()
-                                    onSetVlcVolume(vol)
-                                }
-                                .heightIn(min = 40.dp)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isSelected) {
-                                        if (vol > 100) PulseRose else PulseAmber
-                                    } else TextMutedDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp
-                                )
-                            )
+                        val label = when (vol) {
+                            0 -> stringResource(R.string.volume_mute)
+                            200 -> stringResource(R.string.vlc_ctrl_volume_max)
+                            else -> stringResource(R.string.common_percent, vol)
                         }
+                        val accent = if (vol > 100) PulseRose else PulseAmber
+                        VlcControlChip(
+                            label = label,
+                            isSelected = isSelected,
+                            selectedContainerColor = accent.copy(alpha = 0.25f),
+                            selectedContentColor = accent,
+                            unselectedContentColor = TextMutedDark,
+                            fontSize = 10.sp,
+                            selectableRole = Role.Tab,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                localVolume = vol.toFloat()
+                                onSetVlcVolume(vol)
+                            }
+                        )
                     }
                 }
             }
@@ -433,7 +413,7 @@ fun VlcPlayerControls(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Playback Speed",
+                        text = stringResource(R.string.vlc_ctrl_speed_title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
@@ -447,30 +427,85 @@ fun VlcPlayerControls(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
-                        val isSelected =
-                            (vlc.playbackRate - rate).let { kotlin.math.abs(it) < 0.05f }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                .clickable { onSetPlaybackRate(rate) }
-                                .heightIn(min = 40.dp)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${rate}x",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isSelected) PulseCyan else TextMutedDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            )
-                        }
+                    VLC_PLAYBACK_SPEEDS.forEach { rate ->
+                        val isSelected = kotlin.math.abs(vlc.playbackRate - rate) < 0.05f
+                        VlcControlChip(
+                            label = "${rate}x",
+                            isSelected = isSelected,
+                            selectedContainerColor = PulseCyan.copy(alpha = 0.25f),
+                            selectedContentColor = PulseCyan,
+                            unselectedContentColor = TextMutedDark,
+                            selectableRole = Role.Tab,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSetPlaybackRate(rate) }
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+private val VLC_SEEK_INTERVAL_PRESETS = listOf(5, 10, 15, 30, 60)
+private val VLC_VOLUME_STEP_DELTAS = listOf(
+    -10 to "-10%",
+    -5 to "-5%",
+    5 to "+5%",
+    10 to "+10%"
+)
+private val VLC_VOLUME_PRESETS = listOf(0, 50, 100, 150, 200)
+private val VLC_PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+@Composable
+private fun VlcControlChip(
+    label: String,
+    isSelected: Boolean,
+    selectedContainerColor: Color,
+    selectedContentColor: Color,
+    unselectedContentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(8.dp),
+    showSelectedBorder: Boolean = false,
+    horizontalPadding: Dp = 6.dp,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    unselectedFontWeight: FontWeight = FontWeight.Medium,
+    selectableRole: Role? = null
+) {
+    val clickModifier = if (selectableRole != null) {
+        Modifier.selectable(selected = isSelected, role = selectableRole, onClick = onClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (isSelected) selectedContainerColor else PulseCardBgElevated)
+            .then(
+                if (showSelectedBorder) {
+                    Modifier.border(
+                        1.dp,
+                        if (isSelected) selectedContentColor else Color.Transparent,
+                        shape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .then(clickModifier)
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = if (isSelected) selectedContentColor else unselectedContentColor,
+                fontWeight = if (isSelected) FontWeight.Bold else unselectedFontWeight,
+                fontSize = fontSize
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }

@@ -45,11 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.ProfileActions
 import satti.ibraheem.ui.components.ProfileEditDialog
@@ -104,7 +106,7 @@ fun ProfilesScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "TARGET COMPUTERS",
+                    text = stringResource(R.string.profiles_header),
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = PulseCyan,
                         fontWeight = FontWeight.ExtraBold,
@@ -112,7 +114,7 @@ fun ProfilesScreen(
                     )
                 )
                 Text(
-                    text = "${state.profiles.size} saved computer profiles",
+                    text = stringResource(R.string.profiles_count, state.profiles.size),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                 )
             }
@@ -129,7 +131,7 @@ fun ProfilesScreen(
             ) {
                 Icon(
                     imageVector = Icons.Default.Backup,
-                    contentDescription = "Backup or Restore Profiles",
+                    contentDescription = stringResource(R.string.profiles_backup_cd),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -164,7 +166,7 @@ fun ProfilesScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Scan QR",
+                        text = stringResource(R.string.profiles_scan_qr),
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -194,7 +196,7 @@ fun ProfilesScreen(
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "Scan LAN",
+                        text = stringResource(R.string.profiles_scan_lan),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -218,12 +220,12 @@ fun ProfilesScreen(
                 ) {
                     Icon(
                         Icons.Default.Add,
-                        contentDescription = "Add PC Manually",
+                        contentDescription = stringResource(R.string.profiles_add_cd),
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Add",
+                        text = stringResource(R.string.profiles_add),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
                         maxLines = 1

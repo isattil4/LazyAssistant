@@ -37,10 +37,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -93,7 +95,7 @@ fun SystemMediaCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.MusicNote,
-                            contentDescription = "System Media Controls",
+                            contentDescription = stringResource(R.string.media_cd),
                             tint = PulseCyan,
                             modifier = Modifier.size(20.dp)
                         )
@@ -101,7 +103,7 @@ fun SystemMediaCard(
 
                     Column {
                         Text(
-                            text = "Universal Media Remote",
+                            text = stringResource(R.string.media_title),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimaryDark
@@ -110,7 +112,7 @@ fun SystemMediaCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Windows System-Wide Media Keys",
+                            text = stringResource(R.string.media_subtitle),
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -126,7 +128,7 @@ fun SystemMediaCard(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "GLOBAL",
+                        text = stringResource(R.string.media_global_badge),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = PulseCyan,
                             fontWeight = FontWeight.Bold,
@@ -157,7 +159,7 @@ fun SystemMediaCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Previous Track",
+                        contentDescription = stringResource(R.string.media_prev_cd),
                         tint = TextPrimaryDark,
                         modifier = Modifier.size(26.dp)
                     )
@@ -182,7 +184,7 @@ fun SystemMediaCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play or Pause Media",
+                            contentDescription = stringResource(R.string.media_play_pause_cd),
                             modifier = Modifier.size(22.dp)
                         )
                         Box(
@@ -211,7 +213,7 @@ fun SystemMediaCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Next Track",
+                        contentDescription = stringResource(R.string.media_next_cd),
                         tint = TextPrimaryDark,
                         modifier = Modifier.size(26.dp)
                     )
@@ -228,7 +230,7 @@ fun SystemMediaCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Stop,
-                        contentDescription = "Stop Playback",
+                        contentDescription = stringResource(R.string.media_stop_cd),
                         tint = TextSecondaryDark,
                         modifier = Modifier.size(24.dp)
                     )
@@ -248,7 +250,7 @@ fun SystemMediaCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Controls Spotify, YouTube, Chrome, Apple Music, Tidal & PC Players",
+                    text = stringResource(R.string.media_compat_hint),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = TextMutedDark,
                         fontSize = 10.sp,

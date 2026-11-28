@@ -1,13 +1,15 @@
 package satti.ibraheem.ui.components.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Vibration
@@ -20,9 +22,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
@@ -42,7 +47,10 @@ internal fun HapticsSettingsSection(
     onSetHapticOnPowerActions: (Boolean) -> Unit,
     onTestHaptic: (HapticIntensity) -> Unit
 ) {
-    SectionHeaderLabel(title = "HAPTIC FEEDBACK", icon = Icons.Default.Vibration)
+    SectionHeaderLabel(
+        title = stringResource(R.string.haptics_section_title),
+        icon = Icons.Default.Vibration
+    )
 
     SettingsCard {
         Row(
@@ -52,14 +60,14 @@ internal fun HapticsSettingsSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Enable Haptics",
+                    text = stringResource(R.string.haptics_enable_title),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
                 )
                 Text(
-                    text = "Vibrations on taps, volume sliders, and power actions",
+                    text = stringResource(R.string.haptics_enable_desc),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
             }
@@ -75,7 +83,7 @@ internal fun HapticsSettingsSection(
             HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
             Text(
-                text = "VIBRATION INTENSITY",
+                text = stringResource(R.string.haptics_intensity_header),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = PulseCyan,
                     fontWeight = FontWeight.Bold,
@@ -92,12 +100,22 @@ internal fun HapticsSettingsSection(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBg)
-                            .clickable {
-                                onSetHapticIntensity(intensity)
-                                onTestHaptic(intensity)
-                            }
+                            .border(
+                                1.dp,
+                                if (isSelected) PulseCyan else PulseBorder,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = {
+                                    onSetHapticIntensity(intensity)
+                                    onTestHaptic(intensity)
+                                }
+                            )
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -115,22 +133,22 @@ internal fun HapticsSettingsSection(
             HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
             GranularToggleRow(
-                title = "Buttons & Controls",
-                subtitle = "Play/pause, next, mute, and steppers",
+                title = stringResource(R.string.haptics_buttons_title),
+                subtitle = stringResource(R.string.haptics_buttons_desc),
                 isChecked = state.hapticOnButtons,
                 onToggle = onSetHapticOnButtons
             )
 
             GranularToggleRow(
-                title = "Volume & Timeline Sliders",
-                subtitle = "Tactile tick during scrubbing",
+                title = stringResource(R.string.haptics_sliders_title),
+                subtitle = stringResource(R.string.haptics_sliders_desc),
                 isChecked = state.hapticOnSliders,
                 onToggle = onSetHapticOnSliders
             )
 
             GranularToggleRow(
-                title = "Power Commands",
-                subtitle = "Strong pulse for Shutdown, Sleep & WOL",
+                title = stringResource(R.string.haptics_power_title),
+                subtitle = stringResource(R.string.haptics_power_desc),
                 isChecked = state.hapticOnPowerActions,
                 onToggle = onSetHapticOnPowerActions
             )

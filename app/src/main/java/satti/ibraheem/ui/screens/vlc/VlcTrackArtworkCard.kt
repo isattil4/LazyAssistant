@@ -50,12 +50,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -115,7 +117,9 @@ internal fun VlcTrackArtworkCard(
                     .padding(horizontal = 10.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = if (isVideoMedia) "VIDEO STREAM" else "AUDIO TRACK",
+                    text = stringResource(
+                        if (isVideoMedia) R.string.vlc_badge_video else R.string.vlc_badge_audio
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = accent,
                         fontWeight = FontWeight.Bold,
@@ -166,7 +170,7 @@ internal fun VlcTrackArtworkCard(
             Spacer(modifier = Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
 
             Text(
-                text = if (vlc.title.isNotBlank()) vlc.title else "No media loaded",
+                text = vlc.title.ifBlank { stringResource(R.string.vlc_no_media_loaded) },
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontWeight = FontWeight.Bold,
                     color = TextPrimaryDark
@@ -178,7 +182,11 @@ internal fun VlcTrackArtworkCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (vlc.artist.isNotBlank()) vlc.artist else if (vlc.album.isNotBlank()) vlc.album else "VLC Media Player",
+                text = when {
+                    vlc.artist.isNotBlank() -> vlc.artist
+                    vlc.album.isNotBlank() -> vlc.album
+                    else -> stringResource(R.string.vlc_player_name)
+                },
                 style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark),
                 textAlign = TextAlign.Center
             )
@@ -192,7 +200,7 @@ internal fun VlcTrackArtworkCard(
             ) {
                 VlcQuickActionChip(
                     icon = Icons.Default.Subtitles,
-                    label = "Subtitles",
+                    label = stringResource(R.string.vlc_chip_subtitles),
                     iconTint = PulseCyan,
                     onClick = onOpenTracks,
                     modifier = Modifier.testTag("vlc_subtitles_button")
@@ -200,7 +208,7 @@ internal fun VlcTrackArtworkCard(
 
                 VlcQuickActionChip(
                     icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    label = "Playlist",
+                    label = stringResource(R.string.vlc_chip_playlist),
                     iconTint = PulseAmber,
                     onClick = onOpenPlaylist
                 )
@@ -208,9 +216,10 @@ internal fun VlcTrackArtworkCard(
                 VlcQuickActionChip(
                     icon = Icons.Default.Timer,
                     label = if (vlc.endAction.armed) {
-                        "${vlc.endAction.action?.title ?: "Timer"} On"
+                        val timerName = vlc.endAction.action?.title ?: stringResource(R.string.vlc_timer_fallback)
+                        stringResource(R.string.vlc_chip_timer_on, timerName)
                     } else {
-                        "On Finish"
+                        stringResource(R.string.vlc_chip_on_finish)
                     },
                     iconTint = PulseAmber,
                     highlighted = vlc.endAction.armed,
@@ -220,7 +229,7 @@ internal fun VlcTrackArtworkCard(
 
                 VlcQuickActionChip(
                     icon = Icons.Default.FolderOpen,
-                    label = "Browse & Stream",
+                    label = stringResource(R.string.vlc_chip_browse),
                     iconTint = PulseCyan,
                     onClick = onOpenMediaBrowser,
                     modifier = Modifier.testTag("vlc_media_browser_button")
@@ -228,7 +237,7 @@ internal fun VlcTrackArtworkCard(
 
                 VlcQuickActionChip(
                     icon = Icons.Default.Tune,
-                    label = "Video Tools",
+                    label = stringResource(R.string.vlc_chip_tools),
                     iconTint = PulseAmber,
                     onClick = onOpenTools,
                     modifier = Modifier.testTag("vlc_tools_button")

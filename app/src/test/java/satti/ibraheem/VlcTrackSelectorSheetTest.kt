@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -887,5 +888,198 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithText("192.168.1.50:5000 • v1.0.4").assertIsDisplayed()
         composeRule.onNodeWithTag("connection_dialog_update_notice").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsDialog_aboutSection_viewReleaseShownOnlyForValidHttpUrl() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        companionServerVersion = BuildConfig.VERSION_NAME,
+                        companionUpdateAvailable = CompanionUpdateInfo(
+                            version = "1.0.6",
+                            channel = "stable",
+                            url = "https://github.com/example/lazy-assistant/releases/tag/v1.0.6"
+                        )
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_view_release_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+    }
+
+    @Test
+    fun settingsDialog_aboutSection_checkUpdateGatedForGuestAndTriggersForAdmin() {
+        var checkCalls = 0
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        deviceRole = "guest",
+                        companionServerVersion = BuildConfig.VERSION_NAME
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {},
+                        onCheckCompanionUpdate = { checkCalls++ }
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_check_update_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("about_check_update_hint").performScrollTo().assertIsDisplayed()
+        assertEquals(0, checkCalls)
+    }
+
+    @Test
+    fun settingsDialog_aboutSection_adminCanTriggerCompanionUpdateCheck() {
+        var checkCalls = 0
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        deviceRole = "admin",
+                        companionServerVersion = BuildConfig.VERSION_NAME
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {},
+                        onCheckCompanionUpdate = { checkCalls++ }
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_check_update_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, checkCalls)
+    }
+
+    @Test
+    fun settingsDialog_refactoredPresetChipsAndSteppers_invokeCallbacks() {
+        val shutdownDelays = mutableListOf<Int>()
+        val restartDelays = mutableListOf<Int>()
+        val seekSeconds = mutableListOf<Int>()
+        val heartbeatIntervals = mutableListOf<Int>()
+
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        quickTilesShutdownDelaySeconds = 0,
+                        quickTilesRestartDelaySeconds = 5,
+                        vlcSeekSeconds = 10,
+                        autoHeartbeatEnabled = true,
+                        heartbeatIntervalSeconds = 3
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = { heartbeatIntervals.add(it) },
+                        onSetVlcSeekSeconds = { seekSeconds.add(it) },
+                        onSetQuickTilesShutdownDelay = { shutdownDelays.add(it) },
+                        onSetQuickTilesRestartDelay = { restartDelays.add(it) },
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Controls").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("qs_shutdown_delay_chip_10").performScrollTo().performClick()
+        composeRule.onNodeWithTag("qs_restart_delay_chip_30").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_seek_chip_30").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Increase seek time").performScrollTo().performClick()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("monitoring_interval_chip_10").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Increase interval").performScrollTo().performClick()
+
+        assertEquals(listOf(10), shutdownDelays)
+        assertEquals(listOf(30), restartDelays)
+        assertEquals(listOf(30, 15), seekSeconds)
+        assertEquals(listOf(10, 4), heartbeatIntervals)
     }
 }

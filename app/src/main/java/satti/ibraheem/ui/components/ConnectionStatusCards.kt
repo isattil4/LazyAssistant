@@ -24,10 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -114,7 +116,11 @@ internal fun ServiceStatusRow(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = if (isOnline) "${latencyMs ?: 8} ms" else "Offline",
+                    text = if (isOnline) {
+                        stringResource(R.string.conn_latency_ms, latencyMs ?: 8)
+                    } else {
+                        stringResource(R.string.common_offline)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = accent,
                         fontWeight = FontWeight.Bold
@@ -177,7 +183,7 @@ internal fun ApiSecurityCard(
                         )
                     }
                     Text(
-                        text = "API Security",
+                        text = stringResource(R.string.conn_api_security_title),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
@@ -197,7 +203,13 @@ internal fun ApiSecurityCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = if (isHttps) "HTTPS TLS" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
+                        text = stringResource(
+                            when {
+                                isHttps -> R.string.conn_tier_https
+                                isAuth -> R.string.conn_tier_token
+                                else -> R.string.conn_tier_open
+                            }
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = if (isHttps || isAuth) PulseCyan else PulseEmerald,
                             fontWeight = FontWeight.Bold,
@@ -209,15 +221,17 @@ internal fun ApiSecurityCard(
                 }
             }
 
+            val securityTierDetail = stringResource(
+                if (isAuth) R.string.conn_tier_details_auth else R.string.conn_tier_details_open
+            )
+            val certTrustDetail = stringResource(
+                if (isHttps) R.string.conn_cert_details_tls else R.string.conn_cert_details_plain
+            )
+            val transportDetail = stringResource(
+                if (isHttps) R.string.conn_transport_https else R.string.conn_transport_http
+            )
             Text(
-                text = buildString {
-                    append("• Security Tier: ")
-                    append(if (isAuth) "Token Authenticated (HMAC-SHA256)\n" else "Open LAN (no token configured)\n")
-                    append("• Certificate Trust: ")
-                    append(if (isHttps) "TLS with TOFU Fingerprint Pinning\n" else "None (Plaintext HTTP)\n")
-                    append("• Transport Protocol: ")
-                    append(if (isHttps) "HTTPS (TLS 1.2+ encrypted tunnel)" else "HTTP (Direct LAN socket)")
-                },
+                text = securityTierDetail + certTrustDetail + transportDetail,
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondaryDark,
                     fontSize = 11.sp,
@@ -249,23 +263,23 @@ internal fun ConnectionChecklistCard() {
             )
             Column {
                 Text(
-                    "Connection Checklist:",
+                    stringResource(R.string.conn_checklist_title),
                     color = PulseAmber,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp
                 )
                 Text(
-                    "1. Make sure PC and phone are on the same Wi-Fi.",
+                    stringResource(R.string.conn_checklist_1),
                     color = TextSecondaryDark,
                     fontSize = 11.sp
                 )
                 Text(
-                    "2. Start Lazy Assistant on your PC (or run lazy_assistant_server.py).",
+                    stringResource(R.string.conn_checklist_2),
                     color = TextSecondaryDark,
                     fontSize = 11.sp
                 )
                 Text(
-                    "3. Allow Lazy Assistant through Windows Firewall if prompted.",
+                    stringResource(R.string.conn_checklist_3),
                     color = TextSecondaryDark,
                     fontSize = 11.sp
                 )

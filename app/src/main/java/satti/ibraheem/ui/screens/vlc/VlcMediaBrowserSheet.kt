@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,10 +60,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.ui.theme.PulseAmber
@@ -133,14 +137,14 @@ fun VlcMediaBrowserSheet(
                     )
                     Column {
                         Text(
-                            text = "Play Media & Streams",
+                            text = stringResource(R.string.vlc_media_title),
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimaryDark
                             )
                         )
                         Text(
-                            text = "Browse allowed PC folders, recent items, or open a stream URL",
+                            text = stringResource(R.string.vlc_media_subtitle),
                             style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                         )
                     }
@@ -161,7 +165,7 @@ fun VlcMediaBrowserSheet(
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh Media Browser",
+                            contentDescription = stringResource(R.string.vlc_media_refresh_cd),
                             tint = PulseCyan
                         )
                     }
@@ -176,7 +180,7 @@ fun VlcMediaBrowserSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BrowserTabButton(
-                    label = "Folders",
+                    label = stringResource(R.string.vlc_media_tab_folders),
                     selected = selectedTab == 0,
                     accent = PulseCyan,
                     onClick = { selectedTab = 0 },
@@ -185,7 +189,7 @@ fun VlcMediaBrowserSheet(
                         .testTag("vlc_media_tab_folders")
                 )
                 BrowserTabButton(
-                    label = "Recent",
+                    label = stringResource(R.string.vlc_media_tab_recent),
                     selected = selectedTab == 1,
                     accent = PulseAmber,
                     onClick = { selectedTab = 1 },
@@ -194,7 +198,7 @@ fun VlcMediaBrowserSheet(
                         .testTag("vlc_media_tab_recent")
                 )
                 BrowserTabButton(
-                    label = "Stream URL",
+                    label = stringResource(R.string.vlc_media_tab_stream),
                     selected = selectedTab == 2,
                     accent = PulseCyan,
                     onClick = { selectedTab = 2 },
@@ -278,7 +282,11 @@ private fun BrowserTabButton(
                 if (selected) accent else PulseBorder,
                 RoundedCornerShape(10.dp)
             )
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick
+            )
             .padding(horizontal = 8.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -323,12 +331,14 @@ private fun FoldersTabContent(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Up to parent folder",
+                    contentDescription = stringResource(R.string.vlc_media_up_cd),
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.size(4.dp))
                 Text(
-                    text = if (browse.parentFolder == null) "Folders" else "Up",
+                    text = stringResource(
+                        if (browse.parentFolder == null) R.string.vlc_media_tab_folders else R.string.vlc_media_up
+                    ),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                 )
             }
@@ -356,14 +366,14 @@ private fun FoldersTabContent(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "No allowed media folders configured",
+                        text = stringResource(R.string.vlc_media_no_folders_title),
                         style = MaterialTheme.typography.titleSmall.copy(
                             color = TextPrimaryDark,
                             fontWeight = FontWeight.Bold
                         )
                     )
                     Text(
-                        text = "On your PC Web Dashboard, add folders under Allowed Media Folders (Phone Browser) to browse movies and music from your phone.",
+                        text = stringResource(R.string.vlc_media_no_folders_body),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                     FilledTonalButton(
@@ -371,7 +381,7 @@ private fun FoldersTabContent(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Paste Stream URL Instead")
+                        Text(stringResource(R.string.vlc_media_paste_stream_cta))
                     }
                 }
             }
@@ -420,7 +430,7 @@ private fun FoldersTabContent(
         }
     } else if (browse.entries.isEmpty() && !isLoading) {
         Text(
-            text = "No playable media files or subfolders in this folder.",
+            text = stringResource(R.string.vlc_media_entries_empty),
             style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
             modifier = Modifier
                 .padding(vertical = 8.dp)
@@ -489,10 +499,10 @@ private fun MediaEntryRow(
                 overflow = TextOverflow.Ellipsis
             )
             val meta = when {
-                entry.isDirectory -> "Folder"
+                entry.isDirectory -> stringResource(R.string.vlc_media_folder_type)
                 entry.sizeBytes > 0L -> "${extClean.uppercase(Locale.US)} • ${formatFileSize(entry.sizeBytes)}"
                 extClean.isNotEmpty() -> extClean.uppercase(Locale.US)
-                else -> "Media file"
+                else -> stringResource(R.string.vlc_media_file_type)
             }
             Text(
                 text = meta,
@@ -508,7 +518,7 @@ private fun MediaEntryRow(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                    contentDescription = "Queue ${entry.name} in VLC",
+                    contentDescription = stringResource(R.string.vlc_media_queue_cd, entry.name),
                     tint = PulseAmber
                 )
             }
@@ -544,7 +554,7 @@ private fun RecentTabContent(
                     tint = TextMutedDark
                 )
                 Text(
-                    text = "No recently opened files or streams yet. Play a file or paste a stream link to build history.",
+                    text = stringResource(R.string.vlc_media_recent_empty),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
             }
@@ -557,7 +567,7 @@ private fun RecentTabContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "RECENT (${recentItems.size}/4)",
+                    text = stringResource(R.string.vlc_media_recent_header, recentItems.size),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = PulseAmber,
@@ -572,7 +582,7 @@ private fun RecentTabContent(
                         .testTag("vlc_recent_clear_all")
                 ) {
                     Text(
-                        text = "Clear all",
+                        text = stringResource(R.string.vlc_playlist_clear_all),
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = TextSecondaryDark,
                             fontWeight = FontWeight.SemiBold
@@ -617,7 +627,7 @@ private fun RecentTabContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isStream) item.target else "Local file",
+                            text = if (isStream) item.target else stringResource(R.string.vlc_media_local_file),
                             style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -631,7 +641,7 @@ private fun RecentTabContent(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = "Queue ${item.name} in VLC",
+                            contentDescription = stringResource(R.string.vlc_media_queue_cd, item.name),
                             tint = PulseAmber
                         )
                     }
@@ -643,7 +653,7 @@ private fun RecentTabContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "Remove ${item.name} from recent",
+                            contentDescription = stringResource(R.string.vlc_media_recent_remove_cd, item.name),
                             tint = TextMutedDark
                         )
                     }
@@ -662,7 +672,7 @@ private fun StreamTabContent(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "OPEN STREAM URL",
+            text = stringResource(R.string.vlc_media_stream_header),
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.Bold,
                 color = PulseCyan,
@@ -670,7 +680,7 @@ private fun StreamTabContent(
             )
         )
         Text(
-            text = "Paste an HTTP, HTTPS, RTSP, RTP, UDP, or MMS stream URL to play directly in VLC.",
+            text = stringResource(R.string.vlc_media_stream_desc),
             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
         )
 
@@ -678,8 +688,8 @@ private fun StreamTabContent(
             value = streamUrlInput,
             onValueChange = onUrlChange,
             singleLine = true,
-            label = { Text("Stream URL") },
-            placeholder = { Text("https://example.com/stream.m3u8 or rtsp://...") },
+            label = { Text(stringResource(R.string.vlc_media_stream_label)) },
+            placeholder = { Text(stringResource(R.string.vlc_media_stream_placeholder)) },
             trailingIcon = {
                 if (streamUrlInput.isNotEmpty()) {
                     IconButton(
@@ -688,7 +698,7 @@ private fun StreamTabContent(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
-                            contentDescription = "Clear URL"
+                            contentDescription = stringResource(R.string.vlc_media_clear_url_cd)
                         )
                     }
                 }
@@ -732,7 +742,7 @@ private fun StreamTabContent(
                 )
                 Spacer(modifier = Modifier.size(6.dp))
                 Text(
-                    text = "Play Now",
+                    text = stringResource(R.string.vlc_media_play_now),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -755,7 +765,7 @@ private fun StreamTabContent(
                 )
                 Spacer(modifier = Modifier.size(6.dp))
                 Text(
-                    text = "Queue",
+                    text = stringResource(R.string.vlc_media_queue),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                 )
             }

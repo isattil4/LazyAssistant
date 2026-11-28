@@ -35,9 +35,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
@@ -116,7 +118,7 @@ fun VlcQuickPlayerCard(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = vlc.title.ifBlank { "No media playing" },
+                            text = vlc.title.ifBlank { stringResource(R.string.vlc_quick_no_media) },
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimaryDark
@@ -125,7 +127,11 @@ fun VlcQuickPlayerCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (vlc.artist.isNotBlank()) vlc.artist else if (vlc.album.isNotBlank()) vlc.album else "VLC Media Player",
+                            text = when {
+                                vlc.artist.isNotBlank() -> vlc.artist
+                                vlc.album.isNotBlank() -> vlc.album
+                                else -> stringResource(R.string.vlc_player_name)
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -139,7 +145,7 @@ fun VlcQuickPlayerCard(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open Full VLC Remote",
+                        contentDescription = stringResource(R.string.vlc_quick_open_full_cd),
                         tint = PulseAmber
                     )
                 }
@@ -170,7 +176,10 @@ fun VlcQuickPlayerCard(
                     style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                 )
                 Text(
-                    text = if (vlc.volumePercent > 100) "VLC Vol: ${vlc.volumePercent}% (BOOST)" else "VLC Vol: ${vlc.volumePercent}%",
+                    text = stringResource(
+                        if (vlc.volumePercent > 100) R.string.vlc_quick_vol_boost else R.string.vlc_quick_vol,
+                        vlc.volumePercent
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = if (vlc.volumePercent > 100) PulseRose else PulseAmber,
                         fontWeight = FontWeight.Bold
@@ -193,7 +202,7 @@ fun VlcQuickPlayerCard(
                 ) {
                     Icon(
                         Icons.Default.SkipPrevious,
-                        contentDescription = "Previous Track",
+                        contentDescription = stringResource(R.string.media_prev_cd),
                         tint = TextPrimaryDark
                     )
                 }
@@ -226,7 +235,7 @@ fun VlcQuickPlayerCard(
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        contentDescription = stringResource(if (isPlaying) R.string.vlc_pause else R.string.vlc_play),
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -251,7 +260,7 @@ fun VlcQuickPlayerCard(
                 ) {
                     Icon(
                         Icons.Default.SkipNext,
-                        contentDescription = "Next Track",
+                        contentDescription = stringResource(R.string.media_next_cd),
                         tint = TextPrimaryDark
                     )
                 }

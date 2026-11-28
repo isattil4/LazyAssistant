@@ -50,10 +50,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.actions.DashboardActions
@@ -140,11 +142,13 @@ fun DashboardScreen(
                 if (state.isSimulatedMode) {
                     item(key = "demo_showcase_banner") {
                         val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
-                        val vlcModeLabel = when {
-                            !state.vlcStatus.isConnected -> "Offline"
-                            state.vlcStatus.subtitleTracks.isEmpty() -> "Music"
-                            else -> "Video"
-                        }
+                        val vlcModeLabel = stringResource(
+                            when {
+                                !state.vlcStatus.isConnected -> R.string.common_offline
+                                state.vlcStatus.subtitleTracks.isEmpty() -> R.string.demo_vlc_music
+                                else -> R.string.demo_vlc_video
+                            }
+                        )
                         val hasMonitors = state.displayBrightnessState.isSupported &&
                             state.displayBrightnessState.monitors.isNotEmpty()
                         DemoShowcaseBanner(
@@ -189,8 +193,10 @@ fun DashboardScreen(
                 item(key = "power_control_section") {
                     val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
                     SectionHeader(
-                        title = "POWER CONTROL",
-                        subtitle = if (isGuest) "Admin access required" else "Remote shutdown, hibernate, and session management",
+                        title = stringResource(R.string.dashboard_power_header),
+                        subtitle = stringResource(
+                            if (isGuest) R.string.dashboard_power_guest_sub else R.string.dashboard_power_admin_sub
+                        ),
                         isLocked = true,
                         dragHandle = null
                     )
@@ -216,7 +222,7 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "QUICK CONTROLS",
+                            text = stringResource(R.string.dashboard_quick_controls),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = PulseCyan,
                                 fontWeight = FontWeight.ExtraBold,
@@ -231,7 +237,7 @@ fun DashboardScreen(
                                 TextButton(
                                     onClick = actions.onResetControlOrder,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 40.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.RestartAlt,
@@ -241,7 +247,7 @@ fun DashboardScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Reset",
+                                        text = stringResource(R.string.common_reset),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = TextSecondaryDark,
                                             fontWeight = FontWeight.SemiBold
@@ -268,7 +274,7 @@ fun DashboardScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("toggle_edit_layout_button")
                             ) {
                                 Icon(
@@ -278,7 +284,9 @@ fun DashboardScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isEditLayoutMode) "Done" else "Edit Layout",
+                                    text = stringResource(
+                                        if (isEditLayoutMode) R.string.common_done else R.string.dashboard_edit_layout
+                                    ),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold
                                     )
@@ -374,7 +382,7 @@ fun DashboardScreen(
                             ) {
                                 if (draggedElement != null && targetDropIndex == index && targetDropIndex < dragIndex) {
                                     DropIndicatorLine(
-                                        label = "DROP HERE (POSITION ${index + 1})",
+                                        label = stringResource(R.string.dashboard_drop_here, index + 1),
                                         modifier = Modifier.padding(bottom = 8.dp)
                                     )
                                 }
@@ -438,7 +446,7 @@ fun DashboardScreen(
 
                                 if (draggedElement != null && targetDropIndex == index && targetDropIndex > dragIndex) {
                                     DropIndicatorLine(
-                                        label = "DROP HERE (POSITION ${index + 1})",
+                                        label = stringResource(R.string.dashboard_drop_here, index + 1),
                                         modifier = Modifier.padding(top = 8.dp)
                                     )
                                 }
@@ -454,7 +462,7 @@ fun DashboardScreen(
     pendingPowerAction?.let { action ->
         PowerConfirmationDialog(
             action = action,
-            pcName = state.effectiveProfile?.name ?: "Target PC",
+            pcName = state.effectiveProfile?.name ?: stringResource(R.string.dashboard_target_pc_fallback),
             deviceRole = state.deviceRole,
             onConfirm = { delayMinutes ->
                 actions.onExecutePowerAction(action, delayMinutes)
