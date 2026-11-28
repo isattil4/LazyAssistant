@@ -110,7 +110,10 @@ internal object DemoSimulationDefaults {
 
     fun videoDemoStatus(
         preserveVolumePercent: Int = 90,
-        preserveRate: Float = 1.0f
+        preserveRate: Float = 1.0f,
+        preserveShuffle: Boolean = false,
+        preserveRepeat: Boolean = false,
+        preserveLoop: Boolean = false
     ): VlcStatus = VlcStatus(
         isConnected = true,
         latencyMs = 10L,
@@ -139,12 +142,19 @@ internal object DemoSimulationDefaults {
         hasReportedAudioTrack = true,
         hasReportedSubtitleTrack = true,
         hasReportedSubtitleScale = true,
+        shuffleEnabled = preserveShuffle,
+        repeatEnabled = preserveRepeat,
+        loopEnabled = preserveLoop,
+        artworkUrl = "demo://interstellar",
         vlcInstalled = true
     )
 
     fun audioDemoStatus(
         preserveVolumePercent: Int = 85,
-        preserveRate: Float = 1.0f
+        preserveRate: Float = 1.0f,
+        preserveShuffle: Boolean = false,
+        preserveRepeat: Boolean = false,
+        preserveLoop: Boolean = false
     ): VlcStatus = VlcStatus(
         isConnected = true,
         latencyMs = 9L,
@@ -169,12 +179,19 @@ internal object DemoSimulationDefaults {
         hasReportedAudioTrack = true,
         hasReportedSubtitleTrack = false,
         hasReportedSubtitleScale = false,
+        shuffleEnabled = preserveShuffle,
+        repeatEnabled = preserveRepeat,
+        loopEnabled = preserveLoop,
+        artworkUrl = "demo://inception",
         vlcInstalled = true
     )
 
     fun secondaryVideoDemoStatus(
         preserveVolumePercent: Int = 90,
-        preserveRate: Float = 1.0f
+        preserveRate: Float = 1.0f,
+        preserveShuffle: Boolean = false,
+        preserveRepeat: Boolean = false,
+        preserveLoop: Boolean = false
     ): VlcStatus = VlcStatus(
         isConnected = true,
         latencyMs = 11L,
@@ -202,6 +219,10 @@ internal object DemoSimulationDefaults {
         hasReportedAudioTrack = true,
         hasReportedSubtitleTrack = true,
         hasReportedSubtitleScale = true,
+        shuffleEnabled = preserveShuffle,
+        repeatEnabled = preserveRepeat,
+        loopEnabled = preserveLoop,
+        artworkUrl = "demo://blade_runner",
         vlcInstalled = true
     )
 

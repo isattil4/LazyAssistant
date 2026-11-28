@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,16 +14,19 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.network.VlcArtworkRepository
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VLC_VIDEO_EXTENSIONS
 import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
@@ -56,6 +60,27 @@ fun VlcScreen(
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
         vlc.isFullscreen || vlc.subtitleTracks.isNotEmpty() || VLC_VIDEO_EXTENSIONS.any { lower.endsWith(it) }
+    }
+
+    val context = LocalContext.current
+    val artworkRepository = remember(context) { VlcArtworkRepository.getInstance(context) }
+    val artworkBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        state.effectiveProfile?.id,
+        vlc.artworkMediaKey,
+        state.isSimulatedMode
+    ) {
+        value = if (vlc.artworkMediaKey.isBlank()) {
+            null
+        } else {
+            artworkRepository.loadArtwork(
+                profile = state.effectiveProfile,
+                vlcStatus = vlc,
+                isSimulatedMode = state.isSimulatedMode,
+                deviceId = state.deviceId,
+                deviceName = state.deviceName
+            )
+        }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -177,6 +202,7 @@ fun VlcScreen(
                 isVideoMedia = isVideoMedia,
                 isCompactHeight = isCompactHeight,
                 artworkSize = artworkSize,
+                artworkBitmap = artworkBitmap,
                 onOpenTracks = { showTracksSheet = true },
                 onOpenPlaylist = {
                     actions.onFetchPlaylist()
@@ -211,6 +237,8 @@ fun VlcScreen(
                 onSeekDelta = actions.onSeekDelta,
                 onSetVlcVolume = actions.onSetVlcVolume,
                 onToggleFullscreen = actions.onToggleFullscreen,
+                onToggleShuffle = actions.onToggleShuffle,
+                onCycleRepeatMode = actions.onCycleRepeatMode,
                 onSetPlaybackRate = actions.onSetPlaybackRate,
                 onSetSeekSeconds = actions.onSetSeekSeconds
             )

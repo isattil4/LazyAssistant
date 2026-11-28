@@ -67,6 +67,7 @@ import satti.ibraheem.ui.components.settings.HapticsSettingsSection
 import satti.ibraheem.ui.components.settings.MonitoringSettingsSection
 import satti.ibraheem.ui.components.settings.MultiDevicePairingSection
 import satti.ibraheem.ui.components.settings.QuickTilesSettingsSection
+import satti.ibraheem.ui.components.settings.RemoteControlsSettingsSection
 import satti.ibraheem.ui.components.settings.VlcSettingsSection
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -310,6 +311,11 @@ fun SettingsDialog(
                             VlcSettingsSection(
                                 state = state,
                                 onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
+                            )
+
+                            RemoteControlsSettingsSection(
+                                state = state,
+                                onSetVolumeKeysControlRemote = actions.onSetVolumeKeysControlRemote
                             )
                         }
 

@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -62,6 +63,8 @@ import satti.ibraheem.ui.screens.ProfilesScreen
 import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.util.AppToast
+import satti.ibraheem.util.RemoteVolumeKeyAction
+import satti.ibraheem.util.RemoteVolumeKeyHandler
 import satti.ibraheem.viewmodel.LazyAssViewModel
 
 class MainActivity : ComponentActivity() {
@@ -69,6 +72,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LazyAssViewModel by viewModels()
     private val pendingNavigateToVlc = mutableStateOf(false)
     private val pendingNavigateToDashboard = mutableStateOf(false)
+    private var isModalOverlayOpen by mutableStateOf(false)
 
     companion object {
         private const val KEY_CURRENT_TAB_NAME = "lazyass_current_tab_name"
@@ -88,6 +92,33 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_CURRENT_TAB_NAME, viewModel.uiState.value.currentTabName)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val state = viewModel.uiState.value
+        val decision = RemoteVolumeKeyHandler.evaluate(
+            keyCode = event.keyCode,
+            action = event.action,
+            repeatCount = event.repeatCount,
+            isEnabled = state.volumeKeysControlRemote,
+            currentTabName = state.currentTabName,
+            hasBlockingOverlay = isModalOverlayOpen,
+            hasActiveTarget = state.effectiveProfile != null || state.isSimulatedMode
+        )
+        return when (decision.action) {
+            RemoteVolumeKeyAction.STEP_SYSTEM_UP,
+            RemoteVolumeKeyAction.STEP_SYSTEM_DOWN -> {
+                viewModel.stepSystemVolume(decision.deltaPercent)
+                true
+            }
+            RemoteVolumeKeyAction.STEP_VLC_UP,
+            RemoteVolumeKeyAction.STEP_VLC_DOWN -> {
+                viewModel.vlcStepVolume(decision.deltaPercent)
+                true
+            }
+            RemoteVolumeKeyAction.CONSUME_ONLY -> true
+            RemoteVolumeKeyAction.PASS_THROUGH -> super.dispatchKeyEvent(event)
+        }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -160,6 +191,11 @@ class MainActivity : ComponentActivity() {
                 var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
                 var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
 
+                val anyOverlayOpen = showConnectionDialog || showSettingsDialog || showDashboardQrScan
+                LaunchedEffect(anyOverlayOpen) {
+                    isModalOverlayOpen = anyOverlayOpen
+                }
+
                 // Memoized UI action groups to avoid cascading lambda allocations across tabs
                 val dashboardActions = remember(viewModel) {
                     DashboardActions(
@@ -209,6 +245,8 @@ class MainActivity : ComponentActivity() {
                         onSeekPosition = { viewModel.vlcSeekPosition(it) },
                         onSetVlcVolume = { viewModel.vlcSetVolume(it) },
                         onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
+                        onToggleShuffle = { viewModel.vlcToggleShuffle() },
+                        onCycleRepeatMode = { viewModel.vlcCycleRepeatMode() },
                         onSetPlaybackRate = { viewModel.vlcSetPlaybackRate(it) },
                         onOpenConnectionDetails = { showConnectionDialog = true },
                         onFetchPlaylist = { viewModel.fetchVlcPlaylist() },
@@ -274,6 +312,7 @@ class MainActivity : ComponentActivity() {
                         onSetAutoHeartbeat = { viewModel.setAutoHeartbeatEnabled(it) },
                         onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
                         onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
+                        onSetVolumeKeysControlRemote = { viewModel.setVolumeKeysControlRemote(it) },
                         onSetQuickTilesRequireUnlock = { viewModel.setQuickTilesRequireUnlock(it) },
                         onSetQuickTilesShutdownDelay = {
                             viewModel.setQuickTilesShutdownDelaySeconds(it)

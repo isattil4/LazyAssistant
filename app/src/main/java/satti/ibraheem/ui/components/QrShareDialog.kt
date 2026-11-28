@@ -3,18 +3,18 @@ package satti.ibraheem.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,16 +44,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
-import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
@@ -70,7 +74,7 @@ fun QrShareDialog(
     onDismiss: () -> Unit
 ) {
     if (profile.isGuest) {
-        androidx.compose.runtime.LaunchedEffect(Unit) {
+        LaunchedEffect(Unit) {
             onDismiss()
         }
         return
@@ -131,14 +135,14 @@ fun QrShareDialog(
 
                 Column {
                     Text(
-                        text = "Share Connection QR",
+                        text = stringResource(R.string.qr_share_title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Target: ${profile.name} (${profile.host})",
+                        text = stringResource(R.string.qr_share_target, profile.name, profile.host),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -152,7 +156,7 @@ fun QrShareDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "SPECIFY ACCESS TIER",
+                    text = stringResource(R.string.qr_share_access_header),
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = PulseCyan,
                         fontWeight = FontWeight.Bold,
@@ -165,104 +169,29 @@ fun QrShareDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Guest Option Card
-                    val isGuestSelected = !isAdmin
-                    Card(
+                    QrRoleOptionCard(
+                        title = stringResource(R.string.qr_share_guest_title),
+                        description = stringResource(R.string.qr_share_guest_desc),
+                        icon = Icons.Default.Lock,
+                        accentColor = PulseCyan,
+                        isSelected = !isAdmin,
+                        onSelect = { selectedRole = "guest" },
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { selectedRole = "guest" }
-                            .testTag("role_select_guest_card"),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isGuestSelected) PulseCyan.copy(alpha = 0.15f) else PulseCardBgElevated
-                        ),
-                        border = CardDefaults.outlinedCardBorder().copy(
-                            brush = androidx.compose.ui.graphics.SolidColor(
-                                if (isGuestSelected) PulseCyan else PulseBorder
-                            )
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = if (isGuestSelected) PulseCyan else TextSecondaryDark,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Guest",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isGuestSelected) PulseCyan else TextPrimaryDark
-                                    )
-                                )
-                            }
-                            Text(
-                                text = "Volume, displays & VLC playback only",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 10.sp,
-                                    color = TextMutedDark,
-                                    lineHeight = 13.sp
-                                )
-                            )
-                        }
-                    }
+                            .testTag("role_select_guest_card")
+                    )
 
-                    // Admin Option Card
-                    Card(
+                    QrRoleOptionCard(
+                        title = stringResource(R.string.qr_share_admin_title),
+                        description = stringResource(R.string.qr_share_admin_desc),
+                        icon = Icons.Default.Security,
+                        accentColor = PulseEmerald,
+                        isSelected = isAdmin,
+                        onSelect = { selectedRole = "admin" },
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { selectedRole = "admin" }
-                            .testTag("role_select_admin_card"),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isAdmin) PulseEmerald.copy(alpha = 0.15f) else PulseCardBgElevated
-                        ),
-                        border = CardDefaults.outlinedCardBorder().copy(
-                            brush = androidx.compose.ui.graphics.SolidColor(
-                                if (isAdmin) PulseEmerald else PulseBorder
-                            )
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Security,
-                                    contentDescription = null,
-                                    tint = if (isAdmin) PulseEmerald else TextSecondaryDark,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Admin",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isAdmin) PulseEmerald else TextPrimaryDark
-                                    )
-                                )
-                            }
-                            Text(
-                                text = "Full power & management controls",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 10.sp,
-                                    color = TextMutedDark,
-                                    lineHeight = 13.sp
-                                )
-                            )
-                        }
-                    }
+                            .testTag("role_select_admin_card")
+                    )
                 }
 
                 // If Admin is selected, show optional PIN field
@@ -270,10 +199,12 @@ fun QrShareDialog(
                     OutlinedTextField(
                         value = adminPin,
                         onValueChange = { if (it.length <= 6) adminPin = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("PC 4-digit PIN (Optional)", fontSize = 11.sp) },
-                        placeholder = { Text("Leaves blank to use auth token") },
+                        label = { Text(stringResource(R.string.qr_share_pin_label), fontSize = 11.sp) },
+                        placeholder = { Text(stringResource(R.string.qr_share_pin_placeholder)) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("admin_qr_pin_input"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_qr_pin_input"),
                         shape = RoundedCornerShape(8.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = PulseEmerald,
@@ -310,7 +241,9 @@ fun QrShareDialog(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (isAdmin) "ADMIN ACCESS QR CODE" else "GUEST ACCESS QR CODE",
+                            text = stringResource(
+                                if (isAdmin) R.string.qr_share_badge_admin else R.string.qr_share_badge_guest
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (isAdmin) PulseEmerald else PulseCyan,
                                 fontWeight = FontWeight.Bold,
@@ -334,16 +267,26 @@ fun QrShareDialog(
                     if (qrBitmap != null) {
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "QR Code for ${profile.name} ($selectedRole)",
-                            modifier = Modifier.size(216.dp).testTag("generated_qr_code_image")
+                            contentDescription = stringResource(
+                                R.string.qr_share_image_cd,
+                                profile.name,
+                                selectedRole
+                            ),
+                            modifier = Modifier
+                                .size(216.dp)
+                                .testTag("generated_qr_code_image")
                         )
                     } else {
-                        Text("Generating QR Code...", color = Color.Black, fontSize = 12.sp)
+                        Text(
+                            text = stringResource(R.string.qr_share_generating),
+                            color = Color.Black,
+                            fontSize = 12.sp
+                        )
                     }
                 }
 
                 Text(
-                    text = "Scan this QR code from the Lazy Assistant app on another device to configure and connect immediately.",
+                    text = stringResource(R.string.qr_share_instructions),
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = TextSecondaryDark,
                         fontSize = 11.sp,
@@ -353,17 +296,26 @@ fun QrShareDialog(
                 )
 
                 // Copy Payload Button
+                val clipboardLabel = stringResource(R.string.qr_share_title)
+                val copiedToast = stringResource(R.string.qr_share_copied_toast)
                 OutlinedButton(
                     onClick = {
-                        ClipboardUtil.copyText(context, "LazyAss Connection Payload", payload)
-                        AppToast.show(context, "Connection payload copied to clipboard")
+                        ClipboardUtil.copyText(context, clipboardLabel, payload)
+                        AppToast.show(context, copiedToast)
                     },
-                    modifier = Modifier.fillMaxWidth().testTag("copy_qr_payload_button"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("copy_qr_payload_button"),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Copy Connection Code", color = PulseCyan, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        text = stringResource(R.string.qr_share_copy_code),
+                        color = PulseCyan,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
             }
         },
@@ -375,10 +327,74 @@ fun QrShareDialog(
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("qr_share_done_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("qr_share_done_button")
             ) {
-                Text("Done", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold)
             }
         }
     )
 }
+
+@Composable
+private fun QrRoleOptionCard(
+    title: String,
+    description: String,
+    icon: ImageVector,
+    accentColor: Color,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onSelect
+            ),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) accentColor.copy(alpha = 0.15f) else PulseCardBgElevated
+        ),
+        border = CardDefaults.outlinedCardBorder().copy(
+            brush = SolidColor(if (isSelected) accentColor else PulseBorder)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isSelected) accentColor else TextSecondaryDark,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSelected) accentColor else TextPrimaryDark
+                    )
+                )
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 10.sp,
+                    color = TextMutedDark,
+                    lineHeight = 13.sp
+                )
+            )
+        }
+    }
+}
+

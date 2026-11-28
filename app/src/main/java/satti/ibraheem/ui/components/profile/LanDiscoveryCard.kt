@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,10 +38,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.OsType
 import satti.ibraheem.ui.theme.LocalLazyAssColors
@@ -49,11 +52,48 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+
+private data class OsBadgeVisuals(
+    val iconBg: Color,
+    val iconTint: Color,
+    val badgeBg: Color,
+    val badgeBorder: Color,
+    val badgeText: Color,
+    val labelRes: Int
+)
+
+@Composable
+private fun resolveOsBadgeVisuals(osType: OsType, isDark: Boolean): OsBadgeVisuals = when (osType) {
+    OsType.WINDOWS -> OsBadgeVisuals(
+        iconBg = Color(0xFF0078D4).copy(alpha = 0.22f),
+        iconTint = Color(0xFF60A5FA),
+        badgeBg = Color(0xFF0078D4).copy(alpha = if (isDark) 0.22f else 0.12f),
+        badgeBorder = Color(0xFF0078D4).copy(alpha = 0.55f),
+        badgeText = if (isDark) Color(0xFF93C5FD) else Color(0xFF0369A1),
+        labelRes = R.string.conn_os_windows
+    )
+    OsType.LINUX -> OsBadgeVisuals(
+        iconBg = PulseAmber.copy(alpha = 0.22f),
+        iconTint = Color(0xFFFBBF24),
+        badgeBg = PulseAmber.copy(alpha = if (isDark) 0.22f else 0.14f),
+        badgeBorder = PulseAmber.copy(alpha = 0.55f),
+        badgeText = if (isDark) Color(0xFFFDE68A) else Color(0xFFB45309),
+        labelRes = R.string.conn_os_linux
+    )
+    OsType.MACOS -> OsBadgeVisuals(
+        iconBg = Color(0xFFA855F7).copy(alpha = 0.22f),
+        iconTint = Color(0xFFC084FC),
+        badgeBg = Color(0xFFA855F7).copy(alpha = if (isDark) 0.22f else 0.12f),
+        badgeBorder = Color(0xFFA855F7).copy(alpha = 0.55f),
+        badgeText = if (isDark) Color(0xFFD8B4FE) else Color(0xFF7E22CE),
+        labelRes = R.string.conn_os_macos
+    )
+}
 
 @Composable
 fun LanDiscoveryCard(
@@ -110,7 +150,7 @@ fun LanDiscoveryCard(
                     }
                     Column {
                         Text(
-                            text = "LOCAL AUTO-DISCOVERY",
+                            text = stringResource(R.string.lan_discovery_header),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = PulseCyan,
                                 fontWeight = FontWeight.Bold,
@@ -118,7 +158,7 @@ fun LanDiscoveryCard(
                             )
                         )
                         Text(
-                            text = "Scan Wi-Fi for PC companion",
+                            text = stringResource(R.string.lan_discovery_subtitle),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = TextMutedDark,
                                 fontSize = 10.sp
@@ -135,8 +175,10 @@ fun LanDiscoveryCard(
                         containerColor = if (isScanning) PulseCyan.copy(alpha = 0.3f) else PulseCyan,
                         contentColor = PulseOnCyan
                     ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("scan_local_pcs_button")
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("scan_local_pcs_button")
                 ) {
                     if (isScanning) {
                         CircularProgressIndicator(
@@ -146,7 +188,7 @@ fun LanDiscoveryCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Scanning...",
+                            text = stringResource(R.string.lan_discovery_scanning),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -159,7 +201,9 @@ fun LanDiscoveryCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (hasScanned) "Rescan" else "Scan for Local PCs",
+                            text = stringResource(
+                                if (hasScanned) R.string.lan_discovery_rescan else R.string.lan_discovery_scan_pcs
+                            ),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -185,7 +229,7 @@ fun LanDiscoveryCard(
                             color = PulseCyan
                         )
                         Text(
-                            text = "Listening for UDP beacon on port 5001...",
+                            text = stringResource(R.string.lan_discovery_listening),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = PulseCyan,
                                 fontSize = 11.sp
@@ -219,7 +263,7 @@ fun LanDiscoveryCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Auto-configured: $autoConfiguredBanner",
+                            text = stringResource(R.string.lan_discovery_auto_configured, autoConfiguredBanner),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = PulseEmerald,
                                 fontWeight = FontWeight.SemiBold,
@@ -233,7 +277,7 @@ fun LanDiscoveryCard(
             if (discoveredPcs.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "FOUND ON LOCAL NETWORK (TAP TO CONFIGURE)",
+                        text = stringResource(R.string.lan_discovery_found_header),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = PulseCyan,
                             fontSize = 10.sp,
@@ -263,7 +307,7 @@ fun LanDiscoveryCard(
                         .padding(8.dp)
                 ) {
                     Text(
-                        text = "No companions detected. Ensure 'python lazy_assistant_server.py' is running on your PC and both devices are connected to the same Wi-Fi network.",
+                        text = stringResource(R.string.lan_discovery_empty),
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = TextSecondaryDark,
                             fontSize = 11.sp,
@@ -282,6 +326,9 @@ private fun DiscoveredPcRow(
     isCurrentConfig: Boolean,
     onSelect: () -> Unit
 ) {
+    val isDark = LocalLazyAssColors.current.isDark
+    val osVisuals = resolveOsBadgeVisuals(pc.osType, isDark)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -319,23 +366,13 @@ private fun DiscoveredPcRow(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(
-                            when (pc.osType) {
-                                OsType.WINDOWS -> Color(0xFF0078D4).copy(alpha = 0.22f)
-                                OsType.LINUX -> PulseAmber.copy(alpha = 0.22f)
-                                OsType.MACOS -> Color(0xFFA855F7).copy(alpha = 0.22f)
-                            }
-                        ),
+                        .background(osVisuals.iconBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Computer,
                         contentDescription = null,
-                        tint = when (pc.osType) {
-                            OsType.WINDOWS -> Color(0xFF60A5FA)
-                            OsType.LINUX -> Color(0xFFFBBF24)
-                            OsType.MACOS -> Color(0xFFC084FC)
-                        },
+                        tint = osVisuals.iconTint,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -359,40 +396,17 @@ private fun DiscoveredPcRow(
                             modifier = Modifier.weight(1f, fill = false)
                         )
 
-                        val isDark = LocalLazyAssColors.current.isDark
-                        val (osBg, osBorder, osText) = when (pc.osType) {
-                            OsType.WINDOWS -> Triple(
-                                Color(0xFF0078D4).copy(alpha = if (isDark) 0.22f else 0.12f),
-                                Color(0xFF0078D4).copy(alpha = 0.55f),
-                                if (isDark) Color(0xFF93C5FD) else Color(0xFF0369A1)
-                            )
-                            OsType.LINUX -> Triple(
-                                PulseAmber.copy(alpha = if (isDark) 0.22f else 0.14f),
-                                PulseAmber.copy(alpha = 0.55f),
-                                if (isDark) Color(0xFFFDE68A) else Color(0xFFB45309)
-                            )
-                            OsType.MACOS -> Triple(
-                                Color(0xFFA855F7).copy(alpha = if (isDark) 0.22f else 0.12f),
-                                Color(0xFFA855F7).copy(alpha = 0.55f),
-                                if (isDark) Color(0xFFD8B4FE) else Color(0xFF7E22CE)
-                            )
-                        }
-
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(osBg)
-                                .border(0.8.dp, osBorder, RoundedCornerShape(4.dp))
+                                .background(osVisuals.badgeBg)
+                                .border(0.8.dp, osVisuals.badgeBorder, RoundedCornerShape(4.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = when (pc.osType) {
-                                    OsType.WINDOWS -> "Windows"
-                                    OsType.LINUX -> "Linux"
-                                    OsType.MACOS -> "macOS"
-                                },
+                                text = stringResource(osVisuals.labelRes),
                                 fontSize = 10.sp,
-                                color = osText,
+                                color = osVisuals.badgeText,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -421,7 +435,7 @@ private fun DiscoveredPcRow(
                                     .padding(horizontal = 5.dp, vertical = 1.5.dp)
                             ) {
                                 Text(
-                                    text = "AUTH",
+                                    text = stringResource(R.string.lan_discovery_auth_badge),
                                     fontSize = 8.sp,
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold,
@@ -441,11 +455,14 @@ private fun DiscoveredPcRow(
                     containerColor = if (isCurrentConfig) PulseCyan.copy(alpha = 0.2f) else Color.Transparent,
                     contentColor = PulseCyan
                 ),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-                border = BorderStroke(0.8.dp, PulseCyan.copy(alpha = 0.6f))
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                border = BorderStroke(0.8.dp, PulseCyan.copy(alpha = 0.6f)),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(
-                    text = if (isCurrentConfig) "Configured" else "1-Tap Setup",
+                    text = stringResource(
+                        if (isCurrentConfig) R.string.lan_discovery_configured else R.string.lan_discovery_setup_cta
+                    ),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -453,3 +470,4 @@ private fun DiscoveredPcRow(
         }
     }
 }
+

@@ -79,7 +79,10 @@ internal class VlcSimulationController(
                 applyStatus(
                     DemoSimulationDefaults.videoDemoStatus(
                         preserveVolumePercent = curr.volumePercent,
-                        preserveRate = curr.playbackRate
+                        preserveRate = curr.playbackRate,
+                        preserveShuffle = curr.shuffleEnabled,
+                        preserveRepeat = curr.repeatEnabled,
+                        preserveLoop = curr.loopEnabled
                     ).copy(endAction = curr.endAction)
                 )
             }
@@ -92,7 +95,10 @@ internal class VlcSimulationController(
                 applyStatus(
                     DemoSimulationDefaults.audioDemoStatus(
                         preserveVolumePercent = curr.volumePercent,
-                        preserveRate = curr.playbackRate
+                        preserveRate = curr.playbackRate,
+                        preserveShuffle = curr.shuffleEnabled,
+                        preserveRepeat = curr.repeatEnabled,
+                        preserveLoop = curr.loopEnabled
                     ).copy(endAction = curr.endAction)
                 )
             }
@@ -108,28 +114,36 @@ internal class VlcSimulationController(
     fun previousTrack() = stepTrack(forward = false)
 
     private fun stepTrack(forward: Boolean) {
+        val curr = currentStatus()
         val list = currentPlaylist()
         if (list.isEmpty()) {
             val nextStatus = if (forward) {
                 DemoSimulationDefaults.secondaryVideoDemoStatus(
-                    preserveVolumePercent = currentStatus().volumePercent,
-                    preserveRate = currentStatus().playbackRate
+                    preserveVolumePercent = curr.volumePercent,
+                    preserveRate = curr.playbackRate,
+                    preserveShuffle = curr.shuffleEnabled,
+                    preserveRepeat = curr.repeatEnabled,
+                    preserveLoop = curr.loopEnabled
                 )
             } else {
                 DemoSimulationDefaults.audioDemoStatus(
-                    preserveVolumePercent = currentStatus().volumePercent,
-                    preserveRate = currentStatus().playbackRate
+                    preserveVolumePercent = curr.volumePercent,
+                    preserveRate = curr.playbackRate,
+                    preserveShuffle = curr.shuffleEnabled,
+                    preserveRepeat = curr.repeatEnabled,
+                    preserveLoop = curr.loopEnabled
                 )
             }
-            applyStatus(nextStatus.copy(endAction = currentStatus().endAction))
+            applyStatus(nextStatus.copy(endAction = curr.endAction))
             return
         }
 
         val currentIdx = list.indexOfFirst { it.isCurrent }.takeIf { it >= 0 } ?: 0
-        val nextIdx = if (forward) {
-            (currentIdx + 1) % list.size
-        } else {
-            (currentIdx - 1 + list.size) % list.size
+        val nextIdx = when {
+            curr.shuffleEnabled && list.size > 1 ->
+                list.indices.filter { it != currentIdx }.random()
+            forward -> (currentIdx + 1) % list.size
+            else -> (currentIdx - 1 + list.size) % list.size
         }
         val target = list[nextIdx]
         playPlaylistItem(target.id)
@@ -256,7 +270,10 @@ internal class VlcSimulationController(
         } else {
             DemoSimulationDefaults.videoDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate
+                preserveRate = curr.playbackRate,
+                preserveShuffle = curr.shuffleEnabled,
+                preserveRepeat = curr.repeatEnabled,
+                preserveLoop = curr.loopEnabled
             )
         }
         applyStatus(restored)
@@ -299,6 +316,22 @@ internal class VlcSimulationController(
 
     fun onSimulatedPlaybackFinished() {
         val curr = currentStatus()
+        if (curr.repeatEnabled && curr.lengthSeconds > 0 && (curr.title.isNotBlank() || curr.filename.isNotBlank())) {
+            applyStatus(
+                curr.copy(
+                    state = PlaybackState.PLAYING,
+                    timeSeconds = 0,
+                    positionPercent = 0f
+                )
+            )
+            refreshTicker()
+            refreshMediaNotification()
+            return
+        }
+        if (curr.loopEnabled && currentPlaylist().isNotEmpty()) {
+            stepTrack(forward = true)
+            return
+        }
         val endAction = curr.endAction
         if (!endAction.armed) return
         val grace = endAction.graceSeconds.coerceIn(0, 120)
@@ -345,15 +378,24 @@ internal class VlcSimulationController(
         return when (item.id) {
             "1" -> DemoSimulationDefaults.videoDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate
+                preserveRate = curr.playbackRate,
+                preserveShuffle = curr.shuffleEnabled,
+                preserveRepeat = curr.repeatEnabled,
+                preserveLoop = curr.loopEnabled
             ).copy(timeSeconds = 0, positionPercent = 0f, endAction = curr.endAction)
             "2" -> DemoSimulationDefaults.audioDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate
+                preserveRate = curr.playbackRate,
+                preserveShuffle = curr.shuffleEnabled,
+                preserveRepeat = curr.repeatEnabled,
+                preserveLoop = curr.loopEnabled
             ).copy(timeSeconds = 0, positionPercent = 0f, endAction = curr.endAction)
             "3" -> DemoSimulationDefaults.secondaryVideoDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate
+                preserveRate = curr.playbackRate,
+                preserveShuffle = curr.shuffleEnabled,
+                preserveRepeat = curr.repeatEnabled,
+                preserveLoop = curr.loopEnabled
             ).copy(endAction = curr.endAction)
             else -> buildStatusForUri(
                 label = item.name,

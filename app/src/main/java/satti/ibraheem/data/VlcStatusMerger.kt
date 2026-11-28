@@ -8,7 +8,8 @@ internal object VlcStatusMerger {
     fun merge(
         current: VlcStatus,
         incoming: VlcStatus,
-        keepPendingVideoTools: Boolean
+        keepPendingVideoTools: Boolean,
+        keepPendingPlaybackModes: Boolean = false
     ): VlcStatus {
         val hasMediaIdentity = current.title.isNotBlank() ||
             current.filename.isNotBlank() ||
@@ -50,12 +51,16 @@ internal object VlcStatusMerger {
             (incoming.hasReportedSubtitleScale || (current.isConnected && current.hasReportedSubtitleScale))
 
         val applyPendingTools = keepPendingVideoTools && sameMedia
+        val applyPendingModes = keepPendingPlaybackModes && incoming.isConnected
         return incoming.copy(
             currentAudioTrackId = mergedAudioId,
             currentSubtitleTrackId = mergedSubtitleId,
             subtitleScalePercent = mergedScale.coerceIn(10, 500),
             aspectRatio = if (applyPendingTools) current.aspectRatio else incoming.aspectRatio,
             cropRatio = if (applyPendingTools) current.cropRatio else incoming.cropRatio,
+            shuffleEnabled = if (applyPendingModes) current.shuffleEnabled else incoming.shuffleEnabled,
+            repeatEnabled = if (applyPendingModes) current.repeatEnabled else incoming.repeatEnabled,
+            loopEnabled = if (applyPendingModes) current.loopEnabled else incoming.loopEnabled,
             hasReportedAudioTrack = mergedAudioReported,
             hasReportedSubtitleTrack = mergedSubtitleReported,
             hasReportedSubtitleScale = mergedScaleReported,
@@ -76,6 +81,8 @@ internal object VlcStatusMerger {
             previous.title != next.title ||
             previous.artist != next.artist ||
             previous.album != next.album ||
+            previous.filename != next.filename ||
+            previous.artworkUrl != next.artworkUrl ||
             previous.lengthSeconds != next.lengthSeconds ||
             previous.playbackRate != next.playbackRate ||
             lastNotifiedSeekSeconds != seekSeconds ||

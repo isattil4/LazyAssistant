@@ -73,6 +73,7 @@ from server.vlc_state import (  # noqa: F401
     _execute_vlc_crop_reset,
     _execute_vlc_delay_ms,
     _execute_vlc_subtitle_scale,
+    _fetch_vlc_binary,
     _fetch_vlc_http,
     _get_vlc_runtime_entry,
     _proxy_to_vlc,
@@ -196,8 +197,10 @@ class VlcEventBroker:
         last_stream_sig = None
         last_instance_count = None
         last_instance_warning = None
+        last_random = None
         last_repeat = None
         last_loop = None
+        last_artwork = None
         last_av_tools_sig = None
         last_end_action_sig = None
         last_push_time = 0.0
@@ -243,8 +246,14 @@ class VlcEventBroker:
                     curr_stream_sig = _vlc_stream_signature(data)
                     curr_instance_count = data.get("vlc_instance_count", 0)
                     curr_instance_warning = data.get("vlc_instance_warning", "")
+                    curr_random = bool(data.get("random", False))
                     curr_repeat = bool(data.get("repeat", False))
                     curr_loop = bool(data.get("loop", False))
+                    curr_artwork = str(
+                        data.get("information", {}).get("category", {}).get("meta", {}).get("artwork_url", "")
+                        or data.get("artwork_url", "")
+                        or ""
+                    )
                     curr_av_tools_sig = (
                         data.get("audio_delay_ms"),
                         data.get("subtitle_delay_ms"),
@@ -265,7 +274,7 @@ class VlcEventBroker:
                     time_jump = abs(curr_time - expected_time) >= 3 if last_time >= 0 else True
 
                     state_changed = curr_state != last_state
-                    track_changed = curr_title != last_title or curr_length != last_length
+                    track_changed = curr_title != last_title or curr_length != last_length or curr_artwork != last_artwork
                     vol_changed = curr_vol != last_volume
                     streams_changed = (
                         curr_audio != last_audio
@@ -279,7 +288,8 @@ class VlcEventBroker:
                         or curr_instance_warning != last_instance_warning
                     )
                     end_action_changed = (
-                        curr_repeat != last_repeat
+                        curr_random != last_random
+                        or curr_repeat != last_repeat
                         or curr_loop != last_loop
                         or curr_end_action_sig != last_end_action_sig
                     )
@@ -307,8 +317,10 @@ class VlcEventBroker:
                         last_av_tools_sig = curr_av_tools_sig
                         last_instance_count = curr_instance_count
                         last_instance_warning = curr_instance_warning
+                        last_random = curr_random
                         last_repeat = curr_repeat
                         last_loop = curr_loop
+                        last_artwork = curr_artwork
                         last_end_action_sig = curr_end_action_sig
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data))

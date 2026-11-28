@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.screens.guide
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,22 +32,56 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
+import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
-enum class GuideTab(val title: String, val icon: ImageVector) {
-    START("Quick Start", Icons.Default.PlayArrow),
-    VLC("VLC Media", Icons.Default.OndemandVideo),
-    SHORTCUTS("Shortcuts", Icons.Default.Bolt),
-    HELP("Privacy & Help", Icons.Default.Shield)
+enum class GuideTab(@StringRes val titleRes: Int, val icon: ImageVector) {
+    START(R.string.guide_tab_start, Icons.Default.PlayArrow),
+    VLC(R.string.guide_tab_vlc, Icons.Default.OndemandVideo),
+    SHORTCUTS(R.string.guide_tab_shortcuts, Icons.Default.Bolt),
+    HELP(R.string.guide_tab_help, Icons.Default.Shield)
 }
+
+internal enum class GuideAccent {
+    CYAN, EMERALD, AMBER, ROSE, PURPLE, BLUE
+}
+
+@Composable
+internal fun GuideAccent.toColor(): Color = when (this) {
+    GuideAccent.CYAN -> PulseCyan
+    GuideAccent.EMERALD -> PulseEmerald
+    GuideAccent.AMBER -> PulseAmber
+    GuideAccent.ROSE -> PulseRose
+    GuideAccent.PURPLE -> Color(0xFFA855F7)
+    GuideAccent.BLUE -> Color(0xFF3B82F6)
+}
+
+@Immutable
+internal data class GuideStepSpec(
+    val number: String,
+    @StringRes val titleRes: Int,
+    @StringRes val descRes: Int
+)
+
+@Immutable
+internal data class GuideBadgeSpec(
+    @StringRes val badgeRes: Int,
+    val accent: GuideAccent,
+    @StringRes val titleRes: Int,
+    @StringRes val descRes: Int
+)
 
 @Composable
 internal fun GuideSectionCard(
@@ -104,6 +140,29 @@ internal fun GuideSectionCard(
             }
             content()
         }
+    }
+}
+
+@Composable
+internal fun GuideBadgeList(items: List<GuideBadgeSpec>) {
+    items.forEach { spec ->
+        GuideBadgeRow(
+            badge = stringResource(spec.badgeRes),
+            badgeColor = spec.accent.toColor(),
+            title = stringResource(spec.titleRes),
+            desc = stringResource(spec.descRes)
+        )
+    }
+}
+
+@Composable
+internal fun GuideStepList(items: List<GuideStepSpec>) {
+    items.forEach { spec ->
+        GuideStepItem(
+            number = spec.number,
+            title = stringResource(spec.titleRes),
+            description = stringResource(spec.descRes)
+        )
     }
 }
 

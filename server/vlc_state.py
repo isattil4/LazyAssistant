@@ -171,6 +171,66 @@ def _proxy_to_vlc(subpath, params=None, port=None, password=None):
     return _fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 
+def _fetch_vlc_binary(subpath="art", params=None, vlc_port=8080, vlc_pass="", max_bytes=5 * 1024 * 1024):
+    query = ""
+    if params:
+        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
+        if filtered:
+            query = "?" + urllib.parse.urlencode(filtered)
+
+    headers = {"Connection": "keep-alive"}
+    if vlc_pass:
+        auth_bytes = f":{vlc_pass}".encode("utf-8")
+        headers["Authorization"] = f"Basic {base64.b64encode(auth_bytes).decode('ascii')}"
+
+    path = f"/{str(subpath).lstrip('/')}{query}"
+    last_err = None
+    for attempt in range(2):
+        pooled_conn = _borrow_vlc_conn(vlc_port)
+        try:
+            if getattr(pooled_conn, "sock", None) is None:
+                pooled_conn.connect()
+                _set_tcp_nodelay(pooled_conn)
+            pooled_conn.request("GET", path, headers=headers)
+            _set_tcp_nodelay(pooled_conn)
+            resp = pooled_conn.getresponse()
+            status = resp.status
+            content_type = resp.getheader("Content-Type") or "image/jpeg"
+            raw_bytes = resp.read(max_bytes + 1)
+            will_close = bool(getattr(resp, "will_close", True))
+            if will_close:
+                try:
+                    pooled_conn.close()
+                except Exception:
+                    pass
+            else:
+                _return_vlc_conn(vlc_port, pooled_conn)
+
+            if status >= 400:
+                return None, f"VLC HTTP {status}", status
+            if len(raw_bytes) > max_bytes:
+                return None, "Artwork exceeds size limit", 413
+            if not raw_bytes:
+                return None, "Empty artwork response", 404
+            return raw_bytes, content_type, status
+        except (http.client.HTTPException, OSError) as e:
+            last_err = e
+            try:
+                pooled_conn.close()
+            except Exception:
+                pass
+            if attempt == 0:
+                continue
+        except Exception as e:
+            last_err = e
+            try:
+                pooled_conn.close()
+            except Exception:
+                pass
+            break
+    return None, f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({last_err})", 502
+
+
 def _vlc_media_key(data):
     if not isinstance(data, dict):
         return ("", "", 0)

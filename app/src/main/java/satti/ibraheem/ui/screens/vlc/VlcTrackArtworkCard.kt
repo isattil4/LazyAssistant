@@ -1,11 +1,13 @@
 package satti.ibraheem.ui.screens.vlc
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -47,8 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +84,7 @@ internal fun VlcTrackArtworkCard(
     isVideoMedia: Boolean,
     isCompactHeight: Boolean,
     artworkSize: Dp,
+    artworkBitmap: Bitmap? = null,
     onOpenTracks: () -> Unit,
     onOpenPlaylist: () -> Unit,
     onOpenEndAction: () -> Unit,
@@ -131,39 +137,70 @@ internal fun VlcTrackArtworkCard(
 
             Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
 
+            val validArtwork = remember(artworkBitmap) {
+                artworkBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+            }
+            val artworkShape = if (isVideoMedia && validArtwork != null) {
+                RoundedCornerShape(16.dp)
+            } else {
+                CircleShape
+            }
+            val mediaTitleForCd = vlc.title.ifBlank { stringResource(R.string.vlc_player_name) }
+
             Box(
                 modifier = Modifier
                     .size(artworkSize)
-                    .clip(CircleShape)
+                    .clip(artworkShape)
                     .background(PulseCardBgElevated)
                     .border(
                         2.dp,
                         if (isPlaying) accent else PulseBorder,
-                        CircleShape
+                        artworkShape
                     )
                     .graphicsLayer {
                         rotationZ = if (shouldSpinVinyl) vinylRotationState.value else 0f
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isCompactHeight) 44.dp else 52.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.2f))
-                        .border(1.dp, accent, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when {
-                            isVideoMedia -> Icons.Default.Movie
-                            isPlaying -> Icons.Default.GraphicEq
-                            else -> Icons.Default.MusicNote
-                        },
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
+                if (validArtwork != null) {
+                    Image(
+                        bitmap = validArtwork,
+                        contentDescription = stringResource(R.string.vlc_artwork_cd, mediaTitleForCd),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("vlc_artwork_image")
                     )
+                    if (!isVideoMedia) {
+                        // Subtle vinyl spindle ring over album cover
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(PulseCardBg.copy(alpha = 0.85f))
+                                .border(1.5.dp, accent, CircleShape)
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCompactHeight) 44.dp else 52.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.2f))
+                            .border(1.dp, accent, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isVideoMedia -> Icons.Default.Movie
+                                isPlaying -> Icons.Default.GraphicEq
+                                else -> Icons.Default.MusicNote
+                            },
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
+                        )
+                    }
                 }
             }
 

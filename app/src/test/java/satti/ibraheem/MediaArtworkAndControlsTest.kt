@@ -1,0 +1,832 @@
+package satti.ibraheem
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Looper
+import android.view.KeyEvent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import satti.ibraheem.data.DemoSimulationDefaults
+import satti.ibraheem.data.LazyAssPreferencesRepository
+import satti.ibraheem.data.VlcMediaRepository
+import satti.ibraheem.data.VlcPlaybackRepository
+import satti.ibraheem.data.VlcSimulationController
+import satti.ibraheem.model.DiscoveredPc
+import satti.ibraheem.model.OsType
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
+import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcPlaylistItem
+import satti.ibraheem.model.VlcRepeatMode
+import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.VlcArtworkRepository
+import satti.ibraheem.network.VlcClient
+import satti.ibraheem.service.VlcMediaNotificationManager
+import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.components.ProfileEditDialog
+import satti.ibraheem.ui.components.QrScanDialog
+import satti.ibraheem.ui.components.QrShareDialog
+import satti.ibraheem.ui.components.SettingsDialog
+import satti.ibraheem.ui.components.profile.LanDiscoveryCard
+import satti.ibraheem.ui.screens.GuideScreen
+import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
+import satti.ibraheem.ui.screens.vlc.VlcTrackArtworkCard
+import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.util.RemoteVolumeKeyAction
+import satti.ibraheem.util.RemoteVolumeKeyHandler
+import satti.ibraheem.viewmodel.LazyAssUiState
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class MediaArtworkAndControlsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var app: Application
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+    }
+
+    @After
+    fun tearDown() {
+        VlcMediaNotificationManager.cancelNotification(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun awaitCondition(maxWaitMs: Long = 4000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun vlcClient_parsesRandomShuffle_artworkUrl_andComputesArtworkMediaKey() {
+        val client = VlcClient(client = OkHttpClient(), sseClient = OkHttpClient())
+        val raw = """
+            {
+              "state": "playing",
+              "time": 12,
+              "length": 300,
+              "random": true,
+              "repeat": false,
+              "loop": true,
+              "artwork_url": "file:///C:/Covers/interstellar.jpg",
+              "information": {
+                "category": {
+                  "meta": {
+                    "title": "Cornfield Chase",
+                    "artist": "Hans Zimmer",
+                    "album": "Interstellar",
+                    "filename": "cornfield.flac"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val status = client.parseVlcStatusJson(raw)
+        assertTrue(status.shuffleEnabled)
+        assertFalse(status.repeatEnabled)
+        assertTrue(status.loopEnabled)
+        assertEquals("file:///C:/Covers/interstellar.jpg", status.artworkUrl)
+        assertTrue(status.artworkMediaKey.contains("Cornfield Chase"))
+
+        val stopped = status.copy(state = PlaybackState.STOPPED)
+        assertEquals("", stopped.artworkMediaKey)
+    }
+
+    @Test
+    fun vlcPlaybackRepository_cyclesRepeatModeAndShuffle_stepsVolume_andUpdatesWarnings() = runBlocking {
+        val recordedCommands = CopyOnWriteArrayList<String>()
+        var serverRandom = false
+        var serverRepeat = false
+        var serverLoop = false
+        var serverVolume = 256
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/command") {
+                    val cmd = req.url.queryParameter("command").orEmpty()
+                    recordedCommands.add(cmd)
+                    when (cmd) {
+                        "pl_random" -> serverRandom = !serverRandom
+                        "pl_repeat" -> serverRepeat = !serverRepeat
+                        "pl_loop" -> serverLoop = !serverLoop
+                        "volume" -> serverVolume = req.url.queryParameter("val")?.toIntOrNull() ?: serverVolume
+                    }
+                }
+                val jsonBody = """
+                    {
+                      "state":"playing",
+                      "volume":$serverVolume,
+                      "random":$serverRandom,
+                      "repeat":$serverRepeat,
+                      "loop":$serverLoop
+                    }
+                """.trimIndent()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 42L,
+            name = "HTPC",
+            host = "192.168.1.42",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-42", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                volumePercent = 197,
+                endAction = VlcEndActionState(
+                    armed = true,
+                    action = PowerAction.SLEEP,
+                    mode = VlcEndActionMode.AFTER_TRACK
+                )
+            )
+        )
+
+        playbackRepo.stepVolume(5)
+        assertEquals(200, playbackRepo.vlcStatus.value.volumePercent)
+        playbackRepo.stepVolume(-5)
+        assertEquals(195, playbackRepo.vlcStatus.value.volumePercent)
+
+        playbackRepo.toggleShuffle()
+        assertTrue(playbackRepo.vlcStatus.value.shuffleEnabled)
+
+        // Cycle 1: Off -> Loop Queue
+        assertEquals(VlcRepeatMode.OFF, playbackRepo.vlcStatus.value.repeatMode)
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.LOOP_QUEUE, playbackRepo.vlcStatus.value.repeatMode)
+        assertTrue(playbackRepo.vlcStatus.value.loopEnabled)
+        assertFalse(playbackRepo.vlcStatus.value.repeatEnabled)
+
+        // Cycle 2: Loop Queue -> Loop One (turns off loop and enables repeat)
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+        assertFalse(playbackRepo.vlcStatus.value.loopEnabled)
+        assertTrue(playbackRepo.vlcStatus.value.repeatEnabled)
+        assertNotNull(playbackRepo.vlcStatus.value.endAction.warning)
+        assertTrue(playbackRepo.vlcStatus.value.endAction.warning!!.contains("Repeat One"))
+
+        // Cycle 3: Loop One -> Off
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.OFF, playbackRepo.vlcStatus.value.repeatMode)
+        assertFalse(playbackRepo.vlcStatus.value.loopEnabled)
+        assertFalse(playbackRepo.vlcStatus.value.repeatEnabled)
+        assertNull(playbackRepo.vlcStatus.value.endAction.warning)
+
+        awaitCondition {
+            recordedCommands == listOf(
+                "volume",
+                "volume",
+                "pl_random",
+                "pl_loop",
+                "pl_loop",
+                "pl_repeat",
+                "pl_repeat"
+            )
+        }
+        assertTrue(serverRandom)
+        assertFalse(serverLoop)
+        assertFalse(serverRepeat)
+    }
+
+    @Test
+    fun vlcSimulationController_repeatsCurrentTrackOnFinish_andShufflesNextTrack() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            var status = DemoSimulationDefaults.videoDemoStatus().copy(
+                shuffleEnabled = true,
+                repeatEnabled = true,
+                timeSeconds = 120,
+                positionPercent = 0.5f
+            )
+            var playlist = listOf(
+                VlcPlaylistItem(id = "1", name = "Track 1", durationSeconds = 200, isCurrent = true),
+                VlcPlaylistItem(id = "2", name = "Track 2", durationSeconds = 240, isCurrent = false),
+                VlcPlaylistItem(id = "3", name = "Track 3", durationSeconds = 180, isCurrent = false)
+            )
+            var browse = VlcMediaBrowseResult()
+
+            val controller = VlcSimulationController(
+                scope = scope,
+                currentStatus = { status },
+                currentPlaylist = { playlist },
+                currentBrowse = { browse },
+                applyStatus = { status = it },
+                applyPlaylist = { playlist = it },
+                applyBrowseResult = { browse = it },
+                syncEndActionNotification = {},
+                clearNotification = {},
+                refreshTicker = {},
+                refreshMediaNotification = {}
+            )
+
+            // Repeat One restarts track from 0s instead of advancing
+            controller.onSimulatedPlaybackFinished()
+            assertEquals(0L, status.timeSeconds)
+            assertEquals(0f, status.positionPercent)
+            assertEquals(PlaybackState.PLAYING, status.state)
+
+            // Shuffle picks a track other than current ("1") while preserving shuffle/repeat flags
+            controller.nextTrack()
+            val newCurrent = playlist.first { it.isCurrent }
+            assertNotEquals("1", newCurrent.id)
+            assertTrue(status.shuffleEnabled)
+            assertTrue(status.repeatEnabled)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun vlcArtworkRepository_downloadsDownsamplesCaches_handles404NegativeTtl_andDemoArt() = runBlocking {
+        val sourceBitmap = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+        val pngBytes = ByteArrayOutputStream().use { out ->
+            sourceBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+
+        val artRequests = AtomicInteger(0)
+        var returnNotFound = false
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/art") {
+                    artRequests.incrementAndGet()
+                    if (returnNotFound) {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(404)
+                            .message("Not Found")
+                            .body("".toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    } else {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(pngBytes.toResponseBody("image/png".toMediaType()))
+                            .build()
+                    }
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val repo = VlcArtworkRepository(client)
+        val profile = PcProfile(id = 1L, name = "PC", host = "192.168.1.10", agentPort = 5000, useHttps = false)
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "4K Artwork Track",
+            artworkUrl = "file:///movie.png"
+        )
+
+        val loaded = repo.loadArtwork(profile, status, isSimulatedMode = false)
+        assertNotNull(loaded)
+        assertTrue(loaded!!.width <= VlcArtworkRepository.MAX_ARTWORK_DIM_PX)
+        assertTrue(loaded.height <= VlcArtworkRepository.MAX_ARTWORK_DIM_PX)
+        assertEquals(1, artRequests.get())
+
+        // Second call hits LRU memory cache without another network request
+        val cached = repo.loadArtwork(profile, status, isSimulatedMode = false)
+        assertNotNull(cached)
+        assertEquals(1, artRequests.get())
+
+        // 404 negative cache suppresses immediate retries for same key
+        returnNotFound = true
+        val missingStatus = status.copy(title = "No Cover Track", artworkUrl = "")
+        assertNull(repo.loadArtwork(profile, missingStatus, isSimulatedMode = false))
+        assertEquals(2, artRequests.get())
+        assertNull(repo.loadArtwork(profile, missingStatus, isSimulatedMode = false))
+        assertEquals(2, artRequests.get())
+
+        // Demo mode renders procedural artwork offline
+        val demoStatus = DemoSimulationDefaults.videoDemoStatus()
+        val demoArt = repo.loadArtwork(null, demoStatus, isSimulatedMode = true)
+        assertNotNull(demoArt)
+        assertEquals(256, demoArt!!.width)
+    }
+
+    @Test
+    fun vlcMediaNotificationManager_attachesArtworkToNotification() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val artwork = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Interstellar",
+            artist = "Hans Zimmer",
+            album = "OST",
+            lengthSeconds = 240,
+            timeSeconds = 30
+        )
+
+        VlcMediaNotificationManager.updateNotification(
+            context = app,
+            vlcStatus = status,
+            profile = PcProfile(id = 1L, name = "Home PC", host = "192.168.1.5"),
+            seekSeconds = 10,
+            artwork = artwork
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val posted = Shadows.shadowOf(nm).allNotifications
+        assertTrue("Expected VLC media notification to be posted", posted.isNotEmpty())
+        val notif = posted.last()
+        assertEquals("Interstellar", notif.extras.getString(Notification.EXTRA_TITLE))
+        assertNotNull(notif.getLargeIcon())
+    }
+
+    @Test
+    fun remoteVolumeKeyHandler_andPreferences_routeDashboardAndVlcAndPersistSetting() = runBlocking {
+        // Non-volume key passes through
+        assertEquals(
+            RemoteVolumeKeyAction.PASS_THROUGH,
+            RemoteVolumeKeyHandler.evaluate(
+                keyCode = KeyEvent.KEYCODE_BACK,
+                action = KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isEnabled = true,
+                currentTabName = "DASHBOARD",
+                hasBlockingOverlay = false,
+                hasActiveTarget = true
+            ).action
+        )
+
+        // Disabled setting passes through
+        assertFalse(
+            RemoteVolumeKeyHandler.evaluate(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                action = KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isEnabled = false,
+                currentTabName = "DASHBOARD",
+                hasBlockingOverlay = false,
+                hasActiveTarget = true
+            ).consumeEvent
+        )
+
+        // Dashboard routes +5/-5 to system master volume
+        val sysUp = RemoteVolumeKeyHandler.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+            action = KeyEvent.ACTION_DOWN,
+            repeatCount = 0,
+            isEnabled = true,
+            currentTabName = "DASHBOARD",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.STEP_SYSTEM_UP, sysUp.action)
+        assertEquals(5, sysUp.deltaPercent)
+        assertTrue(sysUp.consumeEvent)
+
+        // VLC tab routes -5 to VLC volume and throttles odd repeatCount
+        val vlcDown = RemoteVolumeKeyHandler.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+            action = KeyEvent.ACTION_DOWN,
+            repeatCount = 0,
+            isEnabled = true,
+            currentTabName = "VLC",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.STEP_VLC_DOWN, vlcDown.action)
+        assertEquals(-5, vlcDown.deltaPercent)
+
+        val oddRepeat = RemoteVolumeKeyHandler.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+            action = KeyEvent.ACTION_DOWN,
+            repeatCount = 1,
+            isEnabled = true,
+            currentTabName = "VLC",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.CONSUME_ONLY, oddRepeat.action)
+        assertTrue(oddRepeat.consumeEvent)
+
+        // ACTION_UP is consumed cleanly so Android doesn't beep
+        assertEquals(
+            RemoteVolumeKeyAction.CONSUME_ONLY,
+            RemoteVolumeKeyHandler.evaluate(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                action = KeyEvent.ACTION_UP,
+                repeatCount = 0,
+                isEnabled = true,
+                currentTabName = "VLC",
+                hasBlockingOverlay = false,
+                hasActiveTarget = true
+            ).action
+        )
+
+        // Guide tab & modal overlays pass volume keys back to Android
+        assertEquals(
+            RemoteVolumeKeyAction.PASS_THROUGH,
+            RemoteVolumeKeyHandler.evaluate(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                action = KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isEnabled = true,
+                currentTabName = "GUIDE",
+                hasBlockingOverlay = false,
+                hasActiveTarget = true
+            ).action
+        )
+        assertEquals(
+            RemoteVolumeKeyAction.PASS_THROUGH,
+            RemoteVolumeKeyHandler.evaluate(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                action = KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isEnabled = true,
+                currentTabName = "VLC",
+                hasBlockingOverlay = true,
+                hasActiveTarget = true
+            ).action
+        )
+
+        // Preference persistence
+        val prefs = LazyAssPreferencesRepository.getInstance(app)
+        prefs.setVolumeKeysControlRemote(true)
+        assertTrue(prefs.getSettings().volumeKeysControlRemote)
+        prefs.setVolumeKeysControlRemote(false)
+        assertFalse(prefs.getSettings().volumeKeysControlRemote)
+    }
+
+    @Test
+    fun settingsDialog_hardwareVolumeKeyToggle_meetsTouchTargetAndToggles() {
+        var toggledTo: Boolean? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(volumeKeysControlRemote = false),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetPortraitLocked = {},
+                        onSetQuickTilesRequireUnlock = {},
+                        onSetQuickTilesShutdownDelay = {},
+                        onSetQuickTilesRestartDelay = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetVlcSeekSeconds = {},
+                        onSetVolumeKeysControlRemote = { toggledTo = it },
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onToggleSimulator = {},
+                        onToggleDebugMode = {},
+                        onSetLogLevel = {},
+                        onClearLogs = {},
+                        onUpdateDeviceName = {},
+                        onPairWithPin = {},
+                        onScanQr = {},
+                        onRefreshClients = {},
+                        onRevokeClient = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Controls").performClick()
+        composeRule.waitForIdle()
+
+        val toggle = composeRule.onNodeWithTag("volume_keys_control_toggle")
+        toggle.performScrollTo()
+        toggle.assertIsDisplayed()
+        toggle.assertHeightIsAtLeast(48.dp)
+        toggle.performClick()
+
+        assertEquals(true, toggledTo)
+    }
+
+    @Test
+    fun vlcControlsAndArtworkCard_renderModesAndArtwork_withAccessibleTargets() {
+        var shuffleClicks = 0
+        var repeatCycleClicks = 0
+        val art = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+
+        composeRule.setContent {
+            LazyAssTheme {
+                var status by remember {
+                    mutableStateOf(
+                        VlcStatus(
+                            isConnected = true,
+                            state = PlaybackState.PLAYING,
+                            shuffleEnabled = true
+                        )
+                    )
+                }
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    VlcTrackArtworkCard(
+                        vlc = VlcStatus(
+                            isConnected = true,
+                            state = PlaybackState.PLAYING,
+                            title = "Time",
+                            artist = "Hans Zimmer",
+                            artworkUrl = "demo://inception"
+                        ),
+                        isPlaying = true,
+                        isVideoMedia = false,
+                        isCompactHeight = true,
+                        artworkSize = 100.dp,
+                        artworkBitmap = art,
+                        onOpenTracks = {},
+                        onOpenPlaylist = {},
+                        onOpenEndAction = {},
+                        onOpenMediaBrowser = {},
+                        onOpenTools = {}
+                    )
+                    VlcPlayerControls(
+                        vlc = status,
+                        vlcSeekSeconds = 10,
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onToggleShuffle = {
+                            shuffleClicks++
+                            status = status.copy(shuffleEnabled = !status.shuffleEnabled)
+                        },
+                        onCycleRepeatMode = {
+                            repeatCycleClicks++
+                            status = when (status.repeatMode.next()) {
+                                VlcRepeatMode.OFF -> status.copy(loopEnabled = false, repeatEnabled = false)
+                                VlcRepeatMode.LOOP_QUEUE -> status.copy(loopEnabled = true, repeatEnabled = false)
+                                VlcRepeatMode.LOOP_ONE -> status.copy(loopEnabled = false, repeatEnabled = true)
+                            }
+                        },
+                        onSetPlaybackRate = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_artwork_image").assertIsDisplayed()
+
+        val shuffleBtn = composeRule.onNodeWithTag("vlc_shuffle_button")
+        shuffleBtn.performScrollTo()
+        shuffleBtn.assertIsDisplayed()
+        shuffleBtn.assertHeightIsAtLeast(48.dp)
+        shuffleBtn.assertWidthIsAtLeast(48.dp)
+        shuffleBtn.performClick()
+
+        val repeatBtn = composeRule.onNodeWithTag("vlc_repeat_mode_button")
+        repeatBtn.performScrollTo()
+        repeatBtn.assertIsDisplayed()
+        repeatBtn.assertHeightIsAtLeast(48.dp)
+        repeatBtn.assertWidthIsAtLeast(48.dp)
+
+        // Verify Off -> Loop Queue -> Loop One -> Off state descriptions
+        repeatBtn.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")
+        )
+        repeatBtn.performClick()
+        repeatBtn.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Loop Queue")
+        )
+        repeatBtn.performClick()
+        repeatBtn.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Loop One")
+        )
+        repeatBtn.performClick()
+        repeatBtn.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")
+        )
+
+        assertEquals(1, shuffleClicks)
+        assertEquals(3, repeatCycleClicks)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h800dp")
+    fun vlcControls_wideContainer_placesModeIconsInlineNextToTransportControls() {
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcPlayerControls(
+                    vlc = VlcStatus(
+                        isConnected = true,
+                        state = PlaybackState.PLAYING,
+                        loopEnabled = true
+                    ),
+                    vlcSeekSeconds = 10,
+                    onTogglePlayPause = {},
+                    onStop = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onSeekDelta = {},
+                    onSetVlcVolume = {},
+                    onToggleFullscreen = {},
+                    onSetPlaybackRate = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val shuffleNode = composeRule.onNodeWithTag("vlc_shuffle_button").assertIsDisplayed()
+        val playNode = composeRule.onNodeWithTag("vlc_full_play_pause_button").assertIsDisplayed()
+        val repeatNode = composeRule.onNodeWithTag("vlc_repeat_mode_button").assertIsDisplayed()
+
+        shuffleNode.assertHeightIsAtLeast(48.dp)
+        repeatNode.assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithContentDescription("Repeat mode: Loop Queue. Tap for Loop One")
+            .assertIsDisplayed()
+
+        // Inline on the same row: vertical bounds overlap Play/Pause row center
+        val playCenterY = playNode.fetchSemanticsNode().boundsInRoot.center.y
+        val shuffleBounds = shuffleNode.fetchSemanticsNode().boundsInRoot
+        val repeatBounds = repeatNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(playCenterY in shuffleBounds.top..shuffleBounds.bottom)
+        assertTrue(playCenterY in repeatBounds.top..repeatBounds.bottom)
+    }
+
+    @Test
+    fun qrShareDialog_meets48dpTouchTargets() {
+        composeRule.setContent {
+            LazyAssTheme {
+                QrShareDialog(
+                    profile = PcProfile(id = 1L, name = "Office", host = "192.168.1.20"),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        listOf(
+            "role_select_guest_card",
+            "role_select_admin_card",
+            "copy_qr_payload_button",
+            "qr_share_done_button"
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
+        }
+    }
+
+    @Test
+    fun qrScanDialog_meets48dpTouchTargets() {
+        composeRule.setContent {
+            LazyAssTheme {
+                QrScanDialog(onQrScanned = {}, onDismiss = {})
+            }
+        }
+        composeRule.waitForIdle()
+        listOf("pick_qr_from_gallery_button", "toggle_manual_paste_button").forEach { tag ->
+            composeRule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
+        }
+    }
+
+    @Test
+    fun lanDiscoveryCard_meets48dpTouchTargets() {
+        composeRule.setContent {
+            LazyAssTheme {
+                LanDiscoveryCard(
+                    currentHost = "",
+                    isScanning = false,
+                    hasScanned = true,
+                    discoveredPcs = listOf(
+                        DiscoveredPc(
+                            ip = "192.168.1.50",
+                            port = 5000,
+                            hostname = "WORKSTATION",
+                            osType = OsType.WINDOWS,
+                            isAuthenticated = true
+                        )
+                    ),
+                    autoConfiguredBanner = null,
+                    onStartScan = {},
+                    onSelectPc = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scan_local_pcs_button").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("1-Tap Setup").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun guideScreenTabs_andProfileEditDialog_meet48dpTouchTargets() {
+        composeRule.setContent {
+            LazyAssTheme {
+                GuideScreen()
+            }
+        }
+        composeRule.waitForIdle()
+        listOf(
+            "guide_tab_start",
+            "guide_tab_vlc",
+            "guide_tab_shortcuts",
+            "guide_tab_help"
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        }
+    }
+
+    @Test
+    fun profileEditDialog_primaryAction_meets48dpTouchTarget() {
+        composeRule.setContent {
+            LazyAssTheme {
+                ProfileEditDialog(onSave = {}, onDismiss = {})
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("save_profile_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    }
+}

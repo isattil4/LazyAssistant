@@ -48,6 +48,7 @@ from server.vlc import (
     _execute_vlc_crop_reset,
     _execute_vlc_delay_ms,
     _execute_vlc_subtitle_scale,
+    _fetch_vlc_binary,
     _fetch_vlc_http,
     _proxy_to_vlc,
     _record_vlc_command,
@@ -547,6 +548,25 @@ def register_mobile_routes(app):
     def vlc_proxy_playlist():
         data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
         return jsonify(data), code
+
+    @app.route("/vlc/art", methods=["GET"])
+    def vlc_proxy_art():
+        req_params = dict(request.args)
+        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        raw_bytes, content_type, code = _fetch_vlc_binary(
+            "art",
+            params=req_params,
+            vlc_port=vlc_port,
+            vlc_pass=vlc_pass,
+        )
+        if code >= 400 or not raw_bytes:
+            return jsonify({"error": content_type or "No artwork available"}), code
+        return Response(
+            raw_bytes,
+            status=code,
+            mimetype=content_type or "image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.route("/vlc/end-action", methods=["GET"])
     def get_vlc_end_action():

@@ -189,13 +189,14 @@ All `/vlc/*` endpoints accept optional `vlc_port` / `vlc_pass` (query string or 
 | `POST`, `DELETE` | `/vlc/media/recent/remove` | Token | Removes a single recent item (`{"target": "...", "media_type": "file"\|"stream"}`) or clears all (`{"clear_all": true}`). |
 | `POST` | `/vlc/open` | Token | Opens or enqueues (`enqueue: true`) an allowlisted local `path` or safe `url` (`http`, `https`, `rtsp`, `rtsps`, `rtp`, `udp`, `mms`, `mmsh`), auto-launching VLC if closed and recording to recent history (`max 4`). |
 | `GET` | `/vlc/playlist` | Token | Proxies VLC `playlist.json`. |
+| `GET` | `/vlc/art` | Token | Proxies VLC current item artwork (`/art`) as binary image bytes (`404` if none). |
 | `GET` | `/vlc/end-action` | Token | Returns current armed VLC finish-timer state snapshot. |
 | `POST` | `/vlc/end-action` | **Admin** | Arms power action (`sleep`, `shutdown`, `hibernate`, `lock`) for mode `after_track` or `after_playlist` with `grace_seconds` (`0..120`, default `30`). |
 | `POST`, `DELETE` | `/vlc/end-action/cancel` (`POST`), `/vlc/end-action` (`DELETE`) | **Admin** | Cancels an armed finish timer or active countdown. |
 | `GET` | `/vlc/events` | Token | SSE stream multiplexed from `VlcEventBroker`. Shares 1 persistent socket to VLC across all mobile clients; emits snapshots on state/track/volume/stream/AV-tool/end-action/instance changes or offline transitions. |
 
 #### Special Server-Synthesized Commands on `/vlc/command`
-In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_next`, `pl_previous`, `pl_play` + `id`, `pl_delete` + `id`, `pl_empty`, `seek` + `val`, `volume` + `val`, `fullscreen`, `rate` + `val`, `audio_track` + `val`, `subtitle_track` + `val`, `key` + `val`), the server handles:
+In addition to standard VLC `status.json` commands (`pl_pause`, `pl_stop`, `pl_next`, `pl_previous`, `pl_random`, `pl_repeat`, `pl_loop`, `pl_play` + `id`, `pl_delete` + `id`, `pl_empty`, `seek` + `val`, `volume` + `val`, `fullscreen`, `rate` + `val`, `audio_track` + `val`, `subtitle_track` + `val`, `key` + `val`), the server handles:
 - `command=subtitle_scale&val=<10..500>`: Resets via `subtitle-text-scale-normal` and steps to target `%` over a single reused HTTP connection.
 - `command=audiodelay_ms&val=<ms>` or `delta=<ms>`: Converts milliseconds to VLC seconds (`-10.000..10.000`).
 - `command=subdelay_ms&val=<ms>` or `delta=<ms>`: Converts milliseconds to VLC seconds.

@@ -128,6 +128,21 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.setVolume(percent)
     }
 
+    fun stepVolume(deltaPercent: Int) {
+        onTriggerSliderTickHaptic()
+        vlcPlaybackRepo.stepVolume(deltaPercent)
+    }
+
+    fun toggleShuffle() {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.cycleRepeatMode()
+    }
+
     fun toggleFullscreen() {
         onTriggerClickHaptic()
         vlcPlaybackRepo.toggleFullscreen()

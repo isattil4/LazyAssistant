@@ -204,7 +204,8 @@ class LazyAssViewModel(
                         quickTilesRestartDelaySeconds = settings.quickTilesRestartDelaySeconds,
                         controlOrder = settings.controlOrder,
                         isDebugMode = settings.isDebugMode,
-                        logLevel = settings.logLevel
+                        logLevel = settings.logLevel,
+                        volumeKeysControlRemote = settings.volumeKeysControlRemote
                     )
                 }
                 vlcPlaybackRepo.setSeekSeconds(settings.vlcSeekSeconds)
@@ -311,6 +312,11 @@ class LazyAssViewModel(
     fun setVlcSeekSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(1, 300)
         viewModelScope.launch { prefsRepo.setVlcSeekSeconds(clamped) }
+        triggerClickHaptic()
+    }
+
+    fun setVolumeKeysControlRemote(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setVolumeKeysControlRemote(enabled) }
         triggerClickHaptic()
     }
 
@@ -513,6 +519,12 @@ class LazyAssViewModel(
     fun vlcSeekPosition(fraction: Float) = vlcControlCoordinator.seekPosition(fraction)
 
     fun vlcSetVolume(percent: Int) = vlcControlCoordinator.setVolume(percent)
+
+    fun vlcStepVolume(deltaPercent: Int) = vlcControlCoordinator.stepVolume(deltaPercent)
+
+    fun vlcToggleShuffle() = vlcControlCoordinator.toggleShuffle()
+
+    fun vlcCycleRepeatMode() = vlcControlCoordinator.cycleRepeatMode()
 
     fun vlcToggleFullscreen() = vlcControlCoordinator.toggleFullscreen()
 

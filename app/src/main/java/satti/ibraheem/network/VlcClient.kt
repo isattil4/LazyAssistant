@@ -407,6 +407,7 @@ class VlcClient(
             val reportedVlcPort = json.optInt("vlc_port", 0).takeIf { it > 0 }
             val isVlcOffline = json.optBoolean("vlc_offline", false)
             val serverError = json.optString("error", "").takeIf { it.isNotBlank() }
+            val shuffleEnabled = json.optBoolean("random", false)
             val repeatEnabled = json.optBoolean("repeat", false)
             val loopEnabled = json.optBoolean("loop", false)
             val vlcInstalled = if (json.has("vlc_installed")) json.optBoolean("vlc_installed", true) else true
@@ -417,6 +418,7 @@ class VlcClient(
                     isConnected = false,
                     latencyMs = latencyMs,
                     state = PlaybackState.STOPPED,
+                    shuffleEnabled = shuffleEnabled,
                     repeatEnabled = repeatEnabled,
                     loopEnabled = loopEnabled,
                     endAction = endActionState,
@@ -477,6 +479,7 @@ class VlcClient(
             var artist = ""
             var album = ""
             var filename = ""
+            var artworkUrl = json.optString("artwork_url", "")
             val audioTracks = mutableListOf<VlcTrackInfo>()
             val subtitleTracks = mutableListOf<VlcTrackInfo>()
 
@@ -487,6 +490,7 @@ class VlcClient(
                     artist = metaObj.optString("artist", "")
                     album = metaObj.optString("album", "")
                     filename = metaObj.optString("filename", "")
+                    artworkUrl = metaObj.optString("artwork_url", artworkUrl)
                 }
 
                 val streamRegex = Regex("""^Stream\s*(\d+)$""", RegexOption.IGNORE_CASE)
@@ -620,8 +624,10 @@ class VlcClient(
                 hasReportedAudioTrack = reportedAudioId != null,
                 hasReportedSubtitleTrack = reportedSubtitleId != null,
                 hasReportedSubtitleScale = reportedSubtitleScale != null,
+                shuffleEnabled = shuffleEnabled,
                 repeatEnabled = repeatEnabled,
                 loopEnabled = loopEnabled,
+                artworkUrl = artworkUrl.trim(),
                 endAction = endActionState,
                 vlcInstalled = vlcInstalled,
                 vlcInstanceCount = vlcInstanceCount,

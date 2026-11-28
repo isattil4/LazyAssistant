@@ -7,6 +7,18 @@ enum class PlaybackState {
     UNKNOWN
 }
 
+enum class VlcRepeatMode {
+    OFF,
+    LOOP_QUEUE,
+    LOOP_ONE;
+
+    fun next(): VlcRepeatMode = when (this) {
+        OFF -> LOOP_QUEUE
+        LOOP_QUEUE -> LOOP_ONE
+        LOOP_ONE -> OFF
+    }
+}
+
 data class VlcTrackInfo(
     val id: Int,
     val name: String,
@@ -111,8 +123,10 @@ data class VlcStatus(
     val hasReportedAudioTrack: Boolean = false,
     val hasReportedSubtitleTrack: Boolean = false,
     val hasReportedSubtitleScale: Boolean = false,
+    val shuffleEnabled: Boolean = false,
     val repeatEnabled: Boolean = false,
     val loopEnabled: Boolean = false,
+    val artworkUrl: String = "",
     val endAction: VlcEndActionState = VlcEndActionState(),
     val vlcInstalled: Boolean = true,
     val vlcInstanceCount: Int = 0,
@@ -126,6 +140,20 @@ data class VlcStatus(
 
     val formattedLength: String
         get() = formatDuration(lengthSeconds)
+
+    val repeatMode: VlcRepeatMode
+        get() = when {
+            repeatEnabled -> VlcRepeatMode.LOOP_ONE
+            loopEnabled -> VlcRepeatMode.LOOP_QUEUE
+            else -> VlcRepeatMode.OFF
+        }
+
+    val artworkMediaKey: String
+        get() {
+            if (!isConnected || state == PlaybackState.STOPPED) return ""
+            if (title.isBlank() && filename.isBlank()) return ""
+            return "$artworkUrl|$title|$artist|$album|$filename"
+        }
 
     companion object {
         fun formatDuration(seconds: Long): String {

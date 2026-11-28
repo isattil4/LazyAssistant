@@ -46,11 +46,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -103,14 +105,14 @@ internal fun EmptyProfilesCard(
                 )
             }
             Text(
-                text = "No Computers Configured",
+                text = stringResource(R.string.profiles_empty_title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = TextPrimaryDark
                 )
             )
             Text(
-                text = "Pair a PC quickly by scanning its Server QR code, discovering it on your LAN, or entering its address manually.",
+                text = stringResource(R.string.profiles_empty_body),
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondaryDark,
                     textAlign = TextAlign.Center
@@ -133,7 +135,7 @@ internal fun EmptyProfilesCard(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan Server QR", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.profiles_empty_scan_qr), fontWeight = FontWeight.Bold)
             }
 
             Row(
@@ -152,7 +154,7 @@ internal fun EmptyProfilesCard(
                 ) {
                     Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Scan LAN", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(stringResource(R.string.profiles_empty_scan_lan), fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -167,7 +169,7 @@ internal fun EmptyProfilesCard(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Manually", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(stringResource(R.string.profiles_empty_add_manual), fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
 
@@ -186,7 +188,9 @@ internal fun EmptyProfilesCard(
                 Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isSimulatedMode) "Exit Demo Mode" else "Try Interactive Demo",
+                    text = stringResource(
+                        if (isSimulatedMode) R.string.profiles_empty_exit_demo else R.string.profiles_empty_try_demo
+                    ),
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -279,7 +283,7 @@ internal fun PcProfileItemCard(
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "DEFAULT",
+                                        text = stringResource(R.string.profile_card_default_badge),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = PulseCyan,
                                             fontWeight = FontWeight.Bold,
@@ -319,7 +323,7 @@ internal fun PcProfileItemCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Active",
+                                text = stringResource(R.string.profile_card_active),
                                 color = PulseCyan,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -373,7 +377,7 @@ internal fun PcProfileItemCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "WOL",
+                                text = stringResource(R.string.profile_card_wol),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseEmerald,
                                     fontWeight = FontWeight.Bold
@@ -390,7 +394,7 @@ internal fun PcProfileItemCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "NO WOL",
+                                text = stringResource(R.string.profile_card_no_wol),
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
                                 maxLines = 1,
                                 softWrap = false
@@ -411,7 +415,7 @@ internal fun PcProfileItemCard(
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "GUEST",
+                                text = stringResource(R.string.common_guest_badge),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseAmber,
                                     fontWeight = FontWeight.Bold,
@@ -434,7 +438,7 @@ internal fun PcProfileItemCard(
                         ) {
                             Icon(
                                 Icons.Default.QrCode2,
-                                contentDescription = "Share via QR Code",
+                                contentDescription = stringResource(R.string.profile_card_share_qr_cd),
                                 tint = PulseCyan,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -448,7 +452,7 @@ internal fun PcProfileItemCard(
                         ) {
                             Icon(
                                 Icons.Default.StarOutline,
-                                contentDescription = "Set Default",
+                                contentDescription = stringResource(R.string.profile_card_set_default_cd),
                                 tint = TextMutedDark,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -462,7 +466,7 @@ internal fun PcProfileItemCard(
                         ) {
                             Icon(
                                 Icons.Default.Edit,
-                                contentDescription = "Edit Profile",
+                                contentDescription = stringResource(R.string.profile_card_edit_cd),
                                 tint = PulseCyan,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -475,7 +479,7 @@ internal fun PcProfileItemCard(
                     ) {
                         Icon(
                             Icons.Default.Delete,
-                            contentDescription = "Delete Profile",
+                            contentDescription = stringResource(R.string.profile_card_delete_cd),
                             tint = PulseRose,
                             modifier = Modifier.size(20.dp)
                         )
@@ -485,3 +489,4 @@ internal fun PcProfileItemCard(
         }
     }
 }
+

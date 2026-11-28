@@ -9,17 +9,6 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -64,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
@@ -132,13 +122,16 @@ fun QrScanDialog(
                         onQrScanned(payload)
                         onDismiss()
                     } else {
-                        scanErrorMessage = "Valid QR code found, but not a Lazy Assistant connection payload."
+                        scanErrorMessage = context.getString(R.string.qr_scan_not_lazyass_error)
                     }
                 } else {
-                    scanErrorMessage = "No QR code could be detected in this image."
+                    scanErrorMessage = context.getString(R.string.qr_scan_not_detected_error)
                 }
             } catch (e: Exception) {
-                scanErrorMessage = "Failed to load image: ${e.message}"
+                scanErrorMessage = context.getString(
+                    R.string.qr_scan_load_image_error,
+                    e.message ?: ""
+                )
             }
         }
     }
@@ -182,14 +175,14 @@ fun QrScanDialog(
 
                 Column {
                     Text(
-                        text = "Scan Connection QR",
+                        text = stringResource(R.string.qr_scan_title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Point camera at Lazy Assistant QR code",
+                        text = stringResource(R.string.qr_scan_subtitle),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -249,14 +242,14 @@ fun QrScanDialog(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = "Camera Permission Required",
+                                text = stringResource(R.string.qr_scan_cam_perm_title),
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
                                 )
                             )
                             Text(
-                                text = "Allow camera access to scan connection QR codes directly.",
+                                text = stringResource(R.string.qr_scan_cam_perm_body),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondaryDark,
                                     fontSize = 11.sp
@@ -265,10 +258,14 @@ fun QrScanDialog(
                             )
                             Button(
                                 onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PulseCyan,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Grant Permission")
+                                Text(stringResource(R.string.qr_scan_grant_perm))
                             }
                         }
                     }
@@ -278,7 +275,7 @@ fun QrScanDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Paste Connection Code or JSON Payload",
+                            text = stringResource(R.string.qr_scan_paste_header),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = TextSecondaryDark,
                                 fontWeight = FontWeight.SemiBold
@@ -287,7 +284,7 @@ fun QrScanDialog(
                         OutlinedTextField(
                             value = manualPayloadText,
                             onValueChange = { manualPayloadText = it },
-                            placeholder = { Text("{\"type\":\"lazyass_connection\", ...}") },
+                            placeholder = { Text(stringResource(R.string.qr_scan_paste_placeholder)) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(120.dp)
@@ -308,11 +305,13 @@ fun QrScanDialog(
                                         manualPayloadText = clip
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Paste Clip", fontSize = 11.sp)
+                                Text(stringResource(R.string.qr_scan_paste_clip), fontSize = 11.sp)
                             }
 
                             Button(
@@ -322,14 +321,23 @@ fun QrScanDialog(
                                         onQrScanned(payload)
                                         onDismiss()
                                     } else {
-                                        scanErrorMessage = "Invalid connection code format."
+                                        scanErrorMessage = context.getString(R.string.qr_scan_invalid_format)
                                     }
                                 },
                                 enabled = manualPayloadText.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
-                                modifier = Modifier.weight(1f)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PulseCyan,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) {
-                                Text("Apply", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text(
+                                    text = stringResource(R.string.qr_scan_apply),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
                             }
                         }
                     }
@@ -354,7 +362,13 @@ fun QrScanDialog(
                     ) {
                         Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("From Gallery", color = PulseCyan, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = stringResource(R.string.qr_scan_from_gallery),
+                            color = PulseCyan,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     OutlinedButton(
@@ -368,7 +382,9 @@ fun QrScanDialog(
                         Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            if (showManualPasteInput) "Use Camera" else "Paste Code",
+                            text = stringResource(
+                                if (showManualPasteInput) R.string.qr_scan_use_camera else R.string.qr_scan_paste_code
+                            ),
                             color = PulseCyan,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -382,11 +398,13 @@ fun QrScanDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark)
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.common_cancel))
             }
         },
         confirmButton = {}
     )
 }
+

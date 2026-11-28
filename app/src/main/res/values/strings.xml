@@ -507,4 +507,257 @@
     <string name="conn_sec_https">HTTPS</string>
     <string name="conn_sec_auth">Auth</string>
     <string name="conn_sec_open_lan">Open LAN</string>
+
+    <!-- Hardware Volume Keys Settings -->
+    <string name="controls_hw_volume_section_title">HARDWARE KEYS</string>
+    <string name="controls_hw_volume_title">Volume Keys Control Remote Volume</string>
+    <string name="controls_hw_volume_desc">Use physical Volume Up/Down keys (±5%) to adjust PC Master Volume on the Control tab or VLC volume on the VLC tab</string>
+
+    <!-- VLC Playback Modes, Artwork & Timeline -->
+    <string name="vlc_mode_shuffle_on_cd">Shuffle: On</string>
+    <string name="vlc_mode_shuffle_off_cd">Shuffle: Off</string>
+    <string name="vlc_mode_repeat_off_cd">Repeat mode: Off. Tap for Loop Queue</string>
+    <string name="vlc_mode_repeat_queue_cd">Repeat mode: Loop Queue. Tap for Loop One</string>
+    <string name="vlc_mode_repeat_one_cd">Repeat mode: Loop One. Tap to turn off</string>
+    <string name="vlc_mode_state_off">Off</string>
+    <string name="vlc_mode_state_loop_queue">Loop Queue</string>
+    <string name="vlc_mode_state_loop_one">Loop One</string>
+    <string name="vlc_artwork_cd">Album or media cover art for %1$s</string>
+    <string name="vlc_timeline_slider_cd">Playback timeline scrubber, %1$s of %2$s</string>
+    <string name="vlc_volume_slider_cd">VLC volume slider, %1$d percent</string>
+
+    <!-- Guide Screen & Tabs -->
+    <string name="guide_header_title">HOW TO USE LAZY ASSISTANT</string>
+    <string name="guide_header_subtitle">Simple step-by-step setup using the PC installer, QR pairing, and everyday tips</string>
+    <string name="guide_tab_start">Quick Start</string>
+    <string name="guide_tab_vlc">VLC Media</string>
+    <string name="guide_tab_shortcuts">Shortcuts</string>
+    <string name="guide_tab_help">Privacy &amp; Help</string>
+
+    <!-- Guide: Start Tab -->
+    <string name="guide_start_title">Set Up in 3 Simple Steps</string>
+    <string name="guide_start_subtitle">Get connected to your PC in about a minute</string>
+    <string name="guide_start_step1_title">Run the PC Installer</string>
+    <string name="guide_start_step1_desc">Download and run the Lazy Assistant setup file on your Windows PC. Click Next through the installer—keep \'Launch at Windows sign-in\' and \'Allow through Windows Firewall (Private)\' checked.</string>
+    <string name="guide_start_step2_title">Scan the QR Code on Your PC Screen</string>
+    <string name="guide_start_step2_desc">When the installer finishes, your browser opens the Lazy Assistant setup page automatically. Make sure your phone and PC are on the same home Wi-Fi, then open Devices &gt; Scan QR on your phone.</string>
+    <string name="guide_start_step3_title">Control Your PC from the Couch</string>
+    <string name="guide_start_step3_desc">Once paired, head back to the Control tab to control volume, screen brightness, VLC movies, or PC sleep/shutdown.</string>
+    <string name="guide_start_tip_title">Prefer Typing Instead of Camera?</string>
+    <string name="guide_start_tip_body">Your phone can find nearby PCs on the same Wi-Fi automatically. Pick your PC from the list and type the 4-digit PIN shown at the top of the PC setup page.</string>
+    <string name="guide_tray_title">Using the PC Setup Page &amp; Tray Icon</string>
+    <string name="guide_tray_subtitle">Always tucked quietly near your Windows clock</string>
+    <string name="guide_tray_intro">After installation, Lazy Assistant runs quietly in the background with no messy terminal windows:</string>
+    <string name="guide_tray_badge1">SYSTEM TRAY</string>
+    <string name="guide_tray_item1_title">Find the Lazy Assistant Icon Near the Clock</string>
+    <string name="guide_tray_item1_desc">Click the small \'^\' arrow near your Windows clock if you don\'t see it. Right-click the icon anytime to reopen the QR code &amp; settings page.</string>
+    <string name="guide_tray_badge2">START MENU</string>
+    <string name="guide_tray_item2_title">Already Running?</string>
+    <string name="guide_tray_item2_desc">Opening Lazy Assistant again from your Desktop or Start Menu simply pops up your PC settings page—it never starts a duplicate copy.</string>
+    <string name="guide_tray_badge3">AUTO START</string>
+    <string name="guide_tray_item3_title">Launch When Windows Starts</string>
+    <string name="guide_tray_item3_desc">Turn \'Start with Windows\' on or off anytime from either the tray menu or the PC setup page so your remote works as soon as your PC turns on.</string>
+    <string name="guide_wifi_title">Home Wi-Fi &amp; IP Changes</string>
+    <string name="guide_wifi_subtitle">Zero manual network settings needed</string>
+    <string name="guide_wifi_body">• Same Wi-Fi Recommended: Connect your phone and PC to the same home router (Wi-Fi or Ethernet on the same router both work).\n• Automatic Wi-Fi Pick: If your PC also has a VPN or virtual adapter, Lazy Assistant automatically picks your real home Wi-Fi or Ethernet connection.\n• Automatic QR Refresh: If your home router changes your PC\'s address later, the PC setup page shows an alert and refreshes the QR code automatically.</string>
+
+    <!-- Guide: VLC Tab -->
+    <string name="guide_vlc_setup_title">1-Click VLC Setup</string>
+    <string name="guide_vlc_setup_subtitle">Connect VLC Media Player without digging into menus</string>
+    <string name="guide_vlc_step1_title">Install VLC (If Needed)</string>
+    <string name="guide_vlc_step1_desc">If VLC isn\'t on your PC yet, the PC setup page gives you a direct \'Download VLC\' link (or click \'Skip VLC\' if you don\'t use it).</string>
+    <string name="guide_vlc_step2_title">Click \'Auto-Configure VLC (1-Click)\'</string>
+    <string name="guide_vlc_step2_desc">On your PC setup page (http://localhost:5000), click \'Auto-Configure VLC (1-Click)\'. It turns on VLC remote control and sets a password for you automatically.</string>
+    <string name="guide_vlc_step3_title">Restart VLC Once (If Already Open)</string>
+    <string name="guide_vlc_step3_desc">If VLC was already open before step 2, close VLC and open it once so the setting takes effect. Next time, you can tap \'Launch VLC\' straight from your phone!</string>
+    <string name="guide_vlc_tip_title">Don\'t Wait Until You\'re at the PC</string>
+    <string name="guide_vlc_tip_body">If VLC is closed when you open the phone app, tap the \'Launch VLC\' button inside the VLC player card—your PC opens VLC and brings it to the front automatically.</string>
+    <string name="guide_vlc_media_title">Picking Folders, Streams &amp; Playlists</string>
+    <string name="guide_vlc_media_subtitle">Start a movie or clean up your queue from the couch</string>
+    <string name="guide_vlc_media_badge1">FOLDER PICKER</string>
+    <string name="guide_vlc_media_item1_title">Share Only the Folders You Pick</string>
+    <string name="guide_vlc_media_item1_desc">On the PC setup page, click \'Select Folder...\' to choose folders like Movies or TV Shows with a normal Windows folder picker. All other PC folders stay private.</string>
+    <string name="guide_vlc_media_badge2">BROWSE &amp; STREAM</string>
+    <string name="guide_vlc_media_item2_title">Browse Files, Recent Items &amp; Video Links</string>
+    <string name="guide_vlc_media_item2_desc">Tap \'Browse &amp; Stream\' on your phone to pick a video, replay one of your last 4 recent items (or remove ones you don\'t want), or paste a direct video/radio link.</string>
+    <string name="guide_vlc_media_badge3">PLAYLIST &amp; TOOLS</string>
+    <string name="guide_vlc_media_item3_title">Manage Queue, Subtitles, Aspect Ratio &amp; Crop</string>
+    <string name="guide_vlc_media_item3_desc">Open the Playlist sheet to jump tracks, remove single items, or clear the full list. Use the shuffle and repeat icons near the transport buttons to toggle shuffle or cycle Loop Queue, Loop One, and Off, and use Subtitles or Video Tools to scale text and adjust framing.</string>
+    <string name="guide_vlc_timer_title">Sleep or Shut Down When Movie Ends</string>
+    <string name="guide_vlc_timer_subtitle">Great for falling asleep to a film</string>
+    <string name="guide_vlc_timer_body">Tap \'On Finish\' inside the VLC card, pick an action (Sleep, Lock, Hibernate, or Shut Down), and choose:\n• After Current Track: Triggers right after the current movie or episode finishes.\n• After Playlist Ends: Waits until the whole queue finishes.\n\nBefore your PC sleeps or shuts down, a 30-second countdown notification appears on both your phone and PC tray so you can cancel with one tap if you\'re still watching.</string>
+
+    <!-- Guide: Shortcuts Tab -->
+    <string name="guide_qs_title">Android Quick Settings Tiles</string>
+    <string name="guide_qs_subtitle">One-tap PC shortcuts in your phone\'s notification shade</string>
+    <string name="guide_qs_intro">Swipe down from the top of your phone twice, tap the Pencil (Edit) button, and drag any of these Lazy Assistant buttons up into your quick tiles:</string>
+    <string name="guide_qs_badge_sleep">SLEEP</string>
+    <string name="guide_qs_sleep_desc">Puts your default PC to sleep immediately.</string>
+    <string name="guide_qs_badge_mute">MUTE</string>
+    <string name="guide_qs_mute_title">Mute / Unmute</string>
+    <string name="guide_qs_mute_desc">Toggles your PC\'s sound and shows mute status on the tile.</string>
+    <string name="guide_qs_badge_lock">LOCK</string>
+    <string name="guide_qs_lock_desc">Locks your Windows screen right away when you walk away.</string>
+    <string name="guide_qs_badge_hibernate">HIBERNATE</string>
+    <string name="guide_qs_hibernate_desc">Saves open apps and powers down.</string>
+    <string name="guide_qs_badge_restart">RESTART</string>
+    <string name="guide_qs_restart_desc">Restarts cleanly (with an optional safety countdown in Settings).</string>
+    <string name="guide_qs_badge_shutdown">SHUTDOWN</string>
+    <string name="guide_qs_shutdown_title">Shut Down PC</string>
+    <string name="guide_qs_shutdown_desc">Turns off your PC safely (supports countdown delay &amp; unlock lock in Settings).</string>
+    <string name="guide_qs_tip_title">Prevent Accidental Taps</string>
+    <string name="guide_qs_tip_body">In App Settings, turn on \'Require Device Unlock\' so power tiles won\'t fire while your phone is locked, or add a 5s–60s safety delay before Restart or Shutdown.</string>
+    <string name="guide_roles_title">Sharing with Family (Admin vs. Guest)</string>
+    <string name="guide_roles_subtitle">Let others control the movie without touching power buttons</string>
+    <string name="guide_roles_badge_admin">ADMIN QR</string>
+    <string name="guide_roles_admin_title">Your Own Phone — Full Control</string>
+    <string name="guide_roles_admin_desc">Scan the Admin QR code on the PC page for full access, including Sleep, Restart, Shutdown, Finish Timers, and removing paired phones.</string>
+    <string name="guide_roles_badge_guest">GUEST QR</string>
+    <string name="guide_roles_guest_title">Friends &amp; Family — Safe Remote Only</string>
+    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC or view your Admin PIN.</string>
+    <string name="guide_extras_title">Handy Everyday Extras</string>
+    <string name="guide_extras_subtitle">Custom layout, hardware volume keys, multi-monitor &amp; backups</string>
+    <string name="guide_extras_body">• Hardware Volume Keys: Enable \'Volume Keys Control Remote Volume\' in Settings to adjust PC or VLC volume using your phone\'s side buttons.\n• Customize Layout: Drag or reorder Quick Controls on the Control tab.\n• Multi-Monitor Brightness: Tap \'All Displays\' or pick a specific screen right above the brightness slider.\n• Moving Phones &amp; Demo Mode: Export/import PC backups under Devices &gt; Backup, or enable Interactive Demo Mode in Settings.</string>
+    <string name="guide_wol_title">Wake Up Your PC (Wake-on-LAN)</string>
+    <string name="guide_wol_subtitle">Power on a sleeping desktop over your home network</string>
+    <string name="guide_wol_body">If your desktop motherboard/network card has \'Wake on LAN / Wake on Magic Packet\' enabled in Windows Device Manager or BIOS, enter your PC\'s network MAC address in Devices &gt; Edit PC to wake it up remotely from sleep.</string>
+
+    <!-- Guide: Privacy & Help Tab -->
+    <string name="guide_priv_title">Built-In Home Privacy</string>
+    <string name="guide_priv_subtitle">Automatic protection with zero security setup required</string>
+    <string name="guide_priv_badge1">LOCAL ONLY</string>
+    <string name="guide_priv_item1_title">Stays Inside Your Home Wi-Fi</string>
+    <string name="guide_priv_item1_desc">There are no accounts or cloud servers. Your phone talks directly to your PC over your local network.</string>
+    <string name="guide_priv_badge2">ENCRYPTED</string>
+    <string name="guide_priv_item2_title">Encrypted &amp; Device-Approved</string>
+    <string name="guide_priv_item2_desc">Only phones you explicitly pair via QR code or your 4-digit PIN can control your PC, and every request is encrypted.</string>
+    <string name="guide_priv_badge3">PC-ONLY SETTINGS</string>
+    <string name="guide_priv_item3_title">Setup Page Locked to Your PC</string>
+    <string name="guide_priv_item3_desc">The settings and QR dashboard only opens on your computer screen itself—other devices on the Wi-Fi cannot view or change it.</string>
+    <string name="guide_manage_title">Managing Paired Devices</string>
+    <string name="guide_manage_subtitle">Remove access in one click anytime</string>
+    <string name="guide_manage_body">• Remove a Phone Anytime: Open the PC setup page (right-click the tray icon &gt; Open Dashboard) and click \'Revoke\' next to any phone to block it immediately.\n• Reset Everything Quickly: Click \'Rotate Token\' or \'Randomize PIN\' on the PC page if you ever want to disconnect old sessions and start fresh.</string>
+    <string name="guide_trouble_title">Quick Troubleshooting</string>
+    <string name="guide_trouble_subtitle">Fast fixes for the most common hiccups</string>
+    <string name="guide_trouble_badge1">OFFLINE PC</string>
+    <string name="guide_trouble_item1_title">Phone Can\'t Find or Reach PC?</string>
+    <string name="guide_trouble_item1_desc">Check that both devices are on the same home Wi-Fi (not mobile data or a guest Wi-Fi isolated network), and make sure Lazy Assistant is running in your Windows system tray.</string>
+    <string name="guide_trouble_badge2">OFFLINE VLC</string>
+    <string name="guide_trouble_item2_title">VLC Shows Offline?</string>
+    <string name="guide_trouble_item2_desc">Tap \'Launch VLC\' in the phone app. If it still says offline, open the PC setup page and click \'Auto-Configure VLC (1-Click)\', then restart VLC once.</string>
+    <string name="guide_trouble_badge3">LOGS</string>
+    <string name="guide_trouble_item3_title">Automatic Log Cleanup</string>
+    <string name="guide_trouble_item3_desc">Your PC keeps diagnostic logs for only the last 30 days automatically, so they never pile up and waste disk space.</string>
+
+    <!-- Profile Edit Dialog & LAN Discovery -->
+    <string name="profile_edit_add_title">Add PC Profile</string>
+    <string name="profile_edit_edit_title">Edit PC Profile</string>
+    <string name="profile_edit_name_label">Computer Name</string>
+    <string name="profile_edit_name_placeholder">e.g. Living Room Gaming PC</string>
+    <string name="profile_edit_host_label">IP Address or Hostname</string>
+    <string name="profile_edit_host_placeholder">192.168.1.xxx</string>
+    <string name="profile_edit_port_label">Agent Port</string>
+    <string name="profile_edit_subnet_label">Subnet /CIDR</string>
+    <string name="profile_edit_wol_title">Wake-on-LAN (WOL)</string>
+    <string name="profile_edit_wol_enabled">Enabled for this PC</string>
+    <string name="profile_edit_wol_disabled">Disabled (device does not support WOL)</string>
+    <string name="profile_edit_mac_label">Target MAC Address</string>
+    <string name="profile_edit_mac_placeholder">00:1A:2B:3C:4D:5E</string>
+    <string name="profile_edit_wol_enabled_hint">Required to broadcast magic packets over LAN to wake this machine.</string>
+    <string name="profile_edit_wol_disabled_hint">Wake-on-LAN action buttons will not be shown on the dashboard for this device.</string>
+    <string name="profile_edit_os_header">OPERATING SYSTEM</string>
+    <string name="profile_edit_sec_header">CONNECTION SECURITY</string>
+    <string name="profile_edit_sec_badge">HTTPS + HMAC</string>
+    <string name="profile_edit_sec_desc">All connections use TLS (HTTPS) by default with HMAC-SHA256 timestamped request authentication.</string>
+    <string name="profile_edit_token_label">API Auth Token (Bearer / HMAC)</string>
+    <string name="profile_edit_token_placeholder">Enter token or tap Generate</string>
+    <string name="profile_edit_token_hide_cd">Hide token</string>
+    <string name="profile_edit_token_show_cd">Show token</string>
+    <string name="profile_edit_token_hint">HMAC-SHA256 signatures verified</string>
+    <string name="profile_edit_generate">Generate</string>
+    <string name="profile_edit_set_default">Set as default target PC</string>
+    <string name="profile_edit_save">Save Profile</string>
+    <string name="profile_edit_fallback_pc_name">My PC</string>
+
+    <string name="lan_discovery_header">LOCAL AUTO-DISCOVERY</string>
+    <string name="lan_discovery_subtitle">Scan Wi-Fi for PC companion</string>
+    <string name="lan_discovery_scanning">Scanning...</string>
+    <string name="lan_discovery_rescan">Rescan</string>
+    <string name="lan_discovery_scan_pcs">Scan for Local PCs</string>
+    <string name="lan_discovery_listening">Listening for UDP beacon on port 5001...</string>
+    <string name="lan_discovery_auto_configured">Auto-configured: %1$s</string>
+    <string name="lan_discovery_found_header">FOUND ON LOCAL NETWORK (TAP TO CONFIGURE)</string>
+    <string name="lan_discovery_empty">No companions detected. Ensure Lazy Assistant is running on your PC and both devices are connected to the same Wi-Fi network.</string>
+    <string name="lan_discovery_auth_badge">AUTH</string>
+    <string name="lan_discovery_configured">Configured</string>
+    <string name="lan_discovery_setup_cta">1-Tap Setup</string>
+
+    <!-- Profile Cards -->
+    <string name="profiles_empty_title">No Computers Configured</string>
+    <string name="profiles_empty_body">Pair a PC quickly by scanning its Server QR code, discovering it on your LAN, or entering its address manually.</string>
+    <string name="profiles_empty_scan_qr">Scan Server QR</string>
+    <string name="profiles_empty_scan_lan">Scan LAN</string>
+    <string name="profiles_empty_add_manual">Add Manually</string>
+    <string name="profiles_empty_exit_demo">Exit Demo Mode</string>
+    <string name="profiles_empty_try_demo">Try Interactive Demo</string>
+    <string name="profile_card_default_badge">DEFAULT</string>
+    <string name="profile_card_active">Active</string>
+    <string name="profile_card_wol">WOL</string>
+    <string name="profile_card_no_wol">NO WOL</string>
+    <string name="profile_card_share_qr_cd">Share via QR Code</string>
+    <string name="profile_card_set_default_cd">Set Default</string>
+    <string name="profile_card_edit_cd">Edit Profile</string>
+    <string name="profile_card_delete_cd">Delete Profile</string>
+
+    <!-- Logging Dialog -->
+    <string name="logging_title">System &amp; App Logs</string>
+    <string name="logging_count_subtitle">%1$d messages (%2$d total)</string>
+    <string name="logging_copied_toast">Copied %1$d logs to clipboard</string>
+    <string name="logging_copy_all_cd">Copy all logs</string>
+    <string name="logging_close_cd">Close</string>
+    <string name="logging_search_placeholder">Filter messages, tags...</string>
+    <string name="logging_clear_search_cd">Clear search</string>
+    <string name="logging_level_label">LEVEL:</string>
+    <string name="logging_level_all">ALL</string>
+    <string name="logging_empty">No log entries captured yet.</string>
+    <string name="logging_no_match">No logs match the current filter.</string>
+    <string name="logging_clear_logs">Clear Logs</string>
+    <string name="logging_autoscroll_on">Auto-scroll ON</string>
+    <string name="logging_autoscroll_paused">Paused</string>
+
+    <!-- QR Share & Scan Dialogs -->
+    <string name="qr_share_title">Share Connection QR</string>
+    <string name="qr_share_target">Target: %1$s (%2$s)</string>
+    <string name="qr_share_access_header">SPECIFY ACCESS TIER</string>
+    <string name="qr_share_guest_title">Guest</string>
+    <string name="qr_share_guest_desc">Volume, displays &amp; VLC playback only</string>
+    <string name="qr_share_admin_title">Admin</string>
+    <string name="qr_share_admin_desc">Full power &amp; management controls</string>
+    <string name="qr_share_pin_label">PC 4-digit PIN (Optional)</string>
+    <string name="qr_share_pin_placeholder">Leave blank to use auth token</string>
+    <string name="qr_share_badge_admin">ADMIN ACCESS QR CODE</string>
+    <string name="qr_share_badge_guest">GUEST ACCESS QR CODE</string>
+    <string name="qr_share_image_cd">QR Code for %1$s (%2$s)</string>
+    <string name="qr_share_generating">Generating QR Code...</string>
+    <string name="qr_share_instructions">Scan this QR code from the Lazy Assistant app on another device to configure and connect immediately.</string>
+    <string name="qr_share_copied_toast">Connection payload copied to clipboard</string>
+    <string name="qr_share_copy_code">Copy Connection Code</string>
+
+    <string name="qr_scan_title">Scan Connection QR</string>
+    <string name="qr_scan_subtitle">Point camera at Lazy Assistant QR code</string>
+    <string name="qr_scan_not_lazyass_error">Valid QR code found, but not a Lazy Assistant connection payload.</string>
+    <string name="qr_scan_not_detected_error">No QR code could be detected in this image.</string>
+    <string name="qr_scan_load_image_error">Failed to load image: %1$s</string>
+    <string name="qr_scan_cam_perm_title">Camera Permission Required</string>
+    <string name="qr_scan_cam_perm_body">Allow camera access to scan connection QR codes directly.</string>
+    <string name="qr_scan_grant_perm">Grant Permission</string>
+    <string name="qr_scan_paste_header">Paste Connection Code or JSON Payload</string>
+    <string name="qr_scan_paste_placeholder">{\"type\":\"lazyass_connection\", ...}</string>
+    <string name="qr_scan_paste_clip">Paste Clip</string>
+    <string name="qr_scan_invalid_format">Invalid connection code format.</string>
+    <string name="qr_scan_apply">Apply</string>
+    <string name="qr_scan_from_gallery">From Gallery</string>
+    <string name="qr_scan_use_camera">Use Camera</string>
+    <string name="qr_scan_paste_code">Paste Code</string>
+    <string name="qr_scan_camera_init_error">Camera initialization failed: %1$s</string>
 </resources>

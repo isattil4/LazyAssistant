@@ -16,6 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import satti.ibraheem.R
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -33,6 +37,11 @@ fun VlcTimelineScrubber(
     Column(modifier = modifier.fillMaxWidth()) {
         val currentFraction =
             if (isUserScrubbing) scrubPosition else vlc.positionPercent.coerceIn(0f, 1f)
+        val scrubberCd = stringResource(
+            R.string.vlc_timeline_slider_cd,
+            vlc.formattedTime,
+            vlc.formattedLength
+        )
 
         Slider(
             value = currentFraction,
@@ -46,6 +55,7 @@ fun VlcTimelineScrubber(
             },
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics { contentDescription = scrubberCd }
                 .testTag("vlc_timeline_scrubber"),
             colors = SliderDefaults.colors(
                 thumbColor = PulseAmber,
