@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeMute
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -88,7 +91,7 @@ internal fun VlcVolumeControlCard(
         }
     }
 
-    val displayVolume = if (isUserDraggingVolume) localVolume.toInt() else volumePercent
+    val displayVolume = if (isUserDraggingVolume) localVolume.roundToInt() else volumePercent
     val isBoosted = displayVolume > 100
     val accentColor = if (isBoosted) PulseRose else PulseAmber
 
@@ -171,7 +174,7 @@ internal fun VlcVolumeControlCard(
                 },
                 onValueChangeFinished = {
                     isUserDraggingVolume = false
-                    onSetVlcVolume(localVolume.toInt())
+                    onSetVlcVolume(localVolume.roundToInt())
                 },
                 valueRange = 0f..200f,
                 modifier = Modifier
@@ -315,20 +318,26 @@ internal fun VlcControlChip(
     horizontalPadding: Dp = 6.dp,
     fontSize: TextUnit = TextUnit.Unspecified,
     unselectedFontWeight: FontWeight = FontWeight.Medium,
-    selectableRole: Role? = null
+    selectableRole: Role? = null,
+    useToggleSemantics: Boolean = false
 ) {
-    val clickModifier = if (selectableRole != null) {
-        Modifier.selectable(
+    val clickModifier = when {
+        useToggleSemantics -> Modifier.toggleable(
+            value = isSelected,
+            role = selectableRole ?: Role.Checkbox,
+            onValueChange = { onClick() }
+        )
+        selectableRole != null -> Modifier.selectable(
             selected = isSelected,
             role = selectableRole,
             onClick = onClick
         )
-    } else {
-        Modifier.clickable(onClick = onClick)
+        else -> Modifier.clickable(onClick = onClick)
     }
     val fgColor = if (isSelected) selectedContentColor else unselectedContentColor
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(if (isSelected) selectedContainerColor else PulseCardBgElevated)

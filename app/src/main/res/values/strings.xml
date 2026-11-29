@@ -514,6 +514,10 @@
     <string name="controls_hw_volume_desc">Use physical Volume Up/Down keys (±5%) to adjust PC Master Volume on the Control tab or VLC volume on the VLC tab</string>
 
     <!-- VLC Playback Modes, Artwork & Timeline -->
+    <string name="vlc_mode_shuffle">Shuffle</string>
+    <string name="vlc_mode_repeat_off">Repeat Off</string>
+    <string name="vlc_mode_repeat_queue">Loop Queue</string>
+    <string name="vlc_mode_repeat_one">Loop One</string>
     <string name="vlc_mode_shuffle_on_cd">Shuffle: On</string>
     <string name="vlc_mode_shuffle_off_cd">Shuffle: Off</string>
     <string name="vlc_mode_repeat_off_cd">Repeat mode: Off. Tap for Loop Queue</string>

@@ -125,7 +125,7 @@ internal object DemoSimulationDefaults {
         timeSeconds = 142,
         lengthSeconds = 412,
         positionPercent = 142f / 412f,
-        volume = ((preserveVolumePercent / 100.0) * 256).toInt(),
+        volume = VlcStatus.percentToRawVolume(preserveVolumePercent),
         volumePercent = preserveVolumePercent,
         playbackRate = preserveRate,
         audioTracks = listOf(
@@ -166,7 +166,7 @@ internal object DemoSimulationDefaults {
         timeSeconds = 64,
         lengthSeconds = 275,
         positionPercent = 64f / 275f,
-        volume = ((preserveVolumePercent / 100.0) * 256).toInt(),
+        volume = VlcStatus.percentToRawVolume(preserveVolumePercent),
         volumePercent = preserveVolumePercent,
         playbackRate = preserveRate,
         audioTracks = listOf(
@@ -203,7 +203,7 @@ internal object DemoSimulationDefaults {
         timeSeconds = 0,
         lengthSeconds = 320,
         positionPercent = 0f,
-        volume = ((preserveVolumePercent / 100.0) * 256).toInt(),
+        volume = VlcStatus.percentToRawVolume(preserveVolumePercent),
         volumePercent = preserveVolumePercent,
         playbackRate = preserveRate,
         audioTracks = listOf(

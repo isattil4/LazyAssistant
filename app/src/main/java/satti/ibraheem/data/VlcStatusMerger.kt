@@ -9,7 +9,8 @@ internal object VlcStatusMerger {
         current: VlcStatus,
         incoming: VlcStatus,
         keepPendingVideoTools: Boolean,
-        keepPendingPlaybackModes: Boolean = false
+        keepPendingPlaybackModes: Boolean = false,
+        keepPendingVolume: Boolean = false
     ): VlcStatus {
         val hasMediaIdentity = current.title.isNotBlank() ||
             current.filename.isNotBlank() ||
@@ -52,7 +53,10 @@ internal object VlcStatusMerger {
 
         val applyPendingTools = keepPendingVideoTools && sameMedia
         val applyPendingModes = keepPendingPlaybackModes && incoming.isConnected
+        val applyPendingVolume = keepPendingVolume && incoming.isConnected
         return incoming.copy(
+            volume = if (applyPendingVolume) current.volume else incoming.volume,
+            volumePercent = if (applyPendingVolume) current.volumePercent else incoming.volumePercent,
             currentAudioTrackId = mergedAudioId,
             currentSubtitleTrackId = mergedSubtitleId,
             subtitleScalePercent = mergedScale.coerceIn(10, 500),

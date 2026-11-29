@@ -253,7 +253,6 @@ class MediaArtworkAndControlsTest {
         awaitCondition {
             recordedCommands == listOf(
                 "volume",
-                "volume",
                 "pl_random",
                 "pl_loop",
                 "pl_loop",
@@ -261,9 +260,99 @@ class MediaArtworkAndControlsTest {
                 "pl_repeat"
             )
         }
+        assertEquals(195, playbackRepo.vlcStatus.value.volumePercent)
         assertTrue(serverRandom)
         assertFalse(serverLoop)
         assertFalse(serverRepeat)
+    }
+
+    @Test
+    fun vlcVolume_roundTripsAllPercentages_withoutDrift_andCoalescesRapidSteps() = runBlocking {
+        // Every integer 0..200 must survive percent -> raw(0..512) -> percent with zero 1% drift
+        for (percent in 0..200) {
+            val raw = VlcStatus.percentToRawVolume(percent)
+            val parsedBack = VlcStatus.rawVolumeToPercent(raw)
+            assertEquals("Round-trip mismatch at $percent% (raw=$raw)", percent, parsedBack)
+        }
+
+        val recordedVolumeVals = CopyOnWriteArrayList<Int>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val valInt = req.url.queryParameter("val")?.toIntOrNull() ?: 256
+                if (req.url.encodedPath == "/vlc/command" && req.url.queryParameter("command") == "volume") {
+                    recordedVolumeVals.add(valInt)
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"state":"playing","volume":$valInt}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 43L,
+            name = "HTPC",
+            host = "192.168.1.43",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-43", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                volume = 256,
+                volumePercent = 100
+            )
+        )
+
+        // Rapid +5%, +5%, -5% -> settles at 105% with only 1 coalesced HTTP call (raw 269 -> 105%)
+        playbackRepo.stepVolume(5)
+        playbackRepo.stepVolume(5)
+        playbackRepo.stepVolume(-5)
+        assertEquals(105, playbackRepo.vlcStatus.value.volumePercent)
+
+        // Stale SSE snapshot while pending must NOT revert optimistic 105% back to 100%
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                volume = 256,
+                volumePercent = 100
+            )
+        )
+        assertEquals(105, playbackRepo.vlcStatus.value.volumePercent)
+
+        awaitCondition { recordedVolumeVals.size == 1 }
+        assertEquals(listOf(269), recordedVolumeVals.toList())
+        assertEquals(105, playbackRepo.vlcStatus.value.volumePercent)
+
+        // Step down -5% back to 100%, then -1% (99%) -> must stay 99% (never 98%)
+        playbackRepo.stepVolume(-5)
+        awaitCondition { recordedVolumeVals.size == 2 }
+        assertEquals(100, playbackRepo.vlcStatus.value.volumePercent)
+
+        playbackRepo.stepVolume(-1)
+        awaitCondition { recordedVolumeVals.size == 3 }
+        assertEquals(99, playbackRepo.vlcStatus.value.volumePercent)
+
+        // Step up +10% from 100% -> 110% (never 109%)
+        playbackRepo.setVolume(100)
+        awaitCondition { recordedVolumeVals.size == 4 }
+        playbackRepo.stepVolume(10)
+        awaitCondition { recordedVolumeVals.size == 5 }
+        assertEquals(110, playbackRepo.vlcStatus.value.volumePercent)
     }
 
     @Test
@@ -668,6 +757,7 @@ class MediaArtworkAndControlsTest {
         shuffleBtn.assertIsDisplayed()
         shuffleBtn.assertHeightIsAtLeast(48.dp)
         shuffleBtn.assertWidthIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Shuffle").assertIsDisplayed()
         shuffleBtn.performClick()
 
         val repeatBtn = composeRule.onNodeWithTag("vlc_repeat_mode_button")
@@ -676,19 +766,23 @@ class MediaArtworkAndControlsTest {
         repeatBtn.assertHeightIsAtLeast(48.dp)
         repeatBtn.assertWidthIsAtLeast(48.dp)
 
-        // Verify Off -> Loop Queue -> Loop One -> Off state descriptions
+        // Verify Off -> Loop Queue -> Loop One -> Off labels and state descriptions
+        composeRule.onNodeWithText("Repeat Off").assertIsDisplayed()
         repeatBtn.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")
         )
         repeatBtn.performClick()
+        composeRule.onNodeWithText("Loop Queue").assertIsDisplayed()
         repeatBtn.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Loop Queue")
         )
         repeatBtn.performClick()
+        composeRule.onNodeWithText("Loop One").assertIsDisplayed()
         repeatBtn.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Loop One")
         )
         repeatBtn.performClick()
+        composeRule.onNodeWithText("Repeat Off").assertIsDisplayed()
         repeatBtn.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")
         )
@@ -728,6 +822,8 @@ class MediaArtworkAndControlsTest {
 
         shuffleNode.assertHeightIsAtLeast(48.dp)
         repeatNode.assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Shuffle").assertIsDisplayed()
+        composeRule.onNodeWithText("Loop Queue").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Repeat mode: Loop Queue. Tap for Loop One")
             .assertIsDisplayed()
 

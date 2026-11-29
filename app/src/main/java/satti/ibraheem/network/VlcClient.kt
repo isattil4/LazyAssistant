@@ -442,7 +442,7 @@ class VlcClient(
             val length = json.optLong("length", 0L)
             val position = json.optDouble("position", 0.0).toFloat()
             val rawVolume = json.optInt("volume", 256)
-            val volumePercent = ((rawVolume / 256.0) * 100).toInt().coerceIn(0, 200)
+            val volumePercent = VlcStatus.rawVolumeToPercent(rawVolume)
             val isFullscreen = json.optBoolean("fullscreen", false)
             val rate = json.optDouble("rate", 1.0).toFloat()
 

@@ -3,6 +3,7 @@ package satti.ibraheem.data
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -91,6 +92,10 @@ class VlcPlaybackRepository internal constructor(
     private val pendingVideoToolsOps = AtomicInteger(0)
     private val playbackModeMutex = Mutex()
     private val pendingPlaybackModeOps = AtomicInteger(0)
+    private val volumeMutex = Mutex()
+    private val dispatchedVolumeSeq = AtomicLong(0L)
+    private val completedVolumeSeq = AtomicLong(0L)
+    private var vlcVolumeJob: Job? = null
 
     private val streamManager = VlcStreamManager(
         scope = scope,
@@ -247,7 +252,8 @@ class VlcPlaybackRepository internal constructor(
             current = _vlcStatus.value,
             incoming = status,
             keepPendingVideoTools = pendingVideoToolsOps.get() > 0,
-            keepPendingPlaybackModes = pendingPlaybackModeOps.get() > 0
+            keepPendingPlaybackModes = pendingPlaybackModeOps.get() > 0,
+            keepPendingVolume = dispatchedVolumeSeq.get() != completedVolumeSeq.get()
         )
 
         _vlcStatus.value = mergedStatus
@@ -520,9 +526,49 @@ class VlcPlaybackRepository internal constructor(
 
     fun setVolume(percent: Int) {
         val clamped = percent.coerceIn(0, 200)
-        val rawVlcVolume = ((clamped / 100.0) * 256).toInt()
+        val rawVlcVolume = VlcStatus.percentToRawVolume(clamped)
         _vlcStatus.update { it.copy(volumePercent = clamped, volume = rawVlcVolume) }
-        dispatchVlcCommand("volume", mapOf("val" to rawVlcVolume.toString()))
+        if (isSimulatedMode) return
+
+        val mySeq = dispatchedVolumeSeq.incrementAndGet()
+        vlcVolumeJob?.cancel()
+        vlcVolumeJob = scope.launch {
+            delay(55L)
+            var latestReturned: VlcStatus? = null
+            volumeMutex.withLock {
+                if (dispatchedVolumeSeq.get() != mySeq) return@withLock
+                val profile = resolveDefaultProfile()
+                if (profile == null) {
+                    completedVolumeSeq.set(mySeq)
+                    reportMissingProfile("volume")
+                    return@withLock
+                }
+                val (devId, devName) = ensureDeviceIdentity()
+                mediaRepo.sendCommand(
+                    profile = profile,
+                    command = "volume",
+                    params = mapOf("val" to rawVlcVolume.toString()),
+                    deviceId = devId,
+                    deviceName = devName
+                ).onSuccess { returnedStatus ->
+                    latestReturned = returnedStatus
+                }.onFailure { err ->
+                    reportVlcCommandFailure("volume", profile, err)
+                }
+                if (dispatchedVolumeSeq.get() == mySeq) {
+                    completedVolumeSeq.set(mySeq)
+                }
+            }
+            if (dispatchedVolumeSeq.get() == mySeq) {
+                latestReturned?.let { returned ->
+                    if (returned.errorMessage.isNullOrBlank() &&
+                        (!streamManager.isStreamActive() || !_vlcStatus.value.isConnected)
+                    ) {
+                        updateStatus(returned.copy(latencyMs = _vlcStatus.value.latencyMs))
+                    }
+                }
+            }
+        }
     }
 
     fun stepVolume(deltaPercent: Int) {

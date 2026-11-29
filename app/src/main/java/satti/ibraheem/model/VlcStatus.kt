@@ -1,5 +1,7 @@
 package satti.ibraheem.model
 
+import kotlin.math.roundToInt
+
 enum class PlaybackState {
     PLAYING,
     PAUSED,
@@ -156,6 +158,14 @@ data class VlcStatus(
         }
 
     companion object {
+        fun percentToRawVolume(percent: Int): Int {
+            return ((percent.coerceIn(0, 200) / 100.0) * 256.0).roundToInt().coerceIn(0, 512)
+        }
+
+        fun rawVolumeToPercent(rawVolume: Int): Int {
+            return ((rawVolume.coerceAtLeast(0) / 256.0) * 100.0).roundToInt().coerceIn(0, 200)
+        }
+
         fun formatDuration(seconds: Long): String {
             if (seconds <= 0) return "00:00"
             val hrs = seconds / 3600

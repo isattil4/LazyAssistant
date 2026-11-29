@@ -1,11 +1,6 @@
 package satti.ibraheem.ui.screens.vlc
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,21 +27,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +53,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private val VLC_SEEK_INTERVAL_PRESETS = listOf(5, 10, 15, 30, 60)
-private val INLINE_MODE_ICONS_MIN_WIDTH = 500.dp
+private val INLINE_MODE_CHIPS_MIN_WIDTH = 620.dp
 
 @Composable
 fun VlcPlayerControls(
@@ -88,21 +79,21 @@ fun VlcPlayerControls(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Main Transport Controls with adaptive icon-only Shuffle & Repeat/Loop placement
+        // Main Transport Controls with adaptive labeled Shuffle & Repeat/Loop placement
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val showModeIconsInline = maxWidth >= INLINE_MODE_ICONS_MIN_WIDTH
+            val showModeChipsInline = maxWidth >= INLINE_MODE_CHIPS_MIN_WIDTH
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showModeIconsInline) {
-                        VlcShuffleIconButton(
+                    if (showModeChipsInline) {
+                        VlcShuffleModeButton(
                             isEnabled = vlc.shuffleEnabled,
                             onClick = onToggleShuffle
                         )
@@ -205,30 +196,31 @@ fun VlcPlayerControls(
                         )
                     }
 
-                    if (showModeIconsInline) {
-                        VlcRepeatModeIconButton(
+                    if (showModeChipsInline) {
+                        VlcRepeatModeButton(
                             repeatMode = repeatMode,
                             onClick = onCycleRepeatMode
                         )
                     }
                 }
 
-                if (!showModeIconsInline) {
+                if (!showModeChipsInline) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(
-                            24.dp,
-                            Alignment.CenterHorizontally
-                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        VlcShuffleIconButton(
+                        VlcShuffleModeButton(
                             isEnabled = vlc.shuffleEnabled,
-                            onClick = onToggleShuffle
+                            onClick = onToggleShuffle,
+                            modifier = Modifier.weight(1f)
                         )
-                        VlcRepeatModeIconButton(
+                        VlcRepeatModeButton(
                             repeatMode = repeatMode,
-                            onClick = onCycleRepeatMode
+                            onClick = onCycleRepeatMode,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -282,121 +274,95 @@ fun VlcPlayerControls(
 }
 
 @Composable
-private fun VlcShuffleIconButton(
+private fun VlcShuffleModeButton(
     isEnabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val contentDesc = stringResource(
         if (isEnabled) R.string.vlc_mode_shuffle_on_cd else R.string.vlc_mode_shuffle_off_cd
     )
-    VlcPlaybackModeIconButton(
+    VlcControlChip(
+        label = stringResource(R.string.vlc_mode_shuffle),
         icon = Icons.Default.Shuffle,
-        contentDescription = contentDesc,
-        isActive = isEnabled,
-        activeTint = PulseCyan,
-        onClick = onClick,
-        modifier = Modifier
-            .semantics { toggleableState = ToggleableState(isEnabled) }
-            .testTag("vlc_shuffle_button")
+        isSelected = isEnabled,
+        selectedContainerColor = PulseCyan.copy(alpha = 0.22f),
+        selectedContentColor = PulseCyan,
+        unselectedContentColor = TextSecondaryDark,
+        shape = RoundedCornerShape(10.dp),
+        showSelectedBorder = true,
+        horizontalPadding = 12.dp,
+        fontSize = 11.sp,
+        selectableRole = Role.Checkbox,
+        useToggleSemantics = true,
+        modifier = modifier
+            .semantics { contentDescription = contentDesc }
+            .testTag("vlc_shuffle_button"),
+        onClick = onClick
     )
 }
 
 @Composable
-private fun VlcRepeatModeIconButton(
+private fun VlcRepeatModeButton(
     repeatMode: VlcRepeatMode,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val (icon, isActive, activeTint, cdRes, stateRes) = when (repeatMode) {
+    val spec = when (repeatMode) {
         VlcRepeatMode.OFF -> RepeatVisualSpec(
+            labelRes = R.string.vlc_mode_repeat_off,
             icon = Icons.Default.Repeat,
             isActive = false,
-            activeTint = TextSecondaryDark,
+            activeColor = TextSecondaryDark,
             cdRes = R.string.vlc_mode_repeat_off_cd,
             stateRes = R.string.vlc_mode_state_off
         )
         VlcRepeatMode.LOOP_QUEUE -> RepeatVisualSpec(
+            labelRes = R.string.vlc_mode_repeat_queue,
             icon = Icons.Default.Repeat,
             isActive = true,
-            activeTint = PulseCyan,
+            activeColor = PulseCyan,
             cdRes = R.string.vlc_mode_repeat_queue_cd,
             stateRes = R.string.vlc_mode_state_loop_queue
         )
         VlcRepeatMode.LOOP_ONE -> RepeatVisualSpec(
+            labelRes = R.string.vlc_mode_repeat_one,
             icon = Icons.Default.RepeatOne,
             isActive = true,
-            activeTint = PulseAmber,
+            activeColor = PulseAmber,
             cdRes = R.string.vlc_mode_repeat_one_cd,
             stateRes = R.string.vlc_mode_state_loop_one
         )
     }
-    val contentDesc = stringResource(cdRes)
-    val stateDesc = stringResource(stateRes)
+    val contentDesc = stringResource(spec.cdRes)
+    val stateDesc = stringResource(spec.stateRes)
 
-    VlcPlaybackModeIconButton(
-        icon = icon,
-        contentDescription = contentDesc,
-        isActive = isActive,
-        activeTint = activeTint,
-        onClick = onClick,
-        modifier = Modifier
-            .semantics { stateDescription = stateDesc }
-            .testTag("vlc_repeat_mode_button")
-    )
-}
-
-@Composable
-private fun VlcPlaybackModeIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    isActive: Boolean,
-    activeTint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val iconTint by animateColorAsState(
-        targetValue = if (isActive) activeTint else TextSecondaryDark,
-        animationSpec = tween(durationMillis = 180),
-        label = "vlc_mode_icon_tint"
-    )
-    val haloColor by animateColorAsState(
-        targetValue = if (isActive) activeTint.copy(alpha = 0.16f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 180),
-        label = "vlc_mode_halo_bg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isActive) activeTint.copy(alpha = 0.45f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 180),
-        label = "vlc_mode_halo_border"
-    )
-
-    IconButton(
-        onClick = onClick,
+    VlcControlChip(
+        label = stringResource(spec.labelRes),
+        icon = spec.icon,
+        isSelected = spec.isActive,
+        selectedContainerColor = spec.activeColor.copy(alpha = 0.22f),
+        selectedContentColor = spec.activeColor,
+        unselectedContentColor = TextSecondaryDark,
+        shape = RoundedCornerShape(10.dp),
+        showSelectedBorder = true,
+        horizontalPadding = 12.dp,
+        fontSize = 11.sp,
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .size(48.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(haloColor)
-                .border(1.dp, borderColor, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-    }
+            .semantics {
+                contentDescription = contentDesc
+                stateDescription = stateDesc
+            }
+            .testTag("vlc_repeat_mode_button"),
+        onClick = onClick
+    )
 }
 
 private data class RepeatVisualSpec(
+    val labelRes: Int,
     val icon: ImageVector,
     val isActive: Boolean,
-    val activeTint: Color,
+    val activeColor: Color,
     val cdRes: Int,
     val stateRes: Int
 )
