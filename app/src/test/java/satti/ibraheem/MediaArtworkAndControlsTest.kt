@@ -630,6 +630,89 @@ class MediaArtworkAndControlsTest {
     }
 
     @Test
+    fun remoteVolumeKeySession_vibratesOnlyAtStartAndEndOfHold_notDuringRepeats() {
+        val session = satti.ibraheem.util.RemoteVolumeKeySession()
+
+        // 1. Holding Volume Up on VLC tab: start vibrates, all repeats stay silent, release vibrates once
+        val downStart = session.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+            action = KeyEvent.ACTION_DOWN,
+            repeatCount = 0,
+            isEnabled = true,
+            currentTabName = "VLC",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.STEP_VLC_UP, downStart.action)
+        assertTrue(downStart.triggerHaptic)
+
+        for (repeat in 1..6) {
+            val repeatDecision = session.evaluate(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                action = KeyEvent.ACTION_DOWN,
+                repeatCount = repeat,
+                isEnabled = true,
+                currentTabName = "VLC",
+                hasBlockingOverlay = false,
+                hasActiveTarget = true
+            )
+            assertFalse("Repeat $repeat must not vibrate", repeatDecision.triggerHaptic)
+        }
+
+        val releaseEnd = session.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+            action = KeyEvent.ACTION_UP,
+            repeatCount = 0,
+            isEnabled = true,
+            currentTabName = "VLC",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.CONSUME_ONLY, releaseEnd.action)
+        assertTrue(releaseEnd.triggerHaptic)
+
+        // 2. Single short tap (no repeats): vibrates only at press start, not again on quick release
+        val tapDown = session.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+            action = KeyEvent.ACTION_DOWN,
+            repeatCount = 0,
+            isEnabled = true,
+            currentTabName = "DASHBOARD",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.STEP_SYSTEM_DOWN, tapDown.action)
+        assertTrue(tapDown.triggerHaptic)
+
+        val tapUp = session.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+            action = KeyEvent.ACTION_UP,
+            repeatCount = 0,
+            isEnabled = true,
+            currentTabName = "DASHBOARD",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertEquals(RemoteVolumeKeyAction.CONSUME_ONLY, tapUp.action)
+        assertFalse(tapUp.triggerHaptic)
+
+        // 3. Canceled key hold does not fire end vibration
+        session.evaluate(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 0, 0, true, "VLC", false, true)
+        session.evaluate(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 2, 0, true, "VLC", false, true)
+        val canceledUp = session.evaluate(
+            keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+            action = KeyEvent.ACTION_UP,
+            repeatCount = 0,
+            flags = KeyEvent.FLAG_CANCELED,
+            isEnabled = true,
+            currentTabName = "VLC",
+            hasBlockingOverlay = false,
+            hasActiveTarget = true
+        )
+        assertFalse(canceledUp.triggerHaptic)
+    }
+
+    @Test
     fun settingsDialog_hardwareVolumeKeyToggle_meetsTouchTargetAndToggles() {
         var toggledTo: Boolean? = null
         composeRule.setContent {

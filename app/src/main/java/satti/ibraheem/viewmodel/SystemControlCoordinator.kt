@@ -144,10 +144,12 @@ internal class SystemControlCoordinator(
         else -> "${action.title} timer expired"
     }
 
-    fun setSystemVolume(newVolume: Int) {
+    fun setSystemVolume(newVolume: Int, triggerHaptic: Boolean = true) {
         val clamped = newVolume.coerceIn(0, 100)
         onIncrementStateVersion()
-        onTriggerSliderTickHaptic()
+        if (triggerHaptic) {
+            onTriggerSliderTickHaptic()
+        }
         uiState.update { it.copy(systemAudio = it.systemAudio.copy(volume = clamped, isMuted = false)) }
 
         if (uiState.value.isSimulatedMode) return
@@ -164,9 +166,8 @@ internal class SystemControlCoordinator(
         }
     }
 
-    fun stepSystemVolume(delta: Int) {
-        onTriggerClickHaptic()
-        setSystemVolume(uiState.value.systemAudio.volume + delta)
+    fun stepSystemVolume(delta: Int, triggerHaptic: Boolean = true) {
+        setSystemVolume(uiState.value.systemAudio.volume + delta, triggerHaptic = triggerHaptic)
     }
 
     fun toggleSystemMute() {

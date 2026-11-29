@@ -64,7 +64,7 @@ import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.util.AppToast
 import satti.ibraheem.util.RemoteVolumeKeyAction
-import satti.ibraheem.util.RemoteVolumeKeyHandler
+import satti.ibraheem.util.RemoteVolumeKeySession
 import satti.ibraheem.viewmodel.LazyAssViewModel
 
 class MainActivity : ComponentActivity() {
@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private val pendingNavigateToVlc = mutableStateOf(false)
     private val pendingNavigateToDashboard = mutableStateOf(false)
     private var isModalOverlayOpen by mutableStateOf(false)
+    private val volumeKeySession = RemoteVolumeKeySession()
 
     companion object {
         private const val KEY_CURRENT_TAB_NAME = "lazyass_current_tab_name"
@@ -96,10 +97,11 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val state = viewModel.uiState.value
-        val decision = RemoteVolumeKeyHandler.evaluate(
+        val decision = volumeKeySession.evaluate(
             keyCode = event.keyCode,
             action = event.action,
             repeatCount = event.repeatCount,
+            flags = event.flags,
             isEnabled = state.volumeKeysControlRemote,
             currentTabName = state.currentTabName,
             hasBlockingOverlay = isModalOverlayOpen,
@@ -108,15 +110,20 @@ class MainActivity : ComponentActivity() {
         return when (decision.action) {
             RemoteVolumeKeyAction.STEP_SYSTEM_UP,
             RemoteVolumeKeyAction.STEP_SYSTEM_DOWN -> {
-                viewModel.stepSystemVolume(decision.deltaPercent)
+                viewModel.stepSystemVolume(decision.deltaPercent, triggerHaptic = decision.triggerHaptic)
                 true
             }
             RemoteVolumeKeyAction.STEP_VLC_UP,
             RemoteVolumeKeyAction.STEP_VLC_DOWN -> {
-                viewModel.vlcStepVolume(decision.deltaPercent)
+                viewModel.vlcStepVolume(decision.deltaPercent, triggerHaptic = decision.triggerHaptic)
                 true
             }
-            RemoteVolumeKeyAction.CONSUME_ONLY -> true
+            RemoteVolumeKeyAction.CONSUME_ONLY -> {
+                if (decision.triggerHaptic) {
+                    viewModel.triggerVolumeKeyHoldEndHaptic()
+                }
+                true
+            }
             RemoteVolumeKeyAction.PASS_THROUGH -> super.dispatchKeyEvent(event)
         }
     }

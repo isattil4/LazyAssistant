@@ -123,13 +123,17 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.seekPosition(fraction)
     }
 
-    fun setVolume(percent: Int) {
-        onTriggerSliderTickHaptic()
+    fun setVolume(percent: Int, triggerHaptic: Boolean = true) {
+        if (triggerHaptic) {
+            onTriggerSliderTickHaptic()
+        }
         vlcPlaybackRepo.setVolume(percent)
     }
 
-    fun stepVolume(deltaPercent: Int) {
-        onTriggerSliderTickHaptic()
+    fun stepVolume(deltaPercent: Int, triggerHaptic: Boolean = true) {
+        if (triggerHaptic) {
+            onTriggerSliderTickHaptic()
+        }
         vlcPlaybackRepo.stepVolume(deltaPercent)
     }
 

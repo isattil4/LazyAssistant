@@ -246,6 +246,10 @@ class LazyAssViewModel(
         }
     }
 
+    fun triggerVolumeKeyHoldEndHaptic() {
+        triggerSliderTickHaptic()
+    }
+
     fun triggerSuccessHaptic() {
         val state = _uiState.value
         if (state.hapticEnabled) {
@@ -488,7 +492,8 @@ class LazyAssViewModel(
 
     fun setSystemVolume(newVolume: Int) = systemControlCoordinator.setSystemVolume(newVolume)
 
-    fun stepSystemVolume(delta: Int) = systemControlCoordinator.stepSystemVolume(delta)
+    fun stepSystemVolume(delta: Int, triggerHaptic: Boolean = true) =
+        systemControlCoordinator.stepSystemVolume(delta, triggerHaptic)
 
     fun toggleSystemMute() = systemControlCoordinator.toggleSystemMute()
 
@@ -523,7 +528,8 @@ class LazyAssViewModel(
 
     fun vlcSetVolume(percent: Int) = vlcControlCoordinator.setVolume(percent)
 
-    fun vlcStepVolume(deltaPercent: Int) = vlcControlCoordinator.stepVolume(deltaPercent)
+    fun vlcStepVolume(deltaPercent: Int, triggerHaptic: Boolean = true) =
+        vlcControlCoordinator.stepVolume(deltaPercent, triggerHaptic)
 
     fun vlcToggleShuffle() = vlcControlCoordinator.toggleShuffle()
 
