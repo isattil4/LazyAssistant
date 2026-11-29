@@ -764,4 +764,8 @@
     <string name="qr_scan_use_camera">Use Camera</string>
     <string name="qr_scan_paste_code">Paste Code</string>
     <string name="qr_scan_camera_init_error">Camera initialization failed: %1$s</string>
+
+    <!-- Network Shift / Auto-Rebind -->
+    <string name="dashboard_find_moved_pc">Find PC on This Wi-Fi</string>
+    <string name="dashboard_finding_moved_pc">Searching Wi-Fi for PC...</string>
 </resources>

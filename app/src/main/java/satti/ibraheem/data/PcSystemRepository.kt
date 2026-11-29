@@ -20,6 +20,26 @@ class PcSystemRepository(
         return client.checkStatus(profile, deviceId, deviceName)
     }
 
+    suspend fun probeStatus(
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        expectedServerFingerprint: String? = null
+    ): CompanionStatusResult {
+        return client.probeStatus(
+            host = host,
+            port = port,
+            useHttps = useHttps,
+            authToken = authToken,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            expectedServerFingerprint = expectedServerFingerprint
+        )
+    }
+
     suspend fun checkCompanionUpdates(
         profile: PcProfile,
         deviceId: String = "",

@@ -64,6 +64,39 @@ class NetworkRefactorTest {
     }
 
     @Test
+    fun tofuCertStore_serverPinPersistence_andSafeMigrationForMovedHost() {
+        val oldHost = "192.168.1.42"
+        val newHost = "10.0.0.88"
+        val serverId = "srv-uuid-123456"
+        val certServer = FakeX509Certificate("server-cert-persistent".toByteArray())
+        val rogueCert = FakeX509Certificate("rogue-cert-moved".toByteArray())
+        val expectedFp = TofuCertStore.sha256Fingerprint(certServer)
+
+        assertTrue(TofuCertStore.verifyOrPin(oldHost, certServer))
+        TofuCertStore.recordServerPin(serverId, oldHost)
+        assertEquals(expectedFp, TofuCertStore.getServerFingerprint(serverId))
+
+        // Simulate verified PC moving to a new IP with the same server_id and certificate
+        TofuCertStore.migratePinForVerifiedServer(
+            serverId = serverId,
+            oldHost = oldHost,
+            newHost = newHost,
+            presentedCertFingerprint = expectedFp
+        )
+
+        assertEquals(expectedFp, TofuCertStore.getPinnedFingerprint(newHost))
+        assertEquals(expectedFp, TofuCertStore.getServerFingerprint(serverId))
+        // Strict verifyOrPin on newHost accepts the real cert and rejects a rogue cert
+        assertTrue(TofuCertStore.verifyOrPin(newHost, certServer))
+        assertFalse(TofuCertStore.verifyOrPin(newHost, rogueCert))
+
+        // Force reload from SharedPreferences by testing stored server_id key remains distinct from host pin
+        val prefs = context.getSharedPreferences("lazyass_tofu_certs", Context.MODE_PRIVATE)
+        assertEquals(expectedFp, prefs.getString("server_id:$serverId", null))
+        assertEquals(expectedFp, prefs.getString(newHost, null))
+    }
+
+    @Test
     fun companionHttpHelper_buildUrlWithQuery_urlEncodesSpecialCharacters() {
         val url = CompanionHttpHelper.buildUrlWithQuery(
             host = "192.168.1.10",

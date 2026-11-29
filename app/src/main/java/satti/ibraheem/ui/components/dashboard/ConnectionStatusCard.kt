@@ -22,18 +22,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.OsType
-import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -74,7 +71,8 @@ fun ConnectionStatusCard(
     onRefresh: () -> Unit,
     onWakeOnLan: () -> Unit,
     onChangeTarget: () -> Unit,
-    onOpenDetails: () -> Unit
+    onOpenDetails: () -> Unit,
+    onFindMovedPc: () -> Unit = {}
 ) {
     val profile = state.effectiveProfile
 
@@ -427,6 +425,48 @@ fun ConnectionStatusCard(
                 }
             }
 
+            // 1-tap Wi-Fi rebind action when companion is unreachable (handles SSID/IP changes)
+            if (!state.isSimulatedMode && profile != null && !state.isCompanionOnline) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = onFindMovedPc,
+                    enabled = !state.isSearchingMovedPc,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseCyan.copy(alpha = 0.18f),
+                        contentColor = PulseCyan
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("find_moved_pc_button")
+                ) {
+                    if (state.isSearchingMovedPc) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = PulseCyan,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(
+                            if (state.isSearchingMovedPc) R.string.dashboard_finding_moved_pc
+                            else R.string.dashboard_find_moved_pc
+                        ),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             // Wake-on-LAN quick action banner if target PC is offline and WOL is enabled for this profile
             if (!state.isCompanionOnline && profile?.isWolEnabled == true) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -455,94 +495,3 @@ fun ConnectionStatusCard(
         }
     }
 }
-
-@Composable
-fun ShutdownTimerBanner(
-    secondsRemaining: Int,
-    action: PowerAction = PowerAction.SHUTDOWN,
-    onCancel: () -> Unit
-) {
-    val mins = secondsRemaining / 60
-    val secs = secondsRemaining % 60
-    val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
-
-    val accentColor = if (action == PowerAction.RESTART) PulseCyan else PulseRose
-    val secondaryBorderColor = if (action == PowerAction.RESTART) Color(0xFF38BDF8) else PulseAmber
-    val actionIcon = if (action == PowerAction.RESTART) Icons.Default.RestartAlt else Icons.Default.PowerSettingsNew
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("shutdown_timer_banner"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = accentColor.copy(alpha = 0.15f)),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.horizontalGradient(listOf(accentColor, secondaryBorderColor)))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(accentColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = actionIcon,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = stringResource(R.string.dashboard_timer_scheduled, action.title),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor
-                        )
-                    )
-                    Text(
-                        text = stringResource(R.string.dashboard_timer_executing, formattedTime),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                }
-            }
-
-            Button(
-                onClick = onCancel,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCardBgElevated,
-                    contentColor = TextPrimaryDark
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("cancel_shutdown_button")
-            ) {
-                Icon(
-                    Icons.Default.Cancel,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.common_cancel), fontSize = 12.sp)
-            }
-        }
-    }
-}
-

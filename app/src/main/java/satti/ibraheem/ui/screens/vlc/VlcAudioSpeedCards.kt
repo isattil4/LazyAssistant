@@ -33,9 +33,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,14 +87,44 @@ internal fun VlcVolumeControlCard(
 ) {
     var localVolume by remember { mutableFloatStateOf(volumePercent.toFloat()) }
     var isUserDraggingVolume by remember { mutableStateOf(false) }
+    var pendingCommittedVolume by remember { mutableStateOf<Int?>(null) }
+    var pendingCommitSeq by remember { mutableIntStateOf(0) }
+    val latestVolumePercent by rememberUpdatedState(volumePercent)
 
-    LaunchedEffect(volumePercent) {
+    fun commitVolume(target: Int) {
+        val clamped = target.coerceIn(0, 200)
+        localVolume = clamped.toFloat()
+        pendingCommittedVolume = clamped
+        pendingCommitSeq += 1
+        isUserDraggingVolume = false
+        onSetVlcVolume(clamped)
+    }
+
+    LaunchedEffect(volumePercent, isUserDraggingVolume) {
         if (!isUserDraggingVolume) {
-            localVolume = volumePercent.toFloat()
+            val pending = pendingCommittedVolume
+            if (pending == null || volumePercent == pending) {
+                pendingCommittedVolume = null
+                localVolume = volumePercent.toFloat()
+            }
         }
     }
 
-    val displayVolume = if (isUserDraggingVolume) localVolume.roundToInt() else volumePercent
+    LaunchedEffect(pendingCommitSeq) {
+        if (pendingCommittedVolume != null) {
+            delay(450L)
+            pendingCommittedVolume = null
+            if (!isUserDraggingVolume) {
+                localVolume = latestVolumePercent.toFloat()
+            }
+        }
+    }
+
+    val displayVolume = when {
+        isUserDraggingVolume -> localVolume.roundToInt()
+        pendingCommittedVolume != null -> pendingCommittedVolume!!
+        else -> volumePercent
+    }
     val isBoosted = displayVolume > 100
     val accentColor = if (isBoosted) PulseRose else PulseAmber
 
@@ -173,8 +206,7 @@ internal fun VlcVolumeControlCard(
                     localVolume = it
                 },
                 onValueChangeFinished = {
-                    isUserDraggingVolume = false
-                    onSetVlcVolume(localVolume.roundToInt())
+                    commitVolume(localVolume.roundToInt())
                 },
                 valueRange = 0f..200f,
                 modifier = Modifier
@@ -204,9 +236,7 @@ internal fun VlcVolumeControlCard(
                         unselectedFontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            val newVol = (volumePercent + delta).coerceIn(0, 200)
-                            localVolume = newVol.toFloat()
-                            onSetVlcVolume(newVol)
+                            commitVolume(displayVolume + delta)
                         }
                     )
                 }
@@ -236,8 +266,7 @@ internal fun VlcVolumeControlCard(
                         selectableRole = Role.Tab,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            localVolume = vol.toFloat()
-                            onSetVlcVolume(vol)
+                            commitVolume(vol)
                         }
                     )
                 }

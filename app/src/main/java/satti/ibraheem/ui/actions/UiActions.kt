@@ -43,7 +43,8 @@ data class DashboardActions(
     val onCycleDemoVlc: () -> Unit = {},
     val onToggleDemoBrightnessSupported: () -> Unit = {},
     val onTriggerDemoTimer: () -> Unit = {},
-    val onResetDemoSession: () -> Unit = {}
+    val onResetDemoSession: () -> Unit = {},
+    val onFindMovedPc: () -> Unit = {}
 )
 
 @Immutable
@@ -84,7 +85,8 @@ data class VlcActions(
     val onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit = { _, _ -> },
     val onCancelEndAction: () -> Unit = {},
     val onCycleDemoVlc: () -> Unit = {},
-    val onExitDemo: () -> Unit = {}
+    val onExitDemo: () -> Unit = {},
+    val onFindMovedPc: () -> Unit = {}
 )
 
 @Immutable

@@ -85,6 +85,7 @@ fun ProfileEditDialog(
     var isDefault by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.isDefault ?: false) }
 
     var authToken by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.authToken ?: "") }
+    var discoveredServerId by rememberSaveable(initialProfile?.id) { mutableStateOf(initialProfile?.serverId ?: "") }
     var showAuthToken by rememberSaveable(initialProfile?.id) { mutableStateOf(false) }
     var hostError by rememberSaveable(initialProfile?.id) { mutableStateOf(false) }
 
@@ -185,6 +186,9 @@ fun ProfileEditDialog(
                         agentPort = pc.port.toString()
                         subnetPrefixLength = pc.subnetPrefixLength.toString()
                         osType = pc.osType
+                        if (pc.serverId.isNotBlank()) {
+                            discoveredServerId = pc.serverId
+                        }
                         autoConfiguredBanner = "${pc.hostname} (${pc.ip}/${pc.subnetPrefixLength})"
                         hostError = false
                     }
@@ -320,7 +324,8 @@ fun ProfileEditDialog(
                         authToken = authToken.trim(),
                         useHttps = true,
                         role = initialProfile?.role ?: "admin",
-                        subnetPrefixLength = validPrefix
+                        subnetPrefixLength = validPrefix,
+                        serverId = discoveredServerId
                     )
                     onSave(profile)
                     onDismiss()

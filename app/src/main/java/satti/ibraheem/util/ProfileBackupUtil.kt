@@ -33,6 +33,9 @@ object ProfileBackupUtil {
             item.put("useHttps", p.useHttps)
             item.put("role", p.role)
             item.put("subnetPrefixLength", p.subnetPrefixLength.coerceIn(1, 32))
+            if (p.serverId.isNotBlank()) {
+                item.put("serverId", p.serverId)
+            }
             array.put(item)
         }
         root.put("profiles", array)
@@ -98,7 +101,8 @@ object ProfileBackupUtil {
                         authToken = item.optString("authToken", ""),
                         useHttps = item.optBoolean("useHttps", true),
                         role = item.optString("role", "admin"),
-                        subnetPrefixLength = prefix
+                        subnetPrefixLength = prefix,
+                        serverId = item.optString("serverId", item.optString("server_id", "")).trim()
                     )
                 )
             }

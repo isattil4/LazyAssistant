@@ -16,6 +16,7 @@ import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.SystemBroadcastEvent
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.util.AppLogger
+import java.security.cert.X509Certificate
 
 data class CompanionStatusResult(
     val isOnline: Boolean,
@@ -35,7 +36,9 @@ data class CompanionStatusResult(
     val subnetPrefixLength: Int? = null,
     val serverVersion: String? = null,
     val apiVersion: Int? = null,
-    val availableUpdate: CompanionUpdateInfo? = null
+    val availableUpdate: CompanionUpdateInfo? = null,
+    val serverId: String = "",
+    val peerCertFingerprint: String? = null
 )
 
 data class CompanionUpdateInfo(
@@ -63,9 +66,52 @@ class PcCompanionClient(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
+    ): CompanionStatusResult = executeStatusCheck(
+        httpClient = client,
+        profile = profile,
+        deviceId = deviceId,
+        deviceName = deviceName,
+        logFailures = true
+    )
+
+    suspend fun probeStatus(
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        expectedServerFingerprint: String? = null
+    ): CompanionStatusResult {
+        val probeClient = NetworkClientProvider.createProbeClient(
+            expectedServerFingerprint = expectedServerFingerprint,
+            baseClient = client
+        )
+        val probeProfile = PcProfile(
+            name = host,
+            host = host,
+            agentPort = port,
+            useHttps = useHttps,
+            authToken = authToken
+        )
+        return executeStatusCheck(
+            httpClient = probeClient,
+            profile = probeProfile,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            logFailures = false
+        )
+    }
+
+    private suspend fun executeStatusCheck(
+        httpClient: OkHttpClient,
+        profile: PcProfile,
+        deviceId: String,
+        deviceName: String,
+        logFailures: Boolean
     ): CompanionStatusResult = withContext(Dispatchers.IO) {
         CompanionHttpHelper.executeGet(
-            client = client,
+            client = httpClient,
             host = profile.host,
             port = profile.agentPort,
             useHttps = profile.useHttps,
@@ -98,12 +144,17 @@ class PcCompanionClient(
                 json.optInt("api_version", -1).takeIf { it > 0 }
             } else null
             val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
+            val serverId = json.optString("server_id", "").trim()
+            val peerFp = (response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate)
+                ?.let { TofuCertStore.sha256Fingerprint(it) }
 
             val mismatch = if (isAuth && profile.authToken.isBlank()) {
                 "Server requires an Auth Token, but none is configured in your app profile."
             } else null
 
-            AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
+            if (logFailures) {
+                AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
+            }
             CompanionStatusResult(
                 isOnline = true,
                 latencyMs = elapsed,
@@ -120,7 +171,9 @@ class PcCompanionClient(
                 subnetPrefixLength = subnetPrefix,
                 serverVersion = serverVersion,
                 apiVersion = apiVersion,
-                availableUpdate = availableUpdate
+                availableUpdate = availableUpdate,
+                serverId = serverId,
+                peerCertFingerprint = peerFp
             )
         }.fold(
             onSuccess = { it },
@@ -139,7 +192,9 @@ class PcCompanionClient(
                     }
                     else -> {
                         val detail = err.message ?: "Connection error"
-                        AppLogger.w("PcClient", "GET /status failed for ${profile.host}: $detail")
+                        if (logFailures) {
+                            AppLogger.w("PcClient", "GET /status failed for ${profile.host}: $detail")
+                        }
                         val isSslChanged = err.cause is javax.net.ssl.SSLPeerUnverifiedException
                         CompanionStatusResult(
                             isOnline = false,
@@ -470,7 +525,8 @@ class PcCompanionClient(
                 deviceId = json.optString("device_id", deviceId),
                 deviceName = json.optString("device_name", deviceName),
                 role = json.optString("role", "guest"),
-                token = json.optString("token", "")
+                token = json.optString("token", ""),
+                serverId = json.optString("server_id", "").trim()
             )
         }
     }

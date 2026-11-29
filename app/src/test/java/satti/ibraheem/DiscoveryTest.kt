@@ -236,7 +236,7 @@ class DiscoveryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_4_5)
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
 
@@ -252,7 +252,83 @@ class DiscoveryTest {
             assertEquals("tok_migrated", row.authToken)
             assertEquals("AA:BB:CC:DD:EE:FF", row.macAddress)
             assertEquals(24, row.subnetPrefixLength)
+            assertEquals("", row.serverId)
             assertTrue(row.useHttps)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun testRoomMigration5To6AddsServerIdAndPreservesRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_5_6.db"
+        context.deleteDatabase(dbName)
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `pc_profiles` (
+                                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                `name` TEXT NOT NULL,
+                                `host` TEXT NOT NULL,
+                                `agentPort` INTEGER NOT NULL,
+                                `vlcPort` INTEGER NOT NULL,
+                                `vlcPassword` TEXT NOT NULL,
+                                `macAddress` TEXT NOT NULL,
+                                `isWolEnabled` INTEGER NOT NULL,
+                                `osType` TEXT NOT NULL,
+                                `isDefault` INTEGER NOT NULL,
+                                `authToken` TEXT NOT NULL,
+                                `useHttps` INTEGER NOT NULL,
+                                `role` TEXT NOT NULL,
+                                `subnetPrefixLength` INTEGER NOT NULL DEFAULT 24
+                            )
+                            """.trimIndent()
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                })
+                .build()
+        )
+        openHelper.writableDatabase.use { v5Db ->
+            v5Db.execSQL(
+                """
+                INSERT INTO `pc_profiles` (
+                    `id`, `name`, `host`, `agentPort`, `vlcPort`, `vlcPassword`,
+                    `macAddress`, `isWolEnabled`, `osType`, `isDefault`,
+                    `authToken`, `useHttps`, `role`, `subnetPrefixLength`
+                ) VALUES (
+                    7, 'Living Room HTPC', '10.0.1.25', 5000, 8080, 'pw',
+                    '11:22:33:44:55:66', 1, 'LINUX', 1,
+                    'tok_v5', 1, 'admin', 23
+                )
+                """.trimIndent()
+            )
+        }
+
+        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_5_6)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val allProfiles = kotlinx.coroutines.runBlocking {
+                migratedDb.pcProfileDao().getAllProfiles().first()
+            }
+            assertEquals(1, allProfiles.size)
+            val row = allProfiles.first()
+            assertEquals(7L, row.id)
+            assertEquals("Living Room HTPC", row.name)
+            assertEquals("10.0.1.25", row.host)
+            assertEquals(23, row.subnetPrefixLength)
+            assertEquals("", row.serverId)
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)
@@ -305,5 +381,76 @@ class DiscoveryTest {
         assertEquals(24, parsedLegacy[0].subnetPrefixLength)
         assertEquals("Legacy HTPC", parsedLegacy[0].name)
         assertEquals(OsType.LINUX, parsedLegacy[0].osType)
+        assertEquals("", parsedLegacy[0].serverId)
+
+        // serverId round-trip + snake_case server_id fallback in backup JSON
+        val withServerId = listOf(original.first().copy(serverId = "srv-uuid-roundtrip"))
+        val exportedWithSid = ProfileBackupUtil.exportToJson(withServerId)
+        val parsedWithSid = ProfileBackupUtil.parseFromJson(exportedWithSid).getOrThrow()
+        assertEquals("srv-uuid-roundtrip", parsedWithSid.first().serverId)
+
+        val snakeCaseBackup = legacyJson.replace(
+            "\"useHttps\": true",
+            "\"useHttps\": true,\n                  \"server_id\": \"srv-snake-case\""
+        )
+        val parsedSnake = ProfileBackupUtil.parseFromJson(snakeCaseBackup).getOrThrow()
+        assertEquals("srv-snake-case", parsedSnake.first().serverId)
+    }
+
+    @Test
+    fun testServerIdInBeaconQrAndSubnetCandidatePrioritization() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = NetworkDiscoveryManager(context)
+
+        val beaconPayload = """
+            {
+                "service": "lazyass",
+                "server_id": "pc-stable-uuid-99",
+                "hostname": "Media-Center",
+                "os": "windows",
+                "ip": "172.20.10.4",
+                "port": 5000,
+                "authenticated": true,
+                "subnet_prefix": 28
+            }
+        """.trimIndent()
+        val discovered = manager.parseDiscoveredPc(beaconPayload, "172.20.10.15")
+        assertNotNull(discovered)
+        assertEquals("pc-stable-uuid-99", discovered!!.serverId)
+        assertEquals("172.20.10.4", discovered.ip)
+
+        val qrObj = satti.ibraheem.util.QrConnectionPayload(
+            name = "Media-Center",
+            host = "172.20.10.4",
+            port = 5000,
+            role = "admin",
+            token = "tok_qr",
+            serverId = "pc-stable-uuid-99"
+        )
+        val parsedJsonQr = satti.ibraheem.util.QrConnectionPayload.fromString(qrObj.toJson())
+        assertNotNull(parsedJsonQr)
+        assertEquals("pc-stable-uuid-99", parsedJsonQr!!.serverId)
+        assertEquals("pc-stable-uuid-99", parsedJsonQr.toDomainProfile().serverId)
+
+        val parsedUriQr = satti.ibraheem.util.QrConnectionPayload.fromString(
+            "lazyass://connect?host=172.20.10.4&port=5000&role=guest&server_id=pc-uri-uuid"
+        )
+        assertNotNull(parsedUriQr)
+        assertEquals("pc-uri-uuid", parsedUriQr!!.serverId)
+
+        val localIp = java.net.InetAddress.getByName("192.168.50.105") as java.net.Inet4Address
+        val candidates = manager.computeSubnetCandidateHosts(
+            localIp = localIp,
+            subnetPrefixLength = 24,
+            excludeHost = "192.168.50.10"
+        )
+        assertEquals(252, candidates.size) // 254 usable - localIp - excludeHost
+        assertFalse(candidates.contains("192.168.50.105"))
+        assertFalse(candidates.contains("192.168.50.10"))
+        assertFalse(candidates.contains("192.168.50.0"))
+        assertFalse(candidates.contains("192.168.50.255"))
+        // Low DHCP leases (.2..60) should be prioritized ahead of far upper addresses (.250)
+        assertTrue(candidates.indexOf("192.168.50.2") < candidates.indexOf("192.168.50.250"))
+        assertTrue(candidates.indexOf("192.168.50.104") < candidates.indexOf("192.168.50.250"))
     }
 }

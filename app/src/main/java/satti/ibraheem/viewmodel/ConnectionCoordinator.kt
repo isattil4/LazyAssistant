@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.LazyAssPreferencesRepository
+import satti.ibraheem.data.PcDiscoveryRepository
 import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
 import satti.ibraheem.data.PcSystemRepository
@@ -41,7 +43,9 @@ internal class ConnectionCoordinator(
     private val onShowNotification: (String, Boolean) -> Unit,
     private val onPowerTimerScheduled: (PowerAction, Int) -> Unit = { _, _ -> },
     private val onPowerTimerCancelled: () -> Unit = {},
-    private val onSyncDemoOverride: (Boolean?) -> Unit = {}
+    private val onSyncDemoOverride: (Boolean?) -> Unit = {},
+    private val appContext: Context? = null,
+    private val discoveryRepo: PcDiscoveryRepository? = appContext?.let { PcDiscoveryRepository(it) }
 ) {
     private var pingJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -94,6 +98,25 @@ internal class ConnectionCoordinator(
         onTriggerErrorHaptic = onTriggerErrorHaptic,
         onShowNotification = onShowNotification
     )
+
+    private val hostRebindCoordinator: HostRebindCoordinator? = discoveryRepo?.let { repo ->
+        HostRebindCoordinator(
+            context = appContext,
+            scope = scope,
+            uiState = uiState,
+            isAppInForeground = isAppInForeground,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            discoveryRepo = repo,
+            vlcPlaybackRepo = vlcPlaybackRepo,
+            dao = dao,
+            onNetworkShifted = { refreshConnectionStatus(isManual = false) },
+            onRebindSucceeded = { _ -> refreshConnectionStatus(isManual = false) },
+            onTriggerSuccessHaptic = onTriggerSuccessHaptic,
+            onTriggerErrorHaptic = onTriggerErrorHaptic,
+            onShowNotification = onShowNotification
+        ).also { it.registerNetworkCallback() }
+    }
 
     fun profileStreamKey(profile: PcProfile): String =
         "${profile.id}|${profile.host}|${profile.agentPort}|${profile.useHttps}|${profile.authToken}"
@@ -191,6 +214,11 @@ internal class ConnectionCoordinator(
         val profile = uiState.value.selectedProfile ?: return
         TofuCertStore.clearPin(profile.host)
         refreshConnectionStatus(isManual = true)
+    }
+
+    fun findMovedPc() {
+        onTriggerClickHaptic()
+        hostRebindCoordinator?.findMovedPc()
     }
 
     fun checkForCompanionUpdate() {
@@ -400,10 +428,28 @@ internal class ConnectionCoordinator(
                 } else {
                     targetProfile.subnetPrefixLength
                 }
-                if (online && (resolvedRole != targetProfile.role || resolvedPrefix != targetProfile.subnetPrefixLength)) {
+                val resolvedServerId = if (online && statusResult.serverId.isNotBlank()) {
+                    statusResult.serverId
+                } else {
+                    targetProfile.serverId
+                }
+                if (online && resolvedServerId.isNotBlank()) {
+                    if (!statusResult.peerCertFingerprint.isNullOrBlank()) {
+                        TofuCertStore.recordServerFingerprint(resolvedServerId, statusResult.peerCertFingerprint)
+                    } else {
+                        TofuCertStore.recordServerPin(resolvedServerId, targetProfile.host)
+                    }
+                }
+                if (online && (
+                        resolvedRole != targetProfile.role ||
+                        resolvedPrefix != targetProfile.subnetPrefixLength ||
+                        resolvedServerId != targetProfile.serverId
+                    )
+                ) {
                     val updatedProfile = targetProfile.copy(
                         role = resolvedRole,
-                        subnetPrefixLength = resolvedPrefix
+                        subnetPrefixLength = resolvedPrefix,
+                        serverId = resolvedServerId
                     )
                     dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                     uiState.update { it.copy(selectedProfile = updatedProfile) }
@@ -450,6 +496,12 @@ internal class ConnectionCoordinator(
                     }
                 } else {
                     stopSystemEventStream()
+                    if (!statusResult.isAuthRejected && !statusResult.isRevoked) {
+                        hostRebindCoordinator?.onTargetUnreachable(
+                            profile = targetProfile,
+                            isManualRefresh = isManual
+                        )
+                    }
                 }
 
                 if (vlcRes.isConnected) {
@@ -659,6 +711,7 @@ internal class ConnectionCoordinator(
         pingJob?.cancel()
         heartbeatJob?.cancel()
         updateCheckJob?.cancel()
+        hostRebindCoordinator?.onCleared()
         pairingCoordinator.onCleared()
     }
 }

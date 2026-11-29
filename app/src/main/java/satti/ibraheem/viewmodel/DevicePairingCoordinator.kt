@@ -92,9 +92,14 @@ internal class DevicePairingCoordinator(
                 if (pairRes.token.isNotBlank()) {
                     prefsRepo.setDeviceToken(pairRes.token)
                 }
+                val resolvedServerId = pairRes.serverId.ifBlank { profile.serverId }
+                if (resolvedServerId.isNotBlank()) {
+                    TofuCertStore.recordServerPin(resolvedServerId, profile.host)
+                }
                 val updatedProfile = profile.copy(
                     authToken = newAuthToken,
-                    role = pairRes.role
+                    role = pairRes.role,
+                    serverId = resolvedServerId
                 )
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                 uiState.update {
@@ -122,21 +127,45 @@ internal class DevicePairingCoordinator(
 
             val existingList = dao.getAllProfiles().first()
             val baseDomain = payload.toDomainProfile()
-            val nameCount = existingList.count { it.name.startsWith(baseDomain.name) }
-            val uniqueName = if (nameCount > 0) {
-                "${baseDomain.name} (${payload.role.replaceFirstChar { it.uppercase() }}${if (nameCount > 1) " $nameCount" else ""})"
+            val existingByServerId = if (payload.serverId.isNotBlank()) {
+                existingList.firstOrNull { it.serverId == payload.serverId }
+            } else null
+
+            val (finalProfile, statusToast) = if (existingByServerId != null) {
+                val merged = existingByServerId.toDomain().copy(
+                    name = baseDomain.name.ifBlank { existingByServerId.name },
+                    host = baseDomain.host,
+                    agentPort = baseDomain.agentPort,
+                    vlcPort = if (payload.vlcPort > 0) payload.vlcPort else existingByServerId.vlcPort,
+                    useHttps = payload.useHttps,
+                    authToken = payload.token.ifBlank { existingByServerId.authToken },
+                    macAddress = payload.macAddress.ifBlank { existingByServerId.macAddress },
+                    isWolEnabled = payload.macAddress.isNotBlank() || existingByServerId.isWolEnabled,
+                    osType = baseDomain.osType,
+                    role = payload.role,
+                    subnetPrefixLength = baseDomain.subnetPrefixLength,
+                    serverId = payload.serverId
+                )
+                dao.updateProfile(PcProfileEntity.fromDomain(merged))
+                merged to "Updated & connected to ${merged.name} as ${payload.role.uppercase()}"
             } else {
-                baseDomain.name
+                val nameCount = existingList.count { it.name.startsWith(baseDomain.name) }
+                val uniqueName = if (nameCount > 0) {
+                    "${baseDomain.name} (${payload.role.replaceFirstChar { it.uppercase() }}${if (nameCount > 1) " $nameCount" else ""})"
+                } else {
+                    baseDomain.name
+                }
+                val profileToSave = baseDomain.copy(
+                    id = 0L,
+                    name = uniqueName,
+                    isDefault = existingList.isEmpty(),
+                    useHttps = payload.useHttps,
+                    role = payload.role
+                )
+                val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
+                val inserted = profileToSave.copy(id = newId)
+                inserted to "Added & connected to ${inserted.name} as ${payload.role.uppercase()}"
             }
-            val profileToSave = baseDomain.copy(
-                id = 0L,
-                name = uniqueName,
-                isDefault = existingList.isEmpty(),
-                useHttps = payload.useHttps,
-                role = payload.role
-            )
-            val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
-            val finalProfile = profileToSave.copy(id = newId)
 
             onResetTrackingForProfileSwitch()
             onSyncDemoOverride(false)
@@ -157,7 +186,7 @@ internal class DevicePairingCoordinator(
                 prefsRepo.setDeviceToken(payload.token)
             }
 
-            onShowNotification("Added & connected to ${finalProfile.name} as ${payload.role.uppercase()}", false)
+            onShowNotification(statusToast, false)
 
             val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
             if (payload.token.isBlank() || payload.pin.isNotBlank() || payload.sig.isNotBlank()) {

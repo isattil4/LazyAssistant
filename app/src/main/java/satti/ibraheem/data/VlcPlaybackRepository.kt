@@ -39,7 +39,8 @@ import satti.ibraheem.util.AppLogger
 
 class VlcPlaybackRepository internal constructor(
     private val appContext: Context,
-    private val mediaRepo: VlcMediaRepository = VlcMediaRepository()
+    private val mediaRepo: VlcMediaRepository = VlcMediaRepository(),
+    clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -92,10 +93,6 @@ class VlcPlaybackRepository internal constructor(
     private val pendingVideoToolsOps = AtomicInteger(0)
     private val playbackModeMutex = Mutex()
     private val pendingPlaybackModeOps = AtomicInteger(0)
-    private val volumeMutex = Mutex()
-    private val dispatchedVolumeSeq = AtomicLong(0L)
-    private val completedVolumeSeq = AtomicLong(0L)
-    private var vlcVolumeJob: Job? = null
 
     private val streamManager = VlcStreamManager(
         scope = scope,
@@ -104,6 +101,19 @@ class VlcPlaybackRepository internal constructor(
         currentStatus = { _vlcStatus.value },
         updateStatus = ::updateStatus,
         onEmitCommandError = { _commandErrors.tryEmit(it) }
+    )
+
+    private val volumeSynchronizer = VlcVolumeSynchronizer(
+        scope = scope,
+        mediaRepo = mediaRepo,
+        resolveDefaultProfile = ::resolveDefaultProfile,
+        ensureDeviceIdentity = ::ensureDeviceIdentity,
+        isStreamActive = { streamManager.isStreamActive() },
+        currentStatus = { _vlcStatus.value },
+        reportMissingProfile = ::reportMissingProfile,
+        reportCommandFailure = ::reportVlcCommandFailure,
+        applyReturnedStatus = ::updateStatus,
+        clockMs = clockMs
     )
     val reconnectionState: StateFlow<ReconnectionState> = streamManager.reconnectionState
 
@@ -208,14 +218,17 @@ class VlcPlaybackRepository internal constructor(
         isSimulatedMode = simulated
 
         if (simulated) {
+            volumeSynchronizer.reset()
             if (!wasSimulated) {
                 simulationController.onEnterSimulation()
             }
         } else {
             if (wasSimulated) {
+                volumeSynchronizer.reset()
                 simulationController.onExitSimulation()
                 updateStatus(VlcStatus())
             } else if (profileIdChanged) {
+                volumeSynchronizer.reset()
                 _playlist.value = emptyList()
                 _mediaBrowseResult.value = VlcMediaBrowseResult()
                 _isBrowsingMedia.value = false
@@ -253,7 +266,7 @@ class VlcPlaybackRepository internal constructor(
             incoming = status,
             keepPendingVideoTools = pendingVideoToolsOps.get() > 0,
             keepPendingPlaybackModes = pendingPlaybackModeOps.get() > 0,
-            keepPendingVolume = dispatchedVolumeSeq.get() != completedVolumeSeq.get()
+            keepPendingVolume = volumeSynchronizer.shouldKeepPendingVolume(status)
         )
 
         _vlcStatus.value = mergedStatus
@@ -528,47 +541,7 @@ class VlcPlaybackRepository internal constructor(
         val clamped = percent.coerceIn(0, 200)
         val rawVlcVolume = VlcStatus.percentToRawVolume(clamped)
         _vlcStatus.update { it.copy(volumePercent = clamped, volume = rawVlcVolume) }
-        if (isSimulatedMode) return
-
-        val mySeq = dispatchedVolumeSeq.incrementAndGet()
-        vlcVolumeJob?.cancel()
-        vlcVolumeJob = scope.launch {
-            delay(55L)
-            var latestReturned: VlcStatus? = null
-            volumeMutex.withLock {
-                if (dispatchedVolumeSeq.get() != mySeq) return@withLock
-                val profile = resolveDefaultProfile()
-                if (profile == null) {
-                    completedVolumeSeq.set(mySeq)
-                    reportMissingProfile("volume")
-                    return@withLock
-                }
-                val (devId, devName) = ensureDeviceIdentity()
-                mediaRepo.sendCommand(
-                    profile = profile,
-                    command = "volume",
-                    params = mapOf("val" to rawVlcVolume.toString()),
-                    deviceId = devId,
-                    deviceName = devName
-                ).onSuccess { returnedStatus ->
-                    latestReturned = returnedStatus
-                }.onFailure { err ->
-                    reportVlcCommandFailure("volume", profile, err)
-                }
-                if (dispatchedVolumeSeq.get() == mySeq) {
-                    completedVolumeSeq.set(mySeq)
-                }
-            }
-            if (dispatchedVolumeSeq.get() == mySeq) {
-                latestReturned?.let { returned ->
-                    if (returned.errorMessage.isNullOrBlank() &&
-                        (!streamManager.isStreamActive() || !_vlcStatus.value.isConnected)
-                    ) {
-                        updateStatus(returned.copy(latencyMs = _vlcStatus.value.latencyMs))
-                    }
-                }
-            }
-        }
+        volumeSynchronizer.setVolume(clamped, rawVlcVolume, isSimulatedMode)
     }
 
     fun stepVolume(deltaPercent: Int) {

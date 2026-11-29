@@ -231,7 +231,8 @@ class MainActivity : ComponentActivity() {
                         onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
                         onToggleDemoBrightnessSupported = { viewModel.toggleDemoBrightnessSupported() },
                         onTriggerDemoTimer = { viewModel.triggerDemoScheduledTimer() },
-                        onResetDemoSession = { viewModel.resetDemoSession() }
+                        onResetDemoSession = { viewModel.resetDemoSession() },
+                        onFindMovedPc = { viewModel.findMovedPc() }
                     )
                 }
 
@@ -275,7 +276,8 @@ class MainActivity : ComponentActivity() {
                         onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
                         onCancelEndAction = { viewModel.cancelVlcEndAction() },
                         onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
-                        onExitDemo = { viewModel.setDemoModeEnabled(false) }
+                        onExitDemo = { viewModel.setDemoModeEnabled(false) },
+                        onFindMovedPc = { viewModel.findMovedPc() }
                     )
                 }
 
@@ -497,6 +499,7 @@ class MainActivity : ComponentActivity() {
                             showConnectionDialog = false
                         },
                         onRetrustCert = { viewModel.retrustCurrentHostCert() },
+                        onFindMovedPc = { viewModel.findMovedPc() },
                         onDismiss = { showConnectionDialog = false }
                     )
                 }

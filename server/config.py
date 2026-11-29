@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 # =============================================================================
 # Paths, Constants, Logging & CLI Configuration
@@ -410,6 +411,7 @@ class ConfigStore:
             "update_policy": "notify",
             "update_manifest_url": "",
             "update_public_key": "",
+            "server_id": "",
         }
 
     @staticmethod
@@ -637,6 +639,19 @@ class RuntimeState:
             saved_pass = settings_init.get("vlc_password")
             self.vlc_password = str(saved_pass if saved_pass is not None else DEFAULT_VLC_PASSWORD)
 
+        env_server_id = (
+            os.environ.get("LAZY_ASSISTANT_SERVER_ID", "") or os.environ.get("LAZYASS_SERVER_ID", "")
+        ).strip()
+        saved_server_id = str(settings_init.get("server_id", "") or "").strip()
+        if env_server_id:
+            self.server_id = env_server_id
+        elif saved_server_id:
+            self.server_id = saved_server_id
+        else:
+            self.server_id = uuid.uuid4().hex
+            settings_init["server_id"] = self.server_id
+            store.save_settings(settings_init)
+
         self.current_active_ip = ""
         self.current_adapter_name = ""
         self.selected_adapter = None
@@ -645,6 +660,7 @@ class RuntimeState:
         self.state_version = 1
         self.is_connected = False
         self.last_connection_time = 0.0
+        self._discovery_burst_until = 0.0
         self.qr_cache = {"key": None, "ts": 0}
         self.active_clients = {}
         self.active_sse_clients = {}
@@ -695,9 +711,28 @@ class RuntimeState:
                     return True, idle_duration
             return self.is_connected, 0.0
 
-    def is_beacon_suppressed(self):
+    def trigger_discovery_burst(self, duration_sec=20.0):
         with self._lock:
-            return self.is_connected
+            self._discovery_burst_until = max(self._discovery_burst_until, time.time() + float(duration_sec))
+
+    def is_discovery_burst_active(self, now=None):
+        ts = time.time() if now is None else float(now)
+        with self._lock:
+            return ts < self._discovery_burst_until
+
+    def is_beacon_suppressed(self, now=None):
+        ts = time.time() if now is None else float(now)
+        with self._lock:
+            return bool(self.is_connected and ts >= self._discovery_burst_until)
+
+    def get_discovery_identity(self):
+        with self._lock:
+            return {
+                "server_id": self.server_id,
+                "port": self.port,
+                "use_https": self.active_use_https,
+                "authenticated": bool(self.auth_token),
+            }
 
     def record_client_activity(self, device_id, device_name, ip):
         now = time.time()

@@ -144,6 +144,7 @@ def register_web_routes(app):
             server_port = runtime_state.port
             auth_token = runtime_state.auth_token
             admin_pin = runtime_state.admin_pin
+            server_id = runtime_state.server_id
 
         secret = auth_token or admin_pin
         admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, secret)
@@ -152,6 +153,7 @@ def register_web_routes(app):
         admin_payload = {
             "type": "lazyass_connection",
             "v": 1,
+            "server_id": server_id,
             "name": platform.node() or "PC",
             "host": active_ip,
             "subnet_prefix": subnet_prefix,
@@ -167,6 +169,7 @@ def register_web_routes(app):
         guest_payload = {
             "type": "lazyass_connection",
             "v": 1,
+            "server_id": server_id,
             "name": platform.node() or "PC",
             "host": active_ip,
             "subnet_prefix": subnet_prefix,
@@ -180,6 +183,7 @@ def register_web_routes(app):
 
         resp = jsonify(
             {
+                "server_id": server_id,
                 "server_version": SERVER_VERSION,
                 "api_version": API_VERSION,
                 "hostname": platform.node(),

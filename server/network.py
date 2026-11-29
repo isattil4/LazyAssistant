@@ -15,6 +15,7 @@ from server.config import (
     CERT_FILE,
     CERT_RENEW_BEFORE_DAYS,
     DISCOVERY_PORT,
+    HOST_NAME,
     IDLE_RESTART_THRESHOLD,
     KEY_FILE,
     OS_NAME,
@@ -641,6 +642,7 @@ class NetworkDiscoveryService:
                                 runtime_state.ip_changed = True
                                 runtime_state.new_detected_ip = new_ip
                                 runtime_state.set_adapter(found)
+                                runtime_state.trigger_discovery_burst(20.0)
                                 logger.info("[Network Shift] Detected IP change: %s -> %s", prev_ip, new_ip)
                                 st["selected_adapter_ip"] = new_ip
                                 save_settings(st)
@@ -654,6 +656,24 @@ class NetworkDiscoveryService:
                     pass
 
         threading.Thread(target=monitor_worker, daemon=True).start()
+
+    @staticmethod
+    def build_discovery_payload(adapter_ip="", subnet_prefix=24):
+        identity = runtime_state.get_discovery_identity()
+        payload = {
+            "service": "lazyass",
+            "app": "Lazy Assistant",
+            "server_id": identity["server_id"],
+            "hostname": HOST_NAME,
+            "os": OS_NAME,
+            "port": identity["port"],
+            "use_https": identity["use_https"],
+            "authenticated": identity["authenticated"],
+            "subnet_prefix": AdapterManager._clamp_prefix(subnet_prefix),
+        }
+        if adapter_ip:
+            payload["ip"] = adapter_ip
+        return payload
 
     @staticmethod
     def start_discovery_beacon(initial_adapter=None):
@@ -706,16 +726,15 @@ class NetworkDiscoveryService:
                             idle_sec / 3600.0,
                         )
 
-                    with runtime_state._lock:
-                        port = runtime_state.port
-
-                    payload_dict = {"service": "lazyass", "port": port, "subnet_prefix": subnet_prefix}
-                    if adapter_ip:
-                        payload_dict["ip"] = adapter_ip
+                    payload_dict = NetworkDiscoveryService.build_discovery_payload(
+                        adapter_ip=adapter_ip,
+                        subnet_prefix=subnet_prefix,
+                    )
                     payload_bytes = json.dumps(payload_dict).encode("utf-8")
 
-                    if not runtime_state.is_beacon_suppressed():
-                        if now - last_broadcast_time >= 3.0:
+                    if not runtime_state.is_beacon_suppressed(now):
+                        cadence = 1.5 if runtime_state.is_discovery_burst_active(now) else 3.0
+                        if now - last_broadcast_time >= cadence:
                             for target_ip in broadcast_targets:
                                 try:
                                     sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))

@@ -174,7 +174,8 @@ fun DashboardScreen(
                         onRefresh = actions.onRefreshConnection,
                         onWakeOnLan = actions.onSendWakeOnLan,
                         onChangeTarget = actions.onNavigateToProfiles,
-                        onOpenDetails = actions.onOpenConnectionDetails
+                        onOpenDetails = actions.onOpenConnectionDetails,
+                        onFindMovedPc = actions.onFindMovedPc
                     )
                 }
 

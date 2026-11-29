@@ -32,7 +32,8 @@ data class QrConnectionPayload(
     val osType: String = "WINDOWS",
     val ts: Long = 0L,
     val sig: String = "",
-    val subnetPrefixLength: Int = 24
+    val subnetPrefixLength: Int = 24,
+    val serverId: String = ""
 ) {
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
 
@@ -54,6 +55,7 @@ data class QrConnectionPayload(
             put("os", osType)
             if (ts > 0L) put("ts", ts)
             if (sig.isNotBlank()) put("sig", sig)
+            if (serverId.isNotBlank()) put("server_id", serverId)
         }.toString()
     }
 
@@ -75,7 +77,8 @@ data class QrConnectionPayload(
             isWolEnabled = macAddress.isNotBlank(),
             osType = detectedOs,
             role = role,
-            subnetPrefixLength = subnetPrefixLength.coerceIn(1, 32)
+            subnetPrefixLength = subnetPrefixLength.coerceIn(1, 32),
+            serverId = serverId
         )
     }
 
@@ -109,7 +112,8 @@ data class QrConnectionPayload(
                 osType = profile.osType.name,
                 ts = ts,
                 sig = calculatedSig,
-                subnetPrefixLength = profile.subnetPrefixLength.coerceIn(1, 32)
+                subnetPrefixLength = profile.subnetPrefixLength.coerceIn(1, 32),
+                serverId = profile.serverId
             )
         }
 
@@ -123,6 +127,7 @@ data class QrConnectionPayload(
                     val useHttps = json.optBoolean("https", true)
                     val rawPrefix = json.optInt("subnet_prefix", 24)
                     val prefix = if (rawPrefix in 1..32) rawPrefix else 24
+                    val parsedServerId = json.optString("server_id", json.optString("serverId", "")).trim()
                     QrConnectionPayload(
                         name = json.optString("name", "Remote PC"),
                         host = host,
@@ -137,7 +142,8 @@ data class QrConnectionPayload(
                         osType = json.optString("os", "WINDOWS"),
                         ts = json.optLong("ts", 0L),
                         sig = json.optString("sig", ""),
-                        subnetPrefixLength = prefix
+                        subnetPrefixLength = prefix,
+                        serverId = parsedServerId
                     )
                 } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
                     val uri = trimmed.toUri()
@@ -155,6 +161,7 @@ data class QrConnectionPayload(
                         uri.scheme?.equals("https", ignoreCase = true) ?: true
                     }
                     val prefix = uri.getQueryParameter("subnet_prefix")?.toIntOrNull()?.takeIf { it in 1..32 } ?: 24
+                    val parsedServerId = (uri.getQueryParameter("server_id") ?: uri.getQueryParameter("serverId") ?: "").trim()
                     QrConnectionPayload(
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
@@ -169,7 +176,8 @@ data class QrConnectionPayload(
                         osType = uri.getQueryParameter("os") ?: "WINDOWS",
                         ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,
                         sig = uri.getQueryParameter("sig") ?: "",
-                        subnetPrefixLength = prefix
+                        subnetPrefixLength = prefix,
+                        serverId = parsedServerId
                     )
                 } else {
                     null

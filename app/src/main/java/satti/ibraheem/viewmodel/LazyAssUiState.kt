@@ -42,6 +42,7 @@ data class LazyAssUiState(
     val vlcLatencyMs: Long? = null,
     val isCheckingConnection: Boolean = false,
     val isManualRefreshing: Boolean = false,
+    val isSearchingMovedPc: Boolean = false,
     val lastCheckedTimestamp: Long? = null,
     val connectionError: String? = null,
     val modeMismatchWarning: String? = null,

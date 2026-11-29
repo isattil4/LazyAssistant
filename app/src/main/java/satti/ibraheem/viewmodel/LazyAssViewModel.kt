@@ -84,7 +84,8 @@ class LazyAssViewModel(
         },
         onSyncDemoOverride = { overrideValue ->
             demoSessionOverride = overrideValue
-        }
+        },
+        appContext = application
     )
 
     private val vlcControlCoordinator = VlcControlCoordinator(
@@ -432,6 +433,8 @@ class LazyAssViewModel(
     }
 
     fun retrustCurrentHostCert() = connectionCoordinator.retrustCurrentHostCert()
+
+    fun findMovedPc() = connectionCoordinator.findMovedPc()
 
     fun refreshConnectionStatus(isManual: Boolean = false) =
         connectionCoordinator.refreshConnectionStatus(isManual)

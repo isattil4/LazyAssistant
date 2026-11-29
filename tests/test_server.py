@@ -2256,6 +2256,97 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertIn(f'?: {android_code + 1}', (tmp_root / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
             self.assertIn('?: "1.1.0"', (tmp_root / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
 
+    def test_server_id_persistence_exposure_and_discovery_burst(self):
+        import time
+        from server.auth import verify_qr_signature
+        from server.config import ConfigStore, RuntimeState, cli_args
+        from server.network import NetworkDiscoveryService
+
+        # 1. Fresh settings generate a stable server_id that survives reload in a new RuntimeState
+        with tempfile.TemporaryDirectory() as tmp:
+            store1 = ConfigStore(os.path.join(tmp, "clients.json"), os.path.join(tmp, "settings.json"))
+            rs1 = RuntimeState(cli_args, store1)
+            self.assertTrue(bool(rs1.server_id))
+            self.assertGreaterEqual(len(rs1.server_id), 16)
+
+            store2 = ConfigStore(os.path.join(tmp, "clients.json"), os.path.join(tmp, "settings.json"))
+            rs2 = RuntimeState(cli_args, store2)
+            self.assertEqual(rs1.server_id, rs2.server_id)
+
+        # 2. /health, /status, /pair, /api/web/state, QR payloads, and UDP discovery expose matching server_id
+        expected_sid = runtime_state.server_id
+        self.assertTrue(bool(expected_sid))
+
+        health_json = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.55"}).get_json()
+        self.assertEqual(health_json["server_id"], expected_sid)
+
+        pair_resp = self.client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "sid-dev-1", "device_name": "PixelSid"},
+            environ_base={"REMOTE_ADDR": "192.168.1.55"},
+        )
+        self.assertEqual(pair_resp.status_code, 200)
+        pair_json = pair_resp.get_json()
+        self.assertEqual(pair_json["server_id"], expected_sid)
+
+        status_json = self.client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {pair_json['token']}", "X-LazyAssistant-Device-Id": "sid-dev-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.55"},
+        ).get_json()
+        self.assertEqual(status_json["server_id"], expected_sid)
+
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        self.assertEqual(web_state["server_id"], expected_sid)
+        admin_qr = json.loads(web_state["admin_qr"])
+        guest_qr = json.loads(web_state["guest_qr"])
+        self.assertEqual(admin_qr["server_id"], expected_sid)
+        self.assertEqual(guest_qr["server_id"], expected_sid)
+        self.assertTrue(
+            verify_qr_signature(
+                admin_qr["role"],
+                admin_qr["ts"],
+                admin_qr["sig"],
+                admin_qr["host"],
+                admin_qr["port"],
+            )
+        )
+        self.assertTrue(
+            verify_qr_signature(
+                guest_qr["role"],
+                guest_qr["ts"],
+                guest_qr["sig"],
+                guest_qr["host"],
+                guest_qr["port"],
+            )
+        )
+
+        beacon = NetworkDiscoveryService.build_discovery_payload(adapter_ip="192.168.1.88", subnet_prefix=24)
+        self.assertEqual(beacon["server_id"], expected_sid)
+        self.assertEqual(beacon["ip"], "192.168.1.88")
+
+        # 3. Discovery burst temporarily overrides idle suppression
+        with runtime_state._lock:
+            orig_conn = runtime_state.is_connected
+            orig_burst = runtime_state._discovery_burst_until
+        try:
+            with runtime_state._lock:
+                runtime_state.is_connected = True
+                runtime_state._discovery_burst_until = 0.0
+            now = time.time()
+            self.assertFalse(runtime_state.is_discovery_burst_active(now))
+            self.assertTrue(runtime_state.is_beacon_suppressed(now))
+
+            runtime_state.trigger_discovery_burst(20.0)
+            now_after = time.time()
+            self.assertTrue(runtime_state.is_discovery_burst_active(now_after))
+            self.assertFalse(runtime_state.is_beacon_suppressed(now_after))
+            self.assertFalse(runtime_state.is_discovery_burst_active(now_after + 25.0))
+        finally:
+            with runtime_state._lock:
+                runtime_state.is_connected = orig_conn
+                runtime_state._discovery_burst_until = orig_burst
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.OsType
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
@@ -128,6 +129,78 @@ class NetworkDiscoveryManager(private val context: Context) {
         foundPcs.values.toList()
     }
 
+    fun getActiveSubnetCandidateHosts(
+        subnetPrefixLengthHint: Int = 24,
+        excludeHost: String = ""
+    ): List<String> {
+        val candidates = linkedSetOf<String>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                for (ifAddr in iface.interfaceAddresses) {
+                    val v4 = ifAddr.address as? Inet4Address ?: continue
+                    if (v4.isLoopbackAddress || v4.isLinkLocalAddress) continue
+                    val rawPrefix = ifAddr.networkPrefixLength.toInt()
+                    val effectivePrefix = if (rawPrefix in 16..30) {
+                        rawPrefix
+                    } else {
+                        subnetPrefixLengthHint.coerceIn(16, 30)
+                    }
+                    candidates.addAll(computeSubnetCandidateHosts(v4, effectivePrefix, excludeHost))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return candidates.toList()
+    }
+
+    internal fun computeSubnetCandidateHosts(
+        localIp: Inet4Address,
+        subnetPrefixLength: Int,
+        excludeHost: String = ""
+    ): List<String> {
+        val addrBytes = localIp.address
+        val localInt = ((addrBytes[0].toInt() and 0xFF) shl 24) or
+            ((addrBytes[1].toInt() and 0xFF) shl 16) or
+            ((addrBytes[2].toInt() and 0xFF) shl 8) or
+            (addrBytes[3].toInt() and 0xFF)
+
+        // Cap scan span to at most a /24 neighborhood around localIp (up to 253 hosts)
+        val effectivePrefix = subnetPrefixLength.coerceIn(24, 30)
+        val hostBits = 32 - effectivePrefix
+        val blockSize = 1 shl hostBits
+        if (blockSize <= 2) return emptyList()
+
+        val mask = -1 shl hostBits
+        val network = localInt and mask
+        val broadcast = network or (blockSize - 1)
+
+        val rawHosts = (1 until blockSize - 1).mapNotNull { offset ->
+            val ipInt = network + offset
+            if (ipInt == localInt || ipInt == network || ipInt == broadcast) return@mapNotNull null
+            val hostStr = "${(ipInt ushr 24) and 0xFF}.${(ipInt ushr 16) and 0xFF}.${(ipInt ushr 8) and 0xFF}.${ipInt and 0xFF}"
+            if (hostStr == excludeHost) null else (ipInt to hostStr)
+        }
+
+        // Prioritize DHCP router-adjacent low leases (.2..60) and addresses close to the phone's IP
+        val prioritized = rawHosts.sortedWith(
+            compareBy<Pair<Int, String>>(
+                { (ipInt, _) ->
+                    val lastOctet = ipInt and 0xFF
+                    when {
+                        lastOctet in 2..60 -> 0
+                        kotlin.math.abs(ipInt - localInt) <= 32 -> 1
+                        else -> 2
+                    }
+                },
+                { (ipInt, _) -> kotlin.math.abs(ipInt - localInt) }
+            )
+        )
+        return prioritized.map { it.second }
+    }
+
     internal fun parseDiscoveredPc(payload: String, senderIp: String): DiscoveredPc? {
         try {
             val json = JSONObject(payload)
@@ -153,6 +226,7 @@ class NetworkDiscoveryManager(private val context: Context) {
                 val authenticated = json.optBoolean("authenticated", false)
                 val rawPrefix = json.optInt("subnet_prefix", 24)
                 val subnetPrefix = if (rawPrefix in 1..32) rawPrefix else 24
+                val serverId = json.optString("server_id", "").trim()
 
                 return DiscoveredPc(
                     ip = targetIp,
@@ -160,7 +234,8 @@ class NetworkDiscoveryManager(private val context: Context) {
                     osType = osType,
                     port = port,
                     isAuthenticated = authenticated,
-                    subnetPrefixLength = subnetPrefix
+                    subnetPrefixLength = subnetPrefix,
+                    serverId = serverId
                 )
             }
         } catch (_: Exception) {

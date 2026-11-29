@@ -189,7 +189,10 @@ fun VlcScreen(
                     onOpenMediaBrowser = {
                         actions.onBrowseMedia(null)
                         showMediaBrowserSheet = true
-                    }
+                    },
+                    isCompanionOnline = state.isCompanionOnline || state.isSimulatedMode,
+                    isSearchingMovedPc = state.isSearchingMovedPc,
+                    onFindMovedPc = actions.onFindMovedPc
                 )
             }
         }

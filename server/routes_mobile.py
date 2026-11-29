@@ -76,6 +76,7 @@ def register_mobile_routes(app):
             {
                 "status": "ok",
                 "app": "Lazy Assistant",
+                "server_id": runtime_state.server_id,
                 "server_version": SERVER_VERSION,
                 "api_version": API_VERSION,
                 "state_version": runtime_state.get_state_version(),
@@ -104,6 +105,7 @@ def register_mobile_routes(app):
         status_payload = {
             "status": "online",
             "app": "Lazy Assistant",
+            "server_id": runtime_state.server_id,
             "server_version": SERVER_VERSION,
             "api_version": API_VERSION,
             "hostname": HOST_NAME,
@@ -301,6 +303,7 @@ def register_mobile_routes(app):
         return jsonify(
             {
                 "status": "paired",
+                "server_id": runtime_state.server_id,
                 "device_id": dev_id,
                 "device_name": dev_name,
                 "role": role,
