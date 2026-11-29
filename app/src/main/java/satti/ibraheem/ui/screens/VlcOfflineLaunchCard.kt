@@ -9,18 +9,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,7 +31,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.FindMovedPcButton
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -159,42 +158,13 @@ fun VlcOfflineLaunchCard(
             }
 
             if (hasSelectedProfile && !isCompanionOnline) {
-                FilledTonalButton(
+                FindMovedPcButton(
+                    isSearching = isSearchingMovedPc,
                     onClick = onFindMovedPc,
-                    enabled = !isSearchingMovedPc,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = PulseCyan.copy(alpha = 0.18f),
-                        contentColor = PulseCyan
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("vlc_find_moved_pc_button")
-                ) {
-                    if (isSearchingMovedPc) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = PulseCyan,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (isSearchingMovedPc) R.string.dashboard_finding_moved_pc
-                            else R.string.dashboard_find_moved_pc
-                        ),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
+                    testTag = "vlc_find_moved_pc_button",
+                    cornerRadius = 12.dp,
+                    fontSize = 13.sp
+                )
             }
         }
     }

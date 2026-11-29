@@ -25,13 +25,11 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import satti.ibraheem.ui.components.FindMovedPcButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -428,43 +427,11 @@ fun ConnectionStatusCard(
             // 1-tap Wi-Fi rebind action when companion is unreachable (handles SSID/IP changes)
             if (!state.isSimulatedMode && profile != null && !state.isCompanionOnline) {
                 Spacer(modifier = Modifier.height(10.dp))
-                FilledTonalButton(
+                FindMovedPcButton(
+                    isSearching = state.isSearchingMovedPc,
                     onClick = onFindMovedPc,
-                    enabled = !state.isSearchingMovedPc,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = PulseCyan.copy(alpha = 0.18f),
-                        contentColor = PulseCyan
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("find_moved_pc_button")
-                ) {
-                    if (state.isSearchingMovedPc) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = PulseCyan,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (state.isSearchingMovedPc) R.string.dashboard_finding_moved_pc
-                            else R.string.dashboard_find_moved_pc
-                        ),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    testTag = "find_moved_pc_button"
+                )
             }
 
             // Wake-on-LAN quick action banner if target PC is offline and WOL is enabled for this profile

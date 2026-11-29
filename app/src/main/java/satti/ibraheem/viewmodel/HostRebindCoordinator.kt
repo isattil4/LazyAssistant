@@ -180,9 +180,10 @@ internal class HostRebindCoordinator(
 
             // Phase 1: UDP broadcast discovery + PC IP-shift burst beacons
             val discovered = discoveryRepo.scanForPcs(timeoutMs = if (isManual) 2400L else 1800L)
-            val udpMatch = probeUdpCandidates(
+            val udpTargets = buildUdpProbeTargets(profile, discovered, includeCurrentHost = isManual)
+            val udpMatch = probeCandidatesConcurrently(
                 profile = profile,
-                discovered = discovered,
+                targets = udpTargets,
                 devId = devId,
                 devName = devName,
                 expectedFp = expectedFp
@@ -198,9 +199,9 @@ internal class HostRebindCoordinator(
                 excludeHost = profile.host
             )
             if (subnetHosts.isNotEmpty()) {
-                val subnetMatch = probeSubnetCandidates(
+                val subnetMatch = probeCandidatesConcurrently(
                     profile = profile,
-                    candidateHosts = subnetHosts,
+                    targets = subnetHosts.map { it to profile.agentPort },
                     devId = devId,
                     devName = devName,
                     expectedFp = expectedFp
@@ -216,14 +217,12 @@ internal class HostRebindCoordinator(
         }
     }
 
-    private suspend fun probeUdpCandidates(
+    private fun buildUdpProbeTargets(
         profile: PcProfile,
         discovered: List<DiscoveredPc>,
-        devId: String,
-        devName: String,
-        expectedFp: String?
-    ): VerifiedMatch? {
-        if (discovered.isEmpty()) return null
+        includeCurrentHost: Boolean
+    ): List<Pair<String, Int>> {
+        if (discovered.isEmpty()) return emptyList()
         val ordered = if (profile.serverId.isNotBlank()) {
             val exact = discovered.filter { it.serverId == profile.serverId }
             val legacy = discovered.filter { it.serverId.isBlank() }
@@ -231,40 +230,30 @@ internal class HostRebindCoordinator(
         } else {
             discovered
         }
-
-        for (pc in ordered) {
-            val port = pc.port.takeIf { it in 1..65535 } ?: profile.agentPort
-            val status = systemRepo.probeStatus(
-                host = pc.ip,
-                port = port,
-                useHttps = profile.useHttps,
-                authToken = profile.authToken,
-                deviceId = devId,
-                deviceName = devName,
-                expectedServerFingerprint = expectedFp
-            )
-            if (isVerifiedCandidateMatch(profile, status)) {
-                return VerifiedMatch(host = pc.ip, port = port, status = status)
+        return ordered
+            .map { pc -> pc.ip to (pc.port.takeIf { it in 1..65535 } ?: profile.agentPort) }
+            .distinct()
+            .filter { (host, port) ->
+                includeCurrentHost || host != profile.host || port != profile.agentPort
             }
-        }
-        return null
     }
 
-    private suspend fun probeSubnetCandidates(
+    private suspend fun probeCandidatesConcurrently(
         profile: PcProfile,
-        candidateHosts: List<String>,
+        targets: List<Pair<String, Int>>,
         devId: String,
         devName: String,
         expectedFp: String?
     ): VerifiedMatch? {
+        if (targets.isEmpty()) return null
         val probeScopeJob = SupervisorJob()
         val probeScope = CoroutineScope(scope.coroutineContext + probeScopeJob)
         val semaphore = Semaphore(SUBNET_PROBE_CONCURRENCY)
         val matchDeferred = CompletableDeferred<VerifiedMatch?>()
-        val remaining = AtomicInteger(candidateHosts.size)
+        val remaining = AtomicInteger(targets.size)
 
         try {
-            for (host in candidateHosts) {
+            for ((host, port) in targets) {
                 if (matchDeferred.isCompleted || !probeScope.isActive) {
                     if (remaining.decrementAndGet() == 0) {
                         matchDeferred.complete(null)
@@ -277,7 +266,7 @@ internal class HostRebindCoordinator(
                             if (matchDeferred.isCompleted || !isActive) return@withPermit
                             val status = systemRepo.probeStatus(
                                 host = host,
-                                port = profile.agentPort,
+                                port = port,
                                 useHttps = profile.useHttps,
                                 authToken = profile.authToken,
                                 deviceId = devId,
@@ -288,7 +277,7 @@ internal class HostRebindCoordinator(
                                 matchDeferred.complete(
                                     VerifiedMatch(
                                         host = host,
-                                        port = profile.agentPort,
+                                        port = port,
                                         status = status
                                     )
                                 )

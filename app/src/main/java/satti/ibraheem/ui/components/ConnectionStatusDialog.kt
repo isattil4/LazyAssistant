@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
@@ -32,8 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -362,42 +359,11 @@ fun ConnectionStatusDialog(
                 }
 
                 if (!state.isSimulatedMode && profile != null && !state.isCompanionOnline) {
-                    FilledTonalButton(
+                    FindMovedPcButton(
+                        isSearching = state.isSearchingMovedPc,
                         onClick = onFindMovedPc,
-                        enabled = !state.isSearchingMovedPc,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = PulseCyan.copy(alpha = 0.18f),
-                            contentColor = PulseCyan
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("dialog_find_moved_pc_button")
-                    ) {
-                        if (state.isSearchingMovedPc) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = PulseCyan,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (state.isSearchingMovedPc) R.string.dashboard_finding_moved_pc
-                                else R.string.dashboard_find_moved_pc
-                            ),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        testTag = "dialog_find_moved_pc_button"
+                    )
                 }
 
                 if (state.overallStatus == OverallConnectionStatus.OFFLINE) {

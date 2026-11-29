@@ -176,18 +176,20 @@ class NetworkDiscoveryManager(private val context: Context) {
         val mask = -1 shl hostBits
         val network = localInt and mask
         val broadcast = network or (blockSize - 1)
+        val excludeInt = parseIpv4IntOrNull(excludeHost)
 
-        val rawHosts = (1 until blockSize - 1).mapNotNull { offset ->
+        val candidateInts = ArrayList<Int>(blockSize)
+        for (offset in 1 until blockSize - 1) {
             val ipInt = network + offset
-            if (ipInt == localInt || ipInt == network || ipInt == broadcast) return@mapNotNull null
-            val hostStr = "${(ipInt ushr 24) and 0xFF}.${(ipInt ushr 16) and 0xFF}.${(ipInt ushr 8) and 0xFF}.${ipInt and 0xFF}"
-            if (hostStr == excludeHost) null else (ipInt to hostStr)
+            if (ipInt != localInt && ipInt != network && ipInt != broadcast && ipInt != excludeInt) {
+                candidateInts.add(ipInt)
+            }
         }
 
         // Prioritize DHCP router-adjacent low leases (.2..60) and addresses close to the phone's IP
-        val prioritized = rawHosts.sortedWith(
-            compareBy<Pair<Int, String>>(
-                { (ipInt, _) ->
+        candidateInts.sortWith(
+            compareBy<Int>(
+                { ipInt ->
                     val lastOctet = ipInt and 0xFF
                     when {
                         lastOctet in 2..60 -> 0
@@ -195,10 +197,25 @@ class NetworkDiscoveryManager(private val context: Context) {
                         else -> 2
                     }
                 },
-                { (ipInt, _) -> kotlin.math.abs(ipInt - localInt) }
+                { ipInt -> kotlin.math.abs(ipInt - localInt) }
             )
         )
-        return prioritized.map { it.second }
+        return candidateInts.map { ipInt ->
+            "${(ipInt ushr 24) and 0xFF}.${(ipInt ushr 16) and 0xFF}.${(ipInt ushr 8) and 0xFF}.${ipInt and 0xFF}"
+        }
+    }
+
+    private fun parseIpv4IntOrNull(ip: String): Int? {
+        if (ip.isBlank()) return null
+        val parts = ip.trim().split('.')
+        if (parts.size != 4) return null
+        var acc = 0
+        for (part in parts) {
+            val octet = part.toIntOrNull() ?: return null
+            if (octet !in 0..255) return null
+            acc = (acc shl 8) or octet
+        }
+        return acc
     }
 
     internal fun parseDiscoveredPc(payload: String, senderIp: String): DiscoveredPc? {

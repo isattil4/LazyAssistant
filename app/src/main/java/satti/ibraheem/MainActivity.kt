@@ -31,7 +31,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -46,10 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.network.NetworkClientProvider
-import satti.ibraheem.ui.actions.DashboardActions
-import satti.ibraheem.ui.actions.ProfileActions
-import satti.ibraheem.ui.actions.SettingsActions
-import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.actions.rememberLazyAssUiActionBundle
 import satti.ibraheem.ui.components.ConnectionStatusDialog
 import satti.ibraheem.ui.components.LazyAssBottomNav
 import satti.ibraheem.ui.components.LazyAssNavRail
@@ -93,6 +89,11 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_CURRENT_TAB_NAME, viewModel.uiState.value.currentTabName)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        volumeKeySession.reset()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -201,146 +202,16 @@ class MainActivity : ComponentActivity() {
                 val anyOverlayOpen = showConnectionDialog || showSettingsDialog || showDashboardQrScan
                 LaunchedEffect(anyOverlayOpen) {
                     isModalOverlayOpen = anyOverlayOpen
+                    if (anyOverlayOpen) {
+                        volumeKeySession.reset()
+                    }
                 }
 
-                // Memoized UI action groups to avoid cascading lambda allocations across tabs
-                val dashboardActions = remember(viewModel) {
-                    DashboardActions(
-                        onExecutePowerAction = { action, delayMins ->
-                            viewModel.executePowerAction(action, delayMins)
-                        },
-                        onCancelShutdown = { viewModel.cancelScheduledShutdown() },
-                        onSetVolume = { viewModel.setSystemVolume(it) },
-                        onStepVolume = { viewModel.stepSystemVolume(it) },
-                        onToggleMute = { viewModel.toggleSystemMute() },
-                        onSetBrightness = { viewModel.setDisplayBrightness(it) },
-                        onStepBrightness = { viewModel.stepDisplayBrightness(it) },
-                        onSelectBrightnessMonitor = { viewModel.selectBrightnessMonitor(it) },
-                        onVlcTogglePlayPause = { viewModel.vlcTogglePlayPause() },
-                        onVlcStop = { viewModel.vlcStop() },
-                        onVlcNext = { viewModel.vlcNext() },
-                        onVlcPrevious = { viewModel.vlcPrevious() },
-                        onVlcSeekDelta = { viewModel.vlcSeekDelta(it) },
-                        onSystemMediaAction = { viewModel.executeSystemMediaAction(it) },
-                        onSendWakeOnLan = { viewModel.sendWakeOnLan() },
-                        onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
-                        onOpenConnectionDetails = { showConnectionDialog = true },
-                        onNavigateToVlc = { viewModel.setCurrentTabName(LazyAssNavTab.VLC.name) },
-                        onNavigateToProfiles = { viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name) },
-                        onOpenQrScan = { showDashboardQrScan = true },
-                        onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
-                        onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
-                        onResetControlOrder = { viewModel.resetControlOrder() },
-                        onTryDemo = { viewModel.setDemoModeEnabled(true) },
-                        onExitDemo = { viewModel.setDemoModeEnabled(false) },
-                        onToggleDemoRole = { viewModel.toggleDemoRole() },
-                        onToggleDemoPcOnline = { viewModel.toggleDemoPcOnline() },
-                        onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
-                        onToggleDemoBrightnessSupported = { viewModel.toggleDemoBrightnessSupported() },
-                        onTriggerDemoTimer = { viewModel.triggerDemoScheduledTimer() },
-                        onResetDemoSession = { viewModel.resetDemoSession() },
-                        onFindMovedPc = { viewModel.findMovedPc() }
-                    )
-                }
-
-                val vlcActions = remember(viewModel) {
-                    VlcActions(
-                        onTogglePlayPause = { viewModel.vlcTogglePlayPause() },
-                        onStop = { viewModel.vlcStop() },
-                        onNext = { viewModel.vlcNext() },
-                        onPrevious = { viewModel.vlcPrevious() },
-                        onSeekDelta = { viewModel.vlcSeekDelta(it) },
-                        onSeekPosition = { viewModel.vlcSeekPosition(it) },
-                        onSetVlcVolume = { viewModel.vlcSetVolume(it) },
-                        onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
-                        onToggleShuffle = { viewModel.vlcToggleShuffle() },
-                        onCycleRepeatMode = { viewModel.vlcCycleRepeatMode() },
-                        onSetPlaybackRate = { viewModel.vlcSetPlaybackRate(it) },
-                        onOpenConnectionDetails = { showConnectionDialog = true },
-                        onFetchPlaylist = { viewModel.fetchVlcPlaylist() },
-                        onPlayPlaylistItem = { viewModel.playVlcPlaylistItem(it) },
-                        onRemovePlaylistItem = { viewModel.removeVlcPlaylistItem(it) },
-                        onClearPlaylist = { viewModel.clearVlcPlaylist() },
-                        onSetAudioTrack = { viewModel.setVlcAudioTrack(it) },
-                        onSetSubtitleTrack = { viewModel.setVlcSubtitleTrack(it) },
-                        onSetSubtitleScale = { viewModel.setVlcSubtitleScale(it) },
-                        onStepSubtitleScale = { viewModel.stepVlcSubtitleScale(it) },
-                        onResetSubtitleScale = { viewModel.resetVlcSubtitleScale() },
-                        onSetAspectRatio = { viewModel.setVlcAspectRatio(it) },
-                        onCycleAspectRatio = { viewModel.cycleVlcAspectRatio() },
-                        onCycleCrop = { viewModel.cycleVlcCrop() },
-                        onResetCrop = { viewModel.resetVlcCrop() },
-                        onLaunchVlc = { viewModel.launchVlcOnPc() },
-                        onBrowseMedia = { viewModel.browseVlcMedia(it) },
-                        onRemoveRecentMedia = { target, mediaType ->
-                            viewModel.removeVlcRecentMedia(target, mediaType)
-                        },
-                        onClearRecentMedia = { viewModel.clearVlcRecentMedia() },
-                        onOpenMediaPath = { path, enqueue -> viewModel.openVlcMediaPath(path, enqueue) },
-                        onOpenStreamUrl = { url, enqueue -> viewModel.openVlcStreamUrl(url, enqueue) },
-                        onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
-                        onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
-                        onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
-                        onCancelEndAction = { viewModel.cancelVlcEndAction() },
-                        onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
-                        onExitDemo = { viewModel.setDemoModeEnabled(false) },
-                        onFindMovedPc = { viewModel.findMovedPc() }
-                    )
-                }
-
-                val profileActions = remember(viewModel) {
-                    ProfileActions(
-                        onSelectProfile = { viewModel.selectProfile(it) },
-                        onSaveProfile = { viewModel.saveProfile(it) },
-                        onDeleteProfile = { viewModel.deleteProfile(it) },
-                        onSetDefaultProfile = { viewModel.setDefaultProfile(it) },
-                        onImportProfiles = { imported, replace ->
-                            viewModel.importProfiles(imported, replace)
-                        },
-                        onScanQr = { viewModel.connectFromQrPayload(it) },
-                        onTryDemo = {
-                            viewModel.setDemoModeEnabled(true)
-                            viewModel.setCurrentTabName(LazyAssNavTab.DASHBOARD.name)
-                        },
-                        onExitDemo = { viewModel.setDemoModeEnabled(false) }
-                    )
-                }
-
-                val settingsActions = remember(viewModel) {
-                    SettingsActions(
-                        onSetThemeMode = { viewModel.setThemeMode(it) },
-                        onSetAmoledDark = { viewModel.setAmoledDark(it) },
-                        onSetDynamicColor = { viewModel.setDynamicColor(it) },
-                        onSetPortraitLocked = { viewModel.setPortraitLocked(it) },
-                        onSetHapticEnabled = { viewModel.setHapticEnabled(it) },
-                        onSetHapticIntensity = { viewModel.setHapticIntensity(it) },
-                        onSetHapticOnButtons = { viewModel.setHapticOnButtons(it) },
-                        onSetHapticOnSliders = { viewModel.setHapticOnSliders(it) },
-                        onSetHapticOnPowerActions = { viewModel.setHapticOnPowerActions(it) },
-                        onTestHaptic = { viewModel.testHapticFeedback(it) },
-                        onSetAutoHeartbeat = { viewModel.setAutoHeartbeatEnabled(it) },
-                        onSetHeartbeatInterval = { viewModel.setHeartbeatInterval(it) },
-                        onSetVlcSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
-                        onSetVolumeKeysControlRemote = { viewModel.setVolumeKeysControlRemote(it) },
-                        onSetQuickTilesRequireUnlock = { viewModel.setQuickTilesRequireUnlock(it) },
-                        onSetQuickTilesShutdownDelay = {
-                            viewModel.setQuickTilesShutdownDelaySeconds(it)
-                        },
-                        onSetQuickTilesRestartDelay = {
-                            viewModel.setQuickTilesRestartDelaySeconds(it)
-                        },
-                        onToggleSimulator = { viewModel.toggleSimulatedMode() },
-                        onPairWithPin = { viewModel.pairDevice(it) },
-                        onRevokeClient = { viewModel.revokeClient(it) },
-                        onUpdateDeviceName = { viewModel.updateDeviceName(it) },
-                        onRefreshClients = { viewModel.refreshConnectedClients() },
-                        onScanQr = { viewModel.connectFromQrPayload(it) },
-                        onToggleDebugMode = { viewModel.setDebugMode(it) },
-                        onSetLogLevel = { viewModel.setLogLevel(it) },
-                        onClearLogs = { viewModel.clearLogs() },
-                        onCheckCompanionUpdate = { viewModel.checkForCompanionUpdate() }
-                    )
-                }
+                val uiActions = rememberLazyAssUiActionBundle(
+                    viewModel = viewModel,
+                    onOpenConnectionDialog = { showConnectionDialog = true },
+                    onOpenDashboardQrScan = { showDashboardQrScan = true }
+                )
 
                 // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
                 val context = LocalContext.current
@@ -471,19 +342,19 @@ class MainActivity : ComponentActivity() {
                                         when (tab) {
                                             LazyAssNavTab.DASHBOARD -> DashboardScreen(
                                                 state = state,
-                                                actions = dashboardActions,
+                                                actions = uiActions.dashboard,
                                                 modifier = contentModifier
                                             )
 
                                             LazyAssNavTab.VLC -> VlcScreen(
                                                 state = state,
-                                                actions = vlcActions,
+                                                actions = uiActions.vlc,
                                                 modifier = contentModifier
                                             )
 
                                             LazyAssNavTab.PROFILES -> ProfilesScreen(
                                                 state = state,
-                                                actions = profileActions,
+                                                actions = uiActions.profiles,
                                                 modifier = contentModifier
                                             )
 
@@ -516,7 +387,7 @@ class MainActivity : ComponentActivity() {
                     SettingsDialog(
                         state = state,
                         isDarkTheme = isDarkTheme,
-                        actions = settingsActions,
+                        actions = uiActions.settings,
                         onDismiss = { showSettingsDialog = false }
                     )
                 }
