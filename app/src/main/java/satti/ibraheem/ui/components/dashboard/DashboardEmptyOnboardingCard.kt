@@ -144,7 +144,7 @@ fun DashboardEmptyOnboardingCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.onboarding_scan_lan), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.onboarding_add_manually), fontWeight = FontWeight.SemiBold)
                 }
 
                 OutlinedButton(

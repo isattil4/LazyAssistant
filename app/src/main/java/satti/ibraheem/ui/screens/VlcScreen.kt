@@ -239,6 +239,7 @@ fun VlcScreen(
                 onPrevious = actions.onPrevious,
                 onSeekDelta = actions.onSeekDelta,
                 onSetVlcVolume = actions.onSetVlcVolume,
+                onVlcVolumeSliderTick = actions.onVlcVolumeSliderTick,
                 onToggleFullscreen = actions.onToggleFullscreen,
                 onToggleShuffle = actions.onToggleShuffle,
                 onCycleRepeatMode = actions.onCycleRepeatMode,

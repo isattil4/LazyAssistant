@@ -236,7 +236,7 @@
     <string name="onboarding_title">Connect Your PC</string>
     <string name="onboarding_body">Launch Lazy Assistant Server on your computer, then scan its pairing QR code or add your PC manually to unlock power, audio, brightness, and VLC controls.</string>
     <string name="onboarding_scan_qr">Scan Server QR Code</string>
-    <string name="onboarding_scan_lan">Add PC Manually</string>
+    <string name="onboarding_add_manually">Add PC Manually</string>
     <string name="onboarding_try_demo">Try Interactive Demo</string>
     <string name="onboarding_footer">Explore power timers, Wake-on-LAN, brightness, and VLC controls without a PC.</string>
     <string name="demo_banner_title">INTERACTIVE DEMO</string>

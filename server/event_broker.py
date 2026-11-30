@@ -1,0 +1,85 @@
+# Thread-safe SSE event broker for web dashboard and mobile system event subscribers.
+import json
+import queue
+import threading
+import time
+
+_web_subscribers_lock = threading.Lock()
+_web_event_subscribers = []
+
+_subscribers_lock = threading.Lock()
+_system_event_subscribers = []
+
+_version_lock = threading.Lock()
+_fallback_version = 1
+_state_version_provider = None
+
+
+def register_state_version_provider(provider):
+    """Register the callable used to obtain monotonically increasing state versions."""
+    global _state_version_provider
+    with _version_lock:
+        _state_version_provider = provider
+
+
+def _next_version():
+    global _fallback_version
+    with _version_lock:
+        provider = _state_version_provider
+        if provider is None:
+            _fallback_version += 1
+            return _fallback_version
+    return provider()
+
+
+def notify_web_subscribers(event_type="state_changed", payload=None):
+    msg_text = json.dumps(
+        {
+            "event": event_type,
+            "data": payload if payload is not None else {},
+            "timestamp": time.time(),
+        }
+    )
+    with _web_subscribers_lock:
+        stale = []
+        for q in _web_event_subscribers:
+            try:
+                q.put_nowait(msg_text)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(msg_text)
+                except Exception:
+                    pass
+            except Exception:
+                stale.append(q)
+        for sq in stale:
+            if sq in _web_event_subscribers:
+                _web_event_subscribers.remove(sq)
+
+
+def broadcast_system_event(event_type, payload, source_device_id=None):
+    version = _next_version()
+    event_envelope = {
+        "version": version,
+        "event": event_type,
+        "data": payload,
+        "source_device_id": source_device_id,
+        "timestamp": time.time(),
+    }
+    msg_text = json.dumps(event_envelope)
+    with _subscribers_lock:
+        stale = []
+        for q in _system_event_subscribers:
+            try:
+                q.put_nowait(msg_text)
+            except queue.Full:
+                pass
+            except Exception:
+                stale.append(q)
+        for sq in stale:
+            if sq in _system_event_subscribers:
+                _system_event_subscribers.remove(sq)
+    if event_type in ("client_paired", "client_revoked", "token_rotated"):
+        notify_web_subscribers(event_type, payload)
+    return version

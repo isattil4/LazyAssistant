@@ -66,6 +66,7 @@ internal fun rememberLazyAssUiActionBundle(
             onSeekDelta = { viewModel.vlcSeekDelta(it) },
             onSeekPosition = { viewModel.vlcSeekPosition(it) },
             onSetVlcVolume = { viewModel.vlcSetVolume(it) },
+            onVlcVolumeSliderTick = { viewModel.triggerSliderTickHaptic() },
             onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
             onToggleShuffle = { viewModel.vlcToggleShuffle() },
             onCycleRepeatMode = { viewModel.vlcCycleRepeatMode() },

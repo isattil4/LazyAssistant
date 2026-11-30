@@ -268,12 +268,11 @@ def main():
     logger.info(" Multi-Client Sync: SSE Pub/Sub broker enabled at %s://0.0.0.0:%s/events", protocol_str, server_port)
     vlc_auth_str = "password configured" if vlc_pass else "no password"
     logger.info(" VLC Proxying: Active on %s://0.0.0.0:%s/vlc/ (VLC port %s, %s)", protocol_str, server_port, vlc_port, vlc_auth_str)
-    logger.info(" Local Auto-Discovery: UDP beacon active on port %s", DISCOVERY_PORT)
-    logger.info(" Broadcast Policy: Stops when connected | Restarts after 3h idle")
+    logger.info(" Local Auto-Reconnect: Silent encrypted UDP responder on port %s", DISCOVERY_PORT)
     if selected_adapter:
-        logger.info(" Selected Adapter: %s (%s) -> %s", selected_adapter["name"], selected_adapter["ip"], selected_adapter["broadcast"])
+        logger.info(" Selected Adapter: %s (%s)", selected_adapter["name"], selected_adapter["ip"])
     else:
-        logger.info(" Selected Adapter: All Network Interfaces (Global Broadcast)")
+        logger.info(" Preferred Adapter: Auto (All Network Interfaces)")
     logger.info(" Web Dashboard: http://localhost:%s (Localhost Only)", server_port)
     logger.info(" Mobile API Gateway: %s://0.0.0.0:%s", protocol_str, server_port)
     logger.info(" User Data Dir: %s", USER_DATA_DIR)

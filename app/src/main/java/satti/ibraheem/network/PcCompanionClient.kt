@@ -4,11 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import org.json.JSONArray
 import org.json.JSONObject
 import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.model.DisplayBrightnessState
-import satti.ibraheem.model.DisplayMonitor
 import satti.ibraheem.model.PairResult
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
@@ -75,6 +73,12 @@ class PcCompanionClient(
         logFailures = true
     )
 
+    fun createSubnetProbeClient(expectedServerFingerprint: String?): OkHttpClient =
+        NetworkClientProvider.createProbeClient(
+            expectedServerFingerprint = expectedServerFingerprint,
+            baseClient = client
+        )
+
     suspend fun probeStatus(
         host: String,
         port: Int,
@@ -82,12 +86,10 @@ class PcCompanionClient(
         authToken: String = "",
         deviceId: String = "",
         deviceName: String = "",
-        expectedServerFingerprint: String? = null
+        expectedServerFingerprint: String? = null,
+        probeClient: OkHttpClient? = null
     ): CompanionStatusResult {
-        val probeClient = NetworkClientProvider.createProbeClient(
-            expectedServerFingerprint = expectedServerFingerprint,
-            baseClient = client
-        )
+        val resolvedClient = probeClient ?: createSubnetProbeClient(expectedServerFingerprint)
         val probeProfile = PcProfile(
             name = host,
             host = host,
@@ -96,7 +98,7 @@ class PcCompanionClient(
             authToken = authToken
         )
         return executeStatusCheck(
-            httpClient = probeClient,
+            httpClient = resolvedClient,
             profile = probeProfile,
             deviceId = deviceId,
             deviceName = deviceName,
@@ -122,62 +124,21 @@ class PcCompanionClient(
             deviceName = deviceName
         ) { response, elapsed ->
             val body = response.body?.string() ?: ""
-            val json = try {
-                JSONObject(body)
-            } catch (_: Exception) {
-                JSONObject()
-            }
-            val hostname = json.optString("hostname", "")
-            val os = json.optString("os", "")
-            val isAuth = json.optBoolean("authenticated", false)
-            val stateVersion = json.optLong("state_version", 0L)
-            val deviceRole = json.optString("device_role", "admin")
-            val activeClients = json.optInt("active_clients", 1)
-            val pairedClients = json.optInt("paired_clients", 1)
-            val schedObj = json.optJSONObject("scheduled_power")
-            val schedAction = parseScheduledPowerAction(schedObj?.optString("action"))
-            val schedRemaining = schedObj?.optInt("seconds_remaining", 0)?.takeIf { it > 0 && schedAction != null }
-            val subnetPrefix = if (json.has("subnet_prefix")) {
-                json.optInt("subnet_prefix", -1).takeIf { it in 1..32 }
-            } else null
-            val serverVersion = json.optString("server_version", "").trim().takeIf { it.isNotEmpty() }
-            val apiVersion = if (json.has("api_version")) {
-                json.optInt("api_version", -1).takeIf { it > 0 }
-            } else null
-            val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
-            val serverId = json.optString("server_id", "").trim()
-            val discoveryKey = json.optString("discovery_key", "").trim()
             val peerFp = (response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate)
                 ?.let { TofuCertStore.sha256Fingerprint(it) }
-
-            val mismatch = if (isAuth && profile.authToken.isBlank()) {
-                "Server requires an Auth Token, but none is configured in your app profile."
-            } else null
-
-            if (logFailures) {
-                AppLogger.d("PcClient", "GET /status -> 200 OK (${elapsed}ms, host=$hostname, role=$deviceRole)")
-            }
-            CompanionStatusResult(
-                isOnline = true,
-                latencyMs = elapsed,
-                hostname = hostname,
-                os = os,
-                isAuthenticated = isAuth,
-                modeMismatchWarning = mismatch,
-                stateVersion = stateVersion,
-                deviceRole = deviceRole,
-                activeClients = activeClients,
-                pairedClients = pairedClients,
-                scheduledPowerAction = schedAction,
-                scheduledPowerSecondsRemaining = schedRemaining,
-                subnetPrefixLength = subnetPrefix,
-                serverVersion = serverVersion,
-                apiVersion = apiVersion,
-                availableUpdate = availableUpdate,
-                serverId = serverId,
-                peerCertFingerprint = peerFp,
-                discoveryKey = discoveryKey
+            val result = CompanionJsonParser.parseStatusResult(
+                body = body,
+                elapsed = elapsed,
+                profile = profile,
+                peerFp = peerFp
             )
+            if (logFailures) {
+                AppLogger.d(
+                    "PcClient",
+                    "GET /status -> 200 OK (${elapsed}ms, host=${result.hostname}, role=${result.deviceRole})"
+                )
+            }
+            result
         }.fold(
             onSuccess = { it },
             onFailure = { err ->
@@ -210,33 +171,6 @@ class PcCompanionClient(
         )
     }
 
-    suspend fun ping(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
-            client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
-            path = "/status",
-            authToken = authToken
-        ) { _, elapsed -> elapsed }
-            .fold(
-                onSuccess = { elapsed -> Pair(true, elapsed) },
-                onFailure = { Pair(false, null) }
-            )
-    }
-
-    suspend fun ping(profile: PcProfile): Pair<Boolean, Long?> =
-        ping(
-            host = profile.host,
-            port = profile.agentPort,
-            authToken = profile.authToken,
-            useHttps = profile.useHttps
-        )
 
     suspend fun getSystemAudio(
         host: String,
@@ -331,43 +265,12 @@ class PcCompanionClient(
             authToken = authToken
         ) { response, _ ->
             val body = response.body?.string() ?: throw IllegalStateException("Empty body")
-            val json = JSONObject(body)
-            val supported = json.optBoolean("supported", true)
-            val brightness = json.optInt("brightness", 80).coerceIn(0, 100)
-            val errorMsg = if (json.has("error")) json.optString("error") else null
-
-            val monitorsList = mutableListOf<DisplayMonitor>()
-            val monitorsArray = json.optJSONArray("monitors")
-            if (monitorsArray != null) {
-                for (i in 0 until monitorsArray.length()) {
-                    val mObj = monitorsArray.getJSONObject(i)
-                    monitorsList.add(
-                        DisplayMonitor(
-                            id = mObj.optString("id", i.toString()),
-                            name = mObj.optString("name", "Display ${i + 1}"),
-                            brightness = mObj.optInt("brightness", brightness).coerceIn(0, 100)
-                        )
-                    )
-                }
-            }
-
-            DisplayBrightnessState(
-                isSupported = supported,
-                currentBrightness = brightness,
-                selectedMonitorId = null,
-                monitors = monitorsList,
-                unsupportedReason = if (!supported) {
-                    errorMsg ?: "Hardware brightness control is unsupported on this PC's display."
-                } else null
-            )
+            CompanionJsonParser.parseDisplayBrightnessState(body)
         }
     }
 
     suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<DisplayBrightnessState> =
         getDisplayBrightnessStatus(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
-
-    suspend fun getDisplayBrightness(profile: PcProfile): Result<Int> =
-        getDisplayBrightnessStatus(profile).map { it.currentBrightness }
 
     suspend fun setDisplayBrightness(
         host: String,
@@ -521,16 +424,10 @@ class PcCompanionClient(
             deviceId = deviceId,
             deviceName = deviceName
         ) { response ->
-            val body = response.body?.string() ?: "{}"
-            val json = JSONObject(body)
-            PairResult(
-                isSuccess = true,
-                deviceId = json.optString("device_id", deviceId),
-                deviceName = json.optString("device_name", deviceName),
-                role = json.optString("role", "guest"),
-                token = json.optString("token", ""),
-                serverId = json.optString("server_id", "").trim(),
-                discoveryKey = json.optString("discovery_key", "").trim()
+            CompanionJsonParser.parsePairResult(
+                body = response.body?.string().orEmpty(),
+                fallbackDeviceId = deviceId,
+                fallbackDeviceName = deviceName
             )
         }
     }
@@ -550,24 +447,7 @@ class PcCompanionClient(
             deviceId = deviceId,
             deviceName = deviceName
         ) { response, _ ->
-            val body = response.body?.string() ?: ""
-            val json = JSONObject(body)
-            val arr = json.optJSONArray("clients") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val item = arr.getJSONObject(i)
-                    add(
-                        ConnectedClient(
-                            deviceId = item.optString("device_id"),
-                            name = item.optString("name"),
-                            role = item.optString("role", "guest"),
-                            lastSeen = item.optLong("last_seen", 0L),
-                            ip = item.optString("last_ip", ""),
-                            isActive = item.optBoolean("is_active", false)
-                        )
-                    )
-                }
-            }
+            CompanionJsonParser.parseClientsList(response.body?.string().orEmpty())
         }
     }
 
@@ -601,36 +481,7 @@ class PcCompanionClient(
         path = "/events",
         deviceId = deviceId,
         deviceName = deviceName,
-        parseData = { rawData ->
-            val json = JSONObject(rawData)
-            val eventType = json.optString("event", "")
-            val dataObj = json.optJSONObject("data")
-            val endActionObj = when {
-                eventType == "vlc_end_action" -> dataObj
-                dataObj?.has("vlc_end_action") == true -> dataObj.optJSONObject("vlc_end_action")
-                else -> null
-            }
-            val scheduledPowerObj = dataObj?.optJSONObject("scheduled_power")
-            val parsedPowerAction = dataObj?.optString("action")?.takeIf { it.isNotBlank() }
-                ?: scheduledPowerObj?.optString("action")?.takeIf { it.isNotBlank() }
-            val parsedPowerDelay = when {
-                dataObj?.has("delay") == true -> dataObj.optInt("delay")
-                scheduledPowerObj?.has("seconds_remaining") == true -> scheduledPowerObj.optInt("seconds_remaining")
-                else -> null
-            }
-            SystemBroadcastEvent(
-                version = json.optLong("version", 0L),
-                event = eventType,
-                volume = if (dataObj?.has("volume") == true) dataObj.optInt("volume") else null,
-                muted = if (dataObj?.has("muted") == true) dataObj.optBoolean("muted") else null,
-                brightness = if (dataObj?.has("brightness") == true) dataObj.optInt("brightness") else null,
-                powerAction = parsedPowerAction,
-                powerDelaySeconds = parsedPowerDelay,
-                vlcEndAction = endActionObj?.let { VlcClient.parseEndActionState(it) },
-                sourceDeviceId = json.optString("source_device_id", ""),
-                targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() }
-            )
-        },
+        parseData = { rawData -> CompanionJsonParser.parseSystemBroadcastEvent(rawData) },
         onFailure = { errMsg ->
             if (errMsg.contains("revoked", ignoreCase = true) ||
                 errMsg.contains("Authentication required", ignoreCase = true) ||
@@ -664,59 +515,18 @@ class PcCompanionClient(
             deviceId = deviceId,
             deviceName = deviceName
         ) { response ->
-            val body = response.body?.string() ?: "{}"
-            val json = try {
-                JSONObject(body)
-            } catch (_: Exception) {
-                JSONObject()
-            }
-            val status = json.optString("status", "idle").trim().ifBlank { "idle" }
-            val currentVersion = json.optString("current_version", "").trim().takeIf { it.isNotEmpty() }
-            val error = json.optString("error", "").trim().takeIf { it.isNotEmpty() && !json.isNull("error") }
-            val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
-            CompanionUpdateCheckResult(
-                status = status,
-                currentVersion = currentVersion,
-                availableUpdate = availableUpdate,
-                error = error
-            )
+            CompanionJsonParser.parseCompanionUpdateCheckResult(response.body?.string().orEmpty())
         }
     }
 
     companion object {
-        internal fun parseCompanionUpdateInfo(upd: JSONObject?): CompanionUpdateInfo? {
-            if (upd == null) return null
-            val ver = upd.optString("version", "").trim()
-            if (ver.isEmpty()) return null
-            val minBuild = if (upd.has("min_android_version_code") && !upd.isNull("min_android_version_code")) {
-                upd.optInt("min_android_version_code", -1).takeIf { it > 0 }
-            } else null
-            return CompanionUpdateInfo(
-                version = ver,
-                channel = upd.optString("channel", "stable").ifBlank { "stable" },
-                publishedAt = upd.optString("published_at", ""),
-                releaseNotes = upd.optString("release_notes", ""),
-                minAndroidVersionCode = minBuild,
-                url = upd.optString("url", "")
-            )
-        }
+        internal fun parseCompanionUpdateInfo(upd: JSONObject?): CompanionUpdateInfo? =
+            CompanionJsonParser.parseCompanionUpdateInfo(upd)
 
-        internal fun parseScheduledPowerAction(raw: String?): PowerAction? {
-            return when (raw?.trim()?.lowercase()) {
-                "shutdown" -> PowerAction.SHUTDOWN
-                "restart" -> PowerAction.RESTART
-                else -> null
-            }
-        }
+        internal fun parseScheduledPowerAction(raw: String?): PowerAction? =
+            CompanionJsonParser.parseScheduledPowerAction(raw)
 
-        internal fun formatDelayLabel(delaySeconds: Int): String {
-            val mins = delaySeconds / 60
-            val secs = delaySeconds % 60
-            return when {
-                mins > 0 && secs == 0 -> "${mins}m"
-                mins > 0 -> "${mins}m ${secs}s"
-                else -> "${secs}s"
-            }
-        }
+        internal fun formatDelayLabel(delaySeconds: Int): String =
+            CompanionJsonParser.formatDelayLabel(delaySeconds)
     }
 }

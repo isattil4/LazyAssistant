@@ -65,6 +65,7 @@ fun VlcPlayerControls(
     onPrevious: () -> Unit,
     onSeekDelta: (Int) -> Unit,
     onSetVlcVolume: (Int) -> Unit,
+    onVlcVolumeSliderTick: () -> Unit = {},
     onToggleFullscreen: () -> Unit,
     onToggleShuffle: () -> Unit = {},
     onCycleRepeatMode: () -> Unit = {},
@@ -263,7 +264,8 @@ fun VlcPlayerControls(
 
         VlcVolumeControlCard(
             volumePercent = vlc.volumePercent,
-            onSetVlcVolume = onSetVlcVolume
+            onSetVlcVolume = onSetVlcVolume,
+            onVolumeDragTick = onVlcVolumeSliderTick
         )
 
         VlcPlaybackSpeedCard(

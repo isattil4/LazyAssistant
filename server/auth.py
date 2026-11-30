@@ -1,8 +1,8 @@
 # Request authentication, HMAC-SHA256 verification, QR pairing signature validation, and role-based access control hooks.
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import html
-import threading
 import time
 import urllib.parse
 from functools import wraps
@@ -28,6 +28,8 @@ from server.vlc import vlc_event_broker
 # =============================================================================
 # Security Helpers, Request Guards & Flask Hooks
 # =============================================================================
+
+_CLIENT_PERSIST_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clients-persist")
 
 
 def get_multi_header(*names, default=""):
@@ -291,20 +293,18 @@ def register_auth_hooks(app):
         raw_device_id = get_multi_header(
             "X-LazyAss-Device-Id",
             "X-LazyAssistant-Device-Id",
-            "X-DeskPulse-Device-Id",
             "X-Device-Id",
             default="",
         ).strip()
         raw_device_name = get_multi_header(
             "X-LazyAss-Device-Name",
             "X-LazyAssistant-Device-Name",
-            "X-DeskPulse-Device-Name",
             "X-Device-Name",
             default="",
         ).strip()
 
         auth_header = request.headers.get("Authorization", "")
-        custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token", "X-DeskPulse-Token")
+        custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token")
         token = ""
         if auth_header.startswith("Bearer "):
             token = auth_header[7:].strip()
@@ -403,8 +403,8 @@ def register_auth_hooks(app):
                     401,
                 )
 
-        sig = get_multi_header("X-LazyAssistant-Signature", "X-LazyAss-Signature", "X-DeskPulse-Signature")
-        ts = get_multi_header("X-LazyAssistant-Timestamp", "X-LazyAss-Timestamp", "X-DeskPulse-Timestamp")
+        sig = get_multi_header("X-LazyAssistant-Signature", "X-LazyAss-Signature")
+        ts = get_multi_header("X-LazyAssistant-Timestamp", "X-LazyAss-Timestamp")
         if sig and ts:
             if not _validate_hmac_timestamp(ts):
                 return jsonify({"error": "Forbidden: Request timestamp expired or outside replay window."}), 403
@@ -477,9 +477,5 @@ def register_auth_hooks(app):
             if auto_register_alias:
                 update_clients_data(_persist_client_seen)
             else:
-                threading.Thread(
-                    target=update_clients_data,
-                    args=(_persist_client_seen,),
-                    daemon=True,
-                ).start()
+                _CLIENT_PERSIST_EXECUTOR.submit(update_clients_data, _persist_client_seen)
         return None

@@ -1,5 +1,6 @@
 package satti.ibraheem.data
 
+import okhttp3.OkHttpClient
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemAudioStatus
@@ -12,6 +13,9 @@ import satti.ibraheem.network.WakeOnLanUtil
 class PcSystemRepository(
     private val client: PcCompanionClient = PcCompanionClient()
 ) {
+    fun createSubnetProbeClient(expectedServerFingerprint: String?): OkHttpClient =
+        client.createSubnetProbeClient(expectedServerFingerprint)
+
     suspend fun checkStatus(
         profile: PcProfile,
         deviceId: String = "",
@@ -27,7 +31,8 @@ class PcSystemRepository(
         authToken: String = "",
         deviceId: String = "",
         deviceName: String = "",
-        expectedServerFingerprint: String? = null
+        expectedServerFingerprint: String? = null,
+        probeClient: OkHttpClient? = null
     ): CompanionStatusResult {
         return client.probeStatus(
             host = host,
@@ -36,7 +41,8 @@ class PcSystemRepository(
             authToken = authToken,
             deviceId = deviceId,
             deviceName = deviceName,
-            expectedServerFingerprint = expectedServerFingerprint
+            expectedServerFingerprint = expectedServerFingerprint,
+            probeClient = probeClient
         )
     }
 
@@ -58,10 +64,6 @@ class PcSystemRepository(
 
     suspend fun toggleMute(profile: PcProfile, isMuted: Boolean): Result<Boolean> {
         return client.toggleMute(profile, isMuted)
-    }
-
-    suspend fun getDisplayBrightness(profile: PcProfile): Result<Int> {
-        return client.getDisplayBrightness(profile)
     }
 
     suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<satti.ibraheem.model.DisplayBrightnessState> {

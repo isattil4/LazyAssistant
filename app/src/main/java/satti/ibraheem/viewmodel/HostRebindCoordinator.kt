@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -257,8 +258,9 @@ internal class HostRebindCoordinator(
         expectedFp: String?
     ): VerifiedMatch? {
         if (targets.isEmpty()) return null
+        val sharedProbeClient = systemRepo.createSubnetProbeClient(expectedFp)
         val probeScopeJob = SupervisorJob()
-        val probeScope = CoroutineScope(scope.coroutineContext + probeScopeJob)
+        val probeScope = CoroutineScope(Dispatchers.IO + probeScopeJob)
         val semaphore = Semaphore(SUBNET_PROBE_CONCURRENCY)
         val matchDeferred = CompletableDeferred<VerifiedMatch?>()
         val remaining = AtomicInteger(targets.size)
@@ -282,7 +284,8 @@ internal class HostRebindCoordinator(
                                 authToken = profile.authToken,
                                 deviceId = devId,
                                 deviceName = devName,
-                                expectedServerFingerprint = expectedFp
+                                expectedServerFingerprint = expectedFp,
+                                probeClient = sharedProbeClient
                             )
                             if (isVerifiedCandidateMatch(profile, status)) {
                                 matchDeferred.complete(
@@ -325,7 +328,8 @@ internal class HostRebindCoordinator(
             agentPort = match.port,
             serverId = resolvedServerId,
             subnetPrefixLength = match.status.subnetPrefixLength ?: oldProfile.subnetPrefixLength,
-            role = match.status.deviceRole.ifBlank { oldProfile.role }
+            role = match.status.deviceRole.ifBlank { oldProfile.role },
+            discoveryKey = match.status.discoveryKey.ifBlank { oldProfile.discoveryKey }
         )
 
         dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))

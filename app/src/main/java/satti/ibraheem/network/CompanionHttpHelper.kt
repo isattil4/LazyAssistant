@@ -251,11 +251,23 @@ internal object CompanionHttpHelper {
                 if (response.isSuccessful) {
                     Result.success(onSuccess(response))
                 } else {
-                    Result.failure(Exception(extractErrorMessage(response)))
+                    val (errMsg, rawBody) = extractErrorDetails(response)
+                    Result.failure(
+                        HttpResponseException(
+                            code = response.code,
+                            message = errMsg,
+                            rawBody = rawBody
+                        )
+                    )
                 }
             }
         } catch (e: Exception) {
-            Result.failure(Exception(formatConnectionException(e, host), e))
+            Result.failure(
+                ConnectionRequestException(
+                    message = formatConnectionException(e, host),
+                    cause = e
+                )
+            )
         }
     }
 

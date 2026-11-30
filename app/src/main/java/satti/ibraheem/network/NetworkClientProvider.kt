@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -30,11 +31,19 @@ object TofuCertStore {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var boundAppContextRef: WeakReference<Context>? = null
+
     fun init(context: Context) {
-        if (prefs == null) {
+        val appCtx = context.applicationContext ?: context
+        if (prefs == null || boundAppContextRef?.get() !== appCtx) {
             synchronized(this) {
-                if (prefs == null) {
-                    val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs == null || boundAppContextRef?.get() !== appCtx) {
+                    val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    if (boundAppContextRef != null) {
+                        memoryPins.clear()
+                        serverPins.clear()
+                    }
                     p.all.forEach { (key, fp) ->
                         if (fp is String && fp.isNotBlank()) {
                             if (key.startsWith(SERVER_PIN_PREFIX)) {
@@ -48,6 +57,7 @@ object TofuCertStore {
                         }
                     }
                     prefs = p
+                    boundAppContextRef = WeakReference(appCtx)
                 }
             }
         }

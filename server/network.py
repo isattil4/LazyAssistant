@@ -1,5 +1,4 @@
-# Network adapter detection, self-signed TLS certificate management, UDP LAN auto-discovery, and dual HTTP/HTTPS WSGI server.
-import copy
+# Network adapter detection, self-signed TLS certificate management, encrypted UDP auto-reconnect responder, and dual HTTP/HTTPS WSGI server.
 import datetime
 import ipaddress
 import json
@@ -16,7 +15,6 @@ from server.config import (
     CERT_RENEW_BEFORE_DAYS,
     DISCOVERY_PORT,
     HOST_NAME,
-    IDLE_RESTART_THRESHOLD,
     KEY_FILE,
     OS_NAME,
     USER_DATA_DIR,
@@ -402,11 +400,11 @@ class AdapterManager:
         with self._lock:
             now = time.monotonic()
             if not force and self._cache and (now - self._last_scan) < self.ttl_seconds:
-                return copy.deepcopy(self._cache)
+                return [dict(ad) for ad in self._cache]
             scanned = self._scan_adapters()
             self._cache = scanned
             self._last_scan = now
-            return copy.deepcopy(scanned)
+            return [dict(ad) for ad in scanned]
 
 
 adapter_manager = AdapterManager(ttl_seconds=8.0)

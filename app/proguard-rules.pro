@@ -6,10 +6,16 @@
 -keep class satti.ibraheem.model.** { *; }
 -keep class satti.ibraheem.util.QrConnectionPayload { *; }
 
-# Keep OkHttp / Conscrypt / Room / Coroutines internals clean if R8 shrinking is enabled
+# Preserve Room database & entities
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+
+# Keep OkHttp / Conscrypt / Room / Coroutines / ZXing / CameraX internals clean under R8 shrinking
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn com.google.errorprone.annotations.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**

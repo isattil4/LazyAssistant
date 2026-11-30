@@ -31,18 +31,13 @@ internal class VlcVolumeSynchronizer(
     private val completedSeq = AtomicLong(0L)
 
     @Volatile
-    private var pendingTargetVolumePercent: Int? = null
-
-    @Volatile
     private var ignoreIncomingVolumeUntilMs: Long = 0L
 
     private var dispatchJob: Job? = null
 
     fun setVolume(clampedPercent: Int, rawVlcVolume: Int, isSimulatedMode: Boolean) {
-        pendingTargetVolumePercent = clampedPercent
         ignoreIncomingVolumeUntilMs = clockMs() + VOLUME_SETTLE_COOLDOWN_MS
         if (isSimulatedMode) {
-            pendingTargetVolumePercent = null
             ignoreIncomingVolumeUntilMs = 0L
             return
         }
@@ -91,17 +86,9 @@ internal class VlcVolumeSynchronizer(
 
     fun shouldKeepPendingVolume(incoming: VlcStatus): Boolean {
         if (!incoming.isConnected) return false
-        val target = pendingTargetVolumePercent
-        val inFlight = dispatchedSeq.get() != completedSeq.get()
-        if (target != null && !inFlight && incoming.volumePercent == target) {
-            pendingTargetVolumePercent = null
-            ignoreIncomingVolumeUntilMs = 0L
-            return false
-        }
-        if (inFlight || clockMs() < ignoreIncomingVolumeUntilMs) {
+        if (dispatchedSeq.get() != completedSeq.get() || clockMs() < ignoreIncomingVolumeUntilMs) {
             return true
         }
-        pendingTargetVolumePercent = null
         ignoreIncomingVolumeUntilMs = 0L
         return false
     }
@@ -109,7 +96,6 @@ internal class VlcVolumeSynchronizer(
     fun reset() {
         dispatchJob?.cancel()
         dispatchJob = null
-        pendingTargetVolumePercent = null
         ignoreIncomingVolumeUntilMs = 0L
         completedSeq.set(dispatchedSeq.get())
     }

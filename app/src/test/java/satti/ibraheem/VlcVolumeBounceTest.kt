@@ -3,10 +3,13 @@ package satti.ibraheem
 import android.app.Application
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -156,7 +159,7 @@ class VlcVolumeBounceTest {
         }
 
         composeRule.onNodeWithTag("vlc_volume_card").assertIsDisplayed()
-        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_volume_value_text").assertTextEquals("100%")
 
         // Tap +5% twice synchronously before ViewModel/SSE echoes back
         composeRule.onNodeWithText("+5%").performClick()
@@ -164,16 +167,47 @@ class VlcVolumeBounceTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(105, 110), committedValues)
-        composeRule.onNodeWithText("110% (Boost)").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_volume_value_text").assertTextEquals("110% BOOST")
 
         // Stale external emission (100% or 104%) must not make the slider label flicker back
         composeRule.runOnIdle { externalVolume = 104 }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("110% (Boost)").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_volume_value_text").assertTextEquals("110% BOOST")
 
         // Once external value catches up to 110%, pending state clears cleanly
         composeRule.runOnIdle { externalVolume = 110 }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("110% (Boost)").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_volume_value_text").assertTextEquals("110% BOOST")
+    }
+
+    @Test
+    fun vlcVolumeControlCard_draggingSliderEmitsContinuousDragTicksWithoutPrematureCommit() {
+        val committedValues = mutableListOf<Int>()
+        var dragTickCount = 0
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcVolumeControlCard(
+                    volumePercent = 20,
+                    onSetVlcVolume = { committedValues.add(it) },
+                    onVolumeDragTick = { dragTickCount++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vlc_volume_slider")
+            .assertIsDisplayed()
+            .performTouchInput {
+                swipeRight(
+                    startX = left + width * 0.15f,
+                    endX = left + width * 0.85f,
+                    durationMillis = 300L
+                )
+            }
+        composeRule.waitForIdle()
+
+        assertTrue("Expected multiple drag ticks while sliding, got $dragTickCount", dragTickCount > 1)
+        assertEquals(1, committedValues.size)
+        assertTrue("Expected committed volume > 20, got ${committedValues.single()}", committedValues.single() > 20)
     }
 }

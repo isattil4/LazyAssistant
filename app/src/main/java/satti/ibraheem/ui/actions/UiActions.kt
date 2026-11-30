@@ -56,6 +56,7 @@ data class VlcActions(
     val onSeekDelta: (Int) -> Unit,
     val onSeekPosition: (Float) -> Unit,
     val onSetVlcVolume: (Int) -> Unit,
+    val onVlcVolumeSliderTick: () -> Unit = {},
     val onToggleFullscreen: () -> Unit,
     val onToggleShuffle: () -> Unit = {},
     val onCycleRepeatMode: () -> Unit = {},

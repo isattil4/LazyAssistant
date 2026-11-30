@@ -83,6 +83,7 @@ private val VLC_PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 internal fun VlcVolumeControlCard(
     volumePercent: Int,
     onSetVlcVolume: (Int) -> Unit,
+    onVolumeDragTick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var localVolume by remember { mutableFloatStateOf(volumePercent.toFloat()) }
@@ -192,7 +193,8 @@ internal fun VlcVolumeControlCard(
                         color = accentColor
                     ),
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    modifier = Modifier.testTag("vlc_volume_value_text")
                 )
             }
 
@@ -202,8 +204,14 @@ internal fun VlcVolumeControlCard(
             Slider(
                 value = localVolume,
                 onValueChange = {
+                    val prevStep = localVolume.roundToInt()
+                    val nextStep = it.roundToInt()
+                    val shouldTick = !isUserDraggingVolume || nextStep != prevStep
                     isUserDraggingVolume = true
                     localVolume = it
+                    if (shouldTick) {
+                        onVolumeDragTick()
+                    }
                 },
                 onValueChangeFinished = {
                     commitVolume(localVolume.roundToInt())

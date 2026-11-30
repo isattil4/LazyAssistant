@@ -1,13 +1,12 @@
 # Central configuration, CLI parsing, thread-safe runtime state, and cached JSON config storage for clients and settings.
 import argparse
-import copy
 from datetime import datetime
+import hmac
 import json
 import logging
 from logging.handlers import TimedRotatingFileHandler
 import os
 import platform
-import queue
 import re
 import secrets
 import shutil
@@ -17,6 +16,17 @@ import tempfile
 import threading
 import time
 import uuid
+
+from server.config_store import ConfigStore  # noqa: F401
+from server.event_broker import (  # noqa: F401
+    _subscribers_lock,
+    _system_event_subscribers,
+    _web_event_subscribers,
+    _web_subscribers_lock,
+    broadcast_system_event,
+    notify_web_subscribers,
+    register_state_version_provider,
+)
 
 # =============================================================================
 # Paths, Constants, Logging & CLI Configuration
@@ -70,9 +80,6 @@ DISCOVERY_PORT = 5001
 OS_NAME = platform.system().lower()
 HOST_NAME = platform.node()
 OS_PLATFORM = platform.platform()
-IDLE_RESTART_THRESHOLD = int(
-    os.environ.get("LAZY_ASSISTANT_IDLE_RESTART_SEC", os.environ.get("LAZYASS_IDLE_RESTART_SEC", 3 * 3600))
-)
 REPLAY_WINDOW_SECONDS = 300.0
 CLIENT_ACTIVE_TTL_SECONDS = 120.0
 CERT_RENEW_BEFORE_DAYS = 7
@@ -91,7 +98,7 @@ def parse_cli_args():
         default=int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", DEFAULT_PORT))),
         help="Server port (default: 5000)",
     )
-    parser.add_argument("--adapter", "-a", default="", help="Network adapter name, IP, or index for UDP broadcast")
+    parser.add_argument("--adapter", "-a", default="", help="Preferred network adapter name, IP, or index")
     parser.add_argument("--cert", default="cert.pem", help="SSL certificate file path (default: cert.pem in user data dir)")
     parser.add_argument("--keyfile", default="key.pem", help="SSL private key file path (default: key.pem in user data dir)")
     parser.add_argument("--data-dir", default="", help="Override user data directory for settings, paired clients, certs, and logs")
@@ -380,161 +387,14 @@ def _check_output_quiet(args, timeout=3.0):
 # Atomic & Cached Configuration Store (clients.json & settings.json)
 # =============================================================================
 
-class ConfigStore:
-    """Thread-safe JSON config persistence with mtime caching and atomic writes."""
-
-    def __init__(self, clients_file, settings_file):
-        self.clients_file = clients_file
-        self.settings_file = settings_file
-        self._clients_lock = threading.RLock()
-        self._settings_lock = threading.RLock()
-        self._clients_cache = None
-        self._clients_mtime = None
-        self._clients_revision = 0
-        self._settings_cache = None
-        self._settings_mtime = None
-
-    @staticmethod
-    def _default_clients():
-        return {"admin_pin": "", "devices": {}, "revoked_devices": {}}
-
-    @staticmethod
-    def _default_settings():
-        return {
-            "selected_adapter_ip": "",
-            "vlc_skipped": False,
-            "vlc_port": DEFAULT_VLC_PORT,
-            "vlc_password": DEFAULT_VLC_PASSWORD,
-            "master_token": "",
-            "vlc_media_folders": [],
-            "vlc_recent_media": [],
-            "update_channel": "stable",
-            "update_policy": "notify",
-            "update_manifest_url": "",
-            "update_public_key": "",
-            "server_id": "",
-        }
-
-    @staticmethod
-    def _atomic_write_json(path, data, private_perms=False):
-        directory = os.path.dirname(path) or USER_DATA_DIR
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            if private_perms and os.name == "posix":
-                try:
-                    os.chmod(tmp_path, 0o600)
-                except Exception:
-                    pass
-            os.replace(tmp_path, path)
-        except Exception:
-            try:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-            except Exception:
-                pass
-            raise
-
-    def _load_clients_cached_unlocked(self):
-        if os.path.exists(self.clients_file):
-            try:
-                mtime = os.path.getmtime(self.clients_file)
-                if self._clients_cache is not None and mtime == self._clients_mtime:
-                    return self._clients_cache
-                with open(self.clients_file, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                if not isinstance(loaded, dict):
-                    loaded = self._default_clients()
-                loaded.setdefault("admin_pin", "")
-                if not isinstance(loaded.get("devices"), dict):
-                    loaded["devices"] = {}
-                if not isinstance(loaded.get("revoked_devices"), dict):
-                    loaded["revoked_devices"] = {}
-                self._clients_cache = loaded
-                self._clients_mtime = mtime
-                self._clients_revision += 1
-                return self._clients_cache
-            except Exception as e:
-                logger.warning("Could not read clients.json: %s", e)
-                if self._clients_cache is not None:
-                    return self._clients_cache
-        return self._default_clients()
-
-    def get_clients_snapshot(self):
-        with self._clients_lock:
-            return self._load_clients_cached_unlocked()
-
-    def get_clients_revision(self):
-        with self._clients_lock:
-            self._load_clients_cached_unlocked()
-            return self._clients_revision
-
-    def load_clients(self):
-        with self._clients_lock:
-            return copy.deepcopy(self._load_clients_cached_unlocked())
-
-    def save_clients(self, data):
-        with self._clients_lock:
-            try:
-                self._atomic_write_json(self.clients_file, data, private_perms=True)
-                self._clients_cache = copy.deepcopy(data)
-                self._clients_revision += 1
-                try:
-                    self._clients_mtime = os.path.getmtime(self.clients_file)
-                except Exception:
-                    self._clients_mtime = time.time()
-            except Exception as e:
-                logger.warning("Could not save clients.json: %s", e)
-
-    def update_clients(self, mutator):
-        with self._clients_lock:
-            data = self.load_clients()
-            result = mutator(data)
-            self.save_clients(data)
-            return result
-
-    def load_settings(self):
-        with self._settings_lock:
-            defaults = self._default_settings()
-            if os.path.exists(self.settings_file):
-                try:
-                    mtime = os.path.getmtime(self.settings_file)
-                    if self._settings_cache is not None and mtime == self._settings_mtime:
-                        return copy.deepcopy(self._settings_cache)
-                    with open(self.settings_file, "r", encoding="utf-8") as f:
-                        loaded = json.load(f)
-                    if isinstance(loaded, dict):
-                        merged = dict(defaults)
-                        merged.update(loaded)
-                    else:
-                        merged = defaults
-                    self._settings_cache = merged
-                    self._settings_mtime = mtime
-                    return copy.deepcopy(merged)
-                except Exception as e:
-                    logger.warning("Could not read settings.json: %s", e)
-                    if self._settings_cache is not None:
-                        return copy.deepcopy(self._settings_cache)
-            return defaults
-
-    def save_settings(self, data):
-        with self._settings_lock:
-            try:
-                self._atomic_write_json(self.settings_file, data, private_perms=False)
-                self._settings_cache = copy.deepcopy(data)
-                try:
-                    self._settings_mtime = os.path.getmtime(self.settings_file)
-                except Exception:
-                    self._settings_mtime = time.time()
-            except Exception as e:
-                logger.warning("Could not save settings.json: %s", e)
-
-
-config_store = ConfigStore(CLIENTS_FILE, SETTINGS_FILE)
+config_store = ConfigStore(
+    CLIENTS_FILE,
+    SETTINGS_FILE,
+    default_vlc_port=DEFAULT_VLC_PORT,
+    default_vlc_password=DEFAULT_VLC_PASSWORD,
+    fallback_dir=USER_DATA_DIR,
+    log=logger,
+)
 
 
 def get_clients_snapshot():
@@ -566,37 +426,8 @@ def save_settings(data):
 
 
 # =============================================================================
-# Thread-Safe Runtime State & Event Broker
+# Thread-Safe Runtime State
 # =============================================================================
-
-_web_subscribers_lock = threading.Lock()
-_web_event_subscribers = []
-
-
-def notify_web_subscribers(event_type="state_changed", payload=None):
-    msg_text = json.dumps(
-        {
-            "event": event_type,
-            "data": payload if payload is not None else {},
-            "timestamp": time.time(),
-        }
-    )
-    with _web_subscribers_lock:
-        stale = []
-        for q in _web_event_subscribers:
-            try:
-                q.put_nowait(msg_text)
-            except queue.Full:
-                try:
-                    q.get_nowait()
-                    q.put_nowait(msg_text)
-                except Exception:
-                    pass
-            except Exception:
-                stale.append(q)
-        for sq in stale:
-            if sq in _web_event_subscribers:
-                _web_event_subscribers.remove(sq)
 
 
 class RuntimeState:
@@ -672,7 +503,6 @@ class RuntimeState:
         self.state_version = 1
         self.is_connected = False
         self.last_connection_time = 0.0
-        self._discovery_burst_until = 0.0
         self.qr_cache = {"key": None, "ts": 0}
         self.active_clients = {}
         self.active_sse_clients = {}
@@ -713,29 +543,6 @@ class RuntimeState:
             if first_connect:
                 self.is_connected = True
             return first_connect
-
-    def check_idle_and_reset_beacon(self, threshold_sec):
-        with self._lock:
-            if self.is_connected and self.last_connection_time > 0:
-                idle_duration = time.time() - self.last_connection_time
-                if idle_duration >= threshold_sec:
-                    self.is_connected = False
-                    return True, idle_duration
-            return self.is_connected, 0.0
-
-    def trigger_discovery_burst(self, duration_sec=20.0):
-        with self._lock:
-            self._discovery_burst_until = max(self._discovery_burst_until, time.time() + float(duration_sec))
-
-    def is_discovery_burst_active(self, now=None):
-        ts = time.time() if now is None else float(now)
-        with self._lock:
-            return ts < self._discovery_burst_until
-
-    def is_beacon_suppressed(self, now=None):
-        ts = time.time() if now is None else float(now)
-        with self._lock:
-            return bool(self.is_connected and ts >= self._discovery_burst_until)
 
     def get_discovery_identity(self):
         with self._lock:
@@ -947,40 +754,11 @@ class RuntimeState:
 
 
 runtime_state = RuntimeState(cli_args, config_store)
-
-_subscribers_lock = threading.Lock()
-_system_event_subscribers = []
+register_state_version_provider(runtime_state.next_state_version)
 
 
 def next_state_version():
     return runtime_state.next_state_version()
-
-
-def broadcast_system_event(event_type, payload, source_device_id=None):
-    version = runtime_state.next_state_version()
-    event_envelope = {
-        "version": version,
-        "event": event_type,
-        "data": payload,
-        "source_device_id": source_device_id,
-        "timestamp": time.time(),
-    }
-    msg_text = json.dumps(event_envelope)
-    with _subscribers_lock:
-        stale = []
-        for q in _system_event_subscribers:
-            try:
-                q.put_nowait(msg_text)
-            except queue.Full:
-                pass
-            except Exception:
-                stale.append(q)
-        for sq in stale:
-            if sq in _system_event_subscribers:
-                _system_event_subscribers.remove(sq)
-    if event_type in ("client_paired", "client_revoked", "token_rotated"):
-        notify_web_subscribers(event_type, payload)
-    return version
 
 
 def record_client_activity(device_id, device_name, ip):
@@ -998,16 +776,19 @@ def get_device_role(device_id, provided_token="", cdata=None):
         return "guest"
     with runtime_state._lock:
         master_token = runtime_state.auth_token
-    if master_token and provided_token == master_token:
+    provided_str = str(provided_token or "")
+    if master_token and provided_str and hmac.compare_digest(str(master_token), provided_str):
         return "admin"
     devs = cdata.get("devices", {})
     if device_id in devs:
         dev = devs[device_id]
-        if not provided_token or dev.get("token") == provided_token:
+        dev_token = str(dev.get("token") or "")
+        if not provided_str or (dev_token and hmac.compare_digest(dev_token, provided_str)):
             return dev.get("role", "guest")
-    if provided_token:
+    if provided_str:
         for dev in devs.values():
-            if dev.get("token") == provided_token:
+            dev_token = str(dev.get("token") or "")
+            if dev_token and hmac.compare_digest(dev_token, provided_str):
                 return dev.get("role", "guest")
     if master_token:
         return "guest"
