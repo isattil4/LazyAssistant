@@ -23,11 +23,21 @@ from server.config import (
     _check_output_quiet,
     _run_cmd_quiet,
     cli_args,
+    get_clients_revision,
+    get_clients_snapshot,
     load_settings,
     logger,
     notify_web_subscribers,
     runtime_state,
     save_settings,
+)
+from server.discovery_crypto import (
+    DiscoveryLookupCache,
+    DiscoveryRateLimiter,
+    DiscoveryReplayCache,
+    decrypt_and_verify_probe,
+    encrypt_reply,
+    is_discovery_crypto_available,
 )
 
 
@@ -610,7 +620,11 @@ def ensure_self_signed_cert(cert_path=None, key_path=None):
 # =============================================================================
 
 class NetworkDiscoveryService:
-    """Keeps active network interface current and broadcasts UDP discovery beacons when idle."""
+    """Keeps active network interface current and runs the silent encrypted UDP rebind responder."""
+
+    _lookup_cache = DiscoveryLookupCache()
+    _replay_cache = DiscoveryReplayCache()
+    _rate_limiter = DiscoveryRateLimiter()
 
     @staticmethod
     def start_network_monitoring():
@@ -642,7 +656,6 @@ class NetworkDiscoveryService:
                                 runtime_state.ip_changed = True
                                 runtime_state.new_detected_ip = new_ip
                                 runtime_state.set_adapter(found)
-                                runtime_state.trigger_discovery_burst(20.0)
                                 logger.info("[Network Shift] Detected IP change: %s -> %s", prev_ip, new_ip)
                                 st["selected_adapter_ip"] = new_ip
                                 save_settings(st)
@@ -658,115 +671,120 @@ class NetworkDiscoveryService:
         threading.Thread(target=monitor_worker, daemon=True).start()
 
     @staticmethod
-    def build_discovery_payload(adapter_ip="", subnet_prefix=24):
+    def _current_subnet_prefix():
+        net = runtime_state.get_network_snapshot()
+        ad = net["selected_adapter"]
+        if ad and ad.get("subnet_prefix"):
+            return AdapterManager._clamp_prefix(ad.get("subnet_prefix", 24))
+        cached_ads = detect_adapters()
+        adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
+        matched_ad = next((c for c in cached_ads if c.get("ip") == adapter_ip), None)
+        return AdapterManager._clamp_prefix(
+            (matched_ad or (cached_ads[0] if cached_ads else {})).get("subnet_prefix", 24)
+        )
+
+    @classmethod
+    def handle_encrypted_probe_packet(
+        cls,
+        data,
+        sender_ip,
+        now=None,
+        lookup_cache=None,
+        replay_cache=None,
+        rate_limiter=None,
+    ):
+        """
+        Validate an incoming UDP datagram against paired device keys in O(1) and return
+        an AES-256-GCM encrypted unicast reply packet, or None to silently drop.
+        """
+        if not is_discovery_crypto_available():
+            return None
+        limiter = rate_limiter or cls._rate_limiter
+        if not limiter.allow(sender_ip, now=now):
+            return None
+
+        lcache = lookup_cache or cls._lookup_cache
+        rcache = replay_cache or cls._replay_cache
+        lookup_index = lcache.get_index(get_clients_snapshot(), get_clients_revision(), now=now)
+        verified = decrypt_and_verify_probe(data, lookup_index, replay_cache=rcache, now=now)
+        if verified is None:
+            return None
+
+        _dev_id, key_bytes, lookup_id, probe_nonce = verified
         identity = runtime_state.get_discovery_identity()
-        payload = {
-            "service": "lazyass",
-            "app": "Lazy Assistant",
-            "server_id": identity["server_id"],
-            "hostname": HOST_NAME,
-            "os": OS_NAME,
-            "port": identity["port"],
-            "use_https": identity["use_https"],
-            "authenticated": identity["authenticated"],
-            "subnet_prefix": AdapterManager._clamp_prefix(subnet_prefix),
-        }
-        if adapter_ip:
-            payload["ip"] = adapter_ip
-        return payload
+        subnet_prefix = cls._current_subnet_prefix()
+        return encrypt_reply(
+            key_bytes=key_bytes,
+            lookup_id=lookup_id,
+            probe_nonce=probe_nonce,
+            server_id=identity["server_id"],
+            port=identity["port"],
+            use_https=identity["use_https"],
+            subnet_prefix=subnet_prefix,
+        )
 
     @staticmethod
     def start_discovery_beacon(initial_adapter=None):
-        def beacon_worker():
+        """Start silent UDP port 5001 listener for paired encrypted auto-reconnect probes."""
+        def responder_worker():
+            if not is_discovery_crypto_available():
+                logger.warning(
+                    "[Discovery Warning] 'cryptography' library unavailable; encrypted UDP auto-reconnect disabled."
+                )
+                return
+
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             except Exception:
                 pass
-            try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            except Exception:
-                pass
 
-            bound = False
             try:
                 sock.bind(("", DISCOVERY_PORT))
-                bound = True
             except Exception as e:
                 logger.warning("[Discovery Warning] Could not bind UDP socket to port %s: %s", DISCOVERY_PORT, e)
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                return
 
             sock.settimeout(1.0)
-            last_broadcast_time = 0.0
-
             try:
                 while not runtime_state.shutdown_event.is_set():
-                    now = time.time()
-                    net = runtime_state.get_network_snapshot()
-                    ad = net["selected_adapter"]
+                    try:
+                        data, addr = sock.recvfrom(2048)
+                    except socket.timeout:
+                        continue
+                    except Exception:
+                        time.sleep(0.2)
+                        continue
 
-                    if ad and ad.get("broadcast"):
-                        broadcast_targets = [ad["broadcast"]]
-                        if ad["broadcast"] != "255.255.255.255":
-                            broadcast_targets.append("255.255.255.255")
-                        adapter_ip = ad.get("ip", "")
-                        subnet_prefix = AdapterManager._clamp_prefix(ad.get("subnet_prefix", 24))
-                    else:
-                        broadcast_targets = ["255.255.255.255", "<broadcast>"]
-                        cached_ads = detect_adapters()
-                        adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
-                        matched_ad = next((c for c in cached_ads if c.get("ip") == adapter_ip), None)
-                        subnet_prefix = AdapterManager._clamp_prefix(
-                            (matched_ad or (cached_ads[0] if cached_ads else {})).get("subnet_prefix", 24)
-                        )
-
-                    restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
-                    if restarted and idle_sec > 0:
-                        logger.info(
-                            "[Auto-Discovery] No connection activity for %.1f hours. Restarting UDP beacon.",
-                            idle_sec / 3600.0,
-                        )
-
-                    payload_dict = NetworkDiscoveryService.build_discovery_payload(
-                        adapter_ip=adapter_ip,
-                        subnet_prefix=subnet_prefix,
-                    )
-                    payload_bytes = json.dumps(payload_dict).encode("utf-8")
-
-                    if not runtime_state.is_beacon_suppressed(now):
-                        cadence = 1.5 if runtime_state.is_discovery_burst_active(now) else 3.0
-                        if now - last_broadcast_time >= cadence:
-                            for target_ip in broadcast_targets:
-                                try:
-                                    sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
-                                except Exception:
-                                    pass
-                            last_broadcast_time = now
-
-                    if bound:
+                    if not data or not addr:
+                        continue
+                    reply_bytes = NetworkDiscoveryService.handle_encrypted_probe_packet(data, addr[0])
+                    if reply_bytes:
                         try:
-                            data, addr = sock.recvfrom(2048)
-                            if data:
-                                sock.sendto(payload_bytes, addr)
-                        except socket.timeout:
-                            pass
+                            sock.sendto(reply_bytes, addr)
                         except Exception:
-                            time.sleep(0.2)
-                    else:
-                        if runtime_state.shutdown_event.wait(timeout=1.0):
-                            break
+                            pass
             finally:
                 try:
                     sock.close()
                 except Exception:
                     pass
 
-        threading.Thread(target=beacon_worker, daemon=True).start()
+        threading.Thread(target=responder_worker, daemon=True).start()
         target_desc = (
-            f"{initial_adapter['name']} ({initial_adapter['ip']}) -> {initial_adapter['broadcast']}"
+            f"{initial_adapter['name']} ({initial_adapter['ip']})"
             if initial_adapter
-            else "All Interfaces (255.255.255.255)"
+            else "All Interfaces"
         )
-        logger.info("[Discovery] UDP auto-discovery beacon running on port %s [%s]", DISCOVERY_PORT, target_desc)
+        logger.info(
+            "[Discovery] Silent encrypted UDP auto-reconnect responder active on port %s [%s]",
+            DISCOVERY_PORT,
+            target_desc,
+        )
 
 
 # =============================================================================

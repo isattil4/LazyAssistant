@@ -23,7 +23,6 @@ import satti.ibraheem.data.PcProfileDao
 import satti.ibraheem.data.PcProfileEntity
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcPlaybackRepository
-import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.network.CompanionStatusResult
 import satti.ibraheem.network.TofuCertStore
@@ -138,6 +137,11 @@ internal class HostRebindCoordinator(
         }
     }
 
+    internal fun hasPinnedHttpsIdentity(profile: PcProfile): Boolean {
+        if (!profile.useHttps || profile.serverId.isBlank()) return false
+        return !TofuCertStore.getServerFingerprint(profile.serverId).isNullOrBlank()
+    }
+
     fun findMovedPc() {
         val state = uiState.value
         if (state.isSimulatedMode) {
@@ -148,6 +152,14 @@ internal class HostRebindCoordinator(
         if (profile == null) {
             onTriggerErrorHaptic()
             onShowNotification("Select or add a PC profile first.", true)
+            return
+        }
+        if (!hasPinnedHttpsIdentity(profile)) {
+            onTriggerErrorHaptic()
+            onShowNotification(
+                "Re-pair via QR or connect once over HTTPS to pin ${profile.name}'s certificate before searching Wi-Fi.",
+                true
+            )
             return
         }
 
@@ -167,33 +179,53 @@ internal class HostRebindCoordinator(
 
     internal suspend fun attemptRebind(profile: PcProfile, isManual: Boolean): Boolean {
         if (uiState.value.isSimulatedMode) return false
+        val expectedFp = if (profile.serverId.isNotBlank()) {
+            TofuCertStore.getServerFingerprint(profile.serverId)
+        } else {
+            null
+        }
+        if (!profile.useHttps || expectedFp.isNullOrBlank()) {
+            AppLogger.w(
+                "HostRebind",
+                "Skipping rebind for '${profile.name}': pinned HTTPS server identity is required."
+            )
+            return false
+        }
+
         uiState.update { it.copy(isSearchingMovedPc = true) }
 
         try {
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
-            val expectedFp = if (profile.serverId.isNotBlank()) {
-                TofuCertStore.getServerFingerprint(profile.serverId)
-            } else {
-                null
+
+            // Phase 1: Paired-only encrypted UDP probe & unicast reply
+            if (profile.discoveryKey.isNotBlank()) {
+                val udpDiscovered = discoveryRepo.findMovedPairedPc(
+                    profile = profile,
+                    timeoutMs = if (isManual) 2400L else 1800L
+                )
+                if (udpDiscovered != null) {
+                    val udpPort = udpDiscovered.port.takeIf { it in 1..65535 } ?: profile.agentPort
+                    val shouldProbe = isManual ||
+                        udpDiscovered.ip != profile.host ||
+                        udpPort != profile.agentPort
+                    if (shouldProbe) {
+                        val udpMatch = probeCandidatesConcurrently(
+                            profile = profile,
+                            targets = listOf(udpDiscovered.ip to udpPort),
+                            devId = devId,
+                            devName = devName,
+                            expectedFp = expectedFp
+                        )
+                        if (udpMatch != null) {
+                            applyVerifiedMatch(profile, udpMatch)
+                            return true
+                        }
+                    }
+                }
             }
 
-            // Phase 1: UDP broadcast discovery + PC IP-shift burst beacons
-            val discovered = discoveryRepo.scanForPcs(timeoutMs = if (isManual) 2400L else 1800L)
-            val udpTargets = buildUdpProbeTargets(profile, discovered, includeCurrentHost = isManual)
-            val udpMatch = probeCandidatesConcurrently(
-                profile = profile,
-                targets = udpTargets,
-                devId = devId,
-                devName = devName,
-                expectedFp = expectedFp
-            )
-            if (udpMatch != null) {
-                applyVerifiedMatch(profile, udpMatch)
-                return true
-            }
-
-            // Phase 2: Subnet HTTP /status fallback if router blocks UDP broadcast
+            // Phase 2: Pinned HTTPS subnet /status fallback if router blocks UDP broadcast
             val subnetHosts = discoveryRepo.getSubnetCandidateHosts(
                 subnetPrefixLengthHint = profile.subnetPrefixLength,
                 excludeHost = profile.host
@@ -215,27 +247,6 @@ internal class HostRebindCoordinator(
         } finally {
             uiState.update { it.copy(isSearchingMovedPc = false) }
         }
-    }
-
-    private fun buildUdpProbeTargets(
-        profile: PcProfile,
-        discovered: List<DiscoveredPc>,
-        includeCurrentHost: Boolean
-    ): List<Pair<String, Int>> {
-        if (discovered.isEmpty()) return emptyList()
-        val ordered = if (profile.serverId.isNotBlank()) {
-            val exact = discovered.filter { it.serverId == profile.serverId }
-            val legacy = discovered.filter { it.serverId.isBlank() }
-            exact + legacy
-        } else {
-            discovered
-        }
-        return ordered
-            .map { pc -> pc.ip to (pc.port.takeIf { it in 1..65535 } ?: profile.agentPort) }
-            .distinct()
-            .filter { (host, port) ->
-                includeCurrentHost || host != profile.host || port != profile.agentPort
-            }
     }
 
     private suspend fun probeCandidatesConcurrently(

@@ -38,7 +38,8 @@ data class CompanionStatusResult(
     val apiVersion: Int? = null,
     val availableUpdate: CompanionUpdateInfo? = null,
     val serverId: String = "",
-    val peerCertFingerprint: String? = null
+    val peerCertFingerprint: String? = null,
+    val discoveryKey: String = ""
 )
 
 data class CompanionUpdateInfo(
@@ -145,6 +146,7 @@ class PcCompanionClient(
             } else null
             val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
             val serverId = json.optString("server_id", "").trim()
+            val discoveryKey = json.optString("discovery_key", "").trim()
             val peerFp = (response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate)
                 ?.let { TofuCertStore.sha256Fingerprint(it) }
 
@@ -173,7 +175,8 @@ class PcCompanionClient(
                 apiVersion = apiVersion,
                 availableUpdate = availableUpdate,
                 serverId = serverId,
-                peerCertFingerprint = peerFp
+                peerCertFingerprint = peerFp,
+                discoveryKey = discoveryKey
             )
         }.fold(
             onSuccess = { it },
@@ -526,7 +529,8 @@ class PcCompanionClient(
                 deviceName = json.optString("device_name", deviceName),
                 role = json.optString("role", "guest"),
                 token = json.optString("token", ""),
-                serverId = json.optString("server_id", "").trim()
+                serverId = json.optString("server_id", "").trim(),
+                discoveryKey = json.optString("discovery_key", "").trim()
             )
         }
     }

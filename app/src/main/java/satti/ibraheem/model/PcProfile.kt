@@ -23,7 +23,8 @@ data class PcProfile(
     val useHttps: Boolean = true,
     val role: String = "admin",
     val subnetPrefixLength: Int = 24,
-    val serverId: String = ""
+    val serverId: String = "",
+    val discoveryKey: String = ""
 ) {
     val isGuest: Boolean get() = role.equals("guest", ignoreCase = true)
     val isAdmin: Boolean get() = !isGuest

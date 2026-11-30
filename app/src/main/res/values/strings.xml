@@ -234,9 +234,9 @@
 
     <!-- Dashboard Onboarding & Demo Banner -->
     <string name="onboarding_title">Connect Your PC</string>
-    <string name="onboarding_body">Launch Lazy Assistant Server on your computer, then scan its pairing QR code or search your local network to unlock power, audio, brightness, and VLC controls.</string>
+    <string name="onboarding_body">Launch Lazy Assistant Server on your computer, then scan its pairing QR code or add your PC manually to unlock power, audio, brightness, and VLC controls.</string>
     <string name="onboarding_scan_qr">Scan Server QR Code</string>
-    <string name="onboarding_scan_lan">Scan LAN or Add Manually</string>
+    <string name="onboarding_scan_lan">Add PC Manually</string>
     <string name="onboarding_try_demo">Try Interactive Demo</string>
     <string name="onboarding_footer">Explore power timers, Wake-on-LAN, brightness, and VLC controls without a PC.</string>
     <string name="demo_banner_title">INTERACTIVE DEMO</string>
@@ -422,7 +422,6 @@
     <string name="profiles_count">%1$d saved computer profiles</string>
     <string name="profiles_backup_cd">Backup or Restore Profiles</string>
     <string name="profiles_scan_qr">Scan QR</string>
-    <string name="profiles_scan_lan">Scan LAN</string>
     <string name="profiles_add">Add</string>
     <string name="profiles_add_cd">Add PC Manually</string>
     <string name="backup_title">PROFILE BACKUP &amp; RESTORE</string>
@@ -548,7 +547,7 @@
     <string name="guide_start_step3_title">Control Your PC from the Couch</string>
     <string name="guide_start_step3_desc">Once paired, head back to the Control tab to control volume, screen brightness, VLC movies, or PC sleep/shutdown.</string>
     <string name="guide_start_tip_title">Prefer Typing Instead of Camera?</string>
-    <string name="guide_start_tip_body">Your phone can find nearby PCs on the same Wi-Fi automatically. Pick your PC from the list and type the 4-digit PIN shown at the top of the PC setup page.</string>
+    <string name="guide_start_tip_body">Open Devices &gt; Add Manually, enter your PC\'s Wi-Fi IP address, and type the 4-digit PIN shown at the top of the PC setup page in App Settings.</string>
     <string name="guide_tray_title">Using the PC Setup Page &amp; Tray Icon</string>
     <string name="guide_tray_subtitle">Always tucked quietly near your Windows clock</string>
     <string name="guide_tray_intro">After installation, Lazy Assistant runs quietly in the background with no messy terminal windows:</string>
@@ -683,24 +682,10 @@
     <string name="profile_edit_save">Save Profile</string>
     <string name="profile_edit_fallback_pc_name">My PC</string>
 
-    <string name="lan_discovery_header">LOCAL AUTO-DISCOVERY</string>
-    <string name="lan_discovery_subtitle">Scan Wi-Fi for PC companion</string>
-    <string name="lan_discovery_scanning">Scanning...</string>
-    <string name="lan_discovery_rescan">Rescan</string>
-    <string name="lan_discovery_scan_pcs">Scan for Local PCs</string>
-    <string name="lan_discovery_listening">Listening for UDP beacon on port 5001...</string>
-    <string name="lan_discovery_auto_configured">Auto-configured: %1$s</string>
-    <string name="lan_discovery_found_header">FOUND ON LOCAL NETWORK (TAP TO CONFIGURE)</string>
-    <string name="lan_discovery_empty">No companions detected. Ensure Lazy Assistant is running on your PC and both devices are connected to the same Wi-Fi network.</string>
-    <string name="lan_discovery_auth_badge">AUTH</string>
-    <string name="lan_discovery_configured">Configured</string>
-    <string name="lan_discovery_setup_cta">1-Tap Setup</string>
-
     <!-- Profile Cards -->
     <string name="profiles_empty_title">No Computers Configured</string>
-    <string name="profiles_empty_body">Pair a PC quickly by scanning its Server QR code, discovering it on your LAN, or entering its address manually.</string>
+    <string name="profiles_empty_body">Pair a PC quickly by scanning its Server QR code or entering its address manually.</string>
     <string name="profiles_empty_scan_qr">Scan Server QR</string>
-    <string name="profiles_empty_scan_lan">Scan LAN</string>
     <string name="profiles_empty_add_manual">Add Manually</string>
     <string name="profiles_empty_exit_demo">Exit Demo Mode</string>
     <string name="profiles_empty_try_demo">Try Interactive Demo</string>

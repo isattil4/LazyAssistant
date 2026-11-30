@@ -8,5 +8,6 @@ data class DiscoveredPc(
     val isAuthenticated: Boolean = false,
     val discoveredAt: Long = System.currentTimeMillis(),
     val subnetPrefixLength: Int = 24,
-    val serverId: String = ""
+    val serverId: String = "",
+    val useHttps: Boolean = true
 )

@@ -99,15 +99,19 @@ class HostRebindCoordinatorTest {
 
     private class FakeDiscoveryRepo(
         app: Application,
-        private val udpResult: List<DiscoveredPc>,
+        private val udpResult: DiscoveredPc?,
         private val subnetHosts: List<String> = emptyList()
     ) : PcDiscoveryRepository(app) {
-        override suspend fun scanForPcs(timeoutMs: Long, onPcFound: (DiscoveredPc) -> Unit): List<DiscoveredPc> {
-            udpResult.forEach(onPcFound)
+        var udpCalls: Int = 0
+        var subnetCalls: Int = 0
+
+        override suspend fun findMovedPairedPc(profile: PcProfile, timeoutMs: Long): DiscoveredPc? {
+            udpCalls++
             return udpResult
         }
 
         override fun getSubnetCandidateHosts(subnetPrefixLengthHint: Int, excludeHost: String): List<String> {
+            subnetCalls++
             return subnetHosts.filterNot { it == excludeHost }
         }
     }
@@ -132,10 +136,9 @@ class HostRebindCoordinatorTest {
     @Test
     fun rebindViaUdpDiscovery_updatesProfileInPlaceAndMigratesTofuPin_whileRejectingWrongServerId() = runBlocking {
         val serverId = "srv-rebind-udp-1"
-        val wrongServerId = "srv-other-pc-2"
         val oldIp = "192.168.1.10"
         val newIp = "10.10.20.44"
-        val wrongIp = "10.10.20.12"
+        val testDiscoveryKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
         val insertedId = dao.insertProfile(
             PcProfileEntity.fromDomain(
@@ -145,10 +148,11 @@ class HostRebindCoordinatorTest {
                     agentPort = 5000,
                     vlcPort = 8080,
                     authToken = "tok_admin",
-                    useHttps = false,
+                    useHttps = true,
                     isDefault = true,
                     role = "admin",
-                    serverId = serverId
+                    serverId = serverId,
+                    discoveryKey = testDiscoveryKey
                 )
             )
         )
@@ -160,30 +164,19 @@ class HostRebindCoordinatorTest {
 
         val fakeDiscovery = FakeDiscoveryRepo(
             app = app,
-            udpResult = listOf(
-                DiscoveredPc(
-                    ip = wrongIp,
-                    hostname = "Wrong-PC",
-                    osType = OsType.WINDOWS,
-                    port = 5000,
-                    isAuthenticated = true,
-                    subnetPrefixLength = 24,
-                    serverId = wrongServerId
-                ),
-                DiscoveredPc(
-                    ip = newIp,
-                    hostname = "Studio-PC",
-                    osType = OsType.WINDOWS,
-                    port = 5000,
-                    isAuthenticated = true,
-                    subnetPrefixLength = 23,
-                    serverId = serverId
-                )
+            udpResult = DiscoveredPc(
+                ip = newIp,
+                hostname = "Studio-PC",
+                osType = OsType.WINDOWS,
+                port = 5000,
+                isAuthenticated = true,
+                subnetPrefixLength = 23,
+                serverId = serverId,
+                useHttps = true
             )
         )
         val http = statusHttpClient(
             mapOf(
-                wrongIp to (200 to """{"status":"online","hostname":"Wrong-PC","os":"windows","authenticated":true,"device_role":"admin","server_id":"$wrongServerId","subnet_prefix":24}"""),
                 newIp to (200 to """{"status":"online","hostname":"Studio-PC","os":"windows","authenticated":true,"device_role":"admin","server_id":"$serverId","subnet_prefix":23}""")
             )
         )
@@ -228,6 +221,7 @@ class HostRebindCoordinatorTest {
         val serverId = "srv-subnet-fallback-9"
         val oldIp = "192.168.1.5"
         val movedIp = "192.168.88.24"
+        val testDiscoveryKey = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
         dao.insertProfile(
             PcProfileEntity.fromDomain(
                 PcProfile(
@@ -235,17 +229,19 @@ class HostRebindCoordinatorTest {
                     host = oldIp,
                     agentPort = 5000,
                     authToken = "tok_sub",
-                    useHttps = false,
+                    useHttps = true,
                     isDefault = true,
-                    serverId = serverId
+                    serverId = serverId,
+                    discoveryKey = testDiscoveryKey
                 )
             )
         )
+        TofuCertStore.recordServerFingerprint(serverId, "11223344556677889900aabbccddeeff")
         val initial = dao.getAllProfiles().first().single().toDomain()
 
         val fakeDiscovery = FakeDiscoveryRepo(
             app = app,
-            udpResult = emptyList(), // Simulates router dropping UDP broadcast packets
+            udpResult = null, // Simulates router dropping UDP broadcast packets
             subnetHosts = listOf("192.168.88.2", "192.168.88.15", movedIp)
         )
         val http = statusHttpClient(
@@ -274,6 +270,71 @@ class HostRebindCoordinatorTest {
         val rows = dao.getAllProfiles().first()
         assertEquals(1, rows.size)
         assertEquals(movedIp, rows.single().host)
+    }
+
+    @Test
+    fun rebindBlocked_whenProfileIsHttpOrUnpinnedHttps() = runBlocking {
+        val httpHits = AtomicInteger(0)
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                httpHits.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"status":"online"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val fakeDiscovery = FakeDiscoveryRepo(
+            app = app,
+            udpResult = null,
+            subnetHosts = listOf("192.168.1.55")
+        )
+        val notifications = mutableListOf<Pair<String, Boolean>>()
+        val uiState = MutableStateFlow(LazyAssUiState())
+        val coordinator = HostRebindCoordinator(
+            context = app,
+            scope = testScope,
+            uiState = uiState,
+            isAppInForeground = MutableStateFlow(true),
+            prefsRepo = prefsRepo,
+            systemRepo = PcSystemRepository(PcCompanionClient(client = http, sseClient = http)),
+            discoveryRepo = fakeDiscovery,
+            vlcPlaybackRepo = VlcPlaybackRepository(app, VlcMediaRepository(VlcClient(client = http, sseClient = http))),
+            dao = dao,
+            onNetworkShifted = {},
+            onRebindSucceeded = {},
+            onTriggerSuccessHaptic = {},
+            onTriggerErrorHaptic = {},
+            onShowNotification = { msg, err -> notifications.add(msg to err) }
+        )
+
+        // 1. Plain HTTP profile must never broadcast tokens or auto-rebind
+        val httpProfile = PcProfile(
+            name = "Legacy HTTP PC",
+            host = "192.168.1.10",
+            authToken = "secret_tok",
+            useHttps = false,
+            serverId = "srv-http-1",
+            discoveryKey = "0123456789abcdef".repeat(4)
+        )
+        TofuCertStore.recordServerFingerprint("srv-http-1", "deadbeef")
+        assertFalse(coordinator.attemptRebind(httpProfile, isManual = true))
+
+        // 2. Unpinned HTTPS profile must never probe subnet with credentials
+        val unpinnedHttps = httpProfile.copy(useHttps = true, serverId = "srv-unpinned-2")
+        assertFalse(coordinator.attemptRebind(unpinnedHttps, isManual = false))
+
+        assertEquals(0, fakeDiscovery.udpCalls)
+        assertEquals(0, fakeDiscovery.subnetCalls)
+        assertEquals(0, httpHits.get())
+
+        // 3. Manual findMovedPc notifies user to pin cert first
+        uiState.value = LazyAssUiState(selectedProfile = unpinnedHttps)
+        coordinator.findMovedPc()
+        assertTrue(notifications.any { it.second && it.first.contains("pin", ignoreCase = true) })
     }
 
     @Test

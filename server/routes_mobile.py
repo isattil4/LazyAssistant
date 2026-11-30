@@ -30,6 +30,7 @@ from server.config import (
     runtime_state,
     update_clients_data,
 )
+from server.discovery_crypto import decode_discovery_key, generate_discovery_key
 from server.network import detect_adapters
 from server.system_controls import (
     _dispatch_power_action,
@@ -102,6 +103,51 @@ def register_mobile_routes(app):
                 matched_ad = adapters[0]
             subnet_prefix = matched_ad.get("subnet_prefix", 24) if matched_ad else 24
 
+        dev_id = getattr(request, "_device_id", "default_device")
+        dev_name = getattr(request, "_device_name", request.remote_addr or "Mobile Device")
+        discovery_key = ""
+        if getattr(request, "_is_authenticated", False) and dev_id and dev_id != "default_device":
+            cdata_snap = get_clients_snapshot()
+            revoked_snap = cdata_snap.get("revoked_devices", {})
+            if dev_id not in revoked_snap:
+                dev_entry = cdata_snap.get("devices", {}).get(dev_id)
+                existing_dkey = dev_entry.get("discovery_key", "") if isinstance(dev_entry, dict) else ""
+                if decode_discovery_key(existing_dkey) is not None:
+                    discovery_key = existing_dkey
+                elif dev_entry is not None or getattr(request, "_is_master_match", False):
+                    generated_dkey = generate_discovery_key()
+                    dev_role = getattr(request, "_client_role", "admin")
+                    remote_ip = request.remote_addr or ""
+                    now_ts = time.time()
+
+                    def _ensure_discovery_key(live_cdata):
+                        live_devices = live_cdata.setdefault("devices", {})
+                        live_revoked = live_cdata.get("revoked_devices", {})
+                        if dev_id in live_revoked:
+                            return ""
+                        existing = live_devices.get(dev_id)
+                        if isinstance(existing, dict):
+                            cur = existing.get("discovery_key", "")
+                            if decode_discovery_key(cur) is not None:
+                                return cur
+                            existing["discovery_key"] = generated_dkey
+                            return generated_dkey
+                        if getattr(request, "_is_master_match", False):
+                            live_devices[dev_id] = {
+                                "device_id": dev_id,
+                                "name": dev_name,
+                                "role": dev_role,
+                                "token": "",
+                                "discovery_key": generated_dkey,
+                                "paired_at": now_ts,
+                                "last_seen": now_ts,
+                                "last_ip": remote_ip,
+                            }
+                            return generated_dkey
+                        return ""
+
+                    discovery_key = update_clients_data(_ensure_discovery_key) or ""
+
         status_payload = {
             "status": "online",
             "app": "Lazy Assistant",
@@ -116,11 +162,13 @@ def register_mobile_routes(app):
             "subnet_prefix": int(subnet_prefix),
             "state_version": runtime_state.get_state_version(),
             "device_role": getattr(request, "_client_role", "admin"),
-            "device_id": getattr(request, "_device_id", "default_device"),
+            "device_id": dev_id,
             "active_clients": len(get_active_clients()),
             "paired_clients": paired_count,
             "scheduled_power": get_scheduled_power_state(),
         }
+        if discovery_key:
+            status_payload["discovery_key"] = discovery_key
         update_summary = update_checker.get_mobile_update_summary()
         if update_summary is not None:
             status_payload["update_available"] = update_summary
@@ -273,6 +321,7 @@ def register_mobile_routes(app):
 
         role = "admin" if is_admin else "guest"
         dev_token = secrets.token_hex(16)
+        discovery_key = generate_discovery_key()
         now = time.time()
         remote_ip = request.remote_addr
 
@@ -285,6 +334,7 @@ def register_mobile_routes(app):
                 "name": dev_name,
                 "role": role,
                 "token": dev_token,
+                "discovery_key": discovery_key,
                 "paired_at": now,
                 "last_seen": now,
                 "last_ip": remote_ip,
@@ -308,6 +358,7 @@ def register_mobile_routes(app):
                 "device_name": dev_name,
                 "role": role,
                 "token": dev_token,
+                "discovery_key": discovery_key,
                 "state_version": runtime_state.get_state_version(),
                 "use_https": runtime_state.active_use_https,
             }

@@ -433,6 +433,11 @@ internal class ConnectionCoordinator(
                 } else {
                     targetProfile.serverId
                 }
+                val resolvedDiscoveryKey = if (online && statusResult.discoveryKey.isNotBlank()) {
+                    statusResult.discoveryKey
+                } else {
+                    targetProfile.discoveryKey
+                }
                 if (online && resolvedServerId.isNotBlank()) {
                     if (!statusResult.peerCertFingerprint.isNullOrBlank()) {
                         TofuCertStore.recordServerFingerprint(resolvedServerId, statusResult.peerCertFingerprint)
@@ -443,13 +448,15 @@ internal class ConnectionCoordinator(
                 if (online && (
                         resolvedRole != targetProfile.role ||
                         resolvedPrefix != targetProfile.subnetPrefixLength ||
-                        resolvedServerId != targetProfile.serverId
+                        resolvedServerId != targetProfile.serverId ||
+                        resolvedDiscoveryKey != targetProfile.discoveryKey
                     )
                 ) {
                     val updatedProfile = targetProfile.copy(
                         role = resolvedRole,
                         subnetPrefixLength = resolvedPrefix,
-                        serverId = resolvedServerId
+                        serverId = resolvedServerId,
+                        discoveryKey = resolvedDiscoveryKey
                     )
                     dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                     uiState.update { it.copy(selectedProfile = updatedProfile) }

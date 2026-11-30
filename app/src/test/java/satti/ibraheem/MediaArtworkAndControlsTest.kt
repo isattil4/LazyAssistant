@@ -58,8 +58,6 @@ import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.data.VlcSimulationController
-import satti.ibraheem.model.DiscoveredPc
-import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
@@ -77,7 +75,6 @@ import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
 import satti.ibraheem.ui.components.SettingsDialog
-import satti.ibraheem.ui.components.profile.LanDiscoveryCard
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
 import satti.ibraheem.ui.screens.vlc.VlcTrackArtworkCard
@@ -950,34 +947,6 @@ class MediaArtworkAndControlsTest {
         listOf("pick_qr_from_gallery_button", "toggle_manual_paste_button").forEach { tag ->
             composeRule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
         }
-    }
-
-    @Test
-    fun lanDiscoveryCard_meets48dpTouchTargets() {
-        composeRule.setContent {
-            LazyAssTheme {
-                LanDiscoveryCard(
-                    currentHost = "",
-                    isScanning = false,
-                    hasScanned = true,
-                    discoveredPcs = listOf(
-                        DiscoveredPc(
-                            ip = "192.168.1.50",
-                            port = 5000,
-                            hostname = "WORKSTATION",
-                            osType = OsType.WINDOWS,
-                            isAuthenticated = true
-                        )
-                    ),
-                    autoConfiguredBanner = null,
-                    onStartScan = {},
-                    onSelectPc = {}
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("scan_local_pcs_button").assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText("1-Tap Setup").assertHeightIsAtLeast(48.dp)
     }
 
     @Test

@@ -390,6 +390,7 @@ class ConfigStore:
         self._settings_lock = threading.RLock()
         self._clients_cache = None
         self._clients_mtime = None
+        self._clients_revision = 0
         self._settings_cache = None
         self._settings_mtime = None
 
@@ -455,6 +456,7 @@ class ConfigStore:
                     loaded["revoked_devices"] = {}
                 self._clients_cache = loaded
                 self._clients_mtime = mtime
+                self._clients_revision += 1
                 return self._clients_cache
             except Exception as e:
                 logger.warning("Could not read clients.json: %s", e)
@@ -466,6 +468,11 @@ class ConfigStore:
         with self._clients_lock:
             return self._load_clients_cached_unlocked()
 
+    def get_clients_revision(self):
+        with self._clients_lock:
+            self._load_clients_cached_unlocked()
+            return self._clients_revision
+
     def load_clients(self):
         with self._clients_lock:
             return copy.deepcopy(self._load_clients_cached_unlocked())
@@ -475,6 +482,7 @@ class ConfigStore:
             try:
                 self._atomic_write_json(self.clients_file, data, private_perms=True)
                 self._clients_cache = copy.deepcopy(data)
+                self._clients_revision += 1
                 try:
                     self._clients_mtime = os.path.getmtime(self.clients_file)
                 except Exception:
@@ -531,6 +539,10 @@ config_store = ConfigStore(CLIENTS_FILE, SETTINGS_FILE)
 
 def get_clients_snapshot():
     return config_store.get_clients_snapshot()
+
+
+def get_clients_revision():
+    return config_store.get_clients_revision()
 
 
 def load_clients_data():

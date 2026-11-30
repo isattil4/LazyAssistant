@@ -42,8 +42,12 @@ internal class DevicePairingCoordinator(
         onStopStreams()
         prefsRepo.setDeviceRole("guest")
         prefsRepo.setDeviceToken("")
-        val revokedProfile = if (profile.authToken.isNotBlank() || !profile.role.equals("guest", ignoreCase = true)) {
-            val cleared = profile.copy(authToken = "", role = "guest")
+        val revokedProfile = if (
+            profile.authToken.isNotBlank() ||
+            profile.discoveryKey.isNotBlank() ||
+            !profile.role.equals("guest", ignoreCase = true)
+        ) {
+            val cleared = profile.copy(authToken = "", discoveryKey = "", role = "guest")
             dao.updateProfile(PcProfileEntity.fromDomain(cleared))
             cleared
         } else {
@@ -93,13 +97,15 @@ internal class DevicePairingCoordinator(
                     prefsRepo.setDeviceToken(pairRes.token)
                 }
                 val resolvedServerId = pairRes.serverId.ifBlank { profile.serverId }
+                val resolvedDiscoveryKey = pairRes.discoveryKey.ifBlank { profile.discoveryKey }
                 if (resolvedServerId.isNotBlank()) {
                     TofuCertStore.recordServerPin(resolvedServerId, profile.host)
                 }
                 val updatedProfile = profile.copy(
                     authToken = newAuthToken,
                     role = pairRes.role,
-                    serverId = resolvedServerId
+                    serverId = resolvedServerId,
+                    discoveryKey = resolvedDiscoveryKey
                 )
                 dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
                 uiState.update {

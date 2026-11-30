@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,7 +69,6 @@ internal fun EmptyProfilesCard(
     isDark: Boolean,
     isSimulatedMode: Boolean = false,
     onScanQr: () -> Unit,
-    onScanLan: () -> Unit,
     onAddManually: () -> Unit,
     onTryDemo: () -> Unit = {},
     onExitDemo: () -> Unit = {}
@@ -138,39 +136,19 @@ internal fun EmptyProfilesCard(
                 Text(stringResource(R.string.profiles_empty_scan_qr), fontWeight = FontWeight.Bold)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            OutlinedButton(
+                onClick = onAddManually,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
+                border = BorderStroke(1.dp, PulseBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("add_pc_button")
             ) {
-                OutlinedButton(
-                    onClick = onScanLan,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("scan_lan_button")
-                ) {
-                    Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.profiles_empty_scan_lan), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = onAddManually,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
-                    border = BorderStroke(1.dp, PulseBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("add_pc_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.profiles_empty_add_manual), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.profiles_empty_add_manual), fontWeight = FontWeight.SemiBold)
             }
 
             OutlinedButton(

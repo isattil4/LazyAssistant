@@ -36,6 +36,9 @@ object ProfileBackupUtil {
             if (p.serverId.isNotBlank()) {
                 item.put("serverId", p.serverId)
             }
+            if (p.discoveryKey.isNotBlank()) {
+                item.put("discoveryKey", p.discoveryKey)
+            }
             array.put(item)
         }
         root.put("profiles", array)
@@ -102,7 +105,8 @@ object ProfileBackupUtil {
                         useHttps = item.optBoolean("useHttps", true),
                         role = item.optString("role", "admin"),
                         subnetPrefixLength = prefix,
-                        serverId = item.optString("serverId", item.optString("server_id", "")).trim()
+                        serverId = item.optString("serverId", item.optString("server_id", "")).trim(),
+                        discoveryKey = item.optString("discoveryKey", item.optString("discovery_key", "")).trim()
                     )
                 )
             }

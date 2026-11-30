@@ -11,138 +11,138 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import satti.ibraheem.data.AppDatabase
-import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.network.NetworkDiscoveryManager
+import satti.ibraheem.util.CryptoUtil
 import satti.ibraheem.util.ProfileBackupUtil
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DiscoveryTest {
 
     @Test
-    fun testParseWindowsBeaconPayload() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val manager = NetworkDiscoveryManager(context)
-        val payload = """
-            {
-                "service": "lazyass",
-                "app": "Lazy Assistant",
-                "hostname": "GAMING-RIG-PC",
-                "os": "windows",
-                "port": 5000,
-                "authenticated": false,
-                "subnet_prefix": 24,
-                "version": "1.0.4"
-            }
-        """.trimIndent()
+    fun testEncryptedDiscoveryProbeAndReplyRoundtripAndTamperRejection() {
+        val keyHex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+        val keyBytes = CryptoUtil.decodeDiscoveryKeyHex(keyHex)
+        assertNotNull(keyBytes)
 
-        val discovered = manager.parseDiscoveredPc(payload, "192.168.1.150")
-        assertNotNull(discovered)
-        assertEquals("192.168.1.150", discovered!!.ip)
-        assertEquals("GAMING-RIG-PC", discovered.hostname)
-        assertEquals(OsType.WINDOWS, discovered.osType)
-        assertEquals(5000, discovered.port)
-        assertFalse(discovered.isAuthenticated)
-        assertEquals(24, discovered.subnetPrefixLength)
-    }
+        val nowMs = 1_700_000_100_000L
+        val explicitNonce = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+        val probe = CryptoUtil.buildEncryptedDiscoveryProbe(
+            discoveryKeyHex = keyHex,
+            nowMs = nowMs,
+            explicitNonce = explicitNonce
+        )
+        assertNotNull(probe)
+        val built = probe!!
+        assertEquals(8, built.lookupId.size)
+        assertEquals(12, built.nonce.size)
+        assertTrue(built.packetBytes.size >= 8 + 12 + 16 + 2)
 
-    @Test
-    fun testParseMacBeaconPayloadWithCustomSubnetPrefix() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val manager = NetworkDiscoveryManager(context)
-        val payload = """
-            {
-                "service": "lazyass",
-                "hostname": "John-MacBook-Pro",
-                "os": "darwin",
-                "port": 5000,
-                "authenticated": true,
-                "subnet_prefix": 22
-            }
-        """.trimIndent()
+        // Verify probe lookup_id matches expected time bucket
+        val expectedBucket = (nowMs / 1000L) / CryptoUtil.DISCOVERY_BUCKET_SECONDS
+        assertTrue(
+            built.lookupId.contentEquals(
+                CryptoUtil.computeDiscoveryLookupId(keyBytes!!, expectedBucket)
+            )
+        )
 
-        val discovered = manager.parseDiscoveredPc(payload, "192.168.1.88")
-        assertNotNull(discovered)
-        assertEquals("192.168.1.88", discovered!!.ip)
-        assertEquals("John-MacBook-Pro", discovered.hostname)
-        assertEquals(OsType.MACOS, discovered.osType)
-        assertTrue(discovered.isAuthenticated)
-        assertEquals(22, discovered.subnetPrefixLength)
-    }
+        // Decrypt probe ciphertext just as server does
+        val probeCipher = Cipher.getInstance("AES/GCM/NoPadding")
+        probeCipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(keyBytes, "AES"),
+            GCMParameterSpec(128, built.packetBytes.copyOfRange(8, 20))
+        )
+        probeCipher.updateAAD("lazyass-udp-v1-probe:".toByteArray(Charsets.UTF_8) + built.lookupId)
+        val probeJson = JSONObject(
+            String(
+                probeCipher.doFinal(built.packetBytes.copyOfRange(20, built.packetBytes.size)),
+                Charsets.UTF_8
+            )
+        )
+        assertEquals("probe", probeJson.getString("op"))
+        assertEquals(nowMs, probeJson.getLong("ts"))
 
-    @Test
-    fun testParseLinuxBeaconPayload() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val manager = NetworkDiscoveryManager(context)
-        val payload = """
-            {
-                "service": "lazyass",
-                "hostname": "ubuntu-server",
-                "os": "linux",
-                "port": 5000,
-                "authenticated": false,
-                "subnet_prefix": 16
-            }
-        """.trimIndent()
+        // Build encrypted server reply and verify client parses it cleanly
+        val replyNonce = byteArrayOf(21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32)
+        val probeNonceHex = built.nonce.joinToString("") { "%02x".format(it) }
+        val replyJson = """{"op":"pong","server_id":"srv-uuid-42","port":5443,"https":true,"subnet_prefix":22,"probe_nonce":"$probeNonceHex","ts":$nowMs}"""
+        val replyCipher = Cipher.getInstance("AES/GCM/NoPadding")
+        replyCipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(keyBytes, "AES"),
+            GCMParameterSpec(128, replyNonce)
+        )
+        replyCipher.updateAAD("lazyass-udp-v1-reply:".toByteArray(Charsets.UTF_8) + built.lookupId)
+        val replyPacket = replyNonce + replyCipher.doFinal(replyJson.toByteArray(Charsets.UTF_8))
 
-        val discovered = manager.parseDiscoveredPc(payload, "192.168.1.200")
-        assertNotNull(discovered)
-        assertEquals(OsType.LINUX, discovered!!.osType)
-        assertEquals("ubuntu-server", discovered.hostname)
-        assertEquals(16, discovered.subnetPrefixLength)
-    }
+        val parsed = CryptoUtil.parseEncryptedDiscoveryReply(
+            packetBytes = replyPacket,
+            packetLength = replyPacket.size,
+            discoveryKeyHex = keyHex,
+            lookupId = built.lookupId,
+            expectedProbeNonce = built.nonce,
+            expectedServerId = "srv-uuid-42"
+        )
+        assertNotNull(parsed)
+        assertEquals("srv-uuid-42", parsed!!.serverId)
+        assertEquals(5443, parsed.port)
+        assertTrue(parsed.useHttps)
+        assertEquals(22, parsed.subnetPrefix)
 
-    @Test
-    fun testParseBeaconWithExplicitAdapterIpAndInvalidPrefixFallback() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val manager = NetworkDiscoveryManager(context)
-        val payload = """
-            {
-                "service": "lazyass",
-                "hostname": "Office-PC",
-                "os": "windows",
-                "ip": "10.0.0.45",
-                "port": 5000,
-                "authenticated": false,
-                "subnet_prefix": 99
-            }
-        """.trimIndent()
+        // Tampered ciphertext rejected
+        val tampered = replyPacket.copyOf()
+        tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0xFF).toByte()
+        assertNull(
+            CryptoUtil.parseEncryptedDiscoveryReply(
+                packetBytes = tampered,
+                packetLength = tampered.size,
+                discoveryKeyHex = keyHex,
+                lookupId = built.lookupId,
+                expectedProbeNonce = built.nonce,
+                expectedServerId = "srv-uuid-42"
+            )
+        )
 
-        val discovered = manager.parseDiscoveredPc(payload, "10.0.0.255")
-        assertNotNull(discovered)
-        assertEquals("10.0.0.45", discovered!!.ip)
-        assertEquals("Office-PC", discovered.hostname)
-        assertEquals(24, discovered.subnetPrefixLength)
-    }
+        // Mismatched serverId rejected
+        assertNull(
+            CryptoUtil.parseEncryptedDiscoveryReply(
+                packetBytes = replyPacket,
+                packetLength = replyPacket.size,
+                discoveryKeyHex = keyHex,
+                lookupId = built.lookupId,
+                expectedProbeNonce = built.nonce,
+                expectedServerId = "srv-other-pc"
+            )
+        )
 
-    @Test
-    fun testParseMinimalIpAndPortBeaconPayload() {
-        val payload = """
-            {
-                "service": "lazyass",
-                "ip": "192.168.1.100",
-                "port": 5000
-            }
-        """.trimIndent()
+        // Mismatched probe nonce rejected
+        val wrongNonce = built.nonce.copyOf().apply { this[0] = (this[0].toInt() xor 0x01).toByte() }
+        assertNull(
+            CryptoUtil.parseEncryptedDiscoveryReply(
+                packetBytes = replyPacket,
+                packetLength = replyPacket.size,
+                discoveryKeyHex = keyHex,
+                lookupId = built.lookupId,
+                expectedProbeNonce = wrongNonce,
+                expectedServerId = "srv-uuid-42"
+            )
+        )
 
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val manager = NetworkDiscoveryManager(context)
-        val discovered = manager.parseDiscoveredPc(payload, "192.168.1.255")
-
-        assertNotNull(discovered)
-        assertEquals("192.168.1.100", discovered!!.ip)
-        assertEquals("PC (192.168.1.100)", discovered.hostname)
-        assertEquals(5000, discovered.port)
-        assertFalse(discovered.isAuthenticated)
-        assertEquals(24, discovered.subnetPrefixLength)
+        // Invalid key rejected when building probe
+        assertNull(CryptoUtil.buildEncryptedDiscoveryProbe("not-valid-hex"))
     }
 
     @Test
@@ -236,7 +236,7 @@ class DiscoveryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -253,6 +253,7 @@ class DiscoveryTest {
             assertEquals("AA:BB:CC:DD:EE:FF", row.macAddress)
             assertEquals(24, row.subnetPrefixLength)
             assertEquals("", row.serverId)
+            assertEquals("", row.discoveryKey)
             assertTrue(row.useHttps)
         } finally {
             migratedDb.close()
@@ -314,7 +315,7 @@ class DiscoveryTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -329,6 +330,82 @@ class DiscoveryTest {
             assertEquals("10.0.1.25", row.host)
             assertEquals(23, row.subnetPrefixLength)
             assertEquals("", row.serverId)
+            assertEquals("", row.discoveryKey)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun testRoomMigration6To7AddsDiscoveryKeyAndPreservesRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_6_7.db"
+        context.deleteDatabase(dbName)
+
+        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(6) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `pc_profiles` (
+                                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                `name` TEXT NOT NULL,
+                                `host` TEXT NOT NULL,
+                                `agentPort` INTEGER NOT NULL,
+                                `vlcPort` INTEGER NOT NULL,
+                                `vlcPassword` TEXT NOT NULL,
+                                `macAddress` TEXT NOT NULL,
+                                `isWolEnabled` INTEGER NOT NULL,
+                                `osType` TEXT NOT NULL,
+                                `isDefault` INTEGER NOT NULL,
+                                `authToken` TEXT NOT NULL,
+                                `useHttps` INTEGER NOT NULL,
+                                `role` TEXT NOT NULL,
+                                `subnetPrefixLength` INTEGER NOT NULL DEFAULT 24,
+                                `serverId` TEXT NOT NULL DEFAULT ''
+                            )
+                            """.trimIndent()
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                })
+                .build()
+        )
+        openHelper.writableDatabase.use { v6Db ->
+            v6Db.execSQL(
+                """
+                INSERT INTO `pc_profiles` (
+                    `id`, `name`, `host`, `agentPort`, `vlcPort`, `vlcPassword`,
+                    `macAddress`, `isWolEnabled`, `osType`, `isDefault`,
+                    `authToken`, `useHttps`, `role`, `subnetPrefixLength`, `serverId`
+                ) VALUES (
+                    9, 'Office Rig', '10.0.5.50', 5000, 8080, 'pw',
+                    'AA:BB:CC:DD:EE:11', 1, 'WINDOWS', 1,
+                    'tok_v6', 1, 'admin', 24, 'srv-v6-99'
+                )
+                """.trimIndent()
+            )
+        }
+
+        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val allProfiles = kotlinx.coroutines.runBlocking {
+                migratedDb.pcProfileDao().getAllProfiles().first()
+            }
+            assertEquals(1, allProfiles.size)
+            val row = allProfiles.first()
+            assertEquals(9L, row.id)
+            assertEquals("Office Rig", row.name)
+            assertEquals("srv-v6-99", row.serverId)
+            assertEquals("", row.discoveryKey)
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)
@@ -382,42 +459,29 @@ class DiscoveryTest {
         assertEquals("Legacy HTPC", parsedLegacy[0].name)
         assertEquals(OsType.LINUX, parsedLegacy[0].osType)
         assertEquals("", parsedLegacy[0].serverId)
+        assertEquals("", parsedLegacy[0].discoveryKey)
 
-        // serverId round-trip + snake_case server_id fallback in backup JSON
-        val withServerId = listOf(original.first().copy(serverId = "srv-uuid-roundtrip"))
-        val exportedWithSid = ProfileBackupUtil.exportToJson(withServerId)
-        val parsedWithSid = ProfileBackupUtil.parseFromJson(exportedWithSid).getOrThrow()
-        assertEquals("srv-uuid-roundtrip", parsedWithSid.first().serverId)
+        // serverId & discoveryKey round-trip + snake_case fallback in backup JSON
+        val dKey = "abcdef0123456789".repeat(4)
+        val withIds = listOf(original.first().copy(serverId = "srv-uuid-roundtrip", discoveryKey = dKey))
+        val exportedWithIds = ProfileBackupUtil.exportToJson(withIds)
+        val parsedWithIds = ProfileBackupUtil.parseFromJson(exportedWithIds).getOrThrow()
+        assertEquals("srv-uuid-roundtrip", parsedWithIds.first().serverId)
+        assertEquals(dKey, parsedWithIds.first().discoveryKey)
 
         val snakeCaseBackup = legacyJson.replace(
             "\"useHttps\": true",
-            "\"useHttps\": true,\n                  \"server_id\": \"srv-snake-case\""
+            "\"useHttps\": true,\n                  \"server_id\": \"srv-snake-case\",\n                  \"discovery_key\": \"$dKey\""
         )
         val parsedSnake = ProfileBackupUtil.parseFromJson(snakeCaseBackup).getOrThrow()
         assertEquals("srv-snake-case", parsedSnake.first().serverId)
+        assertEquals(dKey, parsedSnake.first().discoveryKey)
     }
 
     @Test
-    fun testServerIdInBeaconQrAndSubnetCandidatePrioritization() {
+    fun testServerIdInQrAndSubnetCandidatePrioritization() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = NetworkDiscoveryManager(context)
-
-        val beaconPayload = """
-            {
-                "service": "lazyass",
-                "server_id": "pc-stable-uuid-99",
-                "hostname": "Media-Center",
-                "os": "windows",
-                "ip": "172.20.10.4",
-                "port": 5000,
-                "authenticated": true,
-                "subnet_prefix": 28
-            }
-        """.trimIndent()
-        val discovered = manager.parseDiscoveredPc(beaconPayload, "172.20.10.15")
-        assertNotNull(discovered)
-        assertEquals("pc-stable-uuid-99", discovered!!.serverId)
-        assertEquals("172.20.10.4", discovered.ip)
 
         val qrObj = satti.ibraheem.util.QrConnectionPayload(
             name = "Media-Center",

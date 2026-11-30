@@ -1,7 +1,6 @@
 package satti.ibraheem.data
 
 import satti.ibraheem.model.ConnectedClient
-import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.DisplayMonitor
 import satti.ibraheem.model.OsType
@@ -98,15 +97,6 @@ internal object DemoSimulationDefaults {
             )
         )
     }
-
-    fun defaultDiscoveredPc(): DiscoveredPc = DiscoveredPc(
-        ip = demoProfile.host,
-        hostname = "Demo-Gaming-PC",
-        osType = OsType.WINDOWS,
-        port = demoProfile.agentPort,
-        isAuthenticated = true,
-        subnetPrefixLength = demoProfile.subnetPrefixLength
-    )
 
     fun videoDemoStatus(
         preserveVolumePercent: Int = 90,

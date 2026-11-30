@@ -18,7 +18,8 @@ data class PairResult(
     val role: String = "guest",
     val token: String = "",
     val errorMessage: String? = null,
-    val serverId: String = ""
+    val serverId: String = "",
+    val discoveryKey: String = ""
 )
 
 data class SystemBroadcastEvent(

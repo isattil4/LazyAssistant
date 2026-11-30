@@ -178,6 +178,7 @@ object NetworkClientProvider {
         connectTimeoutMs: Long = 450L,
         readTimeoutMs: Long = 900L,
         expectedServerFingerprint: String? = null,
+        allowUnpinned: Boolean = false,
         baseClient: OkHttpClient = sharedClient
     ): OkHttpClient {
         val probeVerifier = HostnameVerifier { _, session ->
@@ -188,7 +189,7 @@ object NetworkClientProvider {
             } ?: return@HostnameVerifier false
 
             if (expectedServerFingerprint.isNullOrBlank()) {
-                true
+                allowUnpinned
             } else {
                 TofuCertStore.sha256Fingerprint(peerCert)
                     .equals(expectedServerFingerprint, ignoreCase = true)

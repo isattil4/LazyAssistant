@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -80,7 +79,6 @@ fun ProfilesScreen(
     var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
     var qrShareProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
     var editingProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var autoScanOnOpen by rememberSaveable { mutableStateOf(false) }
 
     val editingProfile = remember(editingProfileId, state.profiles) {
         editingProfileId?.let { id -> state.profiles.find { it.id == id } }
@@ -140,7 +138,7 @@ fun ProfilesScreen(
         if (state.profiles.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Primary Action Bar: Scan QR (primary), Scan LAN, and Manual Add
+            // Primary Action Bar: Scan QR (primary) and Manual Add
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -177,44 +175,14 @@ fun ProfilesScreen(
                 OutlinedButton(
                     onClick = {
                         editingProfileId = null
-                        autoScanOnOpen = true
                         showEditDialog = true
                     },
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("scan_lan_button")
-                ) {
-                    Icon(
-                        Icons.Default.Radar,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = stringResource(R.string.profiles_scan_lan),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        editingProfileId = null
-                        autoScanOnOpen = false
-                        showEditDialog = true
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
                     border = BorderStroke(1.dp, PulseBorder),
                     modifier = Modifier
+                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("add_pc_button")
                 ) {
@@ -223,12 +191,13 @@ fun ProfilesScreen(
                         contentDescription = stringResource(R.string.profiles_add_cd),
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.profiles_add),
+                        text = stringResource(R.string.profiles_empty_add_manual),
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        maxLines = 1
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -249,14 +218,8 @@ fun ProfilesScreen(
                     isDark = isDark,
                     isSimulatedMode = state.isSimulatedMode,
                     onScanQr = { showQrScanDialog = true },
-                    onScanLan = {
-                        editingProfileId = null
-                        autoScanOnOpen = true
-                        showEditDialog = true
-                    },
                     onAddManually = {
                         editingProfileId = null
-                        autoScanOnOpen = false
                         showEditDialog = true
                     },
                     onTryDemo = actions.onTryDemo,
@@ -289,7 +252,6 @@ fun ProfilesScreen(
                             onEdit = {
                                 if (!isGuestProfile) {
                                     editingProfileId = profile.id
-                                    autoScanOnOpen = false
                                     showEditDialog = true
                                 }
                             },
@@ -310,8 +272,6 @@ fun ProfilesScreen(
     if (showEditDialog) {
         ProfileEditDialog(
             initialProfile = editingProfile,
-            autoStartScan = autoScanOnOpen,
-            isSimulatedMode = state.isSimulatedMode,
             onSave = { savedProfile ->
                 actions.onSaveProfile(savedProfile)
                 showEditDialog = false

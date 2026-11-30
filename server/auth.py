@@ -419,7 +419,7 @@ def register_auth_hooks(app):
         first_connect = runtime_state.record_connection()
         if first_connect:
             logger.info(
-                "[Auto-Discovery] Connection established with client %s (%s %s). Stopping UDP beacon.",
+                "[Connection] Client connected from %s (%s %s).",
                 request.remote_addr,
                 request.method,
                 request.path,
@@ -428,6 +428,8 @@ def register_auth_hooks(app):
         record_client_activity(device_id, device_name, request.remote_addr)
         request._device_id = device_id
         request._device_name = device_name
+        request._is_authenticated = is_authenticated
+        request._is_master_match = is_master_match
         request._client_role = get_device_role(device_id, provided_token=token, cdata=cdata)
         request._paired_clients_count = len(known_devices)
 

@@ -2273,12 +2273,14 @@ class ServerIntegrationTests(unittest.TestCase):
             rs2 = RuntimeState(cli_args, store2)
             self.assertEqual(rs1.server_id, rs2.server_id)
 
-        # 2. /health, /status, /pair, /api/web/state, QR payloads, and UDP discovery expose matching server_id
+        # 2. /health, /status, /pair, /api/web/state, and QR payloads expose matching server_id;
+        #    /pair and authenticated /status issue discovery_key for encrypted UDP auto-reconnect.
         expected_sid = runtime_state.server_id
         self.assertTrue(bool(expected_sid))
 
         health_json = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.55"}).get_json()
         self.assertEqual(health_json["server_id"], expected_sid)
+        self.assertNotIn("discovery_key", health_json)
 
         pair_resp = self.client.post(
             "/pair",
@@ -2288,6 +2290,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(pair_resp.status_code, 200)
         pair_json = pair_resp.get_json()
         self.assertEqual(pair_json["server_id"], expected_sid)
+        self.assertEqual(len(pair_json.get("discovery_key", "")), 64)
 
         status_json = self.client.get(
             "/status",
@@ -2295,6 +2298,7 @@ class ServerIntegrationTests(unittest.TestCase):
             environ_base={"REMOTE_ADDR": "192.168.1.55"},
         ).get_json()
         self.assertEqual(status_json["server_id"], expected_sid)
+        self.assertEqual(status_json["discovery_key"], pair_json["discovery_key"])
 
         web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
         self.assertEqual(web_state["server_id"], expected_sid)
@@ -2321,31 +2325,108 @@ class ServerIntegrationTests(unittest.TestCase):
             )
         )
 
-        beacon = NetworkDiscoveryService.build_discovery_payload(adapter_ip="192.168.1.88", subnet_prefix=24)
-        self.assertEqual(beacon["server_id"], expected_sid)
-        self.assertEqual(beacon["ip"], "192.168.1.88")
+    def test_encrypted_udp_auto_reconnect_lookup_id_replay_revocation_and_ratelimit(self):
+        import time
+        from server.auth import revoke_client_by_id
+        from server.discovery_crypto import (
+            BUCKET_SECONDS,
+            DiscoveryLookupCache,
+            DiscoveryRateLimiter,
+            DiscoveryReplayCache,
+            compute_lookup_id,
+            decode_discovery_key,
+            decrypt_reply,
+            encrypt_probe,
+        )
+        from server.network import NetworkDiscoveryService
 
-        # 3. Discovery burst temporarily overrides idle suppression
-        with runtime_state._lock:
-            orig_conn = runtime_state.is_connected
-            orig_burst = runtime_state._discovery_burst_until
-        try:
-            with runtime_state._lock:
-                runtime_state.is_connected = True
-                runtime_state._discovery_burst_until = 0.0
-            now = time.time()
-            self.assertFalse(runtime_state.is_discovery_burst_active(now))
-            self.assertTrue(runtime_state.is_beacon_suppressed(now))
+        pair_resp = self.client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "enc-udp-dev-1", "device_name": "PixelEnc"},
+            environ_base={"REMOTE_ADDR": "192.168.1.60"},
+        )
+        self.assertEqual(pair_resp.status_code, 200)
+        pair_json = pair_resp.get_json()
+        key_bytes = decode_discovery_key(pair_json["discovery_key"])
+        self.assertIsNotNone(key_bytes)
 
-            runtime_state.trigger_discovery_burst(20.0)
-            now_after = time.time()
-            self.assertTrue(runtime_state.is_discovery_burst_active(now_after))
-            self.assertFalse(runtime_state.is_beacon_suppressed(now_after))
-            self.assertFalse(runtime_state.is_discovery_burst_active(now_after + 25.0))
-        finally:
-            with runtime_state._lock:
-                runtime_state.is_connected = orig_conn
-                runtime_state._discovery_burst_until = orig_burst
+        lcache = DiscoveryLookupCache()
+        rcache = DiscoveryReplayCache()
+        limiter = DiscoveryRateLimiter(per_ip_limit=10, global_limit=50)
+
+        now_sec = float(int(time.time()))
+        nonce1 = b"\x01" * 12
+        probe1 = encrypt_probe(key_bytes, ts_ms=int(now_sec * 1000), nonce=nonce1)
+        expected_lid = compute_lookup_id(key_bytes, int(now_sec // BUCKET_SECONDS))
+        self.assertEqual(probe1[:8], expected_lid)
+
+        # 1. Valid encrypted probe yields valid encrypted unicast reply echoing nonce1 & server_id
+        reply1 = NetworkDiscoveryService.handle_encrypted_probe_packet(
+            probe1, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+        )
+        self.assertIsNotNone(reply1)
+        parsed_reply = decrypt_reply(reply1, key_bytes, expected_lid, nonce1)
+        self.assertIsNotNone(parsed_reply)
+        self.assertEqual(parsed_reply["server_id"], runtime_state.server_id)
+        self.assertEqual(parsed_reply["port"], runtime_state.port)
+
+        # 2. Replay with same (device_id, nonce) is rejected
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                probe1, "10.0.0.50", now=now_sec + 1.0, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 3. Bucket boundary clock skew (+/- 1 bucket within replay window) still succeeds
+        nonce2 = b"\x02" * 12
+        skew_ts = (int(now_sec // BUCKET_SECONDS) - 1) * BUCKET_SECONDS + (BUCKET_SECONDS - 10)
+        if abs(now_sec - skew_ts) <= 290:
+            probe_prev_bucket = encrypt_probe(key_bytes, ts_ms=int(skew_ts * 1000), nonce=nonce2)
+            skew_lid = probe_prev_bucket[:8]
+            reply2 = NetworkDiscoveryService.handle_encrypted_probe_packet(
+                probe_prev_bucket, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+            self.assertIsNotNone(reply2)
+            self.assertIsNotNone(decrypt_reply(reply2, key_bytes, skew_lid, nonce2))
+
+        # 4. Tampered lookup_id or ciphertext is dropped
+        tampered = bytearray(encrypt_probe(key_bytes, ts_ms=int(now_sec * 1000), nonce=b"\x03" * 12))
+        tampered[0] ^= 0xFF
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                bytes(tampered), "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 5. Stale timestamp (> 300s) is dropped
+        stale_probe = encrypt_probe(key_bytes, ts_ms=int((now_sec - 400) * 1000), nonce=b"\x04" * 12)
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                stale_probe, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 6. Plaintext legacy probe is dropped immediately
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                b"LAZYASS_DISCOVERY_PING", "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 7. Revoking device invalidates discovery_key immediately
+        revoke_client_by_id("enc-udp-dev-1")
+        probe_after_revoke = encrypt_probe(key_bytes, ts_ms=int(now_sec * 1000), nonce=b"\x05" * 12)
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                probe_after_revoke, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 8. Rate limiter drops floods from same IP
+        tight_limiter = DiscoveryRateLimiter(per_ip_limit=2, global_limit=10)
+        self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.0))
+        self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.1))
+        self.assertFalse(tight_limiter.allow("10.0.0.99", now=1000.2))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,8 @@ data class PcProfileEntity(
     val useHttps: Boolean = true,
     val role: String = "admin",
     val subnetPrefixLength: Int = 24,
-    val serverId: String = ""
+    val serverId: String = "",
+    val discoveryKey: String = ""
 ) {
     fun toDomain(): PcProfile {
         val parsedOs = try {
@@ -45,7 +46,8 @@ data class PcProfileEntity(
             useHttps = useHttps,
             role = role,
             subnetPrefixLength = subnetPrefixLength.coerceIn(1, 32),
-            serverId = serverId
+            serverId = serverId,
+            discoveryKey = discoveryKey
         )
     }
 
@@ -66,7 +68,8 @@ data class PcProfileEntity(
                 useHttps = domain.useHttps,
                 role = domain.role,
                 subnetPrefixLength = domain.subnetPrefixLength.coerceIn(1, 32),
-                serverId = domain.serverId
+                serverId = domain.serverId,
+                discoveryKey = domain.discoveryKey
             )
         }
     }

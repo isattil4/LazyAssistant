@@ -13,12 +13,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import satti.ibraheem.model.OsType
+import satti.ibraheem.network.NetworkClientProvider
 import java.math.BigInteger
 import java.security.Principal
 import java.security.PublicKey
+import java.security.cert.Certificate
 import java.security.cert.X509Certificate
 import java.util.Date
+import javax.net.ssl.SSLSession
+import javax.net.ssl.SSLSessionContext
 import javax.security.auth.x500.X500Principal
 
 @RunWith(RobolectricTestRunner::class)
@@ -121,57 +124,55 @@ class NetworkRefactorTest {
     }
 
     @Test
-    fun networkDiscoveryManager_parseDiscoveredPc_filtersUnrecognizedServices() {
-        val manager = NetworkDiscoveryManager(context)
+    fun createProbeClient_enforcesPinnedServerFingerprintByDefault() {
+        val certReal = FakeX509Certificate("server-cert-pinned".toByteArray())
+        val certWrong = FakeX509Certificate("rogue-cert".toByteArray())
+        val expectedFp = TofuCertStore.sha256Fingerprint(certReal)
 
-        val validLazyAss = """
-            {
-                "service": "lazyass",
-                "hostname": "STUDIO-PC",
-                "os": "windows",
-                "ip": "192.168.1.77",
-                "port": 5000,
-                "authenticated": true
-            }
-        """.trimIndent()
-        val parsed = manager.parseDiscoveredPc(validLazyAss, "192.168.1.255")
-        assertNotNull(parsed)
-        assertEquals("192.168.1.77", parsed!!.ip)
-        assertEquals("STUDIO-PC", parsed.hostname)
-        assertEquals(OsType.WINDOWS, parsed.osType)
-        assertTrue(parsed.isAuthenticated)
+        val unpinnedRejected = NetworkClientProvider.createProbeClient(expectedServerFingerprint = null)
+        assertFalse(unpinnedRejected.hostnameVerifier.verify("10.0.0.5", FakeSslSession(certReal)))
 
-        val validAppField = """
-            {
-                "app": "Lazy Assistant Companion",
-                "hostname": "mac-mini",
-                "os": "darwin",
-                "port": 5000
-            }
-        """.trimIndent()
-        val parsedApp = manager.parseDiscoveredPc(validAppField, "192.168.1.88")
-        assertNotNull(parsedApp)
-        assertEquals(OsType.MACOS, parsedApp!!.osType)
-        assertEquals("192.168.1.88", parsedApp.ip)
+        val blankRejected = NetworkClientProvider.createProbeClient(expectedServerFingerprint = "   ")
+        assertFalse(blankRejected.hostnameVerifier.verify("10.0.0.5", FakeSslSession(certReal)))
 
-        val unrelatedDevice = """
-            {
-                "service": "smart_tv_remote",
-                "hostname": "LivingRoomTV",
-                "os": "linux",
-                "port": 5000
-            }
-        """.trimIndent()
-        assertNull(manager.parseDiscoveredPc(unrelatedDevice, "192.168.1.99"))
+        val pinnedClient = NetworkClientProvider.createProbeClient(expectedServerFingerprint = expectedFp)
+        assertTrue(pinnedClient.hostnameVerifier.verify("10.0.0.5", FakeSslSession(certReal)))
+        assertTrue(
+            NetworkClientProvider.createProbeClient(
+                expectedServerFingerprint = expectedFp.uppercase()
+            ).hostnameVerifier.verify("10.0.0.5", FakeSslSession(certReal))
+        )
+        assertFalse(pinnedClient.hostnameVerifier.verify("10.0.0.5", FakeSslSession(certWrong)))
 
-        val genericJson = """
-            {
-                "os": "linux",
-                "port": 8080,
-                "name": "Random Printer"
-            }
-        """.trimIndent()
-        assertNull(manager.parseDiscoveredPc(genericJson, "192.168.1.120"))
+        val explicitUnpinned = NetworkClientProvider.createProbeClient(
+            expectedServerFingerprint = null,
+            allowUnpinned = true
+        )
+        assertTrue(explicitUnpinned.hostnameVerifier.verify("10.0.0.5", FakeSslSession(certReal)))
+    }
+
+    private class FakeSslSession(private val cert: X509Certificate) : SSLSession {
+        override fun getPeerCertificates(): Array<Certificate> = arrayOf(cert)
+        override fun getId(): ByteArray = byteArrayOf()
+        override fun getSessionContext(): SSLSessionContext? = null
+        override fun getCreationTime(): Long = 0L
+        override fun getLastAccessedTime(): Long = 0L
+        override fun invalidate() {}
+        override fun isValid(): Boolean = true
+        override fun putValue(name: String?, value: Any?) {}
+        override fun getValue(name: String?): Any? = null
+        override fun removeValue(name: String?) {}
+        override fun getValueNames(): Array<String> = emptyArray()
+        override fun getLocalCertificates(): Array<Certificate>? = null
+        override fun getPeerCertificateChain(): Array<javax.security.cert.X509Certificate> = emptyArray()
+        override fun getPeerPrincipal(): Principal = cert.subjectX500Principal
+        override fun getLocalPrincipal(): Principal? = null
+        override fun getCipherSuite(): String = "TLS_AES_256_GCM_SHA384"
+        override fun getProtocol(): String = "TLSv1.3"
+        override fun getPeerHost(): String = "10.0.0.5"
+        override fun getPeerPort(): Int = 5000
+        override fun getPacketBufferSize(): Int = 0
+        override fun getApplicationBufferSize(): Int = 0
     }
 
     private class FakeX509Certificate(private val rawEncoded: ByteArray) : X509Certificate() {
