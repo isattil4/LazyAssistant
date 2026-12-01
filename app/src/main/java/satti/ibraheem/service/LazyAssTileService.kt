@@ -35,7 +35,7 @@ abstract class BasePcTileService : TileService() {
     protected val pcClient = PcCompanionClient()
 
     @Volatile
-    private var cachedRequireUnlock: Boolean = false
+    private var cachedRequireUnlock: Boolean = true
 
     @Volatile
     protected var cachedShutdownDelaySeconds: Int = 0

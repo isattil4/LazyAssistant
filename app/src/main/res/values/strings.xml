@@ -753,4 +753,17 @@
     <!-- Network Shift / Auto-Rebind -->
     <string name="dashboard_find_moved_pc">Find PC on This Wi-Fi</string>
     <string name="dashboard_finding_moved_pc">Searching Wi-Fi for PC...</string>
+
+    <!-- Encrypted / Redacted Backup UI -->
+    <string name="backup_mode_encrypted">Encrypted (AES-GCM)</string>
+    <string name="backup_mode_redacted">No Secrets</string>
+    <string name="backup_encrypted_hint">Encrypts tokens, VLC passwords, and discovery keys with your passphrase (PBKDF2 + AES-256-GCM).</string>
+    <string name="backup_redacted_hint">Exports hosts, ports, and names with all auth tokens, VLC passwords, and keys stripped.</string>
+    <string name="backup_passphrase_label">Backup Passphrase (6+ chars)</string>
+    <string name="backup_passphrase_confirm_label">Confirm Passphrase</string>
+    <string name="backup_passphrase_mismatch">Passphrases do not match</string>
+    <string name="backup_passphrase_short">Enter at least 6 characters to generate encrypted backup</string>
+    <string name="backup_import_encrypted_detected">Encrypted backup detected — enter passphrase to unlock</string>
+    <string name="backup_import_passphrase_label">Decryption Passphrase</string>
+    <string name="backup_toggle_visibility_cd">Toggle passphrase visibility</string>
 </resources>

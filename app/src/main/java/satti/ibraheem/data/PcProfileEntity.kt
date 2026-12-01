@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.util.LocalSecretBox
 
 @Entity(tableName = "pc_profiles")
 data class PcProfileEntity(
@@ -37,17 +38,17 @@ data class PcProfileEntity(
             host = host,
             agentPort = agentPort,
             vlcPort = vlcPort,
-            vlcPassword = vlcPassword,
+            vlcPassword = LocalSecretBox.decrypt(vlcPassword),
             macAddress = macAddress,
             isWolEnabled = isWolEnabled,
             osType = parsedOs,
             isDefault = isDefault,
-            authToken = authToken,
+            authToken = LocalSecretBox.decrypt(authToken),
             useHttps = useHttps,
             role = role,
             subnetPrefixLength = subnetPrefixLength.coerceIn(1, 32),
             serverId = serverId,
-            discoveryKey = discoveryKey
+            discoveryKey = LocalSecretBox.decrypt(discoveryKey)
         )
     }
 
@@ -70,6 +71,14 @@ data class PcProfileEntity(
                 subnetPrefixLength = domain.subnetPrefixLength.coerceIn(1, 32),
                 serverId = domain.serverId,
                 discoveryKey = domain.discoveryKey
+            )
+        }
+
+        fun fromDomainEncrypted(domain: PcProfile): PcProfileEntity {
+            return fromDomain(domain).copy(
+                vlcPassword = LocalSecretBox.encrypt(domain.vlcPassword),
+                authToken = LocalSecretBox.encrypt(domain.authToken),
+                discoveryKey = LocalSecretBox.encrypt(domain.discoveryKey)
             )
         }
     }

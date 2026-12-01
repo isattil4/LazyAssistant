@@ -469,6 +469,30 @@ class TlsCertManager:
             return False
 
     @classmethod
+    def get_cert_sha256_fingerprint(cls, cert_path=None):
+        """Return lowercase SHA-256 hex digest of the DER-encoded server certificate, or empty string."""
+        resolved_cert, _ = cls._resolve_paths(cert_path, None)
+        if not resolved_cert or not os.path.isfile(resolved_cert):
+            return ""
+        try:
+            with open(resolved_cert, "r", encoding="utf-8") as f:
+                pem_text = f.read()
+            der_bytes = ssl.PEM_cert_to_DER_cert(pem_text)
+            import hashlib
+
+            return hashlib.sha256(der_bytes).hexdigest().lower()
+        except Exception:
+            try:
+                from cryptography import x509
+                from cryptography.hazmat.primitives import hashes, serialization
+
+                with open(resolved_cert, "rb") as f:
+                    cert = x509.load_pem_x509_certificate(f.read())
+                return cert.fingerprint(hashes.SHA256()).hex().lower()
+            except Exception:
+                return ""
+
+    @classmethod
     def ensure_self_signed_cert(cls, cert_path=None, key_path=None):
         cert_path, key_path = cls._resolve_paths(cert_path, key_path)
         if os.path.exists(cert_path) and os.path.exists(key_path) and cls._is_cert_valid(cert_path):
@@ -611,6 +635,10 @@ class TlsCertManager:
 
 def ensure_self_signed_cert(cert_path=None, key_path=None):
     return TlsCertManager.ensure_self_signed_cert(cert_path, key_path)
+
+
+def get_cert_sha256_fingerprint(cert_path=None):
+    return TlsCertManager.get_cert_sha256_fingerprint(cert_path)
 
 
 # =============================================================================
@@ -830,8 +858,13 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
 
             def get_environ(self):
                 env = super().get_environ()
-                if isinstance(self.connection, ssl.SSLSocket):
+                is_tls = isinstance(self.connection, ssl.SSLSocket)
+                if is_tls:
                     env["wsgi.url_scheme"] = "https"
+                env["LAZYASS_TLS"] = "1" if is_tls else "0"
+                env["LAZYASS_TLS_REQUIRED"] = (
+                    "1" if getattr(self.server, "_tls_context", None) is not None else "0"
+                )
                 return env
 
         class DualProtocolWSGIServer(ThreadedWSGIServer):
@@ -871,10 +904,12 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
 
         server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)
         runtime_state.set_wsgi_server(server)
+        runtime_state.set_tls_serving(ssl_ctx is not None)
         logger.info("[Server] Companion server active on %s:%s (PID: %s). Press Ctrl+C to stop.", host, port, os.getpid())
         try:
             server.serve_forever()
         finally:
+            runtime_state.set_tls_serving(False)
             runtime_state.set_wsgi_server(None)
     except OSError as e:
         if getattr(e, "errno", None) in (98, 10048) or "address already in use" in str(e).lower():

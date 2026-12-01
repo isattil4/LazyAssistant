@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.TofuCertStore
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
@@ -88,11 +89,18 @@ fun QrShareDialog(
 
     val isAdmin = selectedRole.equals("admin", ignoreCase = true)
 
-    val payload = remember(profile, selectedRole, adminPin) {
+    val certFingerprint = remember(profile.serverId, profile.host) {
+        TofuCertStore.getServerFingerprint(profile.serverId)
+            ?: TofuCertStore.getPinnedFingerprint(profile.host)
+            ?: ""
+    }
+
+    val payload = remember(profile, selectedRole, adminPin, certFingerprint) {
         QrConnectionPayload.fromProfile(
             profile = profile,
             role = selectedRole,
-            pin = if (isAdmin) adminPin else ""
+            pin = if (isAdmin) adminPin else "",
+            certFingerprint = certFingerprint
         ).toJson()
     }
 

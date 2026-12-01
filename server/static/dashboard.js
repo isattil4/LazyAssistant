@@ -157,6 +157,7 @@ async function fetchState(forceQr = false) {
     const prevIp = currentState ? currentState.active_ip : null;
     const prevPrefix = currentState ? currentState.subnet_prefix : null;
     const prevToken = currentState ? currentState.auth_token : null;
+    const prevAdminQr = currentState ? currentState.admin_qr : null;
     const prevVlcPort = (currentState && currentState.vlc) ? currentState.vlc.port : null;
     const currentVlcPort = data.vlc ? data.vlc.port : null;
     currentState = data;
@@ -287,7 +288,7 @@ async function fetchState(forceQr = false) {
       select.dataset.adapterSig = adapterSig;
     }
 
-    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevToken !== data.auth_token || prevVlcPort !== currentVlcPort) {
+    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevToken !== data.auth_token || prevAdminQr !== data.admin_qr || prevVlcPort !== currentVlcPort) {
       renderQrCode();
     }
 

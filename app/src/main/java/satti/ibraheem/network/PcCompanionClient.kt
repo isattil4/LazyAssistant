@@ -400,7 +400,8 @@ class PcCompanionClient(
         deviceName: String,
         role: String = "",
         sig: String = "",
-        ts: Long = 0L
+        ts: Long = 0L,
+        certFp: String = ""
     ): Result<PairResult> = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("pin", pin)
@@ -409,6 +410,7 @@ class PcCompanionClient(
             if (role.isNotBlank()) put("role", role)
             if (sig.isNotBlank()) put("sig", sig)
             if (ts > 0L) put("ts", ts)
+            if (certFp.isNotBlank()) put("cert_fp", certFp.trim().lowercase())
             if (profile.host.isNotBlank()) put("host", profile.host)
             put("port", profile.agentPort)
         }.toString()

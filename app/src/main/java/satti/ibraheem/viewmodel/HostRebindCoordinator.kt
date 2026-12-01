@@ -332,7 +332,7 @@ internal class HostRebindCoordinator(
             discoveryKey = match.status.discoveryKey.ifBlank { oldProfile.discoveryKey }
         )
 
-        dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+        dao.updateProfile(PcProfileEntity.fromDomainEncrypted(updatedProfile))
         pendingNetworkShiftRebind = false
 
         uiState.update {

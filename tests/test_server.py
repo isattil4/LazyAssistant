@@ -3,9 +3,12 @@ import copy
 import importlib.util
 import io
 import json
+import logging
 import os
+import secrets
 import sys
 import tempfile
+import time
 import types
 import unittest
 import urllib.parse
@@ -49,21 +52,51 @@ def _install_flask_test_shim_if_missing():
                     return v
             return default
 
+    class _FakeArgs(dict):
+        def __init__(self, pairs=None):
+            super().__init__()
+            self._lists = {}
+            for k, v in (pairs or []):
+                self[k] = v
+                self._lists.setdefault(k, []).append(v)
+
+        def lists(self):
+            return list(self._lists.items())
+
     class _FakeRequest:
-        def __init__(self, method, path, headers=None, json_data=None, remote_addr="127.0.0.1", query_string=""):
+        def __init__(
+            self,
+            method,
+            path,
+            headers=None,
+            json_data=None,
+            remote_addr="127.0.0.1",
+            query_string="",
+            environ_base=None,
+        ):
             self.method = method.upper()
             self.path = path
             self.headers = _FakeHeaders(headers or {})
             self._json_data = json_data
             self._raw_body = json.dumps(json_data) if json_data is not None else ""
             self.remote_addr = remote_addr
-            self.host = f"{remote_addr}:5000"
-            self.args = {}
-            if query_string:
-                for pair in query_string.split("&"):
-                    if "=" in pair:
-                        k, v = pair.split("=", 1)
-                        self.args[k] = v
+            self.environ = dict(environ_base or {})
+            host_override = self.headers.get("Host")
+            if host_override:
+                self.host = host_override
+            elif ":" in str(remote_addr) and not str(remote_addr).startswith("["):
+                self.host = f"[{remote_addr}]:5000"
+            else:
+                self.host = f"{remote_addr}:5000"
+            self.scheme = (
+                "https"
+                if (self.environ.get("wsgi.url_scheme", "").lower() == "https" or self.environ.get("LAZYASS_TLS") == "1")
+                else "http"
+            )
+            self.is_secure = self.scheme == "https"
+            self.content_length = len(self._raw_body.encode("utf-8")) if self._raw_body else 0
+            pairs = urllib.parse.parse_qsl(query_string, keep_blank_values=True) if query_string else []
+            self.args = _FakeArgs(pairs)
             self.is_json = json_data is not None
 
         def get_json(self, silent=False):
@@ -129,6 +162,7 @@ def _install_flask_test_shim_if_missing():
                 json_data=json,
                 remote_addr=remote_addr,
                 query_string=query_string,
+                environ_base=environ_base,
             )
             request_proxy._set(req)
             try:
@@ -267,6 +301,61 @@ class _FakeHttpResponse:
         return self._buf.read()
 
 
+class _AutoSigningClient:
+    """Signs authenticated mobile test client requests using HMAC-SHA256 + timestamp + nonce."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def _with_hmac(self, method, path, kwargs):
+        from server.auth import canonical_query_string, compute_request_hmac
+
+        headers = dict(kwargs.get("headers") or {})
+        auth_val = headers.get("Authorization") or headers.get("authorization") or ""
+        custom_tok = headers.get("X-LazyAssistant-Token") or headers.get("X-LazyAss-Token") or ""
+        token = auth_val[7:].strip() if auth_val.startswith("Bearer ") else custom_tok.strip()
+
+        has_sig = any(k.lower() in ("x-lazyassistant-signature", "x-lazyass-signature") for k in headers)
+        if token and not has_sig:
+            clean_path, _, query_str = str(path).partition("?")
+            args_pairs = urllib.parse.parse_qsl(query_str, keep_blank_values=True) if query_str else []
+            args_map = {}
+            class _Q:
+                def __init__(self, p):
+                    self._p = p
+                def lists(self):
+                    grouped = {}
+                    for k, v in self._p:
+                        grouped.setdefault(k, []).append(v)
+                    return list(grouped.items())
+            cq = canonical_query_string(_Q(args_pairs)) if args_pairs else ""
+            canon_path = f"{clean_path}?{cq}" if cq else clean_path
+            ts = str(int(time.time() * 1000))
+            nonce = secrets.token_hex(12)
+            body_json = kwargs.get("json")
+            body_str = json.dumps(body_json) if body_json is not None else ""
+            sig = compute_request_hmac(token, ts, nonce, method.upper(), canon_path, body_str)
+            headers["X-LazyAssistant-Timestamp"] = ts
+            headers["X-LazyAssistant-Nonce"] = nonce
+            headers["X-LazyAssistant-Signature"] = sig
+            new_kwargs = dict(kwargs)
+            new_kwargs["headers"] = headers
+            return new_kwargs
+        return kwargs
+
+    def get(self, path, **kwargs):
+        return self._inner.get(path, **self._with_hmac("GET", path, kwargs))
+
+    def post(self, path, **kwargs):
+        return self._inner.post(path, **self._with_hmac("POST", path, kwargs))
+
+    def delete(self, path, **kwargs):
+        return self._inner.delete(path, **self._with_hmac("DELETE", path, kwargs))
+
+    def open(self, path, method="GET", **kwargs):
+        return self._inner.open(path, method=method, **self._with_hmac(method, path, kwargs))
+
+
 class ServerIntegrationTests(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -318,9 +407,20 @@ class ServerIntegrationTests(unittest.TestCase):
             }
         )
 
-        self.client = lazy_assistant_server.app.test_client()
+        from server.auth import reset_security_state_for_tests
+
+        reset_security_state_for_tests()
+        self._orig_tls_serving = runtime_state.is_tls_serving()
+        runtime_state.set_tls_serving(False)
+
+        self.raw_client = lazy_assistant_server.app.test_client()
+        self.client = _AutoSigningClient(self.raw_client)
 
     def tearDown(self):
+        from server.auth import reset_security_state_for_tests
+
+        reset_security_state_for_tests()
+        runtime_state.set_tls_serving(getattr(self, "_orig_tls_serving", False))
         with server_vlc_end_action._vlc_end_action_lock:
             server_vlc_end_action._vlc_end_countdown_gen += 1
             server_vlc_end_action._vlc_end_action_state.update(
@@ -379,14 +479,33 @@ class ServerIntegrationTests(unittest.TestCase):
         admin_token = admin_payload["token"]
         self.assertTrue(admin_token)
 
-        # 2. Pair Guest device with PIN "0000"
-        guest_pair_resp = self.client.post(
+        # 2. Unauthenticated PIN "0000" / role "guest" is rejected; valid Guest QR signature pairs Guest
+        denied_guest_resp = self.client.post(
             "/pair",
             json={
                 "pin": "0000",
+                "device_id": "guest-dev-unauth",
+                "device_name": "Unauthorized Guest",
+                "role": "guest",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.21"},
+        )
+        self.assertEqual(denied_guest_resp.status_code, 401)
+
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        guest_qr = json.loads(web_state["guest_qr"])
+        guest_pair_resp = self.client.post(
+            "/pair",
+            json={
+                "pin": "",
                 "device_id": "guest-dev-1",
                 "device_name": "Pixel Guest",
                 "role": "guest",
+                "host": guest_qr["host"],
+                "port": guest_qr["port"],
+                "ts": guest_qr["ts"],
+                "sig": guest_qr["sig"],
+                "cert_fp": guest_qr.get("cert_fp", ""),
             },
             environ_base={"REMOTE_ADDR": "192.168.1.21"},
         )
@@ -2427,6 +2546,266 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.0))
         self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.1))
         self.assertFalse(tight_limiter.allow("10.0.0.99", now=1000.2))
+
+    def test_security_guest_autopair_blocked_and_admin_qr_excludes_master_token(self):
+        # 1. Guest auto-pair with pin "", "0000", "guest", or role="guest" without QR sig is blocked
+        for bad_body in (
+            {"pin": "", "role": "guest", "device_id": "rogue-1"},
+            {"pin": "0000", "role": "guest", "device_id": "rogue-2"},
+            {"pin": "guest", "role": "guest", "device_id": "rogue-3"},
+        ):
+            r = self.raw_client.post("/pair", json=bad_body, environ_base={"REMOTE_ADDR": "192.168.1.77"})
+            self.assertEqual(r.status_code, 401)
+
+        # 2. Admin QR does NOT embed master auth_token, but allows pairing via sig for a revocable device token
+        state_json = self.raw_client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        admin_qr = json.loads(state_json["admin_qr"])
+        self.assertNotIn("token", admin_qr)
+        self.assertTrue(admin_qr["sig"])
+
+        pair_res = self.raw_client.post(
+            "/pair",
+            json={
+                "device_id": "qr-admin-dev",
+                "device_name": "QR Admin",
+                "role": "admin",
+                "host": admin_qr["host"],
+                "port": admin_qr["port"],
+                "ts": admin_qr["ts"],
+                "sig": admin_qr["sig"],
+                "cert_fp": admin_qr.get("cert_fp", ""),
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.78"},
+        )
+        self.assertEqual(pair_res.status_code, 200)
+        paired = pair_res.get_json()
+        self.assertEqual(paired["role"], "admin")
+        self.assertNotEqual(paired["token"], runtime_state.auth_token)
+
+    def test_security_pair_rate_limiter_blocks_pin_bruteforce(self):
+        attacker_ip = "192.168.1.222"
+        for i in range(5):
+            r = self.raw_client.post(
+                "/pair",
+                json={"pin": f"999{i}", "device_id": f"bf-{i}"},
+                environ_base={"REMOTE_ADDR": attacker_ip},
+            )
+            self.assertEqual(r.status_code, 401)
+
+        # 6th attempt even with valid admin PIN is blocked with 429 during cooldown
+        blocked = self.raw_client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "bf-valid"},
+            environ_base={"REMOTE_ADDR": attacker_ip},
+        )
+        self.assertEqual(blocked.status_code, 429)
+        self.assertIn("Retry-After", blocked.headers)
+
+    def test_security_admin_pin_rejected_as_qr_hmac_secret_and_expired_qr_rejected(self):
+        from server.auth import compute_qr_hmac, verify_qr_signature
+
+        ts_ms = int(time.time() * 1000)
+        forged_with_pin = compute_qr_hmac("192.168.1.10", 5000, "admin", ts_ms, runtime_state.admin_pin)
+        self.assertFalse(verify_qr_signature("admin", ts_ms, forged_with_pin, "192.168.1.10", 5000))
+
+        # Expired QR timestamp (older than QR_MAX_AGE_SECONDS = 600s) is rejected even with valid master token
+        stale_ts_ms = int((time.time() - 700.0) * 1000)
+        stale_sig = compute_qr_hmac("192.168.1.10", 5000, "admin", stale_ts_ms, runtime_state.auth_token)
+        self.assertFalse(verify_qr_signature("admin", stale_ts_ms, stale_sig, "192.168.1.10", 5000))
+
+        # Bound cert_fp v=2 signature succeeds when matching and fails when mismatched
+        fp = "ab" * 32
+        sig_v2 = compute_qr_hmac("192.168.1.10", 5000, "admin", ts_ms, runtime_state.auth_token, cert_fp=fp)
+        self.assertTrue(verify_qr_signature("admin", ts_ms, sig_v2, "192.168.1.10", 5000, cert_fp=fp))
+        self.assertFalse(verify_qr_signature("admin", ts_ms, sig_v2, "192.168.1.10", 5000, cert_fp="cd" * 32))
+
+    def test_security_remote_tls_required_when_tls_serving(self):
+        runtime_state.set_tls_serving(True)
+
+        # Remote cleartext HTTP rejected with 426 on /health, /pair, and /status
+        r_health = self.raw_client.get(
+            "/health",
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_health.status_code, 426)
+
+        r_pair = self.raw_client.post(
+            "/pair",
+            json={"pin": "4242"},
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_pair.status_code, 426)
+
+        r_status = self.client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_status.status_code, 426)
+
+        # Remote HTTPS succeeds
+        r_https = self.client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "https", "LAZYASS_TLS": "1"},
+        )
+        self.assertEqual(r_https.status_code, 200)
+
+        # Localhost web dashboard remains accessible on HTTP
+        r_web = self.raw_client.get(
+            "/api/web/state",
+            environ_base={"REMOTE_ADDR": "127.0.0.1", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_web.status_code, 200)
+
+    def test_security_vlc_ssrf_overrides_ignored_and_cli_password_omitted(self):
+        runtime_state.set_vlc_config(8080, "real_vlc_secret")
+        captured_calls = []
+
+        def fake_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            captured_calls.append((subpath, vlc_port, vlc_pass))
+            return {"state": "paused"}, 200
+
+        with patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_fetch):
+            res = self.client.get(
+                "/vlc/status?vlc_port=5000&vlc_password=attacker_pw",
+                headers={
+                    "Authorization": f"Bearer {runtime_state.auth_token}",
+                    "X-VLC-Port": "6379",
+                    "X-VLC-Password": "ssrf_pw",
+                },
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(captured_calls, [("status.json", 8080, "real_vlc_secret")])
+
+        # launch_vlc must configure vlcrc instead of passing --http-password= on CLI args
+        vlcrc_path = os.path.join(self._tmpdir.name, "vlcrc")
+        with patch("server.vlc_desktop.get_vlcrc_path", return_value=vlcrc_path), patch(
+            "server.vlc_desktop._find_vlc_executable", return_value=["/usr/bin/vlc"]
+        ), patch(
+            "server.vlc_desktop.subprocess.Popen", return_value=types.SimpleNamespace(pid=999)
+        ) as mock_popen, patch(
+            "server.vlc_desktop.check_vlc_http_running", return_value=True
+        ), patch(
+            "server.vlc_desktop.bring_vlc_window_to_front", return_value=True
+        ), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="super_secret_vlc")
+        self.assertTrue(launch_res["launched"])
+        popen_args = mock_popen.call_args.args[0]
+        self.assertFalse(any("--http-password" in str(a) for a in popen_args))
+        with open(vlcrc_path, "r", encoding="utf-8") as vf:
+            self.assertIn("http-password=super_secret_vlc", vf.read())
+
+    def test_security_web_dashboard_dns_rebinding_rejected(self):
+        # Localhost request with spoofed Host header must be rejected with 403
+        r_index = self.raw_client.get(
+            "/",
+            headers={"Host": "evil.attacker.com:5000"},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_index.status_code, 403)
+
+        r_api = self.raw_client.get(
+            "/api/web/state",
+            headers={"Host": "rebind.local:5000"},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_api.status_code, 403)
+
+    def test_security_hmac_mandatory_nonce_replay_and_query_signing(self):
+        from server.auth import compute_request_hmac
+
+        tok = runtime_state.auth_token
+        # 1. Authenticated request without HMAC/Nonce headers is rejected with 403
+        r_unsigned = self.raw_client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {tok}"},
+            environ_base={"REMOTE_ADDR": "192.168.1.33"},
+        )
+        self.assertEqual(r_unsigned.status_code, 403)
+
+        # 2. Signed request with query params in canonical order succeeds, and replay with same nonce fails
+        ts = str(int(time.time() * 1000))
+        nonce = "nonce-unique-1"
+        canon_path = "/vlc/command?command=pl_pause&val=1"
+        sig = compute_request_hmac(tok, ts, nonce, "GET", canon_path, "")
+        headers = {
+            "Authorization": f"Bearer {tok}",
+            "X-LazyAssistant-Timestamp": ts,
+            "X-LazyAssistant-Nonce": nonce,
+            "X-LazyAssistant-Signature": sig,
+        }
+        with patch("server.routes_mobile._fetch_vlc_http", return_value=({"state": "paused"}, 200)):
+            r_ok = self.raw_client.get(
+                "/vlc/command?val=1&command=pl_pause",
+                headers=headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.33"},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+
+            # Replaying exact same nonce must fail with 403
+            r_replay = self.raw_client.get(
+                "/vlc/command?val=1&command=pl_pause",
+                headers=headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.33"},
+            )
+            self.assertEqual(r_replay.status_code, 403)
+
+        # Tampered query param with unused nonce fails signature verification
+        headers_tampered = {
+            "Authorization": f"Bearer {tok}",
+            "X-LazyAssistant-Timestamp": ts,
+            "X-LazyAssistant-Nonce": "nonce-unique-2",
+            "X-LazyAssistant-Signature": sig,
+        }
+        r_tamper = self.raw_client.get(
+            "/vlc/command?command=volume&val=999",
+            headers=headers_tampered,
+            environ_base={"REMOTE_ADDR": "192.168.1.33"},
+        )
+        self.assertEqual(r_tamper.status_code, 403)
+
+    def test_security_settings_private_permissions_and_logs_redact_secrets(self):
+        settings_path = config_store.settings_file
+        config_store.save_settings({"master_token": "secret_master", "vlc_password": "secret_vlc_pw"})
+        if os.name == "posix":
+            mode = os.stat(settings_path).st_mode & 0o777
+            self.assertEqual(mode, 0o600)
+
+        captured_logs = []
+
+        class _MemHandler(logging.Handler):
+            def emit(self, record):
+                captured_logs.append(self.format(record))
+
+        from server.config import logger as srv_logger
+
+        mh = _MemHandler()
+        srv_logger.addHandler(mh)
+        try:
+            r_pin = self.raw_client.post(
+                "/api/web/pin/randomize",
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_pin.status_code, 200)
+            new_pin = r_pin.get_json()["pin"]
+
+            with patch("server.routes_web.autoconfig_vlc_lua_http", return_value=("vlc_secret_99", 8080, "/tmp/vlcrc", False)):
+                r_vlc = self.raw_client.post(
+                    "/api/web/vlc/autoconfig",
+                    json={"port": 8080},
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(r_vlc.status_code, 200)
+
+            joined = "\n".join(captured_logs)
+            self.assertNotIn(new_pin, joined)
+            self.assertNotIn("vlc_secret_99", joined)
+        finally:
+            srv_logger.removeHandler(mh)
 
 
 if __name__ == "__main__":

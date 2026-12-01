@@ -180,7 +180,7 @@ class ConfigStore:
     def save_settings(self, data):
         with self._settings_lock:
             try:
-                self._atomic_write_json(self.settings_file, data, private_perms=False)
+                self._atomic_write_json(self.settings_file, data, private_perms=True)
                 self._settings_cache = copy.deepcopy(data)
                 try:
                     self._settings_mtime = os.path.getmtime(self.settings_file)

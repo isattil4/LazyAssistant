@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.util.HapticIntensity
+import satti.ibraheem.util.LocalSecretBox
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
@@ -66,7 +67,7 @@ data class UserSettings(
     val isAmoledDark: Boolean = false,
     val isDynamicColor: Boolean = false,
     val isPortraitLocked: Boolean = false,
-    val quickTilesRequireUnlock: Boolean = false,
+    val quickTilesRequireUnlock: Boolean = true,
     val quickTilesShutdownDelaySeconds: Int = 0,
     val quickTilesRestartDelaySeconds: Int = 0,
     val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS,
@@ -126,14 +127,14 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
                 isAmoledDark = prefs[KEY_AMOLED_DARK] ?: false,
                 isDynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
                 isPortraitLocked = prefs[KEY_PORTRAIT_LOCKED] ?: false,
-                quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: false,
+                quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: true,
                 quickTilesShutdownDelaySeconds = prefs[KEY_QUICK_TILES_SHUTDOWN_DELAY] ?: 0,
                 quickTilesRestartDelaySeconds = prefs[KEY_QUICK_TILES_RESTART_DELAY] ?: 0,
                 controlOrder = controlOrder,
                 deviceId = prefs[KEY_DEVICE_ID] ?: "",
                 deviceName = prefs[KEY_DEVICE_NAME] ?: "",
                 deviceRole = prefs[KEY_DEVICE_ROLE] ?: "admin",
-                deviceToken = prefs[KEY_DEVICE_TOKEN] ?: "",
+                deviceToken = LocalSecretBox.decrypt(prefs[KEY_DEVICE_TOKEN] ?: ""),
                 isDebugMode = prefs[KEY_DEBUG_MODE] ?: false,
                 logLevel = logLevel,
                 volumeKeysControlRemote = prefs[KEY_VOLUME_KEYS_REMOTE] ?: false
@@ -244,7 +245,8 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun setDeviceToken(token: String) {
-        dataStore.edit { it[KEY_DEVICE_TOKEN] = token }
+        val stored = if (token.isBlank()) "" else LocalSecretBox.encrypt(token)
+        dataStore.edit { it[KEY_DEVICE_TOKEN] = stored }
     }
 
     suspend fun hasInitializedProfiles(): Boolean {

@@ -123,9 +123,7 @@ class VlcArtworkRepository internal constructor(
         }
 
         val trimmedUrl = artworkUrl.trim()
-        if (trimmedUrl.startsWith("https://", ignoreCase = true) ||
-            trimmedUrl.startsWith("http://", ignoreCase = true)
-        ) {
+        if (trimmedUrl.startsWith("https://", ignoreCase = true)) {
             return try {
                 val request = Request.Builder().url(trimmedUrl).get().build()
                 client.newCall(request).execute().use { response ->

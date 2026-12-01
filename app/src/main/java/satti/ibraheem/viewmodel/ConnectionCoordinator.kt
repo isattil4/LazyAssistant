@@ -458,7 +458,7 @@ internal class ConnectionCoordinator(
                         serverId = resolvedServerId,
                         discoveryKey = resolvedDiscoveryKey
                     )
-                    dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+                    dao.updateProfile(PcProfileEntity.fromDomainEncrypted(updatedProfile))
                     uiState.update { it.copy(selectedProfile = updatedProfile) }
                     vlcPlaybackRepo.setActiveProfile(updatedProfile, uiState.value.isSimulatedMode)
                 }

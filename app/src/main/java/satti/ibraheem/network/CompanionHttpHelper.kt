@@ -72,7 +72,9 @@ internal object CompanionHttpHelper {
         deviceName: String = ""
     ) {
         val timestamp = System.currentTimeMillis()
+        val nonce = CryptoUtil.generateRequestNonce()
         builder.header("X-LazyAssistant-Timestamp", timestamp.toString())
+        builder.header("X-LazyAssistant-Nonce", nonce)
 
         val resolvedDeviceId = deviceId.ifBlank { defaultDeviceId }
         val resolvedDeviceName = deviceName.ifBlank { defaultDeviceName }
@@ -87,7 +89,7 @@ internal object CompanionHttpHelper {
             builder.header("Authorization", "Bearer $authToken")
             builder.header("X-LazyAssistant-Token", authToken)
             val signaturePayload =
-                CryptoUtil.buildSignaturePayload(timestamp, method, path, bodyString)
+                CryptoUtil.buildSignaturePayload(timestamp, nonce, method, path, bodyString)
             val signature = CryptoUtil.computeHmacSha256(signaturePayload, authToken)
             builder.header("X-LazyAssistant-Signature", signature)
         }
@@ -183,10 +185,11 @@ internal object CompanionHttpHelper {
             ?: return Result.failure(IllegalArgumentException("Invalid host or URL"))
         val reqBuilder = Request.Builder().url(url)
 
+        val canonicalPath = CryptoUtil.canonicalPathWithQuery(path, queryParams)
         applySecurityHeaders(
             builder = reqBuilder,
             method = "GET",
-            path = path,
+            path = canonicalPath,
             authToken = authToken,
             deviceId = deviceId,
             deviceName = deviceName

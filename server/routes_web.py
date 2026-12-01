@@ -18,6 +18,7 @@ from server.config import (
     _web_event_subscribers,
     _web_subscribers_lock,
     broadcast_system_event,
+    cli_args,
     get_active_clients,
     load_clients_data,
     load_settings,
@@ -29,7 +30,7 @@ from server.config import (
 )
 from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
-from server.network import detect_adapters
+from server.network import detect_adapters, get_cert_sha256_fingerprint
 from server.system_controls import _dispatch_power_action, get_scheduled_power_state
 from server.updates import update_checker
 from server.vlc import (
@@ -137,8 +138,9 @@ def register_web_routes(app):
             matched_ad = net["selected_adapter"]
         subnet_prefix = int((matched_ad or {}).get("subnet_prefix", 24) or 24)
 
+        cert_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
         force_qr = request.args.get("refresh_qr") == "1"
-        ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr)
+        ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr, cert_fp=cert_fp)
 
         with runtime_state._lock:
             server_port = runtime_state.port
@@ -146,13 +148,13 @@ def register_web_routes(app):
             admin_pin = runtime_state.admin_pin
             server_id = runtime_state.server_id
 
-        secret = auth_token or admin_pin
-        admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, secret)
-        guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, secret)
+        admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, auth_token, cert_fp=cert_fp)
+        guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, auth_token, cert_fp=cert_fp)
+        qr_version = 2 if cert_fp else 1
 
         admin_payload = {
             "type": "lazyass_connection",
-            "v": 1,
+            "v": qr_version,
             "server_id": server_id,
             "name": platform.node() or "PC",
             "host": active_ip,
@@ -161,14 +163,15 @@ def register_web_routes(app):
             "vlc_port": vlc_port,
             "https": True,
             "role": "admin",
-            "token": auth_token,
             "os": OS_NAME.upper(),
             "ts": ts_now,
             "sig": admin_sig,
         }
+        if cert_fp:
+            admin_payload["cert_fp"] = cert_fp
         guest_payload = {
             "type": "lazyass_connection",
-            "v": 1,
+            "v": qr_version,
             "server_id": server_id,
             "name": platform.node() or "PC",
             "host": active_ip,
@@ -180,6 +183,8 @@ def register_web_routes(app):
             "ts": ts_now,
             "sig": guest_sig,
         }
+        if cert_fp:
+            guest_payload["cert_fp"] = cert_fp
 
         resp = jsonify(
             {
@@ -256,7 +261,7 @@ def register_web_routes(app):
         cdata["admin_pin"] = new_pin
         save_clients_data(cdata)
         notify_web_subscribers("pin_randomized", {"timestamp": time.time()})
-        logger.info("[Security] Admin PIN randomized to [%s] via Web Dashboard.", new_pin)
+        logger.info("[Security] Admin PIN randomized via Web Dashboard.")
         return jsonify({"status": "ok", "pin": new_pin})
 
     @app.route("/api/web/clients/revoke", methods=["POST"])
@@ -298,10 +303,10 @@ def register_web_routes(app):
             cur_port, _ = runtime_state.get_vlc_config()
             port = int(data.get("port", cur_port or 8080))
             pwd, v_port, v_path, v_running = autoconfig_vlc_lua_http(port=port)
-            msg = f"VLC Lua HTTP successfully configured with password [{pwd}]."
+            msg = "VLC Lua HTTP successfully configured."
             if v_running:
                 msg += " Note: VLC is currently running. Please restart VLC for new settings to take effect."
-            logger.info("[VLC Autoconfig] %s", msg)
+            logger.info("[VLC Autoconfig] VLC Lua HTTP configured on port %s (running=%s).", v_port, v_running)
             notify_web_subscribers("vlc_changed", {"port": v_port})
             return jsonify(
                 {

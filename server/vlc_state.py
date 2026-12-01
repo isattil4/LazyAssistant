@@ -21,16 +21,21 @@ _vlc_runtime_state = {}
 _CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
 
 
-def _resolve_vlc_target(params=None, port=None, password=None):
+def _resolve_vlc_target(params=None, port=None, password=None, allow_request_overrides=False):
     default_port, default_pass = runtime_state.get_vlc_config()
-    req_headers = request.headers if has_request_context() else {}
 
-    raw_port = (
-        port
-        or req_headers.get("X-VLC-Port")
-        or (params.get("vlc_port") if params else None)
-        or default_port
-    )
+    if port is not None:
+        raw_port = port
+    elif allow_request_overrides:
+        req_headers = request.headers if has_request_context() else {}
+        raw_port = (
+            req_headers.get("X-VLC-Port")
+            or (params.get("vlc_port") if params else None)
+            or default_port
+        )
+    else:
+        raw_port = default_port
+
     try:
         vlc_port = max(1, min(65535, int(raw_port)))
     except Exception:
@@ -38,10 +43,13 @@ def _resolve_vlc_target(params=None, port=None, password=None):
 
     if password is not None:
         vlc_pass = str(password)
-    else:
+    elif allow_request_overrides:
+        req_headers = request.headers if has_request_context() else {}
         hdr_pass = req_headers.get("X-VLC-Password")
         param_pass = params.get("vlc_password") if params else None
         vlc_pass = hdr_pass if hdr_pass is not None else (param_pass if param_pass is not None else default_pass)
+    else:
+        vlc_pass = default_pass
 
     return vlc_port, str(vlc_pass or "")
 

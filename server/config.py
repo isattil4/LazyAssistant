@@ -80,7 +80,8 @@ DISCOVERY_PORT = 5001
 OS_NAME = platform.system().lower()
 HOST_NAME = platform.node()
 OS_PLATFORM = platform.platform()
-REPLAY_WINDOW_SECONDS = 300.0
+REPLAY_WINDOW_SECONDS = 120.0
+QR_MAX_AGE_SECONDS = 600.0
 CLIENT_ACTIVE_TTL_SECONDS = 120.0
 CERT_RENEW_BEFORE_DAYS = 7
 
@@ -300,7 +301,7 @@ def migrate_legacy_user_files(legacy_dir=BASE_DIR, target_dir=USER_DATA_DIR, rem
     os.makedirs(target_dir, exist_ok=True)
 
     # Single JSON config files
-    for filename, is_private in (("settings.json", False), ("clients.json", True)):
+    for filename, is_private in (("settings.json", True), ("clients.json", True)):
         src = os.path.join(legacy_dir, filename)
         dst = os.path.join(target_dir, filename)
         if os.path.isfile(src) and not os.path.exists(dst):
@@ -508,6 +509,7 @@ class RuntimeState:
         self.active_sse_clients = {}
         self.device_generations = {}
         self._wsgi_server = None
+        self.tls_serving = False
         self.shutdown_event = threading.Event()
 
     def next_state_version(self):
@@ -708,13 +710,24 @@ class RuntimeState:
             self.qr_cache = {"key": None, "ts": 0}
             return next_gen
 
-    def get_or_refresh_qr_ts(self, active_ip, force_refresh=False):
+    def get_or_refresh_qr_ts(self, active_ip, force_refresh=False, cert_fp=""):
         with self._lock:
-            key = (active_ip, self.port, self.vlc_port, self.auth_token, self.admin_pin)
-            if force_refresh or self.qr_cache["key"] != key or not self.qr_cache["ts"]:
+            now_ms = int(time.time() * 1000)
+            max_cached_age_ms = int((QR_MAX_AGE_SECONDS * 0.5) * 1000)
+            key = (active_ip, self.port, self.vlc_port, self.auth_token, self.admin_pin, cert_fp)
+            expired = not self.qr_cache["ts"] or (now_ms - int(self.qr_cache["ts"])) >= max_cached_age_ms
+            if force_refresh or self.qr_cache["key"] != key or expired:
                 self.qr_cache["key"] = key
-                self.qr_cache["ts"] = int(time.time() * 1000)
+                self.qr_cache["ts"] = now_ms
             return self.qr_cache["ts"]
+
+    def set_tls_serving(self, enabled):
+        with self._lock:
+            self.tls_serving = bool(enabled)
+
+    def is_tls_serving(self):
+        with self._lock:
+            return bool(self.tls_serving)
 
     def set_auth_token(self, new_token):
         with self._lock:

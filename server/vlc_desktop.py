@@ -507,9 +507,13 @@ def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
         }
 
     vlcrc_path = get_vlcrc_path()
-    if not resolved_pass and not os.path.exists(vlcrc_path):
+    if resolved_pass or not os.path.exists(vlcrc_path):
         try:
-            resolved_pass, resolved_port, _, _ = autoconfig_vlc_lua_http(port=resolved_port)
+            configured_pass = resolved_pass or None
+            resolved_pass, resolved_port, _, _ = autoconfig_vlc_lua_http(
+                custom_password=configured_pass,
+                port=resolved_port,
+            )
         except Exception as exc:
             logger.warning("[VLC Launch] Could not auto-configure vlcrc: %s", exc)
 
@@ -518,8 +522,6 @@ def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
         f"--http-port={resolved_port}",
         "--one-instance",
     ]
-    if resolved_pass:
-        args.append(f"--http-password={resolved_pass}")
     if target_uri:
         args.append(str(target_uri))
 

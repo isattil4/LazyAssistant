@@ -82,7 +82,7 @@ data class LazyAssUiState(
     // Screen Orientation
     val isPortraitLocked: Boolean = false,
     // Quick Settings Tiles Preferences
-    val quickTilesRequireUnlock: Boolean = false,
+    val quickTilesRequireUnlock: Boolean = true,
     val quickTilesShutdownDelaySeconds: Int = 0,
     val quickTilesRestartDelaySeconds: Int = 0,
     // Reorderable standard dashboard controls (Power Control is static and excluded)

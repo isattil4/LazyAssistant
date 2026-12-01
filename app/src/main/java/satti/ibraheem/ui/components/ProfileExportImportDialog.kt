@@ -34,7 +34,10 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +75,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,21 +107,47 @@ fun ProfileExportImportDialog(
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Export, 1 = Import
     var copiedToClipboard by remember { mutableStateOf(false) }
 
-    // Export JSON
-    val exportJsonText = remember(profiles) {
-        ProfileBackupUtil.exportToJson(profiles)
+    // Export security state: encrypted with passphrase OR secret-redacted (never cleartext secrets)
+    var encryptBackup by remember { mutableStateOf(true) }
+    var exportPassphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var showExportPassphrase by remember { mutableStateOf(false) }
+
+    val passphrasesMatch = exportPassphrase == confirmPassphrase
+    val encryptedResult = remember(profiles, encryptBackup, exportPassphrase, confirmPassphrase) {
+        if (!encryptBackup) null
+        else if (exportPassphrase.length < 6 || !passphrasesMatch) null
+        else ProfileBackupUtil.exportEncrypted(profiles, exportPassphrase)
     }
+
+    val redactedJsonText = remember(profiles) {
+        ProfileBackupUtil.exportToJson(profiles, includeSecrets = false)
+    }
+
+    val exportJsonText = if (encryptBackup) {
+        encryptedResult?.getOrNull() ?: ""
+    } else {
+        redactedJsonText
+    }
+    val canExport = exportJsonText.isNotBlank()
 
     // Import State
     var importInputText by remember { mutableStateOf("") }
+    var importPassphrase by remember { mutableStateOf("") }
+    var showImportPassphrase by remember { mutableStateOf(false) }
     var replaceAllExisting by remember { mutableStateOf(false) }
 
-    val parseResult = remember(importInputText) {
+    val isEncryptedInput = remember(importInputText) {
+        ProfileBackupUtil.isEncryptedBackup(importInputText)
+    }
+
+    val parseResult = remember(importInputText, importPassphrase) {
         if (importInputText.trim().isEmpty()) null
-        else ProfileBackupUtil.parseFromJson(importInputText)
+        else ProfileBackupUtil.parseFromJson(importInputText, importPassphrase.ifEmpty { null })
     }
 
     fun copyExportJson() {
+        if (!canExport) return
         ClipboardUtil.copyText(context, "LazyAss Profiles Backup", exportJsonText)
         copiedToClipboard = true
     }
@@ -248,6 +279,7 @@ fun ProfileExportImportDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
                     ) {
                         Text(
                             text = stringResource(R.string.backup_ready_count, profiles.size),
@@ -258,26 +290,163 @@ fun ProfileExportImportDialog(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Monospaced JSON Preview Box
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(min = 80.dp, max = 260.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(PulseCardBgElevated)
-                                .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
-                                .verticalScroll(rememberScrollState())
-                                .padding(12.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = exportJsonText,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = PulseCyan
+                            OutlinedButton(
+                                onClick = {
+                                    encryptBackup = true
+                                    copiedToClipboard = false
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("export_mode_encrypted_button"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (encryptBackup) PulseCyan.copy(alpha = 0.16f) else Color.Transparent,
+                                    contentColor = if (encryptBackup) PulseCyan else TextSecondaryDark
+                                )
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.backup_mode_encrypted),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    encryptBackup = false
+                                    copiedToClipboard = false
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("export_mode_redacted_button"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (!encryptBackup) PulseCyan.copy(alpha = 0.16f) else Color.Transparent,
+                                    contentColor = if (!encryptBackup) PulseCyan else TextSecondaryDark
+                                )
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.backup_mode_redacted),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (encryptBackup) R.string.backup_encrypted_hint else R.string.backup_redacted_hint
+                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                        )
+
+                        if (encryptBackup) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val vis = if (showExportPassphrase) VisualTransformation.None else PasswordVisualTransformation()
+                            OutlinedTextField(
+                                value = exportPassphrase,
+                                onValueChange = {
+                                    exportPassphrase = it
+                                    copiedToClipboard = false
+                                },
+                                label = { Text(stringResource(R.string.backup_passphrase_label), fontSize = 12.sp) },
+                                singleLine = true,
+                                visualTransformation = vis,
+                                trailingIcon = {
+                                    IconButton(onClick = { showExportPassphrase = !showExportPassphrase }) {
+                                        Icon(
+                                            imageVector = if (showExportPassphrase) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = stringResource(R.string.backup_toggle_visibility_cd),
+                                            tint = TextMutedDark
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_passphrase_input"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = PulseCardBgElevated,
+                                    unfocusedContainerColor = PulseCardBgElevated,
+                                    focusedBorderColor = PulseCyan,
+                                    unfocusedBorderColor = PulseBorder,
+                                    focusedTextColor = TextPrimaryDark,
+                                    unfocusedTextColor = TextPrimaryDark
                                 )
                             )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = confirmPassphrase,
+                                onValueChange = {
+                                    confirmPassphrase = it
+                                    copiedToClipboard = false
+                                },
+                                label = { Text(stringResource(R.string.backup_passphrase_confirm_label), fontSize = 12.sp) },
+                                singleLine = true,
+                                visualTransformation = vis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_passphrase_confirm_input"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = PulseCardBgElevated,
+                                    unfocusedContainerColor = PulseCardBgElevated,
+                                    focusedBorderColor = PulseCyan,
+                                    unfocusedBorderColor = PulseBorder,
+                                    focusedTextColor = TextPrimaryDark,
+                                    unfocusedTextColor = TextPrimaryDark
+                                )
+                            )
+
+                            if (confirmPassphrase.isNotEmpty() && !passphrasesMatch) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.backup_passphrase_mismatch),
+                                    style = MaterialTheme.typography.labelSmall.copy(color = PulseRose)
+                                )
+                            } else if (exportPassphrase.length < 6) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.backup_passphrase_short),
+                                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                                )
+                            }
+                        }
+
+                        if (canExport) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            // Monospaced JSON Preview Box
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 80.dp, max = 180.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PulseCardBgElevated)
+                                    .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = exportJsonText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = PulseCyan
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -289,6 +458,7 @@ fun ProfileExportImportDialog(
                     ) {
                         OutlinedButton(
                             onClick = { copyExportJson() },
+                            enabled = canExport,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -311,6 +481,7 @@ fun ProfileExportImportDialog(
 
                         Button(
                             onClick = { shareExportJson() },
+                            enabled = canExport,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -402,6 +573,52 @@ fun ProfileExportImportDialog(
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
+
+                        if (isEncryptedInput) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = PulseCyan, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = stringResource(R.string.backup_import_encrypted_detected),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = PulseCyan,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = importPassphrase,
+                                onValueChange = { importPassphrase = it },
+                                label = { Text(stringResource(R.string.backup_import_passphrase_label), fontSize = 12.sp) },
+                                singleLine = true,
+                                visualTransformation = if (showImportPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showImportPassphrase = !showImportPassphrase }) {
+                                        Icon(
+                                            imageVector = if (showImportPassphrase) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = stringResource(R.string.backup_toggle_visibility_cd),
+                                            tint = TextMutedDark
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("import_passphrase_input"),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = PulseCardBgElevated,
+                                    unfocusedContainerColor = PulseCardBgElevated,
+                                    focusedBorderColor = PulseCyan,
+                                    unfocusedBorderColor = PulseBorder,
+                                    focusedTextColor = TextPrimaryDark,
+                                    unfocusedTextColor = TextPrimaryDark
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
 
                         // Live Validation Feedback
                         if (parseResult != null) {

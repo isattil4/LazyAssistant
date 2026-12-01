@@ -9,6 +9,8 @@ from flask import Response, jsonify, request, stream_with_context
 
 from server.auth import (
     _serialize_clients,
+    check_remote_tls_requirement,
+    pair_rate_limiter,
     require_admin,
     revoke_client_by_id,
     verify_qr_signature,
@@ -22,6 +24,7 @@ from server.config import (
     _subscribers_lock,
     _system_event_subscribers,
     broadcast_system_event,
+    cli_args,
     get_active_clients,
     get_clients_snapshot,
     load_clients_data,
@@ -31,7 +34,7 @@ from server.config import (
     update_clients_data,
 )
 from server.discovery_crypto import decode_discovery_key, generate_discovery_key
-from server.network import detect_adapters
+from server.network import detect_adapters, get_cert_sha256_fingerprint
 from server.system_controls import (
     _dispatch_power_action,
     get_monitors_brightness,
@@ -73,6 +76,9 @@ def register_mobile_routes(app):
 
     @app.route("/health", methods=["GET"])
     def health():
+        tls_err = check_remote_tls_requirement()
+        if tls_err is not None:
+            return tls_err
         return jsonify(
             {
                 "status": "ok",
@@ -261,6 +267,21 @@ def register_mobile_routes(app):
 
     @app.route("/pair", methods=["POST"])
     def pair_device():
+        tls_err = check_remote_tls_requirement()
+        if tls_err is not None:
+            return tls_err
+
+        remote_ip = request.remote_addr
+        blocked, retry_after = pair_rate_limiter.is_blocked(remote_ip)
+        if blocked:
+            resp = jsonify(
+                {
+                    "error": f"Too many failed pairing attempts. Try again in {retry_after}s.",
+                    "retry_after": retry_after,
+                }
+            )
+            return Response(resp.get_data() if hasattr(resp, "get_data") else json.dumps({"error": f"Too many failed pairing attempts. Try again in {retry_after}s.", "retry_after": retry_after}), status=429, mimetype="application/json", headers={"Retry-After": str(retry_after)})
+
         data = request.get_json(silent=True) or {}
         if not isinstance(data, dict):
             data = {}
@@ -272,6 +293,7 @@ def register_mobile_routes(app):
         )
         req_role = str(data.get("role", "")).strip().lower()
         req_sig = str(data.get("sig", "")).strip()
+        req_cert_fp = str(data.get("cert_fp", "")).strip().lower()
         try:
             req_ts = int(data.get("ts", 0))
         except (ValueError, TypeError):
@@ -287,10 +309,11 @@ def register_mobile_routes(app):
         except (ValueError, TypeError):
             req_port = server_port
 
-        is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port)
-        is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port)
+        is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
+        is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
 
         if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
+            pair_rate_limiter.record_failure(remote_ip)
             return (
                 jsonify(
                     {
@@ -306,6 +329,7 @@ def register_mobile_routes(app):
         elif is_valid_admin_sig:
             is_admin = True
         elif req_role == "admin":
+            pair_rate_limiter.record_failure(remote_ip)
             return (
                 jsonify(
                     {
@@ -314,16 +338,17 @@ def register_mobile_routes(app):
                 ),
                 403,
             )
-        elif is_valid_guest_sig or req_role == "guest" or req_pin in ("0000", "guest", ""):
+        elif is_valid_guest_sig:
             is_admin = False
         else:
-            return jsonify({"error": "Invalid pairing PIN. Please enter the 4-digit PIN shown on the PC server."}), 401
+            pair_rate_limiter.record_failure(remote_ip)
+            return jsonify({"error": "Invalid pairing credentials. Enter the 4-digit Admin PIN or scan a valid Guest/Admin QR code."}), 401
 
+        pair_rate_limiter.record_success(remote_ip)
         role = "admin" if is_admin else "guest"
         dev_token = secrets.token_hex(16)
         discovery_key = generate_discovery_key()
         now = time.time()
-        remote_ip = request.remote_addr
 
         def _pair_mutator(live_cdata):
             live_devices = live_cdata.setdefault("devices", {})
@@ -350,19 +375,21 @@ def register_mobile_routes(app):
         )
 
         logger.info("[Pairing] Paired device '%s' (%s...) as [%s].", dev_name, dev_id[:8], role.upper())
-        return jsonify(
-            {
-                "status": "paired",
-                "server_id": runtime_state.server_id,
-                "device_id": dev_id,
-                "device_name": dev_name,
-                "role": role,
-                "token": dev_token,
-                "discovery_key": discovery_key,
-                "state_version": runtime_state.get_state_version(),
-                "use_https": runtime_state.active_use_https,
-            }
-        )
+        cert_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
+        pair_resp = {
+            "status": "paired",
+            "server_id": runtime_state.server_id,
+            "device_id": dev_id,
+            "device_name": dev_name,
+            "role": role,
+            "token": dev_token,
+            "discovery_key": discovery_key,
+            "state_version": runtime_state.get_state_version(),
+            "use_https": runtime_state.active_use_https,
+        }
+        if cert_fp:
+            pair_resp["cert_fp"] = cert_fp
+        return jsonify(pair_resp)
 
     @app.route("/clients", methods=["GET"])
     def list_clients():
@@ -506,7 +533,7 @@ def register_mobile_routes(app):
     @app.route("/vlc/status", methods=["GET"])
     def vlc_proxy_status():
         req_params = dict(request.args)
-        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        vlc_port, vlc_pass = _resolve_vlc_target()
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         return _finalize_vlc_response(data, code, vlc_port, vlc_pass, notify_sse=False)
 
@@ -517,7 +544,7 @@ def register_mobile_routes(app):
             body = request.get_json(silent=True) or {}
             if isinstance(body, dict):
                 req_params.update(body)
-        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        vlc_port, vlc_pass = _resolve_vlc_target()
         cmd = str(req_params.get("command", "") or "").strip()
 
         if cmd == "subtitle_scale":
@@ -544,10 +571,7 @@ def register_mobile_routes(app):
 
     @app.route("/vlc/launch", methods=["POST"])
     def vlc_launch():
-        body = request.get_json(silent=True) or {}
-        if not isinstance(body, dict):
-            body = {}
-        vlc_port, vlc_pass = _resolve_vlc_target(params=body)
+        vlc_port, vlc_pass = _resolve_vlc_target()
         res = launch_vlc(vlc_port=vlc_port, vlc_pass=vlc_pass)
         status_code = 200 if res.get("launched") else 404
         return jsonify(res), status_code
@@ -581,7 +605,7 @@ def register_mobile_routes(app):
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
             body = {}
-        vlc_port, vlc_pass = _resolve_vlc_target(params=body)
+        vlc_port, vlc_pass = _resolve_vlc_target()
         try:
             data, code = open_media_or_stream(
                 path=body.get("path"),
@@ -606,7 +630,7 @@ def register_mobile_routes(app):
     @app.route("/vlc/art", methods=["GET"])
     def vlc_proxy_art():
         req_params = dict(request.args)
-        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        vlc_port, vlc_pass = _resolve_vlc_target()
         raw_bytes, content_type, code = _fetch_vlc_binary(
             "art",
             params=req_params,
@@ -636,7 +660,7 @@ def register_mobile_routes(app):
         mode = str(data.get("mode", "after_playlist") or "after_playlist").strip().lower()
         grace_seconds = data.get("grace_seconds", 30)
         dev_id = getattr(request, "_device_id", None)
-        vlc_port, vlc_pass = _resolve_vlc_target(params=data)
+        vlc_port, vlc_pass = _resolve_vlc_target()
         try:
             snap = arm_vlc_end_action(
                 action=action,
@@ -662,7 +686,7 @@ def register_mobile_routes(app):
 
     @app.route("/vlc/events", methods=["GET"])
     def vlc_proxy_events():
-        vlc_port, vlc_pass = _resolve_vlc_target(params=dict(request.args))
+        vlc_port, vlc_pass = _resolve_vlc_target()
         key, client_queue = vlc_event_broker.subscribe(vlc_port, vlc_pass)
         sse_dev_id = getattr(request, "_device_id", "default_device")
         sse_dev_name = getattr(request, "_device_name", request.remote_addr or "Unknown")

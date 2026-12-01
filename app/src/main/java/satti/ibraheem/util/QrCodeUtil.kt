@@ -33,7 +33,8 @@ data class QrConnectionPayload(
     val ts: Long = 0L,
     val sig: String = "",
     val subnetPrefixLength: Int = 24,
-    val serverId: String = ""
+    val serverId: String = "",
+    val certFingerprint: String = ""
 ) {
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
 
@@ -56,6 +57,7 @@ data class QrConnectionPayload(
             if (ts > 0L) put("ts", ts)
             if (sig.isNotBlank()) put("sig", sig)
             if (serverId.isNotBlank()) put("server_id", serverId)
+            if (certFingerprint.isNotBlank()) put("cert_fp", certFingerprint.trim().lowercase())
         }.toString()
     }
 
@@ -83,29 +85,55 @@ data class QrConnectionPayload(
     }
 
     companion object {
-        fun computeQrSignature(host: String, port: Int, role: String, ts: Long, secret: String): String {
+        fun computeQrSignature(
+            host: String,
+            port: Int,
+            role: String,
+            ts: Long,
+            secret: String,
+            certFingerprint: String = ""
+        ): String {
             if (secret.isBlank()) return ""
-            val canonicalData = "v=1&host=$host&port=$port&role=${role.lowercase()}&ts=$ts"
+            val cleanFp = certFingerprint.trim().lowercase()
+            val canonicalData = if (cleanFp.isNotBlank()) {
+                "v=2&host=$host&port=$port&role=${role.lowercase()}&ts=$ts&cert_fp=$cleanFp"
+            } else {
+                "v=1&host=$host&port=$port&role=${role.lowercase()}&ts=$ts"
+            }
             return CryptoUtil.computeHmacSha256(canonicalData, secret)
         }
 
-        fun fromProfile(profile: PcProfile, role: String, pin: String = ""): QrConnectionPayload {
+        fun fromProfile(
+            profile: PcProfile,
+            role: String,
+            pin: String = "",
+            certFingerprint: String = ""
+        ): QrConnectionPayload {
             val isAdmin = role.equals("admin", ignoreCase = true)
             val ts = System.currentTimeMillis()
-            val signingSecret = profile.authToken.ifBlank { pin }
-            val calculatedSig = if (signingSecret.isNotBlank()) {
-                computeQrSignature(profile.host, profile.agentPort, if (isAdmin) "admin" else "guest", ts, signingSecret)
+            val cleanFp = certFingerprint.trim().lowercase()
+            // Sign QR invites strictly with high-entropy authToken; never use a 4-digit PIN as an HMAC key.
+            val calculatedSig = if (profile.authToken.isNotBlank()) {
+                computeQrSignature(
+                    host = profile.host,
+                    port = profile.agentPort,
+                    role = if (isAdmin) "admin" else "guest",
+                    ts = ts,
+                    secret = profile.authToken,
+                    certFingerprint = cleanFp
+                )
             } else ""
 
             return QrConnectionPayload(
+                version = if (cleanFp.isNotBlank()) 2 else 1,
                 name = profile.name,
                 host = profile.host,
                 port = profile.agentPort,
                 vlcPort = 0,
                 useHttps = true,
                 role = if (isAdmin) "admin" else "guest",
-                // Provide token or pin only if admin (Option C)
-                token = if (isAdmin) profile.authToken else "",
+                // Never embed reusable master/device bearer tokens inside shareable QR payloads.
+                token = "",
                 pin = if (isAdmin) pin else "",
                 vlcPassword = "",
                 macAddress = if (isAdmin) profile.macAddress else "",
@@ -113,7 +141,8 @@ data class QrConnectionPayload(
                 ts = ts,
                 sig = calculatedSig,
                 subnetPrefixLength = profile.subnetPrefixLength.coerceIn(1, 32),
-                serverId = profile.serverId
+                serverId = profile.serverId,
+                certFingerprint = cleanFp
             )
         }
 
@@ -128,7 +157,9 @@ data class QrConnectionPayload(
                     val rawPrefix = json.optInt("subnet_prefix", 24)
                     val prefix = if (rawPrefix in 1..32) rawPrefix else 24
                     val parsedServerId = json.optString("server_id", json.optString("serverId", "")).trim()
+                    val parsedCertFp = json.optString("cert_fp", json.optString("certFingerprint", "")).trim().lowercase()
                     QrConnectionPayload(
+                        version = json.optInt("v", if (parsedCertFp.isNotBlank()) 2 else 1),
                         name = json.optString("name", "Remote PC"),
                         host = host,
                         port = json.optInt("port", 5000),
@@ -143,7 +174,8 @@ data class QrConnectionPayload(
                         ts = json.optLong("ts", 0L),
                         sig = json.optString("sig", ""),
                         subnetPrefixLength = prefix,
-                        serverId = parsedServerId
+                        serverId = parsedServerId,
+                        certFingerprint = parsedCertFp
                     )
                 } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
                     val uri = trimmed.toUri()
@@ -162,7 +194,9 @@ data class QrConnectionPayload(
                     }
                     val prefix = uri.getQueryParameter("subnet_prefix")?.toIntOrNull()?.takeIf { it in 1..32 } ?: 24
                     val parsedServerId = (uri.getQueryParameter("server_id") ?: uri.getQueryParameter("serverId") ?: "").trim()
+                    val parsedCertFp = (uri.getQueryParameter("cert_fp") ?: uri.getQueryParameter("certFingerprint") ?: "").trim().lowercase()
                     QrConnectionPayload(
+                        version = uri.getQueryParameter("v")?.toIntOrNull() ?: if (parsedCertFp.isNotBlank()) 2 else 1,
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
                         port = port,
@@ -177,7 +211,8 @@ data class QrConnectionPayload(
                         ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,
                         sig = uri.getQueryParameter("sig") ?: "",
                         subnetPrefixLength = prefix,
-                        serverId = parsedServerId
+                        serverId = parsedServerId,
+                        certFingerprint = parsedCertFp
                     )
                 } else {
                     null
