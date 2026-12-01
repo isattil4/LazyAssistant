@@ -609,7 +609,7 @@
     <string name="guide_qs_shutdown_title">Shut Down PC</string>
     <string name="guide_qs_shutdown_desc">Turns off your PC safely (supports countdown delay &amp; unlock lock in Settings).</string>
     <string name="guide_qs_tip_title">Prevent Accidental Taps</string>
-    <string name="guide_qs_tip_body">In App Settings, turn on \'Require Device Unlock\' so power tiles won\'t fire while your phone is locked, or add a 5s–60s safety delay before Restart or Shutdown.</string>
+    <string name="guide_qs_tip_body">In App Settings, keep \'Require Device Unlock\' enabled (on by default) so power tiles won\'t fire while your phone is locked, or add a 5s–60s safety delay before Restart or Shutdown.</string>
     <string name="guide_roles_title">Sharing with Family (Admin vs. Guest)</string>
     <string name="guide_roles_subtitle">Let others control the movie without touching power buttons</string>
     <string name="guide_roles_badge_admin">ADMIN QR</string>

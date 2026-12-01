@@ -26,8 +26,8 @@ from server.config import (
 # Configurable default release feed & embedded Ed25519 verifying key.
 # Distributors shipping public builds should embed their release Ed25519 public key here
 # (or override via LAZY_ASSISTANT_UPDATE_URL / LAZY_ASSISTANT_UPDATE_PUBKEY / settings.json).
-DEFAULT_UPDATE_MANIFEST_URL = ""
-DEFAULT_UPDATE_PUBLIC_KEY_B64 = ""
+DEFAULT_UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/isattil4/LazyAssistant_Updates/main/latest.json"
+DEFAULT_UPDATE_PUBLIC_KEY_B64 = "Js1Au2lDjquldU9+N+42EcIvchEEax2cNjuSuUuuHiw="
 
 DEFAULT_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 4.0

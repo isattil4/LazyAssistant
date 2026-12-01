@@ -30,12 +30,12 @@ Tap **Try Interactive Demo** from the onboarding screen or toggle **Demo Simulat
 - Preview **2x Multi-Monitor** vs. **Unsupported Desktop Monitor** states, trigger a **65s Scheduled Power Timer**, test **PIN Pairing (`4242` Admin / `0000` Guest)** & client revocation, and simulate **LAN Discovery**.
 
 ### Security & Multi-Device Pairing
-- **TLS 1.2+ with TOFU Certificate Pinning**: Self-signed ECDSA P-256 (RSA-2048 fallback) SAN certificates auto-generated on the host and verified on Android via Trust-On-First-Use (`TofuCertStore`).
-- **HMAC-SHA256 Signed Requests**: Timestamped request signing (`±300s` replay window) layered with Bearer/device tokens.
-- **Admin & Guest Access Control**: Instant pairing via **Scan & Go QR** (HMAC-signed `v=1` payloads) or **4-digit PIN**, plus live device management and instant client revocation.
+- **TLS 1.3 / 1.2 with TOFU & `cert_fp` Pinning**: Self-signed ECDSA P-256 (RSA-2048 fallback) SAN certificates auto-generated on the host and verified on Android via Trust-On-First-Use (`TofuCertStore`). Remote cleartext API calls are rejected (`426`) when TLS is active, and external artwork URLs require `https://`.
+- **Mandatory Nonce + HMAC-SHA256 Signed Requests**: Timestamped (`±120s` window) + per-request nonce replay-protected signing over canonicalized paths/queries layered with Bearer/device tokens.
+- **Admin & Guest Access Control**: Instant pairing via **Scan & Go `v=2` QR** (10-minute expiry, `cert_fp`-pinned, no embedded tokens) or rate-limited **4-digit PIN**, plus live device management, instant client revocation, **AndroidKeyStore** credential encryption (`LocalSecretBox`), encrypted/redacted profile backups, and lock-screen protected Quick Settings tiles by default.
 
 ### PC Companion Server & Localhost Web Dashboard
-- **Dual-Protocol Single Port (`5000`)**: Serves HTTPS/TLS for mobile clients and localhost-restricted HTTP management UI (`http://localhost:5000`) over the same port via socket `MSG_PEEK`.
+- **Dual-Protocol Single Port (`5000`) & Encrypted UDP Auto-Reconnect (`5001`)**: Serves HTTPS/TLS for mobile clients and localhost-restricted HTTP management UI (`http://localhost:5000`, guarded by loopback IP + `Host` header + Origin + CSRF checks) over port `5000` via socket `MSG_PEEK`, plus silent AES-256-GCM UDP auto-reconnect for paired PCs whose IP changed.
 - **System Tray & Autostart**: Native `pystray` tray menu showing live LAN IP, Admin PIN, VLC status, active timer cancellation, and OS Login Autostart toggle (`Windows`, `macOS`, `Linux`).
 - **Signed Update Checks**: Verifies `latest.json` manifests via Ed25519 signatures and SHA-256 hashes.
 
@@ -45,8 +45,8 @@ Tap **Try Interactive Demo** from the onboarding screen or toggle **Demo Simulat
 
 | Component | Stack | Key Responsibilities |
 |---|---|---|
-| **Android App** (`app/src/main/java/satti/ibraheem`) | Kotlin, Jetpack Compose, Material 3, Room, DataStore, OkHttp | Adaptive Dashboard/VLC/Computers/Guide screens, Coordinators & ViewModel (`LazyAssViewModel`), TOFU + HMAC networking, WoL, UDP discovery, notifications, Quick Tiles, Interactive Demo controller (`VlcSimulationController` & `DemoSimulationDefaults`). |
-| **PC Companion Server** (`lazy_assistant_server.py` + `server/`) | Python 3.10+, Flask, psutil, pycaw, cryptography, pystray, Pillow | Single-instance lifecycle, atomic config store in `USER_DATA_DIR`, physical Wi-Fi-first adapter selection, dual HTTP/TLS WSGI server, OS controls, VLC HTTP keep-alive proxy + SSE broker, localhost Web Dashboard (`server/static/`), tray icon, signed updates. |
+| **Android App** (`app/src/main/java/satti/ibraheem`) | Kotlin, Jetpack Compose, Material 3, Room, DataStore, OkHttp | Adaptive Dashboard/VLC/Devices/Guide screens, Coordinators & ViewModel (`LazyAssViewModel`), `LocalSecretBox` credential encryption, TOFU + `cert_fp` + HMAC networking, WoL, encrypted UDP rebind, notifications, Quick Tiles, Interactive Demo controller (`VlcSimulationController` & `DemoSimulationDefaults`). |
+| **PC Companion Server** (`lazy_assistant_server.py` + `server/`) | Python 3.10+, Flask, psutil, pycaw, cryptography, pystray, Pillow | Single-instance lifecycle, atomic `0600` config store in `USER_DATA_DIR`, physical Wi-Fi-first adapter selection, dual HTTP/TLS WSGI server, encrypted UDP `:5001` responder, OS controls, allowlisted VLC HTTP proxy + SSE broker, localhost Web Dashboard (`server/static/`), tray icon, signed updates. |
 
 ---
 
@@ -66,8 +66,8 @@ The server starts on port `5000`, opens `http://localhost:5000` automatically, a
 
 ### 2. Connect the Android App
 1. Open **Lazy Assistant** on your Android device (same Wi-Fi/LAN as your PC).
-2. Tap **Scan Server QR Code** (or **Scan LAN or Add Manually**) and point the camera at the QR code on `http://localhost:5000`.
-3. Confirm the initial TLS certificate prompt (TOFU pin) to start controlling your PC.
+2. Tap **Scan Server QR Code** (or **Add PC Manually** and pair with the 4-digit PIN) using the QR code on `http://localhost:5000`.
+3. QR `v=2` payloads pre-pin your PC's TLS certificate automatically (or confirm the initial TOFU certificate prompt if adding manually) to start controlling your PC.
 
 > Want to test right away without setting up a PC? Tap **Try Interactive Demo** directly on the onboarding card.
 
@@ -98,4 +98,5 @@ gradle :app:assembleDebug
 - **[API_ENDPOINTS.md](API_ENDPOINTS.md)** — Complete REST, SSE, and UDP protocol reference for mobile and localhost dashboard APIs.
 - **[BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md)** — Step-by-step PyInstaller (`--onedir`), Inno Setup (`installer.iss`), and Authenticode code signing instructions.
 - **[SERVER_UPDATE_STRATEGY.md](SERVER_UPDATE_STRATEGY.md)** — Signed `latest.json` update architecture and user-data separation.
+- **[UPDATES_SETUP_GUIDE.md](UPDATES_SETUP_GUIDE.md)** — Simple step-by-step guide to set up and publish signed releases via `LazyAssistant_Updates`.
 - **[pluginPlan.md](pluginPlan.md)** — Planned host plugin & dynamic UI extension architecture.
