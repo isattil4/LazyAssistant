@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,11 +43,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -69,7 +73,10 @@ internal fun MultiDevicePairingSection(
 ) {
     var pinInput by remember { mutableStateOf("") }
 
-    SectionHeaderLabel(title = "MULTI-DEVICE & REMOTE PAIRING", icon = Icons.Default.Devices)
+    SectionHeaderLabel(
+        title = stringResource(R.string.pairing_section_title),
+        icon = Icons.Default.Devices
+    )
 
     SettingsCard(
         modifier = Modifier.testTag("multi_device_pairing_card"),
@@ -82,14 +89,14 @@ internal fun MultiDevicePairingSection(
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
-                    text = "This Remote Device",
+                    text = stringResource(R.string.pairing_this_device),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
                 )
                 Text(
-                    text = "${state.deviceName} • ID: ${state.deviceId.take(8)}...",
+                    text = stringResource(R.string.pairing_device_meta, state.deviceName, state.deviceId.take(8)),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
             }
@@ -118,7 +125,7 @@ internal fun MultiDevicePairingSection(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = if (isAdmin) "ADMIN" else "GUEST",
+                        text = stringResource(if (isAdmin) R.string.common_admin_badge else R.string.common_guest_badge),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = if (isAdmin) PulseEmerald else PulseAmber,
                             fontWeight = FontWeight.Bold,
@@ -142,9 +149,9 @@ internal fun MultiDevicePairingSection(
             )
             Text(
                 text = if (state.isSseConnected) {
-                    "Live Pub/Sub Stream Connected (v${state.stateVersion})"
+                    stringResource(R.string.pairing_sse_connected, state.stateVersion)
                 } else {
-                    "Polling / Idle Standby Mode"
+                    stringResource(R.string.pairing_sse_idle)
                 },
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = if (state.isSseConnected) PulseEmerald else TextSecondaryDark,
@@ -155,20 +162,27 @@ internal fun MultiDevicePairingSection(
 
         OutlinedButton(
             onClick = onEditDeviceName,
-            modifier = Modifier.fillMaxWidth().testTag("edit_device_name_button"),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("edit_device_name_button"),
             shape = RoundedCornerShape(8.dp),
-            contentPadding = PaddingValues(vertical = 6.dp, horizontal = 12.dp)
+            contentPadding = PaddingValues(vertical = 8.dp, horizontal = 12.dp)
         ) {
             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
             Spacer(modifier = Modifier.size(6.dp))
-            Text("Change Remote Name", color = PulseCyan, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+            Text(
+                text = stringResource(R.string.pairing_change_name),
+                color = PulseCyan,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+            )
         }
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "PAIR DEVICE (ADMIN PRIVILEGES)",
+                text = stringResource(R.string.pairing_pair_header),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = PulseCyan,
                     fontWeight = FontWeight.Bold,
@@ -176,9 +190,19 @@ internal fun MultiDevicePairingSection(
                 )
             )
             Text(
-                text = "Enter the 4-digit PIN displayed on the PC server terminal or logs to authorize administrative power controls.",
+                text = stringResource(R.string.pairing_pair_desc),
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark, lineHeight = 16.sp)
             )
+            if (state.isSimulatedMode) {
+                Text(
+                    text = stringResource(R.string.pairing_demo_pin_hint),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = PulseAmber,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    modifier = Modifier.testTag("demo_pin_hint")
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -188,7 +212,7 @@ internal fun MultiDevicePairingSection(
                 OutlinedTextField(
                     value = pinInput,
                     onValueChange = { if (it.length <= 6) pinInput = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("4-digit PIN", fontSize = 12.sp) },
+                    label = { Text(stringResource(R.string.pairing_pin_label), fontSize = 12.sp) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier
@@ -223,7 +247,7 @@ internal fun MultiDevicePairingSection(
                         .size(height = 54.dp, width = 90.dp)
                         .testTag("pair_pin_submit_button")
                 ) {
-                    Text("Pair", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.pairing_pair_button), fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -231,12 +255,13 @@ internal fun MultiDevicePairingSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.selectedProfile?.isGuest != true
+                val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.effectiveProfile?.isGuest != true
                 if (isDeviceAdmin) {
                     Button(
                         onClick = onShowQrShare,
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("settings_share_qr_button"),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -247,7 +272,10 @@ internal fun MultiDevicePairingSection(
                     ) {
                         Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp), tint = PulseCyan)
                         Spacer(modifier = Modifier.size(6.dp))
-                        Text("Invite via QR", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        Text(
+                            text = stringResource(R.string.pairing_invite_qr),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        )
                     }
                 }
 
@@ -255,6 +283,7 @@ internal fun MultiDevicePairingSection(
                     onClick = onShowQrScan,
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("settings_scan_qr_button"),
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -265,7 +294,10 @@ internal fun MultiDevicePairingSection(
                 ) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp), tint = PulseCyan)
                     Spacer(modifier = Modifier.size(6.dp))
-                    Text("Scan QR Code", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        text = stringResource(R.string.pairing_scan_qr),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
             }
         }
@@ -278,7 +310,7 @@ internal fun MultiDevicePairingSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "CONNECTED REMOTES (${state.connectedClients.size})",
+                text = stringResource(R.string.pairing_connected_remotes, state.connectedClients.size),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = PulseCyan,
                     fontWeight = FontWeight.Bold,
@@ -287,11 +319,13 @@ internal fun MultiDevicePairingSection(
             )
             IconButton(
                 onClick = onRefreshClients,
-                modifier = Modifier.size(24.dp).testTag("refresh_connected_clients_button")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("refresh_connected_clients_button")
             ) {
                 Icon(
                     Icons.Default.Refresh,
-                    contentDescription = "Refresh connected devices",
+                    contentDescription = stringResource(R.string.pairing_refresh_clients_cd),
                     tint = PulseCyan,
                     modifier = Modifier.size(16.dp)
                 )
@@ -300,13 +334,16 @@ internal fun MultiDevicePairingSection(
 
         if (state.connectedClients.isEmpty()) {
             Text(
-                text = "No other active remotes registered with PC server.",
+                text = stringResource(R.string.pairing_no_clients),
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextMutedDark,
                     fontStyle = FontStyle.Italic
                 )
             )
         } else {
+            val remoteFallback = stringResource(R.string.pairing_remote_client_fallback)
+            val activeLabel = stringResource(R.string.pairing_client_status_active)
+            val idleLabel = stringResource(R.string.pairing_client_status_idle)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.connectedClients.forEach { client ->
                     val isCurrentDevice = client.deviceId == state.deviceId
@@ -333,7 +370,7 @@ internal fun MultiDevicePairingSection(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = client.name.ifBlank { "Remote Client" },
+                                        text = client.name.ifBlank { remoteFallback },
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontWeight = FontWeight.Bold,
                                             color = TextPrimaryDark
@@ -341,7 +378,7 @@ internal fun MultiDevicePairingSection(
                                     )
                                     if (isCurrentDevice) {
                                         Text(
-                                            text = "(You)",
+                                            text = stringResource(R.string.pairing_you_suffix),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 color = PulseCyan,
                                                 fontWeight = FontWeight.Bold,
@@ -351,7 +388,12 @@ internal fun MultiDevicePairingSection(
                                     }
                                 }
                                 Text(
-                                    text = "${client.ip} • ${client.role.uppercase()} • ${if (client.isActive) "Active" else "Idle"}",
+                                    text = stringResource(
+                                        R.string.pairing_client_meta,
+                                        client.ip,
+                                        client.role.uppercase(),
+                                        if (client.isActive) activeLabel else idleLabel
+                                    ),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         color = TextMutedDark,
                                         fontSize = 10.sp
@@ -364,10 +406,14 @@ internal fun MultiDevicePairingSection(
                                     onClick = { onRevokeClient(client.deviceId) },
                                     shape = RoundedCornerShape(6.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseRose),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.size(height = 28.dp, width = 72.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("Revoke", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = stringResource(R.string.pairing_revoke),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }

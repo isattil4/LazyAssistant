@@ -1,0 +1,101 @@
+# Lazy Assistant (Lazy Ass)
+
+**Lazy Assistant** is a native **Android** remote control and telemetry app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS** — operating completely over your local network (LAN) with no cloud backend.
+
+---
+
+## Features
+
+### System Power, Scheduled Timers & Wake-on-LAN
+- **Remote Power Actions (Admin)**: Trigger **Shutdown**, **Restart**, **Sleep**, **Hibernate**, or **Lock Screen** from the app or **6 Android Quick Settings Tiles**.
+- **Scheduled Shutdown & Restart Timers**: Choose quick presets or set custom delays (`1–1440` minutes with `-5m`/`+5m` steppers). Active timers display live countdowns across the Android app, ongoing notification shade (with 60-second high-priority pre-expiration warning), PC System Tray, and PC Web Dashboard — and can be cancelled from any of them.
+- **Directed Wake-on-LAN (WoL)**: Wakes sleeping/powered-off PCs over UDP port `9` using directed CIDR subnet broadcasts, OS interface broadcasts, and `255.255.255.255`.
+
+### System Audio, Global Media & Multi-Monitor Brightness
+- **Master Volume & Mute**: Smooth slider and step controls synced via real-time Server-Sent Events (SSE).
+- **Universal Media Keys**: Play/Pause, Next, Previous, and Stop for any active desktop media player.
+- **Multi-Monitor Display Brightness**: Detect all internal and external monitors or control all displays simultaneously with optimistic debounced updates.
+
+### Full VLC Media Player Remote
+- **Transport & Playback**: Play/Pause, Stop, Next/Previous, interactive timeline scrubbing, customizable seek jump intervals, playback speed (`0.25x–2.0x`), fullscreen toggle, and VLC audio boost up to **200%**.
+- **Tracks, Sync & Video Tools**: Switch audio & subtitle tracks, resize subtitles (`10%–500%`), adjust audio/subtitle delay offsets (`ms`), cycle aspect ratios, and cycle/reset crop presets.
+- **Playlist & Safe Folder Browser**: Inspect/play/remove/clear VLC playlists, launch VLC maximized with 1 tap when offline, browse allowlisted PC media folders, enqueue files, or open network stream URLs (`http`, `https`, `rtsp`, `udp`, etc.).
+- **On-Finish Power Automation**: Arm VLC to Sleep, Shutdown, Hibernate, or Lock after the current track or playlist finishes with a configurable grace countdown and repeat/loop conflict warnings.
+
+### Interactive Demo Mode (No PC Required)
+Tap **Try Interactive Demo** from the onboarding screen or toggle **Demo Simulator Mode** in Settings to explore every feature without a desktop server:
+- Switch between **Admin** and **Guest** roles to test RBAC permissions & **Invite via QR** generation.
+- Toggle **PC Online / Standby** to test offline Wake-on-LAN recovery from the Dashboard.
+- Cycle VLC through **Video (MKV with tracks & crop/aspect tools)**, **Music (spinning vinyl FLAC)**, and **Offline (Launch VLC & Media Browser)** states with persistent playlist & recent history edits.
+- Preview **2x Multi-Monitor** vs. **Unsupported Desktop Monitor** states, trigger a **65s Scheduled Power Timer**, test **PIN Pairing (`4242` Admin / `0000` Guest)** & client revocation, and simulate **LAN Discovery**.
+
+### Security & Multi-Device Pairing
+- **TLS 1.2+ with TOFU Certificate Pinning**: Self-signed ECDSA P-256 (RSA-2048 fallback) SAN certificates auto-generated on the host and verified on Android via Trust-On-First-Use (`TofuCertStore`).
+- **HMAC-SHA256 Signed Requests**: Timestamped request signing (`±300s` replay window) layered with Bearer/device tokens.
+- **Admin & Guest Access Control**: Instant pairing via **Scan & Go QR** (HMAC-signed `v=1` payloads) or **4-digit PIN**, plus live device management and instant client revocation.
+
+### PC Companion Server & Localhost Web Dashboard
+- **Dual-Protocol Single Port (`5000`)**: Serves HTTPS/TLS for mobile clients and localhost-restricted HTTP management UI (`http://localhost:5000`) over the same port via socket `MSG_PEEK`.
+- **System Tray & Autostart**: Native `pystray` tray menu showing live LAN IP, Admin PIN, VLC status, active timer cancellation, and OS Login Autostart toggle (`Windows`, `macOS`, `Linux`).
+- **Signed Update Checks**: Verifies `latest.json` manifests via Ed25519 signatures and SHA-256 hashes.
+
+---
+
+## Architecture Overview
+
+| Component | Stack | Key Responsibilities |
+|---|---|---|
+| **Android App** (`app/src/main/java/satti/ibraheem`) | Kotlin, Jetpack Compose, Material 3, Room, DataStore, OkHttp | Adaptive Dashboard/VLC/Computers/Guide screens, Coordinators & ViewModel (`LazyAssViewModel`), TOFU + HMAC networking, WoL, UDP discovery, notifications, Quick Tiles, Interactive Demo controller (`VlcSimulationController` & `DemoSimulationDefaults`). |
+| **PC Companion Server** (`lazy_assistant_server.py` + `server/`) | Python 3.10+, Flask, psutil, pycaw, cryptography, pystray, Pillow | Single-instance lifecycle, atomic config store in `USER_DATA_DIR`, physical Wi-Fi-first adapter selection, dual HTTP/TLS WSGI server, OS controls, VLC HTTP keep-alive proxy + SSE broker, localhost Web Dashboard (`server/static/`), tray icon, signed updates. |
+
+---
+
+## Quick Start
+
+### 1. Start the PC Companion Server
+Requires **Python 3.10+** (64-bit):
+
+```bash
+pip install flask psutil pycaw comtypes cryptography screen_brightness_control pystray pillow
+python lazy_assistant_server.py
+```
+
+The server starts on port `5000`, opens `http://localhost:5000` automatically, and displays QR codes for **Admin** and **Guest** pairing along with your 4-digit PIN and **1-Click VLC Auto-Configure**.
+
+> You can also package a standalone Windows tray `.exe` and Inno Setup installer (`LazyAssistantSetup.exe`). See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md).
+
+### 2. Connect the Android App
+1. Open **Lazy Assistant** on your Android device (same Wi-Fi/LAN as your PC).
+2. Tap **Scan Server QR Code** (or **Scan LAN or Add Manually**) and point the camera at the QR code on `http://localhost:5000`.
+3. Confirm the initial TLS certificate prompt (TOFU pin) to start controlling your PC.
+
+> Want to test right away without setting up a PC? Tap **Try Interactive Demo** directly on the onboarding card.
+
+---
+
+## Testing & Verification
+
+### Python Server Suite
+```bash
+python3 -m py_compile lazy_assistant_server.py server/*.py tests/test_server.py
+python3 -m unittest discover -s tests -v
+```
+
+### Android Unit & Robolectric Tests
+```bash
+gradle :app:testDebugUnitTest
+gradle :app:assembleDebug
+```
+
+*(Note: Always invoke `gradle` directly in environments without the wrapper script.)*
+
+---
+
+## Documentation Index
+
+- **[CODEBASE_DOCUMENTATION.md](CODEBASE_DOCUMENTATION.md)** — Module-by-module guide for Android packages, server modules, CLI flags, and workflows.
+- **[TECHNICAL_GUIDE.md](TECHNICAL_GUIDE.md)** — Deep dive into threading, TLS/HMAC cryptography, VLC HTTP pooling, SSE synchronization, and Demo architecture.
+- **[API_ENDPOINTS.md](API_ENDPOINTS.md)** — Complete REST, SSE, and UDP protocol reference for mobile and localhost dashboard APIs.
+- **[BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md)** — Step-by-step PyInstaller (`--onedir`), Inno Setup (`installer.iss`), and Authenticode code signing instructions.
+- **[SERVER_UPDATE_STRATEGY.md](SERVER_UPDATE_STRATEGY.md)** — Signed `latest.json` update architecture and user-data separation.
+- **[pluginPlan.md](pluginPlan.md)** — Planned host plugin & dynamic UI extension architecture.

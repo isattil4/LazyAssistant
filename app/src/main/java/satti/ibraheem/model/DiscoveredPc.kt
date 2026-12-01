@@ -6,6 +6,8 @@ data class DiscoveredPc(
     val osType: OsType,
     val port: Int = 5000,
     val isAuthenticated: Boolean = false,
-    val isE2eeEnabled: Boolean = false,
-    val discoveredAt: Long = System.currentTimeMillis()
+    val discoveredAt: Long = System.currentTimeMillis(),
+    val subnetPrefixLength: Int = 24,
+    val serverId: String = "",
+    val useHttps: Boolean = true
 )

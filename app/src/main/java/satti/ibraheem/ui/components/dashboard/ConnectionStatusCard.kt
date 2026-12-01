@@ -22,14 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,16 +37,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import satti.ibraheem.ui.components.FindMovedPcButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.OsType
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
@@ -70,9 +70,10 @@ fun ConnectionStatusCard(
     onRefresh: () -> Unit,
     onWakeOnLan: () -> Unit,
     onChangeTarget: () -> Unit,
-    onOpenDetails: () -> Unit
+    onOpenDetails: () -> Unit,
+    onFindMovedPc: () -> Unit = {}
 ) {
-    val profile = state.selectedProfile
+    val profile = state.effectiveProfile
 
     Card(
         modifier = Modifier
@@ -145,7 +146,7 @@ fun ConnectionStatusCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = profile?.name ?: "No Target Selected",
+                                text = profile?.name ?: stringResource(R.string.dashboard_no_target),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
@@ -154,30 +155,33 @@ fun ConnectionStatusCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (profile?.useHttps == true || (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank())) {
+                            if (profile?.useHttps == true) {
                                 Icon(
                                     imageVector = Icons.Default.Lock,
-                                    contentDescription = "Encrypted connection",
-                                    tint = if (profile.useHttps) PulseCyan else PulseEmerald,
+                                    contentDescription = stringResource(R.string.dashboard_tls_cd),
+                                    tint = PulseCyan,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
                         val metaSubtitle = if (profile != null) {
-                            val osLabel = when (profile.osType) {
-                                OsType.WINDOWS -> "Windows"
-                                OsType.LINUX -> "Linux"
-                                OsType.MACOS -> "macOS"
-                            }
-                            val securityLabel = when {
-                                profile.useHttps -> "HTTPS"
-                                profile.isE2eeEnabled && profile.encryptionKey.isNotBlank() -> "E2EE"
-                                profile.authToken.isNotBlank() -> "Auth"
-                                else -> "Open LAN"
-                            }
+                            val osLabel = stringResource(
+                                when (profile.osType) {
+                                    OsType.WINDOWS -> R.string.conn_os_windows
+                                    OsType.LINUX -> R.string.conn_os_linux
+                                    OsType.MACOS -> R.string.conn_os_macos
+                                }
+                            )
+                            val securityLabel = stringResource(
+                                when {
+                                    profile.useHttps -> R.string.conn_sec_https
+                                    profile.authToken.isNotBlank() -> R.string.conn_sec_auth
+                                    else -> R.string.conn_sec_open_lan
+                                }
+                            )
                             "${profile.host}:${profile.agentPort} · $osLabel · $securityLabel"
                         } else {
-                            "Tap to add PC"
+                            stringResource(R.string.dashboard_tap_add_pc)
                         }
                         Text(
                             text = metaSubtitle,
@@ -195,7 +199,7 @@ fun ConnectionStatusCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh connection status",
+                        contentDescription = stringResource(R.string.dashboard_refresh_cd),
                         tint = if (state.isCheckingConnection) PulseCyan.copy(alpha = 0.5f) else PulseCyan
                     )
                 }
@@ -213,24 +217,25 @@ fun ConnectionStatusCard(
             ) {
                 // Overall Status Pill
                 val (statusColor, statusText) = when (state.overallStatus) {
-                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> Pair(
-                        PulseCyan,
-                        "Simulator (8ms)"
-                    )
+                    satti.ibraheem.viewmodel.OverallConnectionStatus.SIMULATED -> if (state.isCompanionOnline) {
+                        Pair(PulseCyan, stringResource(R.string.dashboard_sim_online))
+                    } else {
+                        Pair(PulseAmber, stringResource(R.string.dashboard_sim_standby))
+                    }
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.ONLINE -> Pair(
                         PulseEmerald,
-                        "Connected (${state.primaryLatencyMs ?: 8}ms)"
+                        stringResource(R.string.dashboard_connected_ms, state.primaryLatencyMs ?: 8)
                     )
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.PARTIAL -> Pair(
                         PulseAmber,
-                        "Partial (${state.primaryLatencyMs ?: 0}ms)"
+                        stringResource(R.string.dashboard_partial_ms, state.primaryLatencyMs ?: 0)
                     )
 
                     satti.ibraheem.viewmodel.OverallConnectionStatus.OFFLINE -> Pair(
                         PulseRose,
-                        "Offline"
+                        stringResource(R.string.common_offline)
                     )
                 }
 
@@ -264,7 +269,7 @@ fun ConnectionStatusCard(
                 }
 
                 // Companion Pill
-                val companionOnline = state.isCompanionOnline || state.isSimulatedMode
+                val companionOnline = state.isCompanionOnline
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -282,7 +287,7 @@ fun ConnectionStatusCard(
                                 .background(if (companionOnline) PulseEmerald else PulseRose)
                         )
                         Text(
-                            text = "PC Agent",
+                            text = stringResource(R.string.dashboard_pc_agent),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (companionOnline) TextPrimaryDark else TextMutedDark,
                                 fontSize = 10.sp
@@ -294,7 +299,7 @@ fun ConnectionStatusCard(
                 }
 
                 // VLC Pill
-                val vlcOnline = state.isVlcOnline || state.isSimulatedMode
+                val vlcOnline = state.isVlcOnline
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -312,7 +317,7 @@ fun ConnectionStatusCard(
                                 .background(if (vlcOnline) PulseAmber else PulseRose)
                         )
                         Text(
-                            text = "VLC",
+                            text = stringResource(R.string.nav_vlc),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (vlcOnline) TextPrimaryDark else TextMutedDark,
                                 fontSize = 10.sp
@@ -324,7 +329,7 @@ fun ConnectionStatusCard(
                 }
 
                 // Role badge when connected as Guest
-                if (profile != null && (profile.isGuest || state.deviceRole.equals("guest", ignoreCase = true))) {
+                if (profile != null && ((!state.isSimulatedMode && profile.isGuest) || state.deviceRole.equals("guest", ignoreCase = true))) {
                     val isDark = LocalLazyAssColors.current.isDark
                     Box(
                         modifier = Modifier
@@ -334,7 +339,7 @@ fun ConnectionStatusCard(
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "GUEST",
+                            text = stringResource(R.string.common_guest_badge),
                             color = if (isDark) Color(0xFFFDE68A) else PulseAmber,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,
@@ -366,12 +371,12 @@ fun ConnectionStatusCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Warning,
-                                contentDescription = "Mode Mismatch Warning",
+                                contentDescription = stringResource(R.string.dashboard_mode_mismatch_cd),
                                 tint = PulseRose,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "CONNECTION MODE MISMATCH",
+                                text = stringResource(R.string.dashboard_mode_mismatch_title),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = PulseRose,
@@ -399,7 +404,7 @@ fun ConnectionStatusCard(
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("fix_mode_mismatch_button")
                             ) {
                                 Icon(
@@ -409,7 +414,7 @@ fun ConnectionStatusCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    "Edit PC Profile",
+                                    stringResource(R.string.dashboard_edit_pc_profile),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -419,8 +424,18 @@ fun ConnectionStatusCard(
                 }
             }
 
+            // 1-tap Wi-Fi rebind action when companion is unreachable (handles SSID/IP changes)
+            if (!state.isSimulatedMode && profile != null && !state.isCompanionOnline) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FindMovedPcButton(
+                    isSearching = state.isSearchingMovedPc,
+                    onClick = onFindMovedPc,
+                    testTag = "find_moved_pc_button"
+                )
+            }
+
             // Wake-on-LAN quick action banner if target PC is offline and WOL is enabled for this profile
-            if (!state.isCompanionOnline && !state.isSimulatedMode && profile?.isWolEnabled == true) {
+            if (!state.isCompanionOnline && profile?.isWolEnabled == true) {
                 Spacer(modifier = Modifier.height(10.dp))
                 FilledTonalButton(
                     onClick = onWakeOnLan,
@@ -441,93 +456,9 @@ fun ConnectionStatusCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Wake PC via Wake-on-LAN", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.dashboard_wake_wol), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
 }
-
-@Composable
-fun ShutdownTimerBanner(
-    secondsRemaining: Int,
-    onCancel: () -> Unit
-) {
-    val mins = secondsRemaining / 60
-    val secs = secondsRemaining % 60
-    val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("shutdown_timer_banner"),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseRose.copy(alpha = 0.15f)),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.horizontalGradient(listOf(PulseRose, PulseAmber)))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(PulseRose),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PowerSettingsNew,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = "Shutdown Scheduled",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = PulseRose
-                        )
-                    )
-                    Text(
-                        text = "Shutting down in $formattedTime",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                }
-            }
-
-            Button(
-                onClick = onCancel,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCardBgElevated,
-                    contentColor = TextPrimaryDark
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("cancel_shutdown_button")
-            ) {
-                Icon(
-                    Icons.Default.Cancel,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Cancel", fontSize = 12.sp)
-            }
-        }
-    }
-}
-

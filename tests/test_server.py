@@ -1,3 +1,4 @@
+# Unit and integration tests for server pairing, revocation, web security guards, SSE streams, and VLC proxy behavior.
 import copy
 import importlib.util
 import io
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+import urllib.parse
 from unittest.mock import MagicMock, patch
 
 
@@ -148,6 +150,9 @@ def _install_flask_test_shim_if_missing():
         def post(self, path, **kwargs):
             return self.open(path, method="POST", **kwargs)
 
+        def delete(self, path, **kwargs):
+            return self.open(path, method="DELETE", **kwargs)
+
     def json_err(msg):
         return json.dumps({"error": msg})
 
@@ -168,11 +173,19 @@ def _install_flask_test_shim_if_missing():
         return Response(str(result), status=200)
 
     class Flask:
-        def __init__(self, import_name):
+        def __init__(self, import_name, static_folder="static", static_url_path="/static"):
             self.import_name = import_name
+            self.static_folder = static_folder
             self._before_request_funcs = []
             self._routes = []
             self._errorhandlers = {}
+            if static_folder is not None:
+                prefix = (static_url_path or "/static").rstrip("/") or "/static"
+
+                def _default_static_404(filename=""):
+                    return Response("Not found", status=404, mimetype="text/plain")
+
+                self._routes.append((f"{prefix}/<path:filename>", {"GET"}, _default_static_404))
 
         def before_request(self, fn):
             self._before_request_funcs.append(fn)
@@ -223,8 +236,25 @@ def _install_flask_test_shim_if_missing():
 _install_flask_test_shim_if_missing()
 
 import lazy_assistant_server  # noqa: E402
+from server import autostart as server_autostart  # noqa: E402
+from server import tray as server_tray  # noqa: E402
 from server import vlc as server_vlc  # noqa: E402
-from server.config import _web_event_subscribers, _web_subscribers_lock, config_store, runtime_state  # noqa: E402
+from server import vlc_end_action as server_vlc_end_action  # noqa: E402
+from server import vlc_media as server_vlc_media  # noqa: E402
+from server.config import (  # noqa: E402
+    API_VERSION,
+    CERT_FILE,
+    KEY_FILE,
+    SERVER_VERSION,
+    USER_DATA_DIR,
+    _web_event_subscribers,
+    _web_subscribers_lock,
+    config_store,
+    get_user_data_dir,
+    migrate_legacy_user_files,
+    runtime_state,
+)
+from server.network import TlsCertManager  # noqa: E402
 
 
 class _FakeHttpResponse:
@@ -250,6 +280,8 @@ class ServerIntegrationTests(unittest.TestCase):
         with runtime_state._lock:
             self._orig_auth_token = runtime_state.auth_token
             self._orig_admin_pin = runtime_state.admin_pin
+            self._orig_vlc_port = runtime_state.vlc_port
+            self._orig_vlc_password = runtime_state.vlc_password
             self._orig_active_clients = copy.deepcopy(runtime_state.active_clients)
             self._orig_active_sse_clients = copy.deepcopy(runtime_state.active_sse_clients)
             self._orig_device_generations = copy.deepcopy(runtime_state.device_generations)
@@ -257,6 +289,8 @@ class ServerIntegrationTests(unittest.TestCase):
 
             runtime_state.auth_token = "test_master_token_123456"
             runtime_state.admin_pin = "4242"
+            runtime_state.vlc_port = 8080
+            runtime_state.vlc_password = ""
             runtime_state.active_clients = {}
             runtime_state.active_sse_clients = {}
             runtime_state.device_generations = {}
@@ -287,6 +321,23 @@ class ServerIntegrationTests(unittest.TestCase):
         self.client = lazy_assistant_server.app.test_client()
 
     def tearDown(self):
+        with server_vlc_end_action._vlc_end_action_lock:
+            server_vlc_end_action._vlc_end_countdown_gen += 1
+            server_vlc_end_action._vlc_end_action_state.update(
+                {
+                    "armed": False,
+                    "action": None,
+                    "mode": None,
+                    "grace_seconds": 30,
+                    "countdown_remaining": None,
+                    "warning": "",
+                    "armed_by": None,
+                    "vlc_port": None,
+                    "vlc_pass": "",
+                    "target_media_key": None,
+                    "saw_active_playback": False,
+                }
+            )
         config_store.clients_file = self._orig_clients_file
         config_store.settings_file = self._orig_settings_file
         config_store._clients_cache = self._orig_clients_cache
@@ -297,6 +348,8 @@ class ServerIntegrationTests(unittest.TestCase):
         with runtime_state._lock:
             runtime_state.auth_token = self._orig_auth_token
             runtime_state.admin_pin = self._orig_admin_pin
+            runtime_state.vlc_port = self._orig_vlc_port
+            runtime_state.vlc_password = self._orig_vlc_password
             runtime_state.active_clients = self._orig_active_clients
             runtime_state.active_sse_clients = self._orig_active_sse_clients
             runtime_state.device_generations = self._orig_device_generations
@@ -408,8 +461,8 @@ class ServerIntegrationTests(unittest.TestCase):
             _FakeHttpResponse(200, {"state": "playing", "title": "Sample"}),
         ]
 
-        with patch("server.vlc.http.client.HTTPConnection", return_value=mock_conn) as mock_http_cls, \
-             patch("server.vlc.time.sleep") as mock_sleep:
+        with patch("server.vlc_state.http.client.HTTPConnection", return_value=mock_conn) as mock_http_cls, \
+             patch("server.vlc_state.time.sleep") as mock_sleep:
             data, code = server_vlc._execute_vlc_subtitle_scale(130, 8080, "vlcpass")
 
         self.assertEqual(code, 200)
@@ -496,6 +549,1884 @@ class ServerIntegrationTests(unittest.TestCase):
             server_vlc._vlc_stream_signature(before),
             server_vlc._vlc_stream_signature(after),
         )
+
+    def test_get_clients_snapshot_updates_on_save(self):
+        snap1 = config_store.get_clients_snapshot()
+        self.assertEqual(snap1["devices"], {})
+
+        updated = copy.deepcopy(snap1)
+        updated["devices"]["dev-snap-1"] = {"token": "tok-1", "role": "admin", "name": "SnapPhone"}
+        config_store.save_clients(updated)
+
+        snap2 = config_store.get_clients_snapshot()
+        self.assertIn("dev-snap-1", snap2["devices"])
+
+    def test_fetch_vlc_http_reuses_pooled_connection_and_recovers_stale(self):
+        with server_vlc._VLC_POOL_LOCK:
+            server_vlc._VLC_CONN_POOLS.clear()
+
+        conn1 = MagicMock()
+        resp1 = _FakeHttpResponse(200, {"state": "playing"})
+        resp1.will_close = False
+        resp2 = _FakeHttpResponse(200, {"state": "paused"})
+        resp2.will_close = False
+        conn1.getresponse.side_effect = [resp1, resp2]
+
+        with patch("server.vlc_state.http.client.HTTPConnection", return_value=conn1) as mock_http_cls:
+            d1, c1 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
+            d2, c2 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
+
+        self.assertEqual((c1, d1["state"]), (200, "playing"))
+        self.assertEqual((c2, d2["state"]), (200, "paused"))
+        mock_http_cls.assert_called_once_with("127.0.0.1", 18080, timeout=3.5)
+        self.assertEqual(conn1.request.call_count, 2)
+        conn1.close.assert_not_called()
+
+        # Simulate stale pooled socket failing on request -> transparent reconnect
+        conn1.request.side_effect = OSError("broken pipe")
+        conn_fresh = MagicMock()
+        resp3 = _FakeHttpResponse(200, {"state": "stopped"})
+        resp3.will_close = True
+        conn_fresh.getresponse.return_value = resp3
+
+        with patch("server.vlc_state.http.client.HTTPConnection", return_value=conn_fresh):
+            d3, c3 = server_vlc._fetch_vlc_http("status.json", vlc_port=18080, vlc_pass="")
+
+        self.assertEqual((c3, d3["state"]), (200, "stopped"))
+        conn1.close.assert_called_once()
+        conn_fresh.close.assert_called_once()
+
+    def test_get_user_data_dir_resolves_os_standards_and_overrides(self):
+        win_dir = get_user_data_dir(
+            os_name="Windows",
+            env={"LOCALAPPDATA": "/fake/localappdata"},
+        )
+        self.assertEqual(win_dir, os.path.join("/fake/localappdata", "LazyAssistant"))
+
+        mac_dir = get_user_data_dir(os_name="Darwin", env={})
+        self.assertTrue(
+            mac_dir.endswith(os.path.join("Library", "Application Support", "LazyAssistant")),
+            f"Unexpected macOS path: {mac_dir}",
+        )
+
+        linux_dir = get_user_data_dir(
+            os_name="Linux",
+            env={"XDG_DATA_HOME": "/fake/xdg_data"},
+        )
+        self.assertEqual(linux_dir, os.path.join("/fake/xdg_data", "lazy-assistant"))
+
+        env_override = get_user_data_dir(
+            os_name="Linux",
+            env={"LAZY_ASSISTANT_DATA_DIR": "/custom/lazy_data", "XDG_DATA_HOME": "/ignored"},
+        )
+        self.assertEqual(env_override, os.path.abspath("/custom/lazy_data"))
+
+    def test_migrate_legacy_user_files_copies_and_preserves_existing(self):
+        with tempfile.TemporaryDirectory() as legacy_dir, tempfile.TemporaryDirectory() as target_dir:
+            with open(os.path.join(legacy_dir, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"vlc_port": 9090}, f)
+            with open(os.path.join(legacy_dir, "clients.json"), "w", encoding="utf-8") as f:
+                json.dump({"admin_pin": "1357", "devices": {}}, f)
+            with open(os.path.join(legacy_dir, "cert.pem"), "wb") as f:
+                f.write(b"LEGACY-CERT")
+            with open(os.path.join(legacy_dir, "key.pem"), "wb") as f:
+                f.write(b"LEGACY-KEY")
+
+            migrated = migrate_legacy_user_files(
+                legacy_dir=legacy_dir,
+                target_dir=target_dir,
+                remove_legacy=True,
+            )
+            self.assertEqual(set(migrated), {"settings.json", "clients.json", "cert.pem", "key.pem"})
+            for fname in ("settings.json", "clients.json", "cert.pem", "key.pem"):
+                self.assertTrue(os.path.isfile(os.path.join(target_dir, fname)))
+                self.assertFalse(os.path.exists(os.path.join(legacy_dir, fname)))
+
+            # Re-running when target already exists must NOT overwrite newer target data
+            with open(os.path.join(target_dir, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"vlc_port": 7070}, f)
+            with open(os.path.join(legacy_dir, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"vlc_port": 5555}, f)
+
+            second = migrate_legacy_user_files(
+                legacy_dir=legacy_dir,
+                target_dir=target_dir,
+                remove_legacy=False,
+            )
+            self.assertEqual(second, [])
+            with open(os.path.join(target_dir, "settings.json"), "r", encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["vlc_port"], 7070)
+
+    def test_tls_cert_manager_resolves_default_paths_in_user_data_dir(self):
+        cert_path, key_path = TlsCertManager._resolve_paths("cert.pem", "key.pem")
+        self.assertEqual(cert_path, CERT_FILE)
+        self.assertEqual(key_path, KEY_FILE)
+        self.assertEqual(os.path.dirname(cert_path), USER_DATA_DIR)
+
+        custom_cert, custom_key = TlsCertManager._resolve_paths("/tmp/custom_c.pem", "/tmp/custom_k.pem")
+        self.assertEqual((custom_cert, custom_key), ("/tmp/custom_c.pem", "/tmp/custom_k.pem"))
+
+    def test_autoconfig_enables_one_instance_by_default(self):
+        vlcrc_path = os.path.join(self._tmpdir.name, "vlcrc")
+        with open(vlcrc_path, "w", encoding="utf-8") as f:
+            f.write("[core]\n#extraintf=\n#one-instance=0\n[lua]\n#http-password=\n#http-port=8080\n")
+
+        with patch("server.vlc_desktop.get_vlcrc_path", return_value=vlcrc_path), patch(
+            "server.vlc_desktop.is_vlc_process_running", return_value=False
+        ):
+            pwd, port, written_path, running = server_vlc.autoconfig_vlc_lua_http(
+                custom_password="vlcpass123", port=8085
+            )
+
+        self.assertEqual((pwd, port, written_path, running), ("vlcpass123", 8085, vlcrc_path, False))
+        with open(vlcrc_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("extraintf=http\n", content)
+        self.assertIn("http-password=vlcpass123\n", content)
+        self.assertIn("http-port=8085\n", content)
+        self.assertIn("one-instance=1\n", content)
+        self.assertIn("one-instance-when-started-from-file=1\n", content)
+
+    def test_vlc_status_reports_multiple_instances_and_orphaned_http_warning(self):
+        server_vlc._VLC_INSTANCE_CACHE.clear()
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "vlc-diag-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+
+        with patch("server.vlc_desktop._count_vlc_processes_and_owner", return_value=(2, 4321)):
+            with patch(
+                "server.routes_mobile._fetch_vlc_http",
+                return_value=({"state": "playing", "time": 10, "length": 100, "volume": 256}, 200),
+            ):
+                resp_ok = self.client.get("/vlc/status", headers=auth_headers, environ_base={"REMOTE_ADDR": "192.168.1.30"})
+                self.assertEqual(resp_ok.status_code, 200)
+                ok_json = resp_ok.get_json()
+                self.assertEqual(ok_json["vlc_instance_count"], 2)
+                self.assertEqual(ok_json["vlc_port"], 8080)
+                self.assertIn("2 VLC windows detected", ok_json["vlc_instance_warning"])
+                self.assertIn("PID 4321", ok_json["vlc_instance_warning"])
+
+            with patch(
+                "server.routes_mobile._fetch_vlc_http",
+                return_value=({"error": "Cannot reach VLC at 127.0.0.1:8080"}, 502),
+            ):
+                resp_down = self.client.get(
+                    "/vlc/status", headers=auth_headers, environ_base={"REMOTE_ADDR": "192.168.1.30"}
+                )
+                self.assertEqual(resp_down.status_code, 502)
+                down_json = resp_down.get_json()
+                self.assertEqual(down_json["vlc_instance_count"], 2)
+                self.assertIn("none is listening on HTTP port 8080", down_json["vlc_instance_warning"])
+                self.assertEqual(down_json["error"], down_json["vlc_instance_warning"])
+
+    def test_autostart_linux_macos_and_windows_registry(self):
+        with tempfile.TemporaryDirectory() as home_dir:
+            xdg_dir = os.path.join(home_dir, ".config")
+
+            # Linux XDG .desktop enable & disable
+            res_on = server_autostart.set_autostart_enabled(
+                True, os_name="linux", home_dir=home_dir, xdg_config_home=xdg_dir, notify=False
+            )
+            self.assertTrue(res_on["supported"])
+            self.assertTrue(res_on["enabled"])
+            self.assertTrue(os.path.isfile(res_on["path"]))
+            with open(res_on["path"], "r", encoding="utf-8") as f:
+                desktop_txt = f.read()
+            self.assertIn("--no-browser", desktop_txt)
+            self.assertIn("Terminal=false", desktop_txt)
+
+            res_off = server_autostart.set_autostart_enabled(
+                False, os_name="linux", home_dir=home_dir, xdg_config_home=xdg_dir, notify=False
+            )
+            self.assertFalse(res_off["enabled"])
+            self.assertFalse(os.path.exists(res_on["path"]))
+
+            # macOS LaunchAgent .plist enable & disable
+            mac_on = server_autostart.set_autostart_enabled(
+                True, os_name="darwin", home_dir=home_dir, notify=False
+            )
+            self.assertTrue(mac_on["enabled"])
+            self.assertTrue(os.path.isfile(mac_on["path"]))
+            with open(mac_on["path"], "r", encoding="utf-8") as f:
+                plist_txt = f.read()
+            self.assertIn("<key>RunAtLoad</key>", plist_txt)
+            self.assertIn("--no-browser", plist_txt)
+
+            mac_off = server_autostart.set_autostart_enabled(
+                False, os_name="darwin", home_dir=home_dir, notify=False
+            )
+            self.assertFalse(mac_off["enabled"])
+            self.assertFalse(os.path.exists(mac_on["path"]))
+
+            # Mocked Windows Registry HKCU Run key enable & disable
+            reg_store = {}
+
+            class _FakeReg:
+                HKEY_CURRENT_USER = "HKCU"
+                KEY_READ = 1
+                KEY_SET_VALUE = 2
+                REG_SZ = 1
+                REG_BINARY = 3
+
+                @staticmethod
+                def OpenKey(_root, subkey, _res=0, _access=0):
+                    return subkey
+
+                @staticmethod
+                def CreateKeyEx(_root, subkey, _res=0, _access=0):
+                    return subkey
+
+                @staticmethod
+                def QueryValueEx(subkey, name):
+                    key = (subkey, name)
+                    if key not in reg_store:
+                        raise FileNotFoundError(name)
+                    return reg_store[key], 1
+
+                @staticmethod
+                def SetValueEx(subkey, name, _res, _typ, value):
+                    reg_store[(subkey, name)] = value
+
+                @staticmethod
+                def DeleteValue(subkey, name):
+                    key = (subkey, name)
+                    if key not in reg_store:
+                        raise FileNotFoundError(name)
+                    del reg_store[key]
+
+                @staticmethod
+                def CloseKey(_key):
+                    pass
+
+            win_on = server_autostart.set_autostart_enabled(
+                True, os_name="windows", winreg_module=_FakeReg, notify=False
+            )
+            self.assertTrue(win_on["enabled"])
+            stored = reg_store[(server_autostart.AUTOSTART_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)]
+            self.assertIn("--no-browser", stored)
+            self.assertTrue(stored.startswith('"'))
+
+            # Simulate Windows Task Manager disabling startup via StartupApproved binary flag (0x03)
+            reg_store[(server_autostart.AUTOSTART_APPROVED_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)] = (
+                b"\x03" + b"\x00" * 11
+            )
+            blocked_status = server_autostart.get_autostart_status(os_name="windows", winreg_module=_FakeReg)
+            self.assertFalse(blocked_status["enabled"])
+            self.assertIn("Startup Settings", blocked_status["diagnostic"])
+
+            # Re-enabling via app must restore StartupApproved back to enabled (0x02)
+            restored = server_autostart.set_autostart_enabled(
+                True, os_name="windows", winreg_module=_FakeReg, notify=False
+            )
+            self.assertTrue(restored["enabled"])
+            self.assertEqual(
+                reg_store[(server_autostart.AUTOSTART_APPROVED_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)][0],
+                0x02,
+            )
+
+            # Stale path to missing .exe must report disabled + diagnostic instead of false positive
+            reg_store[(server_autostart.AUTOSTART_REG_PATH, server_autostart.AUTOSTART_REG_VALUE)] = (
+                '"C:\\nonexistent_dir_12345\\LazyAssistantServer.exe" --no-browser'
+            )
+            stale_status = server_autostart.get_autostart_status(os_name="windows", winreg_module=_FakeReg)
+            self.assertFalse(stale_status["enabled"])
+            self.assertIn("missing file", stale_status["diagnostic"])
+
+            win_off = server_autostart.set_autostart_enabled(
+                False, os_name="windows", winreg_module=_FakeReg, notify=False
+            )
+            self.assertFalse(win_off["enabled"])
+            self.assertEqual(reg_store, {})
+
+    def test_tray_should_run_respects_no_tray_and_headless_linux(self):
+        no_tray_args = types.SimpleNamespace(no_tray=True)
+        tray_args = types.SimpleNamespace(no_tray=False)
+
+        self.assertFalse(server_tray.should_run_tray(args=no_tray_args, os_name="windows", env={}))
+        self.assertFalse(server_tray.should_run_tray(args=tray_args, os_name="linux", env={}))
+        with patch("server.tray.is_tray_dependencies_available", return_value=True):
+            self.assertTrue(server_tray.should_run_tray(args=tray_args, os_name="linux", env={"DISPLAY": ":0"}))
+            self.assertTrue(server_tray.should_run_tray(args=tray_args, os_name="windows", env={}))
+
+    def test_tray_missing_windows_submodules_and_setup_visibility(self):
+        def _partial_find_spec(name):
+            # Simulate a broken PyInstaller bundle where top-level packages exist,
+            # but dynamic Windows backend and ICO encoder were omitted.
+            return name in {"pystray", "PIL", "PIL.Image", "PIL.ImageDraw"}
+
+        with patch("server.tray._safe_find_spec", side_effect=_partial_find_spec):
+            missing = server_tray.get_missing_tray_dependencies(os_name="windows")
+            self.assertIn("pystray._win32", missing)
+            self.assertIn("pystray._util.win32", missing)
+            self.assertIn("PIL.IcoImagePlugin", missing)
+            self.assertFalse(server_tray.is_tray_dependencies_available(os_name="windows"))
+
+        with patch("server.tray._safe_find_spec", return_value=True):
+            self.assertEqual(server_tray.get_missing_tray_dependencies(os_name="windows"), [])
+            self.assertTrue(server_tray.is_tray_dependencies_available(os_name="windows"))
+
+        # Verify TrayController.run wires setup callback and sets icon.visible = True
+        created_icons = []
+
+        class _FakeIcon:
+            def __init__(self, name, image, title, menu=None):
+                self.name = name
+                self.image = image
+                self.title = title
+                self.menu = menu
+                self.visible = False
+                self.setup_called = False
+                created_icons.append(self)
+
+            def run(self, setup=None):
+                self.setup_called = setup is not None
+                if setup is not None:
+                    setup(self)
+
+        import inspect
+
+        def _strict_menu_item(text, action, checked=None, enabled=True, visible=True, default=False):
+            if callable(text) and len(inspect.signature(text).parameters) not in (0, 1):
+                raise ValueError(text)
+            if callable(action) and len(inspect.signature(action).parameters) not in (0, 1, 2):
+                raise ValueError(action)
+            for prop in (checked, enabled, visible):
+                if callable(prop) and len(inspect.signature(prop).parameters) not in (0, 1):
+                    raise ValueError(prop)
+            return (text, action, default)
+
+        fake_pystray = types.SimpleNamespace(
+            Icon=_FakeIcon,
+            Menu=type("FakeMenu", (), {"SEPARATOR": object(), "__init__": lambda self, *a: None}),
+            MenuItem=_strict_menu_item,
+        )
+        with patch.dict("sys.modules", {"pystray": fake_pystray}), patch(
+            "server.tray.create_tray_icon_image", return_value=object()
+        ), patch("server.tray._preload_tray_freeze_hints"):
+            ctrl = server_tray.TrayController(server_port=5000)
+            ctrl.run()
+
+        self.assertEqual(len(created_icons), 1)
+        self.assertTrue(created_icons[0].setup_called)
+        self.assertTrue(created_icons[0].visible)
+
+        # Verify start_tray_or_serve logs actionable PyInstaller flag hint if deps are missing
+        served = []
+        with patch("server.tray.should_run_tray", return_value=False), patch(
+            "server.tray.get_missing_tray_dependencies", return_value=["pystray._win32", "PIL.IcoImagePlugin"]
+        ), patch.object(server_tray.logger, "warning") as mock_warn:
+            server_tray.start_tray_or_serve(lambda: served.append(True), 5000)
+        self.assertEqual(served, [True])
+        self.assertTrue(any("--collect-submodules pystray" in str(c) for c in mock_warn.call_args_list))
+
+    def test_web_state_and_autostart_toggle_endpoint(self):
+        state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(state_resp.status_code, 200)
+        state_json = state_resp.get_json()
+        self.assertIn("autostart", state_json)
+        self.assertIn("vlc_end_action", state_json)
+
+        with patch(
+            "server.routes_web.set_autostart_enabled",
+            return_value={"enabled": True, "supported": True, "platform": "windows", "path": "HKCU", "command": "cmd"},
+        ) as mock_set:
+            post_resp = self.client.post(
+                "/api/web/autostart",
+                json={"enabled": True},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(post_resp.status_code, 200)
+            mock_set.assert_called_once_with(True)
+            self.assertTrue(post_resp.get_json()["autostart"]["enabled"])
+
+    def test_vlc_end_action_modes_repeat_warning_and_triggers(self):
+        # 1. after_track warns when Repeat One is on and triggers + pauses on track change
+        track_one = {
+            "state": "playing",
+            "length": 120,
+            "repeat": True,
+            "loop": False,
+            "information": {"category": {"meta": {"title": "Episode 1", "filename": "ep1.mkv"}}},
+        }
+        snap = server_vlc.arm_vlc_end_action(
+            action="sleep",
+            mode="after_track",
+            vlc_port=8080,
+            vlc_pass="",
+            grace_seconds=30,
+            current_data=track_one,
+            start_watcher=False,
+        )
+        self.assertTrue(snap["armed"])
+        self.assertEqual(snap["action"], "sleep")
+        self.assertEqual(snap["mode"], "after_track")
+        self.assertIn("Repeat One", snap["warning"])
+
+        # Same track continuing playback must NOT trigger
+        self.assertFalse(server_vlc._evaluate_vlc_end_action(8080, "", track_one, 200, dispatch_countdown=False))
+
+        # Switching to Episode 2 under after_track must trigger and send pl_pause
+        track_two = {
+            "state": "playing",
+            "length": 135,
+            "repeat": False,
+            "loop": False,
+            "information": {"category": {"meta": {"title": "Episode 2", "filename": "ep2.mkv"}}},
+        }
+        with patch("server.vlc._fetch_vlc_http", return_value=({"state": "paused"}, 200)) as mock_fetch:
+            self.assertTrue(server_vlc._evaluate_vlc_end_action(8080, "", track_two, 200, dispatch_countdown=False))
+            mock_fetch.assert_called_once_with(
+                "status.json", params={"command": "pl_pause"}, vlc_port=8080, vlc_pass=""
+            )
+        self.assertEqual(server_vlc.get_vlc_end_action_state()["countdown_remaining"], 30)
+
+        # 2. after_playlist must NOT trigger on track change, only when playback stops
+        server_vlc.cancel_vlc_end_action()
+        server_vlc.arm_vlc_end_action(
+            action="shutdown",
+            mode="after_playlist",
+            vlc_port=8080,
+            vlc_pass="",
+            grace_seconds=25,
+            current_data=track_one,
+            start_watcher=False,
+        )
+        self.assertFalse(server_vlc._evaluate_vlc_end_action(8080, "", track_two, 200, dispatch_countdown=False))
+        stopped_payload = {"state": "stopped", "length": 0}
+        self.assertTrue(server_vlc._evaluate_vlc_end_action(8080, "", stopped_payload, 200, dispatch_countdown=False))
+        self.assertEqual(server_vlc.get_vlc_end_action_state()["countdown_remaining"], 25)
+
+    def test_vlc_end_action_mobile_and_web_routes_admin_guard(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["guest-dev-1"] = {
+            "device_id": "guest-dev-1",
+            "name": "Guest Phone",
+            "role": "guest",
+            "token": "guest_tok_abc",
+            "paired_at": 1.0,
+        }
+        cdata["devices"]["admin-dev-1"] = {
+            "device_id": "admin-dev-1",
+            "name": "Admin Phone",
+            "role": "admin",
+            "token": "admin_tok_xyz",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+
+        guest_headers = {
+            "Authorization": "Bearer guest_tok_abc",
+            "X-LazyAssistant-Device-Id": "guest-dev-1",
+            "X-LazyAssistant-Device-Name": "Guest Phone",
+        }
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_xyz",
+            "X-LazyAssistant-Device-Id": "admin-dev-1",
+            "X-LazyAssistant-Device-Name": "Admin Phone",
+        }
+
+        guest_resp = self.client.post(
+            "/vlc/end-action",
+            json={"action": "sleep", "mode": "after_playlist"},
+            headers=guest_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(guest_resp.status_code, 403)
+
+        with patch(
+            "server.vlc._fetch_vlc_http",
+            return_value=(
+                {"state": "playing", "length": 300, "information": {"category": {"meta": {"title": "Movie"}}}},
+                200,
+            ),
+        ), patch.object(server_vlc.vlc_event_broker, "ensure_watching"):
+            arm_resp = self.client.post(
+                "/vlc/end-action",
+                json={"action": "sleep", "mode": "after_track", "grace_seconds": 30},
+                headers=admin_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(arm_resp.status_code, 200)
+        self.assertTrue(arm_resp.get_json()["end_action"]["armed"])
+
+        get_resp = self.client.get(
+            "/vlc/end-action", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+        )
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(get_resp.get_json()["action"], "sleep")
+
+        web_cancel = self.client.post(
+            "/api/web/vlc/end-action/cancel",
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(web_cancel.status_code, 200)
+        self.assertFalse(web_cancel.get_json()["vlc_end_action"]["armed"])
+
+    def test_vlc_media_folder_allowlist_browse_open_and_traversal_block(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-1"] = {
+            "device_id": "mob-1",
+            "name": "Phone",
+            "role": "admin",
+            "token": "mob_tok_1",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_1",
+            "X-LazyAssistant-Device-Id": "mob-1",
+            "X-LazyAssistant-Device-Name": "Phone",
+        }
+
+        with tempfile.TemporaryDirectory() as media_root, tempfile.TemporaryDirectory() as forbidden_dir:
+            sub_dir = os.path.join(media_root, "SciFi")
+            os.makedirs(sub_dir, exist_ok=True)
+            movie_path = os.path.join(sub_dir, "Arrival.mkv")
+            notes_path = os.path.join(sub_dir, "readme.txt")
+            secret_path = os.path.join(forbidden_dir, "secret.mp4")
+            with open(movie_path, "wb") as f:
+                f.write(b"fake-mkv")
+            with open(notes_path, "w", encoding="utf-8") as f:
+                f.write("ignored")
+            with open(secret_path, "wb") as f:
+                f.write(b"secret")
+
+            # Add allowlisted folder via web dashboard
+            add_resp = self.client.post(
+                "/api/web/vlc/folders/add",
+                json={"path": media_root},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(add_resp.status_code, 200)
+            self.assertEqual(len(add_resp.get_json()["vlc_media_folders"]), 1)
+
+            # Root browse returns pinned folder
+            root_resp = self.client.get(
+                "/vlc/media/browse", headers=mob_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+            )
+            self.assertEqual(root_resp.status_code, 200)
+            self.assertEqual(len(root_resp.get_json()["folders"]), 1)
+
+            # Browse inside SciFi filters out .txt and returns Arrival.mkv
+            sub_resp = self.client.get(
+                f"/vlc/media/browse?folder={urllib.parse.quote(sub_dir)}",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(sub_resp.status_code, 200)
+            entries = sub_resp.get_json()["entries"]
+            self.assertEqual([e["name"] for e in entries], ["Arrival.mkv"])
+
+            # Path traversal outside allowlist must be blocked with 403
+            traversal = os.path.join(media_root, "..", os.path.basename(forbidden_dir))
+            bad_browse = self.client.get(
+                f"/vlc/media/browse?folder={urllib.parse.quote(traversal)}",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_browse.status_code, 403)
+
+            bad_open = self.client.post(
+                "/vlc/open",
+                json={"path": secret_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_open.status_code, 403)
+
+            # file:// scheme in url field must be rejected with 400
+            bad_scheme = self.client.post(
+                "/vlc/open",
+                json={"url": "file:///etc/passwd"},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_scheme.status_code, 400)
+
+            # Open HTTP stream URL when VLC HTTP is running -> calls in_play & records recent
+            with patch("server.vlc.check_vlc_http_running", return_value=True), patch(
+                "server.vlc._fetch_vlc_http", return_value=({"state": "playing"}, 200)
+            ) as mock_vlc_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+                stream_resp = self.client.post(
+                    "/vlc/open",
+                    json={"url": "https://streams.videolan.org/streams/mp4/sample.mp4"},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(stream_resp.status_code, 200)
+            called_params = mock_vlc_http.call_args.kwargs["params"]
+            self.assertEqual(called_params["command"], "in_play")
+            self.assertEqual(called_params["input"], "https://streams.videolan.org/streams/mp4/sample.mp4")
+
+            # Remove allowlisted folder (also tolerates trailing slash / IPv4-mapped IPv6 localhost)
+            rem_resp = self.client.post(
+                "/api/web/vlc/folders/remove",
+                json={"path": media_root + os.sep},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "::ffff:127.0.0.1"},
+            )
+            self.assertEqual(rem_resp.status_code, 200)
+            self.assertEqual(rem_resp.get_json()["vlc_media_folders"], [])
+
+            # Removing a deleted/missing folder stored in settings still cleans it out
+            st = config_store.load_settings()
+            st["vlc_media_folders"] = ["/tmp/nonexistent_media_dir_99999"]
+            config_store.save_settings(st)
+            rem_missing = self.client.post(
+                "/api/web/vlc/folders/remove",
+                json={"path": "/tmp/nonexistent_media_dir_99999"},
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(rem_missing.status_code, 200)
+            self.assertEqual(rem_missing.get_json()["vlc_media_folders"], [])
+
+            # /api/web/state exposes fresh csrf_token only on localhost
+            state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(state_resp.status_code, 200)
+            self.assertEqual(state_resp.get_json()["csrf_token"], runtime_state.dashboard_csrf_token)
+
+    def test_vlc_launch_and_av_sync_delay_aspect_crop_commands(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-2"] = {
+            "device_id": "mob-2",
+            "name": "Phone2",
+            "role": "admin",
+            "token": "mob_tok_2",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_2",
+            "X-LazyAssistant-Device-Id": "mob-2",
+            "X-LazyAssistant-Device-Name": "Phone2",
+        }
+
+        mock_proc = unittest.mock.MagicMock(pid=43210)
+        with patch("server.vlc_desktop._find_vlc_executable", return_value=[r"C:\Program Files\VideoLAN\VLC\vlc.exe"]), patch(
+            "server.vlc_desktop.subprocess.Popen", return_value=mock_proc
+        ) as mock_popen, patch("server.vlc_desktop.check_vlc_http_running", return_value=True), patch(
+            "server.vlc_desktop.bring_vlc_window_to_front", return_value=True
+        ) as mock_bring:
+            launch_resp = self.client.post(
+                "/vlc/launch",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(launch_resp.status_code, 200)
+        self.assertTrue(launch_resp.get_json()["launched"])
+        spawned_args = mock_popen.call_args.args[0]
+        self.assertIn("--extraintf=http", spawned_args)
+        self.assertIn("--one-instance", spawned_args)
+        mock_bring.assert_called_once_with(preferred_pid=43210, wait_timeout=1.5)
+
+        # Audio delay step +100ms, subtitle delay step -50ms, aspectratio=16:9, key=crop
+        with patch(
+            "server.vlc_state._fetch_vlc_http",
+            return_value=({"state": "playing", "length": 500, "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+        ) as mock_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            r_audio = self.client.get(
+                "/vlc/command?command=audiodelay_ms&delta=100",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_audio.status_code, 200)
+            self.assertEqual(r_audio.get_json()["audio_delay_ms"], 100)
+            self.assertEqual(mock_http.call_args.kwargs["params"]["command"], "audiodelay")
+            self.assertEqual(mock_http.call_args.kwargs["params"]["val"], "0.100")
+
+            r_sub = self.client.get(
+                "/vlc/command?command=subdelay_ms&delta=-50",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_sub.status_code, 200)
+            self.assertEqual(r_sub.get_json()["subtitle_delay_ms"], -50)
+
+            r_aspect = self.client.get(
+                "/vlc/command?command=aspectratio&val=16:9",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_aspect.status_code, 200)
+            self.assertEqual(r_aspect.get_json()["aspect_ratio"], "16:9")
+
+            r_crop = self.client.get(
+                "/vlc/command?command=key&val=crop",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_crop.status_code, 200)
+            self.assertNotEqual(r_crop.get_json()["crop_ratio"], "Default")
+
+    def test_web_vlc_folder_picker_endpoint(self):
+        with tempfile.TemporaryDirectory() as picked_dir:
+            # 1. Cancelled dialog returns cancelled=True without modifying folders
+            with patch("server.routes_web.pick_media_folder_dialog", return_value=None):
+                cancel_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(cancel_resp.status_code, 200)
+            self.assertTrue(cancel_resp.get_json()["cancelled"])
+
+            # 2. Chosen folder is automatically added to allowlist
+            with patch("server.routes_web.pick_media_folder_dialog", return_value=picked_dir):
+                ok_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(ok_resp.status_code, 200)
+            ok_data = ok_resp.get_json()
+            self.assertFalse(ok_data["cancelled"])
+            self.assertIn(os.path.realpath(picked_dir), ok_data["vlc_media_folders"])
+
+            # 3. Headless unavailable dialog returns 501 with picker_unavailable flag
+            with patch("server.routes_web.pick_media_folder_dialog", side_effect=RuntimeError("no display")):
+                err_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(err_resp.status_code, 501)
+            self.assertTrue(err_resp.get_json()["picker_unavailable"])
+
+            # 4. Direct call to pick_media_folder_dialog() exercises Windows PowerShell & Linux branches (verifies sys import)
+            fake_win_proc = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
+            with patch.object(server_vlc_media.sys, "platform", "win32"), patch(
+                "server.vlc_media.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
+            ), patch("server.vlc_media.subprocess.run", return_value=fake_win_proc) as mock_run:
+                win_chosen = server_vlc.pick_media_folder_dialog()
+            self.assertEqual(win_chosen, picked_dir)
+            ps_args = mock_run.call_args.args[0]
+            ps_cmd = ps_args[-1]
+            self.assertIn("-NonInteractive", ps_args)
+            self.assertEqual(mock_run.call_args.kwargs.get("stdin"), server_vlc_media.subprocess.DEVNULL)
+            self.assertIn("System.Windows.Forms", ps_cmd)
+            self.assertIn("System.Drawing", ps_cmd)
+            self.assertIn("CenterScreen", ps_cmd)
+            self.assertIn("ShowInTaskbar = $true", ps_cmd)
+            self.assertNotIn("-32000", ps_cmd)
+
+            # PowerShell failure falls back to subprocess tkinter (never in-thread tk.Tk())
+            ps_fail = unittest.mock.MagicMock(returncode=1, stdout="", stderr="ps blocked")
+            tk_ok = unittest.mock.MagicMock(returncode=0, stdout=f"{picked_dir}\n", stderr="")
+            with patch.object(server_vlc_media.sys, "platform", "win32"), patch(
+                "server.vlc_media.shutil.which", side_effect=lambda name: "powershell.exe" if name == "powershell" else None
+            ), patch("server.vlc_media.subprocess.run", side_effect=[ps_fail, tk_ok]) as mock_fb_run:
+                fb_chosen = server_vlc.pick_media_folder_dialog()
+            self.assertEqual(fb_chosen, picked_dir)
+            self.assertEqual(mock_fb_run.call_count, 2)
+
+            # Concurrent folder picker call while lock is held returns clear 400 error instead of stacking dialogs
+            server_vlc_media._FOLDER_PICK_LOCK.acquire()
+            try:
+                busy_resp = self.client.post(
+                    "/api/web/vlc/folders/pick",
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(busy_resp.status_code, 400)
+                self.assertIn("already open", busy_resp.get_json()["error"])
+            finally:
+                server_vlc_media._FOLDER_PICK_LOCK.release()
+
+            fake_linux_cancel = unittest.mock.MagicMock(returncode=1, stdout="", stderr="")
+            with patch.object(server_vlc_media.sys, "platform", "linux"), patch(
+                "server.vlc_media.os.name", "posix"
+            ), patch("server.vlc_media.subprocess.run", return_value=fake_linux_cancel):
+                self.assertIsNone(server_vlc.pick_media_folder_dialog())
+
+    def test_server_log_retention_keeps_one_month_only(self):
+        from datetime import datetime, timedelta
+        from logging.handlers import TimedRotatingFileHandler
+        import server.config as cfg
+
+        with tempfile.TemporaryDirectory() as tmp_log_dir:
+            now_dt = datetime(2026, 11, 22, 12, 0, 0)
+            now_ts = now_dt.timestamp()
+            old_ts = (now_dt - timedelta(days=35)).timestamp()
+            recent_ts = (now_dt - timedelta(days=5)).timestamp()
+
+            old_rotated = os.path.join(tmp_log_dir, "lazy_assistant_server.log.2026-10-10")
+            recent_rotated = os.path.join(tmp_log_dir, "lazy_assistant_server.log.2026-11-17")
+            with open(old_rotated, "w", encoding="utf-8") as f:
+                f.write("old rotated log\n")
+            with open(recent_rotated, "w", encoding="utf-8") as f:
+                f.write("recent rotated log\n")
+            os.utime(old_rotated, (old_ts, old_ts))
+            os.utime(recent_rotated, (recent_ts, recent_ts))
+
+            active_log = os.path.join(tmp_log_dir, "lazy_assistant_server.log")
+            old_str = (now_dt - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S,000")
+            recent_str = (now_dt - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S,000")
+            with open(active_log, "w", encoding="utf-8") as f:
+                f.write(f"{old_str} [INFO] Very old server event\n")
+                f.write("Traceback line belonging to old event\n")
+                f.write(f"{recent_str} [INFO] Recent server event\n")
+                f.write("Continuation line belonging to recent event\n")
+
+            removed = cfg.prune_old_server_logs(tmp_log_dir, retention_days=30, now_ts=now_ts)
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(old_rotated))
+            self.assertTrue(os.path.exists(recent_rotated))
+
+            with open(active_log, "r", encoding="utf-8") as f:
+                remaining = f.read()
+            self.assertNotIn("Very old server event", remaining)
+            self.assertNotIn("Traceback line belonging to old event", remaining)
+            self.assertIn("Recent server event", remaining)
+            self.assertIn("Continuation line belonging to recent event", remaining)
+
+            # Verify setup_logging attaches a daily TimedRotatingFileHandler with 30-day backupCount
+            test_logger_name = "lazy_assistant"
+            orig_handlers = list(cfg.logging.getLogger(test_logger_name).handlers)
+            cfg.logging.getLogger(test_logger_name).handlers.clear()
+            try:
+                configured = cfg.setup_logging(tmp_log_dir)
+                file_handlers = [h for h in configured.handlers if isinstance(h, TimedRotatingFileHandler)]
+                self.assertEqual(len(file_handlers), 1)
+                self.assertEqual(file_handlers[0].backupCount, 30)
+                self.assertEqual(file_handlers[0].when, "D")
+                for h in configured.handlers:
+                    try:
+                        h.close()
+                    except Exception:
+                        pass
+            finally:
+                cfg.logging.getLogger(test_logger_name).handlers[:] = orig_handlers
+
+    def test_vlc_aspect_ratio_default_and_crop_reset(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-ar"] = {
+            "device_id": "mob-ar",
+            "name": "PhoneAR",
+            "role": "admin",
+            "token": "mob_tok_ar",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_ar",
+            "X-LazyAssistant-Device-Id": "mob-ar",
+            "X-LazyAssistant-Device-Name": "PhoneAR",
+        }
+
+        # 1. Setting aspectratio=default must send val="" to VLC HTTP (not "default")
+        with patch(
+            "server.vlc_state._fetch_vlc_http",
+            return_value=({"state": "playing", "aspectratio": "", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+        ) as mock_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            resp = self.client.get(
+                "/vlc/command?command=aspectratio&val=default",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["aspect_ratio"], "default")
+        self.assertEqual(mock_http.call_args.kwargs["params"], {"command": "aspectratio", "val": ""})
+
+        # 2. If VLC ignores empty val="" and keeps "16:9", fallback steps key=aspect-ratio until default
+        with patch(
+            "server.vlc_state._fetch_vlc_http",
+            side_effect=[
+                ({"state": "playing", "aspectratio": "16:9", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+                ({"state": "playing", "aspectratio": "4:3", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+                ({"state": "playing", "aspectratio": "", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+            ],
+        ) as mock_http_fb, patch("server.vlc_state.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            resp_fb = self.client.get(
+                "/vlc/command?command=aspectratio&val=default",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(resp_fb.status_code, 200)
+        self.assertEqual(resp_fb.get_json()["aspect_ratio"], "default")
+        self.assertEqual(mock_http_fb.call_count, 3)
+        self.assertEqual(
+            mock_http_fb.call_args_list[1].kwargs["params"],
+            {"command": "key", "val": "aspect-ratio"},
+        )
+
+        # 3. Cycle crop twice (step=2 -> "16:9"), then crop_reset must step remaining 9 times back to "Default"
+        with patch(
+            "server.vlc_state._fetch_vlc_http",
+            return_value=({"state": "playing", "information": {"category": {"meta": {"title": "Film"}}}}, 200),
+        ) as mock_crop_http, patch("server.vlc_state.time.sleep"), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            for _ in range(2):
+                c_resp = self.client.get(
+                    "/vlc/command?command=key&val=crop",
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(c_resp.status_code, 200)
+            self.assertEqual(c_resp.get_json()["crop_ratio"], "16:9")
+
+            mock_crop_http.reset_mock()
+            reset_resp = self.client.get(
+                "/vlc/command?command=crop_reset",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(reset_resp.status_code, 200)
+            self.assertEqual(reset_resp.get_json()["crop_ratio"], "Default")
+            self.assertEqual(mock_crop_http.call_count, len(server_vlc._CROP_CYCLE_LABELS) - 2)
+            for call in mock_crop_http.call_args_list:
+                self.assertEqual(call.kwargs["params"], {"command": "key", "val": "crop"})
+
+    def test_vlc_recent_media_cap_and_removal(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-rec"] = {
+            "device_id": "mob-rec",
+            "name": "PhoneRec",
+            "role": "admin",
+            "token": "mob_tok_rec",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_rec",
+            "X-LazyAssistant-Device-Id": "mob-rec",
+            "X-LazyAssistant-Device-Name": "PhoneRec",
+        }
+
+        for idx in range(1, 7):
+            server_vlc.record_recent_media(
+                target=f"https://example.com/stream_{idx}.m3u8",
+                name=f"Stream {idx}",
+                media_type="stream",
+            )
+
+        browse_resp = self.client.get(
+            "/vlc/media/browse",
+            headers=mob_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(browse_resp.status_code, 200)
+        recent = browse_resp.get_json()["recent"]
+        self.assertEqual(len(recent), 4)
+        self.assertEqual([item["name"] for item in recent], ["Stream 6", "Stream 5", "Stream 4", "Stream 3"])
+
+        # Remove one item
+        rem_one = self.client.post(
+            "/vlc/media/recent/remove",
+            json={"target": "https://example.com/stream_5.m3u8", "media_type": "stream"},
+            headers=mob_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(rem_one.status_code, 200)
+        rem_list = rem_one.get_json()["recent"]
+        self.assertEqual([item["name"] for item in rem_list], ["Stream 6", "Stream 4", "Stream 3"])
+
+        # Clear all items
+        rem_all = self.client.post(
+            "/vlc/media/recent/remove",
+            json={"clear_all": True},
+            headers=mob_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(rem_all.status_code, 200)
+        self.assertEqual(rem_all.get_json()["recent"], [])
+
+    def test_bring_vlc_window_to_front_platforms(self):
+        import server.vlc_desktop as server_vlc_desktop
+
+        # Windows retries briefly until VLC window appears and succeeds on match
+        with patch.object(server_vlc_desktop.sys, "platform", "win32"), patch(
+            "server.vlc_desktop._bring_vlc_window_to_front_windows", side_effect=[False, True]
+        ) as mock_win_front, patch("server.vlc_desktop.time.sleep"):
+            self.assertTrue(server_vlc.bring_vlc_window_to_front(preferred_pid=9001, wait_timeout=0.5))
+        self.assertEqual(mock_win_front.call_count, 2)
+        mock_win_front.assert_called_with(preferred_pid=9001)
+
+        # Windows launch_vlc configures STARTF_USESHOWWINDOW + SW_SHOWMAXIMIZED (3)
+        fake_si = types.SimpleNamespace(dwFlags=0, wShowWindow=0)
+        with patch.object(server_vlc_desktop.os, "name", "nt"), patch.object(
+            server_vlc_desktop.subprocess, "STARTUPINFO", return_value=fake_si, create=True
+        ), patch.object(
+            server_vlc_desktop.subprocess, "STARTF_USESHOWWINDOW", 1, create=True
+        ), patch(
+            "server.vlc_desktop._find_vlc_executable", return_value=["C:\\VLC\\vlc.exe"]
+        ), patch(
+            "server.vlc_desktop.subprocess.Popen", return_value=types.SimpleNamespace(pid=4321)
+        ) as mock_popen, patch(
+            "server.vlc_desktop.check_vlc_http_running", return_value=True
+        ), patch(
+            "server.vlc_desktop.bring_vlc_window_to_front", return_value=True
+        ), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="pass")
+        self.assertTrue(launch_res["launched"])
+        self.assertEqual(mock_popen.call_args.kwargs["startupinfo"].wShowWindow, 3)
+
+        # macOS calls osascript to activate & zoom VLC
+        with patch.object(server_vlc_desktop.sys, "platform", "darwin"), patch(
+            "server.vlc_desktop.subprocess.run", return_value=unittest.mock.MagicMock(returncode=0)
+        ) as mock_mac_run:
+            self.assertTrue(server_vlc.bring_vlc_window_to_front())
+        self.assertEqual(mock_mac_run.call_args.args[0][0], "osascript")
+        self.assertIn("AXZoomed", mock_mac_run.call_args.args[0][2])
+
+        # Linux wmctrl raises and maximizes VLC
+        with patch.object(server_vlc_desktop.sys, "platform", "linux"), patch(
+            "server.vlc_desktop.os.name", "posix"
+        ), patch(
+            "server.vlc_desktop.subprocess.run",
+            return_value=unittest.mock.MagicMock(returncode=0),
+        ) as mock_wmctrl_run:
+            self.assertTrue(server_vlc.bring_vlc_window_to_front())
+        self.assertEqual(mock_wmctrl_run.call_args_list[0].args[0], ["wmctrl", "-a", "VLC"])
+        self.assertEqual(
+            mock_wmctrl_run.call_args_list[1].args[0],
+            ["wmctrl", "-r", "VLC", "-b", "add,maximized_vert,maximized_horz"],
+        )
+
+        # Linux falls back from wmctrl to xdotool (with 100% 100% size) when wmctrl is unavailable
+        with patch.object(server_vlc_desktop.sys, "platform", "linux"), patch(
+            "server.vlc_desktop.os.name", "posix"
+        ), patch(
+            "server.vlc_desktop.subprocess.run",
+            side_effect=[FileNotFoundError("no wmctrl"), unittest.mock.MagicMock(returncode=0)],
+        ) as mock_lin_run:
+            self.assertTrue(server_vlc.bring_vlc_window_to_front())
+        self.assertEqual(mock_lin_run.call_args_list[1].args[0][0], "xdotool")
+        self.assertIn("windowsize", mock_lin_run.call_args_list[1].args[0])
+
+    def test_vlc_playlist_delete_and_empty(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-pl"] = {
+            "device_id": "mob-pl",
+            "name": "PhonePl",
+            "role": "admin",
+            "token": "mob_tok_pl",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_pl",
+            "X-LazyAssistant-Device-Id": "mob-pl",
+            "X-LazyAssistant-Device-Name": "PhonePl",
+        }
+
+        def fake_vlc_http(endpoint, params=None, vlc_port=None, vlc_pass=None, **kwargs):
+            return (
+                {"state": "playing", "aspectratio": "16:9", "information": {"category": {"meta": {"title": "Film"}}}},
+                200,
+            )
+
+        with patch("server.vlc_state._fetch_vlc_http", side_effect=fake_vlc_http) as mock_vlc_http, patch(
+            "server.routes_mobile._fetch_vlc_http", side_effect=fake_vlc_http
+        ) as mock_route_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            aspect_resp = self.client.get(
+                "/vlc/command?command=aspectratio&val=16:9",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(aspect_resp.status_code, 200)
+            self.assertEqual(aspect_resp.get_json()["aspect_ratio"], "16:9")
+            self.assertEqual(mock_vlc_http.call_args.kwargs["params"], {"command": "aspectratio", "val": "16:9"})
+
+            del_resp = self.client.get(
+                "/vlc/command?command=pl_delete&id=7",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(del_resp.status_code, 200)
+            self.assertEqual(mock_route_http.call_args.kwargs["params"], {"command": "pl_delete", "id": "7"})
+
+            mock_route_http.side_effect = None
+            mock_route_http.return_value = ({"state": "stopped"}, 200)
+            empty_resp = self.client.get(
+                "/vlc/command?command=pl_empty",
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(empty_resp.status_code, 200)
+        self.assertEqual(mock_route_http.call_args.kwargs["params"], {"command": "pl_empty"})
+        payload = empty_resp.get_json()
+        self.assertEqual(payload["aspect_ratio"], "default")
+        self.assertEqual(payload["crop_ratio"], "Default")
+        self.assertEqual(payload["audio_delay_ms"], 0)
+        self.assertEqual(payload["subtitle_delay_ms"], 0)
+
+    def test_version_fields_across_health_status_and_web_state(self):
+        health_resp = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.40"})
+        self.assertEqual(health_resp.status_code, 200)
+        health_json = health_resp.get_json()
+        self.assertEqual(health_json["server_version"], SERVER_VERSION)
+        self.assertEqual(health_json["api_version"], API_VERSION)
+
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(web_state.status_code, 200)
+        self.assertEqual(web_state.get_json()["server_version"], SERVER_VERSION)
+        self.assertEqual(web_state.get_json()["api_version"], API_VERSION)
+
+        cdata = config_store.load_clients()
+        cdata["devices"]["admin-ver"] = {
+            "device_id": "admin-ver",
+            "name": "Admin",
+            "role": "admin",
+            "token": "admin_tok_ver",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_ver",
+            "X-LazyAssistant-Device-Id": "admin-ver",
+        }
+        status_resp = self.client.get(
+            "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+        )
+        self.assertEqual(status_resp.status_code, 200)
+        status_json = status_resp.get_json()
+        self.assertEqual(status_json["server_version"], SERVER_VERSION)
+        self.assertEqual(status_json["api_version"], API_VERSION)
+        self.assertNotIn("display_on", status_json)
+
+        # Removed screen on/off routes must return 404
+        self.assertEqual(
+            self.client.get("/display/power", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post("/power/screen_off", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post("/power/screen_on", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}).status_code,
+            404,
+        )
+
+    def test_scheduled_restart_tracks_state_and_cancels_across_platforms(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["admin-pwr"] = {
+            "device_id": "admin-pwr",
+            "name": "Admin",
+            "role": "admin",
+            "token": "admin_tok_pwr",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_pwr",
+            "X-LazyAssistant-Device-Id": "admin-pwr",
+        }
+        try:
+            with patch("server.system_controls.OS_NAME", "linux"), \
+                 patch("server.system_controls._run_cmd_quiet") as mock_cmd:
+                resp = self.client.post(
+                    "/power/restart",
+                    json={"delay": 900},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(resp.status_code, 200)
+                body = resp.get_json()
+                self.assertEqual(body["result"], "restart initiated")
+                self.assertEqual(body["delay"], 900)
+                self.assertEqual(body["status"], "scheduled")
+                # Timer should not have executed immediately
+                mock_cmd.assert_not_called()
+
+                status_resp = self.client.get(
+                    "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(status_resp.status_code, 200)
+                sched = status_resp.get_json().get("scheduled_power")
+                self.assertIsNotNone(sched)
+                self.assertEqual(sched["action"], "restart")
+                self.assertGreater(sched["seconds_remaining"], 890)
+                self.assertLessEqual(sched["seconds_remaining"], 900)
+
+                with patch("server.routes_mobile.get_monitors_brightness", return_value={"supported": False, "brightness": 0, "monitors": []}), \
+                     patch("server.routes_mobile.get_system_audio", return_value=(50, False)):
+                    events_resp = self.client.get(
+                        "/events", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                    )
+                    first_chunk = next(iter(events_resp.response))
+                    if isinstance(first_chunk, bytes):
+                        first_chunk = first_chunk.decode("utf-8")
+                    self.assertIn("initial_state", first_chunk)
+                    self.assertIn('"action": "restart"', first_chunk)
+
+                cancel_resp = self.client.post(
+                    "/power/cancel", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(cancel_resp.status_code, 200)
+                self.assertEqual(cancel_resp.get_json()["result"], "cancelled")
+
+                status_after = self.client.get(
+                    "/status", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertIsNone(status_after.get_json().get("scheduled_power"))
+
+            # Windows branch aborts native shutdown timer on cancel and dispatches /r /t <delay>
+            with patch("server.system_controls.OS_NAME", "windows"), \
+                 patch("server.system_controls._run_cmd_quiet") as mock_win_cmd:
+                win_resp = self.client.post(
+                    "/power/restart",
+                    json={"delay": 600},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(win_resp.status_code, 200)
+                mock_win_cmd.assert_any_call(["shutdown", "/r", "/t", "600"])
+
+                win_cancel = self.client.post(
+                    "/power/cancel", headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.40"}
+                )
+                self.assertEqual(win_cancel.status_code, 200)
+                mock_win_cmd.assert_any_call(["shutdown", "/a"])
+        finally:
+            from server.system_controls import _cancel_pending_power_timer
+            _cancel_pending_power_timer(abort_windows=False)
+
+    def test_web_dashboard_power_timer_and_tray_cancel(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["admin-web-pwr"] = {
+            "device_id": "admin-web-pwr",
+            "name": "Admin",
+            "role": "admin",
+            "token": "admin_tok_web_pwr",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        admin_headers = {
+            "Authorization": "Bearer admin_tok_web_pwr",
+            "X-LazyAssistant-Device-Id": "admin-web-pwr",
+        }
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+
+        # Dashboard HTML references extracted /static/dashboard.js and contains power timer banner
+        index_resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(index_resp.status_code, 200)
+        index_html = index_resp._data.decode("utf-8") if hasattr(index_resp, "_data") and index_resp._data is not None else index_resp.get_data(as_text=True)
+        self.assertIn("powerTimerBanner", index_html)
+        self.assertIn("/static/dashboard.js", index_html)
+        self.assertIn("updatesCard", index_html)
+
+        js_resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(js_resp.status_code, 200)
+        js_body = js_resp._data.decode("utf-8") if hasattr(js_resp, "_data") and js_resp._data is not None else js_resp.get_data(as_text=True)
+        self.assertIn("cancelWebPowerTimer", js_body)
+
+        # POST /api/web/power/cancel requires CSRF token
+        no_csrf = self.client.post("/api/web/power/cancel", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(no_csrf.status_code, 403)
+
+        try:
+            with patch("server.system_controls.OS_NAME", "linux"), \
+                 patch("server.system_controls._run_cmd_quiet"):
+                # Initially no timer active
+                state0 = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+                self.assertIsNone(state0["scheduled_power"])
+
+                ctrl = server_tray.TrayController(server_port=5000)
+                self.assertFalse(ctrl._is_power_timer_active())
+
+                # Schedule restart -> exposed in /api/web/state and tray label
+                resp_sched = self.client.post(
+                    "/power/restart",
+                    json={"delay": 900},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(resp_sched.status_code, 200)
+
+                state1 = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+                self.assertIsNotNone(state1["scheduled_power"])
+                self.assertEqual(state1["scheduled_power"]["action"], "restart")
+                self.assertGreater(state1["scheduled_power"]["seconds_remaining"], 890)
+
+                self.assertTrue(ctrl._is_power_timer_active())
+                self.assertTrue(ctrl._power_timer_label().startswith("Cancel Restart ("))
+
+                # Cancel via web dashboard endpoint
+                web_cancel = self.client.post(
+                    "/api/web/power/cancel",
+                    headers=csrf_headers,
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(web_cancel.status_code, 200)
+                cancel_json = web_cancel.get_json()
+                self.assertEqual(cancel_json["status"], "cancelled")
+                self.assertIsNone(cancel_json["scheduled_power"])
+                self.assertFalse(ctrl._is_power_timer_active())
+
+                # Re-schedule shutdown and cancel via TrayController
+                resp_shut = self.client.post(
+                    "/power/shutdown",
+                    json={"delay": 600},
+                    headers=admin_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(resp_shut.status_code, 200)
+                self.assertTrue(ctrl._power_timer_label().startswith("Cancel Shutdown ("))
+
+                with patch.object(ctrl, "notify") as mock_notify:
+                    ctrl.cancel_power_timer()
+                mock_notify.assert_called_once()
+                self.assertFalse(ctrl._is_power_timer_active())
+                state2 = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+                self.assertIsNone(state2["scheduled_power"])
+        finally:
+            from server.system_controls import _cancel_pending_power_timer
+            _cancel_pending_power_timer(abort_windows=False)
+
+    def test_static_dashboard_assets_and_guards(self):
+        from pathlib import Path
+        from server.dashboard_ui import resolve_app_icon_path
+
+        self.assertIsNone(getattr(lazy_assistant_server.app, "static_folder", "unset"))
+        expected = {
+            "dashboard.css": "text/css",
+            "dashboard.js": "application/javascript",
+            "qrcode.min.js": "application/javascript",
+            "app_icon.ico": "image/x-icon",
+        }
+        for name, mime in expected.items():
+            resp = self.client.get(f"/static/{name}", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(resp.status_code, 200, f"Failed to serve {name}")
+            self.assertTrue(
+                resp.mimetype.startswith(mime),
+                f"Expected mimetype starting with {mime}, got {resp.mimetype}",
+            )
+
+        # /favicon.ico serves app_icon.ico bytes with image/x-icon mimetype
+        fav_resp = self.client.get("/favicon.ico", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertEqual(fav_resp.mimetype, "image/x-icon")
+        expected_ico = Path(__file__).resolve().parent.parent / "app_icon.ico"
+        self.assertEqual(os.path.abspath(resolve_app_icon_path()), os.path.abspath(expected_ico))
+        self.assertEqual(fav_resp._data, expected_ico.read_bytes())
+
+        # Remote hosts must be blocked from localhost-only dashboard static assets
+        remote_resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "192.168.1.99"})
+        self.assertEqual(remote_resp.status_code, 403)
+
+        # Path traversal or unallowlisted asset names return 404
+        for bad in ("../config.py", "dashboard.html", "favicon.svg", "unknown.js"):
+            bad_resp = self.client.get(f"/static/{bad}", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(bad_resp.status_code, 404)
+
+    def test_e2ee_scaffolding_removed_and_subnet_prefix_exposed(self):
+        pair_resp = self.client.post(
+            "/pair",
+            json={
+                "pin": "4242",
+                "device_id": "subnet-dev-1",
+                "device_name": "Pixel 9",
+                "role": "admin",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(pair_resp.status_code, 200)
+        pair_json = pair_resp.get_json()
+        self.assertNotIn("e2ee_enabled", pair_json)
+        self.assertNotIn("only_e2ee", pair_json)
+        tok = pair_json["token"]
+
+        mocked_adapters = [
+            {
+                "name": "Wi-Fi",
+                "ip": "192.168.4.25",
+                "broadcast": "192.168.7.255",
+                "subnet_prefix": 22,
+            }
+        ]
+        with patch("server.routes_mobile.detect_adapters", return_value=mocked_adapters), \
+             patch("server.routes_web.detect_adapters", return_value=mocked_adapters), \
+             patch.object(
+                 runtime_state,
+                 "get_network_snapshot",
+                 return_value={
+                     "active_ip": "192.168.4.25",
+                     "active_port": 5000,
+                     "active_use_https": True,
+                     "adapter_name": "Wi-Fi",
+                     "ip_changed": False,
+                     "new_detected_ip": "",
+                     "adapters": mocked_adapters,
+                     "selected_adapter": mocked_adapters[0],
+                 },
+             ):
+            status_resp = self.client.get(
+                "/status",
+                headers={
+                    "Authorization": f"Bearer {tok}",
+                    "X-LazyAssistant-Device-Id": "subnet-dev-1",
+                },
+                environ_base={"REMOTE_ADDR": "192.168.4.50"},
+            )
+            self.assertEqual(status_resp.status_code, 200)
+            st = status_resp.get_json()
+            self.assertNotIn("e2ee_enabled", st)
+            self.assertNotIn("only_e2ee", st)
+            self.assertEqual(st["subnet_prefix"], 22)
+
+            web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+            self.assertEqual(web_state["subnet_prefix"], 22)
+            self.assertEqual(web_state["adapters"][0]["subnet_prefix"], 22)
+            admin_qr = json.loads(web_state["admin_qr"])
+            self.assertEqual(admin_qr["subnet_prefix"], 22)
+
+        # AdapterManager._clamp_prefix clamps invalid values cleanly
+        from server.network import AdapterManager
+        self.assertEqual(AdapterManager._clamp_prefix(22), 22)
+        self.assertEqual(AdapterManager._clamp_prefix(0), 24)
+        self.assertEqual(AdapterManager._clamp_prefix(33), 24)
+        self.assertEqual(AdapterManager._clamp_prefix("bad"), 24)
+
+    def test_signed_update_manifest_verification_and_web_api(self):
+        import base64
+        import hashlib
+        import secrets
+        import urllib.error
+        from server import updates as server_updates
+
+        # Deterministic Ed25519 signer (works even in minimal stdlib-only Python CI/containers)
+        seed = secrets.token_bytes(32)
+        h_seed = hashlib.sha512(seed).digest()
+        a_scalar = int.from_bytes(h_seed[:32], "little")
+        a_scalar &= (1 << 254) - 8
+        a_scalar |= 1 << 254
+        prefix_bytes = h_seed[32:]
+        pub_bytes = server_updates._ed_encode_point(
+            server_updates._ed_scalarmult(server_updates._ED25519_B, a_scalar)
+        )
+        pub_b64 = base64.b64encode(pub_bytes).decode("ascii")
+
+        def _sign(manifest_obj):
+            payload = dict(manifest_obj)
+            msg = server_updates.canonical_manifest_bytes(payload)
+            r = int.from_bytes(hashlib.sha512(prefix_bytes + msg).digest(), "little") % server_updates._ED25519_L
+            r_bytes = server_updates._ed_encode_point(
+                server_updates._ed_scalarmult(server_updates._ED25519_B, r)
+            )
+            k = int.from_bytes(hashlib.sha512(r_bytes + pub_bytes + msg).digest(), "little") % server_updates._ED25519_L
+            s = (r + k * a_scalar) % server_updates._ED25519_L
+            sig = r_bytes + s.to_bytes(32, "little")
+            payload["signature"] = base64.b64encode(sig).decode("ascii")
+            return payload
+
+        # Cross-check pure-Python Ed25519 verifier against RFC 8032 Vector 1
+        rfc_sk = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        rfc_pk = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        rfc_sig = bytes.fromhex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )
+        self.assertEqual(len(rfc_sk), 32)
+        server_updates._ed25519_verify_pure(rfc_pk, rfc_sig, b"")
+
+        plat_key = server_updates.get_platform_artifact_key()
+        artifact_bytes = b"lazy-assistant-installer-binary-payload"
+        artifact_path = os.path.join(self._tmpdir.name, "installer.bin")
+        with open(artifact_path, "wb") as f:
+            f.write(artifact_bytes)
+        good_sha = hashlib.sha256(artifact_bytes).hexdigest()
+
+        # SHA-256 verification utility
+        self.assertEqual(server_updates.verify_artifact_sha256(artifact_path, good_sha), good_sha)
+        with self.assertRaises(ValueError):
+            server_updates.verify_artifact_sha256(artifact_path, "0" * 64)
+
+        # Semantic version comparisons reject downgrades and equal versions
+        self.assertTrue(server_updates.is_newer_version("1.0.5", "1.0.4"))
+        self.assertTrue(server_updates.is_newer_version("1.1.0-beta.1", "1.0.4"))
+        self.assertTrue(server_updates.is_newer_version("1.1.0", "1.1.0-beta.1"))
+        self.assertFalse(server_updates.is_newer_version("1.0.4", "1.0.4"))
+        self.assertFalse(server_updates.is_newer_version("1.0.3", "1.0.4"))
+        self.assertFalse(server_updates.is_newer_version("1.0.4-rc.1", "1.0.4"))
+
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+        cfg_resp = self.client.post(
+            "/api/web/updates/config",
+            json={
+                "channel": "stable",
+                "policy": "notify",
+                "manifest_url": "https://downloads.example.invalid/latest.json",
+                "public_key": pub_b64,
+            },
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(cfg_resp.status_code, 200)
+        self.assertTrue(cfg_resp.get_json()["updates"]["has_public_key"])
+
+        # Non-HTTPS URL rejected
+        bad_url_resp = self.client.post(
+            "/api/web/updates/config",
+            json={"manifest_url": "http://insecure.example.invalid/latest.json"},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(bad_url_resp.status_code, 400)
+
+        # 1. Valid signed 1.0.5 stable manifest succeeds
+        signed_105 = _sign({
+            "version": "1.0.5",
+            "api_version": 1,
+            "min_android_version_code": 4,
+            "channel": "stable",
+            "published_at": "2026-11-25T12:00:00Z",
+            "release_notes": "Signed update flow.",
+            "artifacts": {
+                plat_key: {
+                    "url": "https://downloads.example.invalid/LazyAssistantServer.exe",
+                    "sha256": good_sha,
+                }
+            },
+        })
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(signed_105).encode("utf-8"),
+        ):
+            chk_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+        self.assertEqual(chk_resp.status_code, 200)
+        up_state = chk_resp.get_json()["updates"]
+        self.assertEqual(up_state["status"], "update_available")
+        self.assertTrue(up_state["update_available"])
+        self.assertEqual(up_state["available_update"]["version"], "1.0.5")
+
+        # Paired mobile device sees update_available summary in /status
+        cdata = config_store.load_clients()
+        cdata["devices"]["upd-dev-1"] = {
+            "device_id": "upd-dev-1",
+            "name": "PixelUpd",
+            "role": "admin",
+            "token": "tok_upd_1",
+            "paired_at": 1.0,
+        }
+        cdata["devices"]["upd-guest-1"] = {
+            "device_id": "upd-guest-1",
+            "name": "GuestUpd",
+            "role": "guest",
+            "token": "tok_upd_guest",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_status = self.client.get(
+            "/status",
+            headers={"Authorization": "Bearer tok_upd_1", "X-LazyAssistant-Device-Id": "upd-dev-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        ).get_json()
+        self.assertEqual(mob_status["update_available"]["version"], "1.0.5")
+
+        # Guest device cannot trigger POST /updates/check (403); admin device gets 200 summary
+        guest_upd_resp = self.client.post(
+            "/updates/check",
+            headers={"Authorization": "Bearer tok_upd_guest", "X-LazyAssistant-Device-Id": "upd-guest-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(guest_upd_resp.status_code, 403)
+
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(signed_105).encode("utf-8"),
+        ):
+            admin_upd_resp = self.client.post(
+                "/updates/check",
+                headers={"Authorization": "Bearer tok_upd_1", "X-LazyAssistant-Device-Id": "upd-dev-1"},
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(admin_upd_resp.status_code, 200)
+        admin_upd_json = admin_upd_resp.get_json()
+        self.assertEqual(admin_upd_json["status"], "update_available")
+        self.assertEqual(admin_upd_json["update_available"]["version"], "1.0.5")
+
+        # 2. Tampered manifest fails Ed25519 signature verification
+        tampered = dict(signed_105)
+        tampered["version"] = "9.9.9"
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(tampered).encode("utf-8"),
+        ):
+            tamper_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            ).get_json()["updates"]
+        self.assertEqual(tamper_resp["status"], "error")
+        self.assertFalse(tamper_resp["update_available"])
+        self.assertIn("signature verification failed", tamper_resp["error"])
+
+        # 3. Signed downgrade 1.0.3 is ignored (status=up_to_date)
+        signed_downgrade = _sign({
+            "version": "1.0.3",
+            "channel": "stable",
+            "artifacts": {plat_key: {"url": "https://downloads.example.invalid/old.exe", "sha256": good_sha}},
+        })
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            return_value=json.dumps(signed_downgrade).encode("utf-8"),
+        ):
+            down_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            ).get_json()["updates"]
+        self.assertEqual(down_resp["status"], "up_to_date")
+        self.assertFalse(down_resp["update_available"])
+
+        # 4. Offline network error does not raise and sets status='offline'
+        with patch.object(
+            server_updates.UpdateChecker,
+            "_fetch_manifest_bytes",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            off_resp = self.client.post(
+                "/api/web/updates/check",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            ).get_json()["updates"]
+        self.assertEqual(off_resp["status"], "offline")
+
+    def test_version_files_consistency_and_bump_script(self):
+        import re
+        import shutil
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        version_meta = json.loads((root / "version.json").read_text(encoding="utf-8"))
+        android_ver = version_meta["android"]["versionName"]
+        android_code = int(version_meta["android"]["versionCode"])
+        server_ver = version_meta["server"]["version"]
+
+        self.assertEqual(SERVER_VERSION, server_ver)
+
+        # Verify installer.iss, version_info.txt, server/config.py, and app/build.gradle.kts match version.json
+        iss_text = (root / "installer.iss").read_text(encoding="utf-8")
+        self.assertIn(f'#define MyAppVersion "{server_ver}"', iss_text)
+
+        vi_text = (root / "version_info.txt").read_text(encoding="utf-8")
+        m_parts = server_ver.split("-")[0].split(".")
+        self.assertIn(f"filevers=({m_parts[0]}, {m_parts[1]}, {m_parts[2]}, 0)", vi_text)
+        self.assertIn(f"StringStruct('FileVersion', '{m_parts[0]}.{m_parts[1]}.{m_parts[2]}.0')", vi_text)
+
+        gradle_text = (root / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('rootProject.file("version.json")', gradle_text)
+        self.assertIsNotNone(re.search(rf'resolvedVersionCode\s*=.*\?:\s*{android_code}\b', gradle_text))
+        self.assertIn(f'"{android_ver}"', gradle_text)
+
+        # Exercise scripts/bump_version.py in an isolated temp workspace
+        sys.path.insert(0, str(root / "scripts"))
+        try:
+            import bump_version
+        finally:
+            sys.path.pop(0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            (tmp_root / "app").mkdir()
+            (tmp_root / "server").mkdir()
+            for rel in ("version.json", "version_info.txt", "installer.iss", "app/build.gradle.kts", "server/config.py"):
+                shutil.copy2(root / rel, tmp_root / rel)
+
+            # 1. Android-only bump increments versionCode and leaves server untouched
+            res_app = bump_version.apply_version_updates(tmp_root, android_version="1.1.0")
+            self.assertEqual(res_app["android"]["versionName"], "1.1.0")
+            self.assertEqual(res_app["android"]["versionCode"], android_code + 1)
+            self.assertEqual(res_app["server"]["version"], server_ver)
+
+            # 2. Server-only bump updates config.py, version_info.txt, installer.iss and leaves Android untouched
+            res_srv = bump_version.apply_version_updates(tmp_root, server_version="2.3.4")
+            self.assertEqual(res_srv["server"]["version"], "2.3.4")
+            self.assertEqual(res_srv["android"]["versionName"], "1.1.0")
+            self.assertEqual(res_srv["android"]["versionCode"], android_code + 1)
+            self.assertIn('#define MyAppVersion "2.3.4"', (tmp_root / "installer.iss").read_text(encoding="utf-8"))
+            self.assertIn("filevers=(2, 3, 4, 0)", (tmp_root / "version_info.txt").read_text(encoding="utf-8"))
+            self.assertIn('_DEFAULT_SERVER_VERSION = "2.3.4"', (tmp_root / "server" / "config.py").read_text(encoding="utf-8"))
+            self.assertIn(f'?: {android_code + 1}', (tmp_root / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
+            self.assertIn('?: "1.1.0"', (tmp_root / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
+
+    def test_server_id_persistence_exposure_and_discovery_burst(self):
+        import time
+        from server.auth import verify_qr_signature
+        from server.config import ConfigStore, RuntimeState, cli_args
+        from server.network import NetworkDiscoveryService
+
+        # 1. Fresh settings generate a stable server_id that survives reload in a new RuntimeState
+        with tempfile.TemporaryDirectory() as tmp:
+            store1 = ConfigStore(os.path.join(tmp, "clients.json"), os.path.join(tmp, "settings.json"))
+            rs1 = RuntimeState(cli_args, store1)
+            self.assertTrue(bool(rs1.server_id))
+            self.assertGreaterEqual(len(rs1.server_id), 16)
+
+            store2 = ConfigStore(os.path.join(tmp, "clients.json"), os.path.join(tmp, "settings.json"))
+            rs2 = RuntimeState(cli_args, store2)
+            self.assertEqual(rs1.server_id, rs2.server_id)
+
+        # 2. /health, /status, /pair, /api/web/state, and QR payloads expose matching server_id;
+        #    /pair and authenticated /status issue discovery_key for encrypted UDP auto-reconnect.
+        expected_sid = runtime_state.server_id
+        self.assertTrue(bool(expected_sid))
+
+        health_json = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.55"}).get_json()
+        self.assertEqual(health_json["server_id"], expected_sid)
+        self.assertNotIn("discovery_key", health_json)
+
+        pair_resp = self.client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "sid-dev-1", "device_name": "PixelSid"},
+            environ_base={"REMOTE_ADDR": "192.168.1.55"},
+        )
+        self.assertEqual(pair_resp.status_code, 200)
+        pair_json = pair_resp.get_json()
+        self.assertEqual(pair_json["server_id"], expected_sid)
+        self.assertEqual(len(pair_json.get("discovery_key", "")), 64)
+
+        status_json = self.client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {pair_json['token']}", "X-LazyAssistant-Device-Id": "sid-dev-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.55"},
+        ).get_json()
+        self.assertEqual(status_json["server_id"], expected_sid)
+        self.assertEqual(status_json["discovery_key"], pair_json["discovery_key"])
+
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        self.assertEqual(web_state["server_id"], expected_sid)
+        admin_qr = json.loads(web_state["admin_qr"])
+        guest_qr = json.loads(web_state["guest_qr"])
+        self.assertEqual(admin_qr["server_id"], expected_sid)
+        self.assertEqual(guest_qr["server_id"], expected_sid)
+        self.assertTrue(
+            verify_qr_signature(
+                admin_qr["role"],
+                admin_qr["ts"],
+                admin_qr["sig"],
+                admin_qr["host"],
+                admin_qr["port"],
+            )
+        )
+        self.assertTrue(
+            verify_qr_signature(
+                guest_qr["role"],
+                guest_qr["ts"],
+                guest_qr["sig"],
+                guest_qr["host"],
+                guest_qr["port"],
+            )
+        )
+
+    def test_encrypted_udp_auto_reconnect_lookup_id_replay_revocation_and_ratelimit(self):
+        import time
+        from server.auth import revoke_client_by_id
+        from server.discovery_crypto import (
+            BUCKET_SECONDS,
+            DiscoveryLookupCache,
+            DiscoveryRateLimiter,
+            DiscoveryReplayCache,
+            compute_lookup_id,
+            decode_discovery_key,
+            decrypt_reply,
+            encrypt_probe,
+        )
+        from server.network import NetworkDiscoveryService
+
+        pair_resp = self.client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "enc-udp-dev-1", "device_name": "PixelEnc"},
+            environ_base={"REMOTE_ADDR": "192.168.1.60"},
+        )
+        self.assertEqual(pair_resp.status_code, 200)
+        pair_json = pair_resp.get_json()
+        key_bytes = decode_discovery_key(pair_json["discovery_key"])
+        self.assertIsNotNone(key_bytes)
+
+        lcache = DiscoveryLookupCache()
+        rcache = DiscoveryReplayCache()
+        limiter = DiscoveryRateLimiter(per_ip_limit=10, global_limit=50)
+
+        now_sec = float(int(time.time()))
+        nonce1 = b"\x01" * 12
+        probe1 = encrypt_probe(key_bytes, ts_ms=int(now_sec * 1000), nonce=nonce1)
+        expected_lid = compute_lookup_id(key_bytes, int(now_sec // BUCKET_SECONDS))
+        self.assertEqual(probe1[:8], expected_lid)
+
+        # 1. Valid encrypted probe yields valid encrypted unicast reply echoing nonce1 & server_id
+        reply1 = NetworkDiscoveryService.handle_encrypted_probe_packet(
+            probe1, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+        )
+        self.assertIsNotNone(reply1)
+        parsed_reply = decrypt_reply(reply1, key_bytes, expected_lid, nonce1)
+        self.assertIsNotNone(parsed_reply)
+        self.assertEqual(parsed_reply["server_id"], runtime_state.server_id)
+        self.assertEqual(parsed_reply["port"], runtime_state.port)
+
+        # 2. Replay with same (device_id, nonce) is rejected
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                probe1, "10.0.0.50", now=now_sec + 1.0, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 3. Bucket boundary clock skew (+/- 1 bucket within replay window) still succeeds
+        nonce2 = b"\x02" * 12
+        skew_ts = (int(now_sec // BUCKET_SECONDS) - 1) * BUCKET_SECONDS + (BUCKET_SECONDS - 10)
+        if abs(now_sec - skew_ts) <= 290:
+            probe_prev_bucket = encrypt_probe(key_bytes, ts_ms=int(skew_ts * 1000), nonce=nonce2)
+            skew_lid = probe_prev_bucket[:8]
+            reply2 = NetworkDiscoveryService.handle_encrypted_probe_packet(
+                probe_prev_bucket, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+            self.assertIsNotNone(reply2)
+            self.assertIsNotNone(decrypt_reply(reply2, key_bytes, skew_lid, nonce2))
+
+        # 4. Tampered lookup_id or ciphertext is dropped
+        tampered = bytearray(encrypt_probe(key_bytes, ts_ms=int(now_sec * 1000), nonce=b"\x03" * 12))
+        tampered[0] ^= 0xFF
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                bytes(tampered), "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 5. Stale timestamp (> 300s) is dropped
+        stale_probe = encrypt_probe(key_bytes, ts_ms=int((now_sec - 400) * 1000), nonce=b"\x04" * 12)
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                stale_probe, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 6. Plaintext legacy probe is dropped immediately
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                b"LAZYASS_DISCOVERY_PING", "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 7. Revoking device invalidates discovery_key immediately
+        revoke_client_by_id("enc-udp-dev-1")
+        probe_after_revoke = encrypt_probe(key_bytes, ts_ms=int(now_sec * 1000), nonce=b"\x05" * 12)
+        self.assertIsNone(
+            NetworkDiscoveryService.handle_encrypted_probe_packet(
+                probe_after_revoke, "10.0.0.50", now=now_sec, lookup_cache=lcache, replay_cache=rcache, rate_limiter=limiter
+            )
+        )
+
+        # 8. Rate limiter drops floods from same IP
+        tight_limiter = DiscoveryRateLimiter(per_ip_limit=2, global_limit=10)
+        self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.0))
+        self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.1))
+        self.assertFalse(tight_limiter.allow("10.0.0.99", now=1000.2))
 
 
 if __name__ == "__main__":

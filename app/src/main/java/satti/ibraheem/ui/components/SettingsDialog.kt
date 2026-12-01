@@ -39,8 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,14 +55,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import satti.ibraheem.R
 import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.components.settings.AboutSettingsSection
 import satti.ibraheem.ui.components.settings.AppearanceSettingsSection
 import satti.ibraheem.ui.components.settings.DiagnosticsSettingsSection
 import satti.ibraheem.ui.components.settings.HapticsSettingsSection
 import satti.ibraheem.ui.components.settings.MonitoringSettingsSection
 import satti.ibraheem.ui.components.settings.MultiDevicePairingSection
 import satti.ibraheem.ui.components.settings.QuickTilesSettingsSection
+import satti.ibraheem.ui.components.settings.RemoteControlsSettingsSection
 import satti.ibraheem.ui.components.settings.VlcSettingsSection
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -74,12 +77,12 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
 import satti.ibraheem.viewmodel.LazyAssUiState
 
-private enum class SettingsCategory(val label: String) {
-    ALL("All"),
-    THEME("Theme"),
-    CONTROLS("Controls"),
-    PAIRING("Pairing"),
-    SYSTEM("System")
+private enum class SettingsCategory(@StringRes val labelRes: Int) {
+    ALL(R.string.settings_cat_all),
+    THEME(R.string.settings_cat_theme),
+    CONTROLS(R.string.settings_cat_controls),
+    PAIRING(R.string.settings_cat_pairing),
+    SYSTEM(R.string.settings_cat_system)
 }
 
 @Composable
@@ -95,17 +98,10 @@ fun SettingsDialog(
     var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
     var showLoggingDialog by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
-    val dialogSnackbarHostState = remember { SnackbarHostState() }
     val scrollState = rememberScrollState()
 
     BackHandler(enabled = !showLoggingDialog) {
         onDismiss()
-    }
-
-    LaunchedEffect(state.lastNotification) {
-        state.lastNotification?.let { notif ->
-            dialogSnackbarHostState.showSnackbar(notif.message)
-        }
     }
 
     LaunchedEffect(selectedCategory) {
@@ -183,7 +179,7 @@ fun SettingsDialog(
                                     IconButton(onClick = onDismiss) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Close Settings",
+                                            contentDescription = stringResource(R.string.settings_close_cd),
                                             tint = TextSecondaryDark
                                         )
                                     }
@@ -203,14 +199,14 @@ fun SettingsDialog(
                                     }
                                     Column {
                                         Text(
-                                            text = "App Settings",
+                                            text = stringResource(R.string.settings_title),
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 color = TextPrimaryDark
                                             )
                                         )
                                         Text(
-                                            text = "Theme, quick tiles, haptics & pairing",
+                                            text = stringResource(R.string.settings_subtitle),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = TextSecondaryDark
                                             )
@@ -227,10 +223,10 @@ fun SettingsDialog(
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("settings_done_button")
                                 ) {
-                                    Text("Done", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -247,9 +243,10 @@ fun SettingsDialog(
                                     FilterChip(
                                         selected = selected,
                                         onClick = { selectedCategory = category },
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                         label = {
                                             Text(
-                                                text = category.label,
+                                                text = stringResource(category.labelRes),
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                             )
                                         },
@@ -315,6 +312,11 @@ fun SettingsDialog(
                                 state = state,
                                 onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
                             )
+
+                            RemoteControlsSettingsSection(
+                                state = state,
+                                onSetVolumeKeysControlRemote = actions.onSetVolumeKeysControlRemote
+                            )
                         }
 
                         if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.PAIRING) {
@@ -346,17 +348,16 @@ fun SettingsDialog(
                                 onSetLogLevel = actions.onSetLogLevel,
                                 onViewLogs = { showLoggingDialog = true }
                             )
+
+                            AboutSettingsSection(
+                                state = state,
+                                onCheckCompanionUpdate = actions.onCheckCompanionUpdate
+                            )
                         }
                     }
                 }
             }
 
-            SnackbarHost(
-                hostState = dialogSnackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
-            )
         }
     }
 
@@ -365,7 +366,7 @@ fun SettingsDialog(
             onDismissRequest = { showEditNameDialog = false },
             title = {
                 Text(
-                    text = "Edit Remote Device Name",
+                    text = stringResource(R.string.settings_edit_device_name_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
@@ -376,7 +377,7 @@ fun SettingsDialog(
                 OutlinedTextField(
                     value = editedDeviceName,
                     onValueChange = { editedDeviceName = it },
-                    label = { Text("Device Friendly Name") },
+                    label = { Text(stringResource(R.string.settings_device_friendly_name_label)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -402,20 +403,21 @@ fun SettingsDialog(
                         contentColor = if (isDarkTheme) Color.Black else Color.White
                     )
                 ) {
-                    Text("Save", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.common_save), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { showEditNameDialog = false }) {
-                    Text("Cancel", color = TextSecondaryDark)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondaryDark)
                 }
             }
         )
     }
 
-    if (showQrShareDialog && state.selectedProfile != null && !state.selectedProfile.isGuest && !state.deviceRole.equals("guest", ignoreCase = true)) {
+    val shareProfile = state.effectiveProfile
+    if (showQrShareDialog && shareProfile != null && !state.deviceRole.equals("guest", ignoreCase = true)) {
         QrShareDialog(
-            profile = state.selectedProfile,
+            profile = shareProfile,
             onDismiss = { showQrShareDialog = false }
         )
     }

@@ -21,8 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
@@ -38,23 +36,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
-import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -62,18 +63,20 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
-@Composable
-fun ConnectionStatusDialog(
-    state: LazyAssUiState,
-    onRefresh: () -> Unit,
-    onOpenGuide: () -> Unit,
-    onRetrustCert: () -> Unit = {},
-    onDismiss: () -> Unit
-) {
-    val profile = state.selectedProfile
+private data class OverallStatusBannerInfo(
+    val background: Color,
+    val border: Color,
+    val title: String,
+    val subtitle: String
+)
 
+@Composable
+private fun rememberCheckingSpinAngle(isChecking: Boolean): State<Float> {
+    if (!isChecking) {
+        return remember { mutableFloatStateOf(0f) }
+    }
     val infiniteTransition = rememberInfiniteTransition(label = "refresh_spin")
-    val spinAngle by infiniteTransition.animateFloat(
+    return infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -81,6 +84,26 @@ fun ConnectionStatusDialog(
         ),
         label = "spin"
     )
+}
+
+@Composable
+fun ConnectionStatusDialog(
+    state: LazyAssUiState,
+    onRefresh: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onRetrustCert: () -> Unit = {},
+    onFindMovedPc: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
+    val profile = state.effectiveProfile
+    val spinAngleState = rememberCheckingSpinAngle(state.isCheckingConnection)
+
+    val statusTint = when (state.overallStatus) {
+        OverallConnectionStatus.ONLINE -> PulseEmerald
+        OverallConnectionStatus.PARTIAL -> PulseAmber
+        OverallConnectionStatus.OFFLINE -> PulseRose
+        OverallConnectionStatus.SIMULATED -> PulseCyan
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -95,39 +118,27 @@ fun ConnectionStatusDialog(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            when (state.overallStatus) {
-                                OverallConnectionStatus.ONLINE -> PulseEmerald.copy(alpha = 0.2f)
-                                OverallConnectionStatus.PARTIAL -> PulseAmber.copy(alpha = 0.2f)
-                                OverallConnectionStatus.OFFLINE -> PulseRose.copy(alpha = 0.2f)
-                                OverallConnectionStatus.SIMULATED -> PulseCyan.copy(alpha = 0.2f)
-                            }
-                        ),
+                        .background(statusTint.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Wifi,
                         contentDescription = null,
-                        tint = when (state.overallStatus) {
-                            OverallConnectionStatus.ONLINE -> PulseEmerald
-                            OverallConnectionStatus.PARTIAL -> PulseAmber
-                            OverallConnectionStatus.OFFLINE -> PulseRose
-                            OverallConnectionStatus.SIMULATED -> PulseCyan
-                        },
+                        tint = statusTint,
                         modifier = Modifier.size(20.dp)
                     )
                 }
 
                 Column {
                     Text(
-                        text = "Connection Status",
+                        text = stringResource(R.string.conn_dialog_title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = profile?.name ?: "No Target PC",
+                        text = profile?.name ?: stringResource(R.string.conn_dialog_no_target),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -140,34 +151,40 @@ fun ConnectionStatusDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Overall Status Banner
-                val (statusBg, statusBorder, statusTitle, statusSubtitle) = when (state.overallStatus) {
-                    OverallConnectionStatus.ONLINE -> listOf(
-                        PulseEmerald.copy(alpha = 0.15f),
-                        PulseEmerald.copy(alpha = 0.4f),
-                        "All Services Connected",
-                        "Companion Agent & VLC HTTP reachable"
+                val targetHost = profile?.host ?: stringResource(R.string.conn_banner_target_host)
+                val banner = when (state.overallStatus) {
+                    OverallConnectionStatus.ONLINE -> OverallStatusBannerInfo(
+                        background = PulseEmerald.copy(alpha = 0.15f),
+                        border = PulseEmerald.copy(alpha = 0.4f),
+                        title = stringResource(R.string.conn_banner_all_title),
+                        subtitle = stringResource(R.string.conn_banner_all_sub)
                     )
 
-                    OverallConnectionStatus.PARTIAL -> listOf(
-                        PulseAmber.copy(alpha = 0.15f),
-                        PulseAmber.copy(alpha = 0.4f),
-                        "Partial Connection",
-                        if (state.isCompanionOnline) "Companion online, VLC offline" else "VLC online, Companion offline"
+                    OverallConnectionStatus.PARTIAL -> OverallStatusBannerInfo(
+                        background = PulseAmber.copy(alpha = 0.15f),
+                        border = PulseAmber.copy(alpha = 0.4f),
+                        title = stringResource(R.string.conn_banner_partial_title),
+                        subtitle = stringResource(
+                            if (state.isCompanionOnline) {
+                                R.string.conn_banner_partial_companion
+                            } else {
+                                R.string.conn_banner_partial_vlc
+                            }
+                        )
                     )
 
-                    OverallConnectionStatus.OFFLINE -> listOf(
-                        PulseRose.copy(alpha = 0.15f),
-                        PulseRose.copy(alpha = 0.4f),
-                        "Disconnected / Standby",
-                        "Cannot reach ${profile?.host ?: "target host"}"
+                    OverallConnectionStatus.OFFLINE -> OverallStatusBannerInfo(
+                        background = PulseRose.copy(alpha = 0.15f),
+                        border = PulseRose.copy(alpha = 0.4f),
+                        title = stringResource(R.string.conn_banner_offline_title),
+                        subtitle = stringResource(R.string.conn_banner_offline_sub, targetHost)
                     )
 
-                    OverallConnectionStatus.SIMULATED -> listOf(
-                        PulseCyan.copy(alpha = 0.15f),
-                        PulseCyan.copy(alpha = 0.4f),
-                        "Simulator Demo Mode",
-                        "Using simulated response for testing"
+                    OverallConnectionStatus.SIMULATED -> OverallStatusBannerInfo(
+                        background = PulseCyan.copy(alpha = 0.15f),
+                        border = PulseCyan.copy(alpha = 0.4f),
+                        title = stringResource(R.string.conn_banner_sim_title),
+                        subtitle = stringResource(R.string.conn_banner_sim_sub)
                     )
                 }
 
@@ -175,8 +192,8 @@ fun ConnectionStatusDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(statusBg as Color)
-                        .border(1.dp, statusBorder as Color, RoundedCornerShape(10.dp))
+                        .background(banner.background)
+                        .border(1.dp, banner.border, RoundedCornerShape(10.dp))
                         .padding(12.dp)
                 ) {
                     Row(
@@ -187,25 +204,24 @@ fun ConnectionStatusDialog(
                             modifier = Modifier
                                 .size(10.dp)
                                 .clip(CircleShape)
-                                .background(statusBorder)
+                                .background(banner.border)
                         )
                         Column {
                             Text(
-                                text = statusTitle as String,
+                                text = banner.title,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimaryDark
                                 )
                             )
                             Text(
-                                text = statusSubtitle as String,
+                                text = banner.subtitle,
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                             )
                         }
                     }
                 }
 
-                // Mode Mismatch Warning
                 if (state.modeMismatchWarning != null) {
                     Card(
                         modifier = Modifier
@@ -229,7 +245,7 @@ fun ConnectionStatusDialog(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "SECURITY REJECTION / MODE MISMATCH",
+                                    text = stringResource(R.string.conn_security_rejection_title),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         color = PulseRose,
                                         fontWeight = FontWeight.Bold,
@@ -245,10 +261,12 @@ fun ConnectionStatusDialog(
                                         onClick = onRetrustCert,
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseAmber),
-                                        modifier = Modifier.testTag("retrust_tls_cert_button")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("retrust_tls_cert_button")
                                     ) {
                                         Text(
-                                            text = "Re-trust PC Certificate",
+                                            text = stringResource(R.string.conn_retrust_cert),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -259,131 +277,59 @@ fun ConnectionStatusDialog(
                     }
                 }
 
-                // Service 1: Companion Server
+                val companionEndpoint = buildString {
+                    append("${profile?.host ?: "127.0.0.1"}:${profile?.agentPort ?: 5000}")
+                    if (state.isCompanionOnline && !state.companionServerVersion.isNullOrBlank()) {
+                        append(" • v${state.companionServerVersion}")
+                    }
+                }
                 ServiceStatusRow(
-                    name = "PC Companion Agent",
-                    endpoint = "${profile?.host ?: "127.0.0.1"}:${profile?.agentPort ?: 5000}",
-                    isOnline = state.isCompanionOnline || state.isSimulatedMode,
+                    name = stringResource(R.string.conn_service_companion),
+                    endpoint = companionEndpoint,
+                    isOnline = state.isCompanionOnline,
                     latencyMs = state.companionLatencyMs,
                     icon = Icons.Default.Terminal
                 )
 
-                // Service 2: VLC Media Proxy
-                ServiceStatusRow(
-                    name = "VLC Media Player",
-                    endpoint = "Proxied via Agent :${profile?.agentPort ?: 5000}",
-                    isOnline = state.isVlcOnline || state.isSimulatedMode,
-                    latencyMs = state.vlcLatencyMs,
-                    icon = Icons.Default.OndemandVideo
-                )
-
-                // Service 3: Security & E2EE Status Card
-                val isHttps = profile?.useHttps == true
-                val isE2ee = !isHttps && (profile?.isE2eeEnabled == true && profile.encryptionKey.isNotBlank())
-                val isAuth = !isE2ee && (profile?.authToken?.isNotBlank() == true)
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-                    border = CardDefaults.outlinedCardBorder().copy(
-                        brush = Brush.horizontalGradient(
-                            if (isE2ee) listOf(PulseEmerald.copy(alpha = 0.5f), PulseBorder)
-                            else if (isHttps) listOf(PulseCyan.copy(alpha = 0.5f), PulseBorder)
-                            else listOf(PulseBorder, PulseBorder)
-                        )
-                    )
-                ) {
-                    Column(
+                val companionUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
+                if (companionUpdate != null) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PulseEmerald.copy(alpha = 0.12f))
+                            .border(0.8.dp, PulseEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("connection_dialog_update_notice")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f, fill = false)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(
-                                            if (isE2ee || isAuth || isHttps) PulseEmerald.copy(alpha = 0.2f) else PulseBorder.copy(
-                                                alpha = 0.4f
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = if (isE2ee || isAuth || isHttps) PulseEmerald else TextMutedDark,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "API Security",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimaryDark
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        when {
-                                            isHttps -> PulseCyan.copy(alpha = 0.2f)
-                                            isE2ee -> PulseAmber.copy(alpha = 0.2f)
-                                            isAuth -> PulseCyan.copy(alpha = 0.2f)
-                                            else -> PulseEmerald.copy(alpha = 0.15f)
-                                        }
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = if (isHttps) "HTTPS TLS" else if (isE2ee) "E2EE ACTIVE" else if (isAuth) "TOKEN AUTH" else "OPEN LAN",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (isHttps) PulseCyan else if (isE2ee) PulseAmber else if (isAuth) PulseCyan else PulseEmerald,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
                         Text(
-                            text = buildString {
-                                append("• Security Tier: ")
-                                append(if (isE2ee) "End-to-End Encrypted (AES-256-GCM AEAD)\n" else if (isAuth) "Token Authenticated (HMAC-SHA256)\n" else "Non-Secure Connection (Open LAN - zero overhead)\n")
-                                append("• Payload Encryption: ")
-                                append(if (isE2ee) "AES-256-GCM (12-byte random IVs + 128-bit tag)\n" else "None (Plaintext JSON for home LAN)\n")
-                                append("• Transport Protocol: ")
-                                append(if (isHttps) "HTTPS (TLS encrypted tunnel)" else "HTTP (Direct socket, cleartext allowed)")
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = TextSecondaryDark,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
+                            text = stringResource(
+                                R.string.conn_companion_update_notice,
+                                companionUpdate.version,
+                                companionUpdate.channel
+                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = PulseEmerald,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 15.sp
                             )
                         )
                     }
                 }
 
-                // Timestamp & Heartbeat Info
+                ServiceStatusRow(
+                    name = stringResource(R.string.conn_service_vlc),
+                    endpoint = stringResource(R.string.conn_vlc_proxied, profile?.agentPort ?: 5000),
+                    isOnline = state.isVlcOnline,
+                    latencyMs = state.vlcLatencyMs,
+                    icon = Icons.Default.OndemandVideo
+                )
+
+                ApiSecurityCard(
+                    isHttps = profile?.useHttps == true,
+                    isAuth = profile?.authToken?.isNotBlank() == true
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -391,9 +337,9 @@ fun ConnectionStatusDialog(
                 ) {
                     Text(
                         text = if (state.autoHeartbeatEnabled) {
-                            "Auto-heartbeat: Every ${state.heartbeatIntervalSeconds}s"
+                            stringResource(R.string.conn_heartbeat_every, state.heartbeatIntervalSeconds)
                         } else {
-                            "Auto-heartbeat: Paused"
+                            stringResource(R.string.conn_heartbeat_paused)
                         },
                         style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                     )
@@ -402,56 +348,26 @@ fun ConnectionStatusDialog(
                         val secondsAgo =
                             (System.currentTimeMillis() - state.lastCheckedTimestamp) / 1000
                         Text(
-                            text = if (secondsAgo < 5) "Checked just now" else "Checked ${secondsAgo}s ago",
+                            text = if (secondsAgo < 5) {
+                                stringResource(R.string.conn_checked_just_now)
+                            } else {
+                                stringResource(R.string.conn_checked_ago, secondsAgo)
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
                         )
                     }
                 }
 
-                // Diagnostic Tips Card if offline
+                if (!state.isSimulatedMode && profile != null && !state.isCompanionOnline) {
+                    FindMovedPcButton(
+                        isSearching = state.isSearchingMovedPc,
+                        onClick = onFindMovedPc,
+                        testTag = "dialog_find_moved_pc_button"
+                    )
+                }
+
                 if (state.overallStatus == OverallConnectionStatus.OFFLINE) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(PulseCardBgElevated)
-                            .padding(10.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = PulseAmber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Column {
-                                Text(
-                                    "Connection Checklist:",
-                                    color = PulseAmber,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    "1. Make sure PC and phone are on the same Wi-Fi.",
-                                    color = TextSecondaryDark,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    "2. Start 'python lazy_assistant_server.py' on PC.",
-                                    color = TextSecondaryDark,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    "3. Allow Python through Windows Firewall if prompted.",
-                                    color = TextSecondaryDark,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
+                    ConnectionChecklistCard()
                 }
             }
         },
@@ -460,22 +376,28 @@ fun ConnectionStatusDialog(
                 onClick = onRefresh,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PulseCyan,
-                    contentColor = Color.Black
+                    contentColor = PulseOnCyan
                 ),
                 shape = RoundedCornerShape(8.dp),
                 enabled = !state.isCheckingConnection,
-                modifier = Modifier.testTag("test_connection_dialog_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("test_connection_dialog_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = null,
                     modifier = Modifier
                         .size(16.dp)
-                        .rotate(if (state.isCheckingConnection) spinAngle else 0f)
+                        .graphicsLayer {
+                            rotationZ = if (state.isCheckingConnection) spinAngleState.value else 0f
+                        }
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (state.isCheckingConnection) "Checking..." else "Test Connection",
+                    text = stringResource(
+                        if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
+                    ),
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -487,107 +409,11 @@ fun ConnectionStatusDialog(
                     onOpenGuide()
                 },
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark)
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Setup Guide")
+                Text(stringResource(R.string.conn_setup_guide))
             }
         }
     )
-}
-
-@Composable
-private fun ServiceStatusRow(
-    name: String,
-    endpoint: String,
-    isOnline: Boolean,
-    latencyMs: Long?,
-    icon: androidx.compose.ui.graphics.vector.ImageVector
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(end = 8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (isOnline) PulseEmerald.copy(alpha = 0.2f) else PulseRose.copy(
-                                alpha = 0.2f
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isOnline) PulseEmerald else PulseRose,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Column {
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = endpoint,
-                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Latency or Offline Pill
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (isOnline) PulseEmerald.copy(alpha = 0.18f) else PulseRose.copy(
-                            alpha = 0.18f
-                        )
-                    )
-                    .border(
-                        0.8.dp,
-                        (if (isOnline) PulseEmerald else PulseRose).copy(alpha = 0.4f),
-                        RoundedCornerShape(12.dp)
-                    )
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = if (isOnline) "${latencyMs ?: 8} ms" else "Offline",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (isOnline) PulseEmerald else PulseRose,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
 }

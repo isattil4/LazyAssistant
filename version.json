@@ -1,0 +1,9 @@
+{
+  "android": {
+    "versionName": "1.0.4",
+    "versionCode": 4
+  },
+  "server": {
+    "version": "1.0.4"
+  }
+}

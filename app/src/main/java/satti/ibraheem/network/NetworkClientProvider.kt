@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -23,28 +24,51 @@ import javax.net.ssl.X509TrustManager
  */
 object TofuCertStore {
     private const val PREFS_NAME = "lazyass_tofu_certs"
+    private const val SERVER_PIN_PREFIX = "server_id:"
     private val memoryPins = ConcurrentHashMap<String, String>()
+    private val serverPins = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var boundAppContextRef: WeakReference<Context>? = null
+
     fun init(context: Context) {
-        if (prefs == null) {
+        val appCtx = context.applicationContext ?: context
+        if (prefs == null || boundAppContextRef?.get() !== appCtx) {
             synchronized(this) {
-                if (prefs == null) {
-                    val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    p.all.forEach { (host, fp) ->
+                if (prefs == null || boundAppContextRef?.get() !== appCtx) {
+                    val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    if (boundAppContextRef != null) {
+                        memoryPins.clear()
+                        serverPins.clear()
+                    }
+                    p.all.forEach { (key, fp) ->
                         if (fp is String && fp.isNotBlank()) {
-                            memoryPins[host] = fp
+                            if (key.startsWith(SERVER_PIN_PREFIX)) {
+                                val sid = key.removePrefix(SERVER_PIN_PREFIX)
+                                if (sid.isNotBlank()) {
+                                    serverPins[sid] = fp
+                                }
+                            } else {
+                                memoryPins[key] = fp
+                            }
                         }
                     }
                     prefs = p
+                    boundAppContextRef = WeakReference(appCtx)
                 }
             }
         }
     }
 
+    fun sha256Fingerprint(cert: X509Certificate): String = sha256Hex(cert.encoded)
+
     fun getPinnedFingerprint(host: String): String? = memoryPins[host]
+
+    fun getServerFingerprint(serverId: String): String? =
+        if (serverId.isBlank()) null else serverPins[serverId]
 
     fun verifyOrPin(host: String, cert: X509Certificate): Boolean {
         val fingerprint = sha256Hex(cert.encoded)
@@ -57,6 +81,44 @@ object TofuCertStore {
         }
     }
 
+    fun recordServerPin(serverId: String, host: String) {
+        if (serverId.isBlank() || host.isBlank()) return
+        val hostFp = memoryPins[host] ?: return
+        recordServerFingerprint(serverId, hostFp)
+    }
+
+    fun recordServerFingerprint(serverId: String, fingerprint: String) {
+        if (serverId.isBlank() || fingerprint.isBlank()) return
+        serverPins[serverId] = fingerprint
+        prefs?.edit { putString("$SERVER_PIN_PREFIX$serverId", fingerprint) }
+    }
+
+    fun replaceHostPin(host: String, fingerprint: String) {
+        if (host.isBlank() || fingerprint.isBlank()) return
+        memoryPins[host] = fingerprint
+        prefs?.edit { putString(host, fingerprint) }
+    }
+
+    fun migratePinForVerifiedServer(
+        serverId: String,
+        oldHost: String,
+        newHost: String,
+        presentedCertFingerprint: String? = null
+    ) {
+        val resolvedFp = presentedCertFingerprint?.takeIf { it.isNotBlank() }
+            ?: getServerFingerprint(serverId)
+            ?: getPinnedFingerprint(oldHost)
+            ?: getPinnedFingerprint(newHost)
+            ?: return
+
+        if (newHost.isNotBlank()) {
+            replaceHostPin(newHost, resolvedFp)
+        }
+        if (serverId.isNotBlank()) {
+            recordServerFingerprint(serverId, resolvedFp)
+        }
+    }
+
     fun clearPin(host: String) {
         if (host.isBlank()) return
         memoryPins.remove(host)
@@ -65,12 +127,21 @@ object TofuCertStore {
 
     fun clearAll() {
         memoryPins.clear()
+        serverPins.clear()
         prefs?.edit { clear() }
     }
 
+    private val hexChars = "0123456789abcdef".toCharArray()
+
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = hexChars[v ushr 4]
+            out[i * 2 + 1] = hexChars[v and 0x0F]
+        }
+        return String(out)
     }
 }
 
@@ -111,6 +182,36 @@ object NetworkClientProvider {
 
     fun init(context: Context) {
         TofuCertStore.init(context)
+    }
+
+    fun createProbeClient(
+        connectTimeoutMs: Long = 450L,
+        readTimeoutMs: Long = 900L,
+        expectedServerFingerprint: String? = null,
+        allowUnpinned: Boolean = false,
+        baseClient: OkHttpClient = sharedClient
+    ): OkHttpClient {
+        val probeVerifier = HostnameVerifier { _, session ->
+            val peerCert = try {
+                session.peerCertificates.firstOrNull() as? X509Certificate
+            } catch (_: Exception) {
+                null
+            } ?: return@HostnameVerifier false
+
+            if (expectedServerFingerprint.isNullOrBlank()) {
+                allowUnpinned
+            } else {
+                TofuCertStore.sha256Fingerprint(peerCert)
+                    .equals(expectedServerFingerprint, ignoreCase = true)
+            }
+        }
+        return baseClient.newBuilder()
+            .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .hostnameVerifier(probeVerifier)
+            .build()
     }
 
     val sharedClient: OkHttpClient by lazy {

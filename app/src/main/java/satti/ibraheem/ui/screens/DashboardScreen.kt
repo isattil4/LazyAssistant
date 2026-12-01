@@ -3,11 +3,8 @@ package satti.ibraheem.ui.screens
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,21 +21,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,35 +50,33 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.dashboard.ConnectionStatusCard
-import satti.ibraheem.ui.components.dashboard.DisplayBrightnessCard
+import satti.ibraheem.ui.components.dashboard.DashboardControlCard
+import satti.ibraheem.ui.components.dashboard.DashboardEmptyOnboardingCard
+import satti.ibraheem.ui.components.dashboard.DemoShowcaseBanner
 import satti.ibraheem.ui.components.dashboard.DropIndicatorLine
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
 import satti.ibraheem.ui.components.dashboard.ReorderDragHandle
 import satti.ibraheem.ui.components.dashboard.SectionHeader
 import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
-import satti.ibraheem.ui.components.dashboard.SystemMediaCard
-import satti.ibraheem.ui.components.dashboard.SystemVolumeCard
-import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
+import satti.ibraheem.ui.components.dashboard.computeDropIndex
 import satti.ibraheem.ui.theme.LocalLazyAssColors
-import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.TextMutedDark
-import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
-import kotlin.math.abs
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     state: LazyAssUiState,
@@ -104,23 +96,77 @@ fun DashboardScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val useTwoColumns = maxWidth >= 680.dp && !isEditLayoutMode
+        val pullToRefreshState = rememberPullToRefreshState()
 
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = state.isManualRefreshing,
+            onRefresh = actions.onRefreshConnection,
+            state = pullToRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = state.isManualRefreshing,
+                    containerColor = PulseCardBgElevated,
+                    color = PulseCyan,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .testTag("dashboard_pull_to_refresh")
         ) {
+            val controlList = state.controlOrder
+            val controlRows = remember(controlList) { controlList.chunked(2) }
+            val dragIndex = remember(draggedElement, controlList) {
+                if (draggedElement != null) controlList.indexOf(draggedElement) else -1
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             if (hasNoProfiles) {
                 item(key = "dashboard_onboarding_hero") {
                     DashboardEmptyOnboardingCard(
                         isDark = isDark,
                         onScanQr = actions.onOpenQrScan,
-                        onManageComputers = actions.onNavigateToProfiles
+                        onManageComputers = actions.onNavigateToProfiles,
+                        onTryDemo = actions.onTryDemo
                     )
                 }
             } else {
+                // 0. Interactive Demo Showcase Control Deck
+                if (state.isSimulatedMode) {
+                    item(key = "demo_showcase_banner") {
+                        val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
+                        val vlcModeLabel = stringResource(
+                            when {
+                                !state.vlcStatus.isConnected -> R.string.common_offline
+                                state.vlcStatus.subtitleTracks.isEmpty() -> R.string.demo_vlc_music
+                                else -> R.string.demo_vlc_video
+                            }
+                        )
+                        val hasMonitors = state.displayBrightnessState.isSupported &&
+                            state.displayBrightnessState.monitors.isNotEmpty()
+                        DemoShowcaseBanner(
+                            isAdmin = isAdmin,
+                            isCompanionOnline = state.isCompanionOnline,
+                            vlcModeLabel = vlcModeLabel,
+                            hasMonitors = hasMonitors,
+                            onExitDemo = actions.onExitDemo,
+                            onToggleDemoRole = actions.onToggleDemoRole,
+                            onToggleDemoPcOnline = actions.onToggleDemoPcOnline,
+                            onCycleDemoVlc = actions.onCycleDemoVlc,
+                            onToggleDemoBrightnessSupported = actions.onToggleDemoBrightnessSupported,
+                            onTriggerDemoTimer = actions.onTriggerDemoTimer,
+                            onResetDemoSession = actions.onResetDemoSession
+                        )
+                    }
+                }
+
                 // 1. Connection Header & Status Card
                 item(key = "connection_status_card_section") {
                     ConnectionStatusCard(
@@ -128,7 +174,8 @@ fun DashboardScreen(
                         onRefresh = actions.onRefreshConnection,
                         onWakeOnLan = actions.onSendWakeOnLan,
                         onChangeTarget = actions.onNavigateToProfiles,
-                        onOpenDetails = actions.onOpenConnectionDetails
+                        onOpenDetails = actions.onOpenConnectionDetails,
+                        onFindMovedPc = actions.onFindMovedPc
                     )
                 }
 
@@ -137,6 +184,7 @@ fun DashboardScreen(
                     item(key = "shutdown_timer_banner") {
                         ShutdownTimerBanner(
                             secondsRemaining = state.scheduledShutdownSecondsRemaining,
+                            action = state.scheduledPowerAction,
                             onCancel = actions.onCancelShutdown
                         )
                     }
@@ -146,8 +194,10 @@ fun DashboardScreen(
                 item(key = "power_control_section") {
                     val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
                     SectionHeader(
-                        title = "POWER CONTROL",
-                        subtitle = if (isGuest) "Admin access required" else "Remote shutdown, hibernate, and session management",
+                        title = stringResource(R.string.dashboard_power_header),
+                        subtitle = stringResource(
+                            if (isGuest) R.string.dashboard_power_guest_sub else R.string.dashboard_power_admin_sub
+                        ),
                         isLocked = true,
                         dragHandle = null
                     )
@@ -173,7 +223,7 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "QUICK CONTROLS",
+                            text = stringResource(R.string.dashboard_quick_controls),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = PulseCyan,
                                 fontWeight = FontWeight.ExtraBold,
@@ -188,7 +238,7 @@ fun DashboardScreen(
                                 TextButton(
                                     onClick = actions.onResetControlOrder,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 40.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.RestartAlt,
@@ -198,7 +248,7 @@ fun DashboardScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Reset",
+                                        text = stringResource(R.string.common_reset),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = TextSecondaryDark,
                                             fontWeight = FontWeight.SemiBold
@@ -225,7 +275,7 @@ fun DashboardScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("toggle_edit_layout_button")
                             ) {
                                 Icon(
@@ -235,7 +285,9 @@ fun DashboardScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isEditLayoutMode) "Done" else "Edit Layout",
+                                    text = stringResource(
+                                        if (isEditLayoutMode) R.string.common_done else R.string.dashboard_edit_layout
+                                    ),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold
                                     )
@@ -246,10 +298,8 @@ fun DashboardScreen(
                 }
 
                 // 5. Control Elements (2-column adaptive grid on tablets when not editing; exact per-item height reorderable stack otherwise)
-                val controlList = state.controlOrder
                 if (useTwoColumns) {
-                    val rows = controlList.chunked(2)
-                    rows.forEachIndexed { rowIndex, pair ->
+                    controlRows.forEachIndexed { rowIndex, pair ->
                         item(key = "control_row_$rowIndex") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -285,7 +335,6 @@ fun DashboardScreen(
                     controlList.forEachIndexed { index, element ->
                         item(key = "control_item_${element.id}") {
                             val isBeingDragged = (draggedElement == element)
-                            val dragIndex = if (draggedElement != null) controlList.indexOf(draggedElement) else -1
 
                             // Shift neighbors by the dragged item's exact height + item spacing so different-sized cards align cleanly
                             val targetShiftY = when {
@@ -295,7 +344,7 @@ fun DashboardScreen(
                                 else -> 0f
                             }
 
-                            val animatedShiftY by animateFloatAsState(
+                            val animatedShiftYState = animateFloatAsState(
                                 targetValue = targetShiftY,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -316,7 +365,7 @@ fun DashboardScreen(
                                             shadowElevation = 16.dp.toPx()
                                             alpha = 0.94f
                                         } else {
-                                            translationY = animatedShiftY
+                                            translationY = animatedShiftYState.value
                                         }
                                     }
                                     .onSizeChanged { size ->
@@ -334,7 +383,7 @@ fun DashboardScreen(
                             ) {
                                 if (draggedElement != null && targetDropIndex == index && targetDropIndex < dragIndex) {
                                     DropIndicatorLine(
-                                        label = "DROP HERE (POSITION ${index + 1})",
+                                        label = stringResource(R.string.dashboard_drop_here, index + 1),
                                         modifier = Modifier.padding(bottom = 8.dp)
                                     )
                                 }
@@ -398,7 +447,7 @@ fun DashboardScreen(
 
                                 if (draggedElement != null && targetDropIndex == index && targetDropIndex > dragIndex) {
                                     DropIndicatorLine(
-                                        label = "DROP HERE (POSITION ${index + 1})",
+                                        label = stringResource(R.string.dashboard_drop_here, index + 1),
                                         modifier = Modifier.padding(top = 8.dp)
                                     )
                                 }
@@ -408,12 +457,13 @@ fun DashboardScreen(
                 }
             }
         }
+        }
     }
 
     pendingPowerAction?.let { action ->
         PowerConfirmationDialog(
             action = action,
-            pcName = state.selectedProfile?.name ?: "Target PC",
+            pcName = state.effectiveProfile?.name ?: stringResource(R.string.dashboard_target_pc_fallback),
             deviceRole = state.deviceRole,
             onConfirm = { delayMinutes ->
                 actions.onExecutePowerAction(action, delayMinutes)
@@ -422,200 +472,4 @@ fun DashboardScreen(
             onDismiss = { pendingPowerAction = null }
         )
     }
-}
-
-@Composable
-private fun DashboardEmptyOnboardingCard(
-    isDark: Boolean,
-    onScanQr: () -> Unit,
-    onManageComputers: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("dashboard_empty_onboarding_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = BorderStroke(1.dp, PulseBorder)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(PulseCyan.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Computer,
-                    contentDescription = null,
-                    tint = PulseCyan,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Connect Your PC",
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        color = TextPrimaryDark
-                    ),
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Launch Lazy Assistant Server on your computer, then scan its pairing QR code or search your local network to unlock power, audio, brightness, and VLC controls.",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = TextSecondaryDark,
-                        textAlign = TextAlign.Center
-                    )
-                )
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onScanQr,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseCyan,
-                        contentColor = if (isDark) Color.Black else Color.White
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("onboarding_scan_qr_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.QrCodeScanner,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scan Server QR Code", fontWeight = FontWeight.Bold)
-                }
-
-                OutlinedButton(
-                    onClick = onManageComputers,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("onboarding_manage_computers_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Radar,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scan LAN or Add Manually", fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            Text(
-                text = "Tip: You can also try Demo Simulator mode from Settings.",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = TextMutedDark,
-                    textAlign = TextAlign.Center
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun DashboardControlCard(
-    element: DashboardControlElement,
-    state: LazyAssUiState,
-    actions: DashboardActions
-) {
-    when (element) {
-        DashboardControlElement.SYSTEM_VOLUME -> {
-            SystemVolumeCard(
-                volume = state.systemAudio.volume,
-                isMuted = state.systemAudio.isMuted,
-                onVolumeChange = actions.onSetVolume,
-                onStepVolume = actions.onStepVolume,
-                onToggleMute = actions.onToggleMute
-            )
-        }
-
-        DashboardControlElement.UNIVERSAL_MEDIA -> {
-            SystemMediaCard(onAction = actions.onSystemMediaAction)
-        }
-
-        DashboardControlElement.DISPLAY_BRIGHTNESS -> {
-            DisplayBrightnessCard(
-                brightnessState = state.displayBrightnessState,
-                onBrightnessChange = actions.onSetBrightness,
-                onStepBrightness = actions.onStepBrightness,
-                onSelectMonitor = actions.onSelectBrightnessMonitor
-            )
-        }
-
-        DashboardControlElement.VLC_PLAYER -> {
-            VlcQuickPlayerCard(
-                state = state,
-                onTogglePlayPause = actions.onVlcTogglePlayPause,
-                onStop = actions.onVlcStop,
-                onNext = actions.onVlcNext,
-                onPrevious = actions.onVlcPrevious,
-                onSeekDelta = actions.onVlcSeekDelta,
-                onOpenFullVlc = actions.onNavigateToVlc
-            )
-        }
-    }
-}
-
-private fun computeDropIndex(
-    controlList: List<DashboardControlElement>,
-    fromIndex: Int,
-    dragOffsetY: Float,
-    itemHeights: Map<DashboardControlElement, Int>,
-    spacingPx: Float,
-    defaultHeightPx: Float
-): Int {
-    if (abs(dragOffsetY) < 12f) return fromIndex
-
-    var target = fromIndex
-    if (dragOffsetY > 0f) {
-        var remaining = dragOffsetY
-        for (i in (fromIndex + 1) until controlList.size) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    } else {
-        var remaining = -dragOffsetY
-        for (i in (fromIndex - 1) downTo 0) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    }
-    return target.coerceIn(0, controlList.size - 1)
 }

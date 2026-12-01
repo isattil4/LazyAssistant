@@ -1,14 +1,18 @@
 package satti.ibraheem.viewmodel
 
+import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.ConnectedClient
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.SystemAudioStatus
+import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.util.HapticIntensity
 
 data class UiNotification(
@@ -29,9 +33,16 @@ data class LazyAssUiState(
     val selectedProfile: PcProfile? = null,
     val isCompanionOnline: Boolean = false,
     val companionLatencyMs: Long? = null,
+    val companionServerVersion: String? = null,
+    val companionApiVersion: Int? = null,
+    val companionUpdateAvailable: CompanionUpdateInfo? = null,
+    val isCheckingCompanionUpdate: Boolean = false,
+    val lastCompanionUpdateCheckStatus: String? = null,
     val isVlcOnline: Boolean = false,
     val vlcLatencyMs: Long? = null,
     val isCheckingConnection: Boolean = false,
+    val isManualRefreshing: Boolean = false,
+    val isSearchingMovedPc: Boolean = false,
     val lastCheckedTimestamp: Long? = null,
     val connectionError: String? = null,
     val modeMismatchWarning: String? = null,
@@ -42,11 +53,15 @@ data class LazyAssUiState(
     val vlcStatus: VlcStatus = VlcStatus(),
     val vlcPlaylist: List<VlcPlaylistItem> = emptyList(),
     val isLoadingPlaylist: Boolean = false,
+    val vlcMediaBrowse: VlcMediaBrowseResult = VlcMediaBrowseResult(),
+    val isBrowsingVlcMedia: Boolean = false,
+    val isLaunchingVlc: Boolean = false,
     val selectedAudioTrackId: Int? = null,
     val selectedSubtitleTrackId: Int? = null,
     val isSimulatedMode: Boolean = false, // Defaults to false once configurations exist, unless user explicitly enabled
     val demoModeUserExplicitlyEnabled: Boolean = false,
     val scheduledShutdownSecondsRemaining: Int? = null,
+    val scheduledPowerAction: PowerAction = PowerAction.SHUTDOWN,
     val isExecutingAction: Boolean = false,
     val lastNotification: UiNotification? = null,
     // Haptic settings
@@ -79,6 +94,8 @@ data class LazyAssUiState(
     val connectedClients: List<ConnectedClient> = emptyList(),
     val stateVersion: Long = 0L,
     val isSseConnected: Boolean = false,
+    // Controls & Hardware Key Preferences
+    val volumeKeysControlRemote: Boolean = false,
     // Debug Mode & Logging
     val isDebugMode: Boolean = false,
     val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG,
@@ -95,4 +112,7 @@ data class LazyAssUiState(
 
     val primaryLatencyMs: Long?
         get() = companionLatencyMs ?: vlcLatencyMs
+
+    val effectiveProfile: PcProfile?
+        get() = selectedProfile ?: if (isSimulatedMode) DemoSimulationDefaults.demoProfile else null
 }

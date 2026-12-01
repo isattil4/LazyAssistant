@@ -238,7 +238,12 @@ internal fun QrCameraScannerBox(
                         )
                     } catch (e: Exception) {
                         previewView.post {
-                            onScanError("Camera initialization failed: ${e.message}")
+                            onScanError(
+                                ctx.getString(
+                                    satti.ibraheem.R.string.qr_scan_camera_init_error,
+                                    e.message ?: ""
+                                )
+                            )
                         }
                     }
                 }, ContextCompat.getMainExecutor(ctx))

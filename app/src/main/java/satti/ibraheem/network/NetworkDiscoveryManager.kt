@@ -5,11 +5,13 @@ import android.net.wifi.WifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import satti.ibraheem.model.DiscoveredPc
-import satti.ibraheem.model.OsType
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.util.CryptoUtil
+import satti.ibraheem.util.EncryptedDiscoveryProbe
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
@@ -18,7 +20,6 @@ class NetworkDiscoveryManager(private val context: Context) {
 
     companion object {
         const val DISCOVERY_PORT = 5001
-        const val DISCOVERY_PROBE_MESSAGE = "LAZYASS_DISCOVERY_PING"
     }
 
     private fun getBroadcastAddresses(): List<InetAddress> {
@@ -46,11 +47,12 @@ class NetworkDiscoveryManager(private val context: Context) {
         return broadcastList.distinct()
     }
 
-    suspend fun scanForPcs(
-        timeoutMs: Long = 3500L,
-        onPcFound: (DiscoveredPc) -> Unit = {}
-    ): List<DiscoveredPc> = withContext(Dispatchers.IO) {
-        val foundPcs = mutableMapOf<String, DiscoveredPc>()
+    suspend fun findMovedPairedPc(
+        profile: PcProfile,
+        timeoutMs: Long = 2400L
+    ): DiscoveredPc? = withContext(Dispatchers.IO) {
+        if (profile.discoveryKey.isBlank()) return@withContext null
+
         val wifiManager =
             context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         val multicastLock = wifiManager?.createMulticastLock("lazyass_multicast_lock")?.apply {
@@ -69,9 +71,10 @@ class NetworkDiscoveryManager(private val context: Context) {
                 soTimeout = 350
             }
 
-            val probeBytes = DISCOVERY_PROBE_MESSAGE.toByteArray(Charsets.UTF_8)
             val broadcastTargets = getBroadcastAddresses()
+            if (broadcastTargets.isEmpty()) return@withContext null
 
+            val sentProbes = mutableListOf<EncryptedDiscoveryProbe>()
             val startTime = System.currentTimeMillis()
             var lastProbeSent = 0L
 
@@ -80,12 +83,23 @@ class NetworkDiscoveryManager(private val context: Context) {
 
             while (isActive && System.currentTimeMillis() - startTime < timeoutMs) {
                 val now = System.currentTimeMillis()
-                // Periodically transmit UDP broadcast probe packets
-                if (now - lastProbeSent >= 1000L) {
+                if (now - lastProbeSent >= 900L) {
+                    val probe = CryptoUtil.buildEncryptedDiscoveryProbe(
+                        discoveryKeyHex = profile.discoveryKey,
+                        nowMs = now
+                    ) ?: return@withContext null
+                    sentProbes.add(probe)
+                    if (sentProbes.size > 4) {
+                        sentProbes.removeAt(0)
+                    }
                     for (target in broadcastTargets) {
                         try {
-                            val sendPacket =
-                                DatagramPacket(probeBytes, probeBytes.size, target, DISCOVERY_PORT)
+                            val sendPacket = DatagramPacket(
+                                probe.packetBytes,
+                                probe.packetBytes.size,
+                                target,
+                                DISCOVERY_PORT
+                            )
                             socket.send(sendPacket)
                         } catch (_: Exception) {
                         }
@@ -95,23 +109,48 @@ class NetworkDiscoveryManager(private val context: Context) {
 
                 try {
                     socket.receive(packet)
-                    val senderIp = packet.address?.hostAddress ?: continue
-                    val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-                    parseDiscoveredPc(text, senderIp)?.let { pc ->
-                        if (!foundPcs.containsKey(pc.ip)) {
-                            foundPcs[pc.ip] = pc
-                            withContext(Dispatchers.Main) {
-                                onPcFound(pc)
-                            }
+                    val senderAddr = packet.address ?: continue
+                    if (senderAddr.isAnyLocalAddress ||
+                        senderAddr.isLoopbackAddress ||
+                        senderAddr.isMulticastAddress
+                    ) {
+                        continue
+                    }
+                    val senderIp = senderAddr.hostAddress
+                        ?.substringBefore('%')
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() && it != "0.0.0.0" && it != "127.0.0.1" }
+                        ?: continue
+
+                    for (idx in sentProbes.indices.reversed()) {
+                        val probe = sentProbes[idx]
+                        val reply = CryptoUtil.parseEncryptedDiscoveryReply(
+                            packetBytes = packet.data,
+                            packetLength = packet.length,
+                            discoveryKeyHex = profile.discoveryKey,
+                            lookupId = probe.lookupId,
+                            expectedProbeNonce = probe.nonce,
+                            expectedServerId = profile.serverId
+                        )
+                        if (reply != null) {
+                            return@withContext DiscoveredPc(
+                                ip = senderIp,
+                                hostname = profile.name,
+                                osType = profile.osType,
+                                port = reply.port,
+                                isAuthenticated = true,
+                                subnetPrefixLength = reply.subnetPrefix,
+                                serverId = reply.serverId,
+                                useHttps = reply.useHttps
+                            )
                         }
                     }
                 } catch (_: SocketTimeoutException) {
-                    // Timeout expected when waiting for UDP datagrams
+                    // Timeout expected while waiting for unicast reply
                 } catch (_: Exception) {
                 }
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
         } finally {
             try {
                 socket?.close()
@@ -125,45 +164,95 @@ class NetworkDiscoveryManager(private val context: Context) {
             }
         }
 
-        foundPcs.values.toList()
+        null
     }
 
-    internal fun parseDiscoveredPc(payload: String, senderIp: String): DiscoveredPc? {
+    fun getActiveSubnetCandidateHosts(
+        subnetPrefixLengthHint: Int = 24,
+        excludeHost: String = ""
+    ): List<String> {
+        val candidates = linkedSetOf<String>()
         try {
-            val json = JSONObject(payload)
-            val service = json.optString("service", "").lowercase()
-            val app = json.optString("app", "")
-            val isRecognizedService = service == "lazyass" ||
-                service == "lazyassistant" ||
-                service == "deskpulse" ||
-                app.contains("Lazy Assistant", ignoreCase = true)
-            if (isRecognizedService) {
-                val explicitIp = json.optString("ip", "").trim()
-                val targetIp =
-                    if (explicitIp.isNotBlank() && explicitIp != "127.0.0.1") explicitIp else senderIp
-                val rawHostname = json.optString("hostname", json.optString("name", "")).trim()
-                val hostname = if (rawHostname.isNotBlank()) rawHostname else "PC ($targetIp)"
-                val osRaw = json.optString("os", "windows").lowercase()
-                val osType = when {
-                    osRaw.contains("mac") || osRaw.contains("darwin") -> OsType.MACOS
-                    osRaw.contains("linux") -> OsType.LINUX
-                    else -> OsType.WINDOWS
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                for (ifAddr in iface.interfaceAddresses) {
+                    val v4 = ifAddr.address as? Inet4Address ?: continue
+                    if (v4.isLoopbackAddress || v4.isLinkLocalAddress) continue
+                    val rawPrefix = ifAddr.networkPrefixLength.toInt()
+                    val effectivePrefix = if (rawPrefix in 16..30) {
+                        rawPrefix
+                    } else {
+                        subnetPrefixLengthHint.coerceIn(16, 30)
+                    }
+                    candidates.addAll(computeSubnetCandidateHosts(v4, effectivePrefix, excludeHost))
                 }
-                val port = json.optInt("port", 5000)
-                val authenticated = json.optBoolean("authenticated", false)
-                val e2ee = json.optBoolean("e2ee_enabled", false)
-
-                return DiscoveredPc(
-                    ip = targetIp,
-                    hostname = hostname,
-                    osType = osType,
-                    port = port,
-                    isAuthenticated = authenticated,
-                    isE2eeEnabled = e2ee
-                )
             }
         } catch (_: Exception) {
         }
-        return null
+        return candidates.toList()
+    }
+
+    internal fun computeSubnetCandidateHosts(
+        localIp: Inet4Address,
+        subnetPrefixLength: Int,
+        excludeHost: String = ""
+    ): List<String> {
+        val addrBytes = localIp.address
+        val localInt = ((addrBytes[0].toInt() and 0xFF) shl 24) or
+            ((addrBytes[1].toInt() and 0xFF) shl 16) or
+            ((addrBytes[2].toInt() and 0xFF) shl 8) or
+            (addrBytes[3].toInt() and 0xFF)
+
+        // Cap scan span to at most a /24 neighborhood around localIp (up to 253 hosts)
+        val effectivePrefix = subnetPrefixLength.coerceIn(24, 30)
+        val hostBits = 32 - effectivePrefix
+        val blockSize = 1 shl hostBits
+        if (blockSize <= 2) return emptyList()
+
+        val mask = -1 shl hostBits
+        val network = localInt and mask
+        val broadcast = network or (blockSize - 1)
+        val excludeInt = parseIpv4IntOrNull(excludeHost)
+
+        val candidateInts = ArrayList<Int>(blockSize)
+        for (offset in 1 until blockSize - 1) {
+            val ipInt = network + offset
+            if (ipInt != localInt && ipInt != network && ipInt != broadcast && ipInt != excludeInt) {
+                candidateInts.add(ipInt)
+            }
+        }
+
+        // Prioritize DHCP router-adjacent low leases (.2..60) and addresses close to the phone's IP
+        candidateInts.sortWith(
+            compareBy<Int>(
+                { ipInt ->
+                    val lastOctet = ipInt and 0xFF
+                    when {
+                        lastOctet in 2..60 -> 0
+                        kotlin.math.abs(ipInt - localInt) <= 32 -> 1
+                        else -> 2
+                    }
+                },
+                { ipInt -> kotlin.math.abs(ipInt - localInt) }
+            )
+        )
+        return candidateInts.map { ipInt ->
+            "${(ipInt ushr 24) and 0xFF}.${(ipInt ushr 16) and 0xFF}.${(ipInt ushr 8) and 0xFF}.${ipInt and 0xFF}"
+        }
+    }
+
+    private fun parseIpv4IntOrNull(ip: String): Int? {
+        if (ip.isBlank()) return null
+        val parts = ip.trim().split('.')
+        if (parts.size != 4) return null
+        var acc = 0
+        for (part in parts) {
+            val octet = part.toIntOrNull() ?: return null
+            if (octet !in 0..255) return null
+            acc = (acc shl 8) or octet
+        }
+        return acc
     }
 }

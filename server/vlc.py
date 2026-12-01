@@ -1,400 +1,92 @@
-import base64
+# VLC Media Player shared SSE polling broker and unified module facade for desktop, state, end-action, and media submodules.
 import http.client
 import json
-import os
 import queue
-import re
-import secrets
-import shutil
-import socket
 import threading
 import time
-import urllib.parse
 
-from flask import has_request_context, request
-
-from server.config import (
-    OS_NAME,
-    _check_output_quiet,
-    load_settings,
-    runtime_state,
-    save_settings,
+from server.config import runtime_state
+from server.vlc_desktop import (  # noqa: F401
+    _VLC_INSTALLED_CACHE,
+    _VLC_INSTALLED_LOCK,
+    _VLC_INSTANCE_CACHE,
+    _VLC_INSTANCE_CACHE_TTL,
+    _VLC_INSTANCE_LOCK,
+    _bring_vlc_window_to_front_windows,
+    _collect_vlc_pids,
+    _count_vlc_processes_and_owner,
+    _find_vlc_executable,
+    attach_vlc_instance_metadata,
+    autoconfig_vlc_lua_http,
+    bring_vlc_window_to_front,
+    check_vlc_http_running,
+    check_vlc_installed,
+    get_vlc_instance_info,
+    get_vlcrc_path,
+    invalidate_vlc_caches,
+    is_vlc_process_running,
+    launch_vlc,
 )
-
-# =============================================================================
-# VLC Detection, Configuration & Shared Event Broker
-# =============================================================================
-
-_VLC_INSTALLED_CACHE = {"value": None, "ts": 0.0}
-_VLC_INSTALLED_LOCK = threading.Lock()
-
-
-def check_vlc_installed(force=False):
-    with _VLC_INSTALLED_LOCK:
-        now = time.monotonic()
-        if not force and _VLC_INSTALLED_CACHE["value"] is not None and (now - _VLC_INSTALLED_CACHE["ts"]) < 15.0:
-            return _VLC_INSTALLED_CACHE["value"]
-
-        found = False
-        if "windows" in OS_NAME:
-            for p in (
-                r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-                r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
-            ):
-                if os.path.exists(p):
-                    found = True
-                    break
-            if not found and shutil.which("vlc"):
-                found = True
-        elif "darwin" in OS_NAME:
-            found = os.path.exists("/Applications/VLC.app") or bool(shutil.which("vlc"))
-        else:
-            found = bool(shutil.which("vlc"))
-
-        _VLC_INSTALLED_CACHE["value"] = found
-        _VLC_INSTALLED_CACHE["ts"] = now
-        return found
-
-
-def check_vlc_http_running(port=8080):
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.6)
-            return s.connect_ex(("127.0.0.1", int(port))) == 0
-    except Exception:
-        return False
-
-
-def get_vlcrc_path():
-    if "windows" in OS_NAME:
-        appdata = os.environ.get("APPDATA")
-        if appdata:
-            return os.path.join(appdata, "vlc", "vlcrc")
-        return os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "vlc", "vlcrc")
-    if "darwin" in OS_NAME:
-        return os.path.expanduser("~/Library/Preferences/org.videolan.vlc/vlcrc")
-    return os.path.expanduser("~/.config/vlc/vlcrc")
-
-
-def is_vlc_process_running():
-    try:
-        if "windows" in OS_NAME:
-            out = _check_output_quiet(["tasklist", "/FI", "IMAGENAME eq vlc.exe"], timeout=2.5)
-            return "vlc.exe" in out.lower()
-        out = _check_output_quiet(["pgrep", "-x", "vlc"], timeout=2.5)
-        return bool(out.strip())
-    except Exception:
-        return False
-
-
-def autoconfig_vlc_lua_http(custom_password=None, port=8080):
-    port = max(1, min(65535, int(port)))
-    password = custom_password or secrets.token_hex(6)
-    vlcrc_path = get_vlcrc_path()
-    os.makedirs(os.path.dirname(vlcrc_path), exist_ok=True)
-
-    lines = []
-    if os.path.exists(vlcrc_path):
-        try:
-            with open(vlcrc_path, "r", encoding="utf-8", errors="ignore") as f:
-                lines = f.readlines()
-        except Exception:
-            lines = []
-
-    has_extraintf = False
-    has_password = False
-    has_port = False
-    new_lines = []
-
-    for line in lines:
-        stripped = line.strip()
-        if re.match(r"^#?\s*extraintf\s*=", stripped, re.IGNORECASE):
-            new_lines.append("extraintf=http\n")
-            has_extraintf = True
-        elif re.match(r"^#?\s*http-password\s*=", stripped, re.IGNORECASE):
-            new_lines.append(f"http-password={password}\n")
-            has_password = True
-        elif re.match(r"^#?\s*http-port\s*=", stripped, re.IGNORECASE):
-            new_lines.append(f"http-port={port}\n")
-            has_port = True
-        else:
-            new_lines.append(line)
-
-    if not has_extraintf or not has_password or not has_port:
-        new_lines.append("\n# --- Added automatically by Lazy Assistant Universal Server ---\n")
-        if not has_extraintf:
-            new_lines.append("extraintf=http\n")
-        if not has_password:
-            new_lines.append(f"http-password={password}\n")
-        if not has_port:
-            new_lines.append(f"http-port={port}\n")
-
-    with open(vlcrc_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
-
-    runtime_state.set_vlc_config(port, password)
-    st = load_settings()
-    st["vlc_password"] = password
-    st["vlc_port"] = port
-    st["vlc_skipped"] = False
-    save_settings(st)
-
-    running = is_vlc_process_running()
-    return password, port, vlcrc_path, running
-
-
-def _resolve_vlc_target(params=None, port=None, password=None):
-    default_port, default_pass = runtime_state.get_vlc_config()
-    req_headers = request.headers if has_request_context() else {}
-
-    raw_port = (
-        port
-        or req_headers.get("X-VLC-Port")
-        or (params.get("vlc_port") if params else None)
-        or default_port
-    )
-    try:
-        vlc_port = max(1, min(65535, int(raw_port)))
-    except Exception:
-        vlc_port = default_port or 8080
-
-    if password is not None:
-        vlc_pass = str(password)
-    else:
-        hdr_pass = req_headers.get("X-VLC-Password")
-        param_pass = params.get("vlc_password") if params else None
-        vlc_pass = hdr_pass if hdr_pass is not None else (param_pass if param_pass is not None else default_pass)
-
-    return vlc_port, str(vlc_pass or "")
-
-
-def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
-    query = ""
-    if params:
-        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
-        if filtered:
-            query = "?" + urllib.parse.urlencode(filtered)
-
-    headers = {}
-    if vlc_pass:
-        auth_bytes = f":{vlc_pass}".encode("utf-8")
-        headers["Authorization"] = f"Basic {base64.b64encode(auth_bytes).decode('ascii')}"
-
-    path = f"/requests/{subpath}{query}"
-    own_conn = conn is None
-    try:
-        if own_conn:
-            conn = http.client.HTTPConnection("127.0.0.1", vlc_port, timeout=3.5)
-        conn.request("GET", path, headers=headers)
-        resp = conn.getresponse()
-        status = resp.status
-        body = resp.read().decode("utf-8", errors="replace")
-        if status >= 400:
-            return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
-        try:
-            return json.loads(body), status
-        except Exception:
-            return {"raw": body}, status
-    except Exception as e:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-        return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({e})"}, 502
-    finally:
-        if own_conn and conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-
-def _proxy_to_vlc(subpath, params=None, port=None, password=None):
-    vlc_port, vlc_pass = _resolve_vlc_target(params=params, port=port, password=password)
-    return _fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
-
-
-_vlc_runtime_lock = threading.Lock()
-_vlc_runtime_state = {}
-
-
-def _vlc_media_key(data):
-    if not isinstance(data, dict):
-        return ("", "", 0)
-    meta = data.get("information", {}).get("category", {}).get("meta", {})
-    if not isinstance(meta, dict):
-        meta = {}
-    filename = str(meta.get("filename", "") or "")
-    title = str(meta.get("title", "") or data.get("title", "") or "")
-    try:
-        length = int(data.get("length", 0) or 0)
-    except Exception:
-        length = 0
-    return (filename, title, length)
-
-
-def _get_vlc_runtime_entry(vlc_port):
-    port_key = int(vlc_port)
-    entry = _vlc_runtime_state.get(port_key)
-    if entry is None:
-        entry = {
-            "media_key": None,
-            "audio_track": None,
-            "subtitle_track": None,
-            "sub_text_scale": 100,
-        }
-        _vlc_runtime_state[port_key] = entry
-    return entry
-
-
-def _apply_vlc_runtime_state(vlc_port, data):
-    if not isinstance(data, dict):
-        return data
-    media_key = _vlc_media_key(data)
-    with _vlc_runtime_lock:
-        entry = _get_vlc_runtime_entry(vlc_port)
-        if entry["media_key"] is not None and entry["media_key"] != media_key:
-            entry["audio_track"] = None
-            entry["subtitle_track"] = None
-        entry["media_key"] = media_key
-
-        if "audio_track" in data and data["audio_track"] is not None:
-            try:
-                entry["audio_track"] = int(data["audio_track"])
-            except Exception:
-                pass
-        elif entry["audio_track"] is not None:
-            data["audio_track"] = entry["audio_track"]
-
-        if "subtitle_track" in data and data["subtitle_track"] is not None:
-            try:
-                entry["subtitle_track"] = int(data["subtitle_track"])
-            except Exception:
-                pass
-        elif entry["subtitle_track"] is not None:
-            data["subtitle_track"] = entry["subtitle_track"]
-
-        if "sub_text_scale" in data and data["sub_text_scale"] is not None:
-            try:
-                entry["sub_text_scale"] = max(10, min(500, int(data["sub_text_scale"])))
-            except Exception:
-                pass
-        else:
-            data["sub_text_scale"] = entry["sub_text_scale"]
-    return data
-
-
-def _record_vlc_command(vlc_port, req_params, data=None):
-    cmd = str((req_params or {}).get("command", "") or "").strip()
-    val = (req_params or {}).get("val")
-    media_key = _vlc_media_key(data) if isinstance(data, dict) else None
-    with _vlc_runtime_lock:
-        entry = _get_vlc_runtime_entry(vlc_port)
-        if media_key is not None:
-            if entry["media_key"] is not None and entry["media_key"] != media_key:
-                entry["audio_track"] = None
-                entry["subtitle_track"] = None
-            entry["media_key"] = media_key
-
-        if cmd == "audio_track" and val is not None:
-            try:
-                entry["audio_track"] = int(val)
-            except Exception:
-                pass
-        elif cmd == "subtitle_track" and val is not None:
-            try:
-                entry["subtitle_track"] = int(val)
-            except Exception:
-                pass
-        elif cmd == "key" and val is not None:
-            val_s = str(val).strip()
-            if val_s == "subtitle-text-scale-normal":
-                entry["sub_text_scale"] = 100
-            elif val_s == "subtitle-text-scale-up":
-                entry["sub_text_scale"] = min(500, int(entry["sub_text_scale"]) + 10)
-            elif val_s == "subtitle-text-scale-down":
-                entry["sub_text_scale"] = max(10, int(entry["sub_text_scale"]) - 10)
-
-
-def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
-    try:
-        target = max(10, min(500, int(target_percent)))
-    except Exception:
-        target = 100
-
-    conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=3.5)
-
-    def send_with_reconnect(params):
-        nonlocal conn
-        data_res, status_code = _fetch_vlc_http(
-            "status.json",
-            params=params,
-            vlc_port=vlc_port,
-            vlc_pass=vlc_pass,
-            conn=conn,
-        )
-        if status_code == 502:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=3.5)
-            data_res, status_code = _fetch_vlc_http(
-                "status.json",
-                params=params,
-                vlc_port=vlc_port,
-                vlc_pass=vlc_pass,
-                conn=conn,
-            )
-        return data_res, status_code
-
-    try:
-        # Reset cleanly to 100% first using a single persistent HTTPConnection
-        data, code = send_with_reconnect({"command": "key", "val": "subtitle-text-scale-normal"})
-        if code >= 400:
-            return data, code
-
-        steps = int(round((target - 100) / 10.0))
-        if steps != 0:
-            step_key = "subtitle-text-scale-up" if steps > 0 else "subtitle-text-scale-down"
-            for _ in range(min(40, abs(steps))):
-                time.sleep(0.02)
-                data, code = send_with_reconnect({"command": "key", "val": step_key})
-                if code >= 400:
-                    break
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    with _vlc_runtime_lock:
-        entry = _get_vlc_runtime_entry(vlc_port)
-        entry["sub_text_scale"] = target
-
-    if isinstance(data, dict):
-        _apply_vlc_runtime_state(vlc_port, data)
-    return data, code
-
-
-def _vlc_stream_signature(data):
-    category = data.get("information", {}).get("category", {}) if isinstance(data, dict) else {}
-    if not isinstance(category, dict):
-        return ()
-    sig = []
-    for k in sorted(category.keys()):
-        if k.lower().startswith("stream"):
-            v = category.get(k)
-            if isinstance(v, dict):
-                sig.append(
-                    (
-                        k,
-                        tuple(sorted((str(sk), str(sv)) for sk, sv in v.items())),
-                    )
-                )
-    return tuple(sig)
+from server.vlc_end_action import (  # noqa: F401
+    VALID_VLC_END_ACTIONS,
+    VALID_VLC_END_MODES,
+    _compute_repeat_loop_warning,
+    _emit_vlc_end_action_update,
+    _evaluate_vlc_end_action,
+    _execute_vlc_end_power_action,
+    _run_end_action_countdown,
+    _vlc_end_action_lock,
+    _vlc_end_action_state,
+    _vlc_end_countdown_gen,
+    arm_vlc_end_action,
+    attach_vlc_end_action_metadata,
+    cancel_vlc_end_action,
+    get_vlc_end_action_state,
+    is_vlc_end_action_armed_for_port,
+)
+from server.vlc_media import (  # noqa: F401
+    ALLOWED_STREAM_SCHEMES,
+    MAX_RECENT_MEDIA_ITEMS,
+    MEDIA_EXTENSIONS,
+    _FOLDER_PICK_LOCK,
+    _pick_folder_via_tk_subprocess,
+    _resolve_safe_media_path,
+    add_allowed_media_folder,
+    browse_allowed_media,
+    get_allowed_media_folders,
+    get_recent_media,
+    normalize_stream_url,
+    open_media_or_stream,
+    pick_media_folder_dialog,
+    record_recent_media,
+    remove_allowed_media_folder,
+    remove_recent_media,
+)
+from server.vlc_state import (  # noqa: F401
+    _CROP_CYCLE_LABELS,
+    _VLC_CONN_POOLS,
+    _VLC_POOL_LOCK,
+    _VLC_POOL_MAX_PER_PORT,
+    _apply_vlc_runtime_state,
+    _borrow_vlc_conn,
+    _execute_vlc_aspect_ratio,
+    _execute_vlc_crop_reset,
+    _execute_vlc_delay_ms,
+    _execute_vlc_subtitle_scale,
+    _fetch_vlc_binary,
+    _fetch_vlc_http,
+    _get_vlc_runtime_entry,
+    _proxy_to_vlc,
+    _record_vlc_command,
+    _reset_vlc_media_fields_unlocked,
+    _resolve_vlc_target,
+    _return_vlc_conn,
+    _set_tcp_nodelay,
+    _vlc_media_key,
+    _vlc_runtime_lock,
+    _vlc_runtime_state,
+    _vlc_stream_signature,
+)
 
 
 class VlcEventBroker:
@@ -404,22 +96,41 @@ class VlcEventBroker:
         self._lock = threading.Lock()
         self._channels = {}
 
-    def subscribe(self, vlc_port, vlc_pass):
+    def _ensure_channel_unlocked(self, vlc_port, vlc_pass):
         key = (int(vlc_port), str(vlc_pass or ""))
+        ch = self._channels.get(key)
+        if ch is None:
+            ch = {
+                "subscribers": [],
+                "last_snapshot": None,
+                "running": True,
+                "wake_event": threading.Event(),
+            }
+            self._channels[key] = ch
+            t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
+            ch["thread"] = t
+            t.start()
+        return key, ch
+
+    def ensure_watching(self, vlc_port, vlc_pass=""):
+        with self._lock:
+            _, ch = self._ensure_channel_unlocked(vlc_port, vlc_pass)
+            ch["wake_event"].set()
+
+    def cleanup_unsubscribed_for_port(self, vlc_port):
+        target_port = int(vlc_port)
+        with self._lock:
+            for (port, _), ch in list(self._channels.items()):
+                if port == target_port:
+                    if not ch["subscribers"] and not is_vlc_end_action_armed_for_port(port):
+                        ch["running"] = False
+                        self._channels.pop((port, _), None)
+                    ch["wake_event"].set()
+
+    def subscribe(self, vlc_port, vlc_pass):
         q = queue.Queue(maxsize=25)
         with self._lock:
-            ch = self._channels.get(key)
-            if ch is None:
-                ch = {
-                    "subscribers": [],
-                    "last_snapshot": None,
-                    "running": True,
-                    "wake_event": threading.Event(),
-                }
-                self._channels[key] = ch
-                t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
-                ch["thread"] = t
-                t.start()
+            key, ch = self._ensure_channel_unlocked(vlc_port, vlc_pass)
             ch["subscribers"].append(q)
             last_snap = ch.get("last_snapshot")
         if last_snap is not None:
@@ -436,7 +147,7 @@ class VlcEventBroker:
                 return
             if q in ch["subscribers"]:
                 ch["subscribers"].remove(q)
-            if not ch["subscribers"]:
+            if not ch["subscribers"] and not is_vlc_end_action_armed_for_port(key[0]):
                 ch["running"] = False
                 ch["wake_event"].set()
                 self._channels.pop(key, None)
@@ -484,13 +195,24 @@ class VlcEventBroker:
         last_sub = None
         last_sub_scale = None
         last_stream_sig = None
+        last_instance_count = None
+        last_instance_warning = None
+        last_random = None
+        last_repeat = None
+        last_loop = None
+        last_artwork = None
+        last_av_tools_sig = None
+        last_end_action_sig = None
         last_push_time = 0.0
         conn = None
 
         try:
-            while True:
+            while not runtime_state.shutdown_event.is_set():
                 with self._lock:
-                    if not ch["running"] or not ch["subscribers"]:
+                    keep_alive = bool(ch["subscribers"]) or is_vlc_end_action_armed_for_port(vlc_port)
+                    if not ch["running"] or not keep_alive:
+                        ch["running"] = False
+                        self._channels.pop(key, None)
                         break
 
                 if conn is None:
@@ -507,6 +229,9 @@ class VlcEventBroker:
 
                 if code == 200 and isinstance(data, dict):
                     _apply_vlc_runtime_state(vlc_port, data)
+                    attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
+                    _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=True)
+                    attach_vlc_end_action_metadata(data)
                     curr_state = data.get("state")
                     curr_title = (
                         data.get("information", {}).get("category", {}).get("meta", {}).get("title")
@@ -519,23 +244,67 @@ class VlcEventBroker:
                     curr_sub = data.get("subtitle_track")
                     curr_sub_scale = data.get("sub_text_scale")
                     curr_stream_sig = _vlc_stream_signature(data)
+                    curr_instance_count = data.get("vlc_instance_count", 0)
+                    curr_instance_warning = data.get("vlc_instance_warning", "")
+                    curr_random = bool(data.get("random", False))
+                    curr_repeat = bool(data.get("repeat", False))
+                    curr_loop = bool(data.get("loop", False))
+                    curr_artwork = str(
+                        data.get("information", {}).get("category", {}).get("meta", {}).get("artwork_url", "")
+                        or data.get("artwork_url", "")
+                        or ""
+                    )
+                    curr_av_tools_sig = (
+                        data.get("audio_delay_ms"),
+                        data.get("subtitle_delay_ms"),
+                        data.get("aspect_ratio"),
+                        data.get("crop_ratio"),
+                    )
+                    curr_end_action = data.get("end_action") or {}
+                    curr_end_action_sig = (
+                        curr_end_action.get("armed"),
+                        curr_end_action.get("action"),
+                        curr_end_action.get("mode"),
+                        curr_end_action.get("countdown_remaining"),
+                        curr_end_action.get("warning"),
+                    )
 
                     elapsed = now - last_push_time if last_push_time > 0 else 0
                     expected_time = (last_time + int(elapsed)) if last_state == "playing" else last_time
                     time_jump = abs(curr_time - expected_time) >= 3 if last_time >= 0 else True
 
                     state_changed = curr_state != last_state
-                    track_changed = curr_title != last_title or curr_length != last_length
+                    track_changed = curr_title != last_title or curr_length != last_length or curr_artwork != last_artwork
                     vol_changed = curr_vol != last_volume
                     streams_changed = (
                         curr_audio != last_audio
                         or curr_sub != last_sub
                         or curr_sub_scale != last_sub_scale
                         or curr_stream_sig != last_stream_sig
+                        or curr_av_tools_sig != last_av_tools_sig
+                    )
+                    instances_changed = (
+                        curr_instance_count != last_instance_count
+                        or curr_instance_warning != last_instance_warning
+                    )
+                    end_action_changed = (
+                        curr_random != last_random
+                        or curr_repeat != last_repeat
+                        or curr_loop != last_loop
+                        or curr_end_action_sig != last_end_action_sig
                     )
                     first_push = last_push_time == 0.0
 
-                    if first_push or state_changed or track_changed or vol_changed or streams_changed or time_jump:
+                    if (
+                        first_push
+                        or state_changed
+                        or track_changed
+                        or vol_changed
+                        or streams_changed
+                        or instances_changed
+                        or end_action_changed
+                        or time_jump
+                    ):
                         last_state = curr_state
                         last_title = curr_title
                         last_length = curr_length
@@ -545,12 +314,39 @@ class VlcEventBroker:
                         last_sub = curr_sub
                         last_sub_scale = curr_sub_scale
                         last_stream_sig = curr_stream_sig
+                        last_av_tools_sig = curr_av_tools_sig
+                        last_instance_count = curr_instance_count
+                        last_instance_warning = curr_instance_warning
+                        last_random = curr_random
+                        last_repeat = curr_repeat
+                        last_loop = curr_loop
+                        last_artwork = curr_artwork
+                        last_end_action_sig = curr_end_action_sig
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data))
                 else:
-                    if last_state != "offline":
+                    inst_info = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=False)
+                    curr_instance_count = inst_info["vlc_instance_count"]
+                    curr_instance_warning = inst_info["vlc_instance_warning"]
+                    curr_end_action = get_vlc_end_action_state()
+                    curr_end_action_sig = (
+                        curr_end_action.get("armed"),
+                        curr_end_action.get("action"),
+                        curr_end_action.get("mode"),
+                        curr_end_action.get("countdown_remaining"),
+                        curr_end_action.get("warning"),
+                    )
+                    if (
+                        last_state != "offline"
+                        or curr_instance_count != last_instance_count
+                        or curr_instance_warning != last_instance_warning
+                        or curr_end_action_sig != last_end_action_sig
+                    ):
                         last_state = "offline"
                         last_time = -1
+                        last_instance_count = curr_instance_count
+                        last_instance_warning = curr_instance_warning
+                        last_end_action_sig = curr_end_action_sig
                         last_push_time = now
                         err_msg = data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"
                         err_dict = {
@@ -558,8 +354,15 @@ class VlcEventBroker:
                             "time": 0,
                             "length": 0,
                             "volume": 0,
-                            "error": err_msg,
+                            "vlc_offline": True,
+                            "vlc_installed": check_vlc_installed(),
+                            "vlc_port": inst_info["vlc_port"],
+                            "vlc_instance_count": curr_instance_count,
+                            "end_action": curr_end_action,
+                            "error": curr_instance_warning or err_msg,
                         }
+                        if curr_instance_warning:
+                            err_dict["vlc_instance_warning"] = curr_instance_warning
                         self._broadcast(ch, json.dumps(err_dict))
 
                 ch["wake_event"].wait(timeout=0.5)

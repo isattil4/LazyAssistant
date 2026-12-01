@@ -4,10 +4,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.PcSystemRepository
+import satti.ibraheem.data.PowerScheduleRepository
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
 
@@ -15,6 +18,7 @@ internal class SystemControlCoordinator(
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<LazyAssUiState>,
     private val systemRepo: PcSystemRepository,
+    private val powerScheduleRepo: PowerScheduleRepository,
     private val onIncrementStateVersion: () -> Unit,
     private val onHandleRejectionError: (String?) -> Unit,
     private val onTriggerClickHaptic: () -> Unit,
@@ -22,14 +26,32 @@ internal class SystemControlCoordinator(
     private val onTriggerSliderTickHaptic: () -> Unit,
     private val onTriggerSuccessHaptic: () -> Unit,
     private val onTriggerErrorHaptic: () -> Unit,
-    private val onShowNotification: (String, Boolean) -> Unit
+    private val onShowNotification: (String, Boolean) -> Unit,
+    private val onWakeOnLanSent: () -> Unit = {}
 ) {
-    private var timerJob: Job? = null
     private var volumeJob: Job? = null
     private var brightnessJob: Job? = null
 
+    init {
+        scope.launch {
+            powerScheduleRepo.scheduledState.collectLatest { sched ->
+                uiState.update {
+                    it.copy(
+                        scheduledShutdownSecondsRemaining = sched.secondsRemaining,
+                        scheduledPowerAction = sched.action
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resolveEffectiveProfile(): PcProfile? {
+        return uiState.value.selectedProfile
+            ?: if (uiState.value.isSimulatedMode) DemoSimulationDefaults.demoProfile else null
+    }
+
     fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) {
-        val profile = uiState.value.selectedProfile ?: return
+        val profile = resolveEffectiveProfile() ?: return
         val delaySec = delayMinutes * 60
         onTriggerPowerHaptic()
 
@@ -41,7 +63,7 @@ internal class SystemControlCoordinator(
                 uiState.update { it.copy(isExecutingAction = false) }
                 onTriggerSuccessHaptic()
                 if (delaySec > 0) {
-                    startShutdownTimer(delaySec)
+                    startShutdownTimer(action, delaySec)
                     onShowNotification("${action.title} scheduled in $delayMinutes minute(s) [Simulated]", false)
                 } else {
                     onShowNotification("${action.title} executed successfully! [Simulated]", false)
@@ -54,7 +76,7 @@ internal class SystemControlCoordinator(
 
             result.onSuccess { msg ->
                 onTriggerSuccessHaptic()
-                if (delaySec > 0) startShutdownTimer(delaySec)
+                if (delaySec > 0) startShutdownTimer(action, delaySec)
                 onShowNotification(msg, false)
             }.onFailure { err ->
                 onTriggerErrorHaptic()
@@ -68,18 +90,12 @@ internal class SystemControlCoordinator(
     }
 
     fun cancelScheduledShutdown() {
-        val profile = uiState.value.selectedProfile ?: return
+        val profile = resolveEffectiveProfile() ?: return
+        val isSimulated = uiState.value.isSimulatedMode
         onTriggerClickHaptic()
-        timerJob?.cancel()
-        uiState.update { it.copy(scheduledShutdownSecondsRemaining = null) }
 
         scope.launch {
-            if (uiState.value.isSimulatedMode) {
-                onTriggerSuccessHaptic()
-                onShowNotification("Scheduled shutdown cancelled [Simulated]", false)
-                return@launch
-            }
-            val res = systemRepo.cancelScheduledShutdown(profile)
+            val res = powerScheduleRepo.cancelFromUi(profile, isSimulated)
             res.onSuccess { msg ->
                 onTriggerSuccessHaptic()
                 onShowNotification(msg, false)
@@ -91,31 +107,53 @@ internal class SystemControlCoordinator(
         }
     }
 
-    private fun startShutdownTimer(initialSeconds: Int) {
-        timerJob?.cancel()
-        uiState.update { it.copy(scheduledShutdownSecondsRemaining = initialSeconds) }
-        timerJob = scope.launch {
-            var remaining = initialSeconds
-            while (remaining > 0 && isActive) {
-                delay(1000)
-                remaining -= 1
-                uiState.update { it.copy(scheduledShutdownSecondsRemaining = remaining) }
-            }
-            if (remaining <= 0) {
-                uiState.update { it.copy(scheduledShutdownSecondsRemaining = null) }
-                onShowNotification("Shutdown timer expired - PC powering down", false)
-            }
-        }
+    fun syncScheduledTimerFromSse(action: PowerAction, delaySeconds: Int) {
+        if (delaySeconds <= 0) return
+        startShutdownTimer(action, delaySeconds)
     }
 
-    fun setSystemVolume(newVolume: Int) {
+    fun clearLocalTimer() {
+        powerScheduleRepo.clearLocalTimer()
+    }
+
+    private fun startShutdownTimer(action: PowerAction, initialSeconds: Int) {
+        val profile = resolveEffectiveProfile()
+        val isSimulated = uiState.value.isSimulatedMode
+        powerScheduleRepo.startScheduledTimer(
+            action = action,
+            initialSeconds = initialSeconds,
+            profile = profile,
+            isSimulated = isSimulated,
+            onPreExpirationWarning = {
+                scope.launch {
+                    onTriggerPowerHaptic()
+                    onShowNotification("${action.title} in 1 minute — tap Cancel to abort", true)
+                }
+            },
+            onExpired = {
+                scope.launch {
+                    onShowNotification(expiredMessageFor(action), false)
+                }
+            }
+        )
+    }
+
+    private fun expiredMessageFor(action: PowerAction): String = when (action) {
+        PowerAction.RESTART -> "Restart timer expired - PC restarting"
+        PowerAction.SHUTDOWN -> "Shutdown timer expired - PC powering down"
+        else -> "${action.title} timer expired"
+    }
+
+    fun setSystemVolume(newVolume: Int, triggerHaptic: Boolean = true) {
         val clamped = newVolume.coerceIn(0, 100)
         onIncrementStateVersion()
-        onTriggerSliderTickHaptic()
+        if (triggerHaptic) {
+            onTriggerSliderTickHaptic()
+        }
         uiState.update { it.copy(systemAudio = it.systemAudio.copy(volume = clamped, isMuted = false)) }
 
-        val profile = uiState.value.selectedProfile ?: return
         if (uiState.value.isSimulatedMode) return
+        val profile = resolveEffectiveProfile() ?: return
 
         volumeJob?.cancel()
         volumeJob = scope.launch {
@@ -128,9 +166,8 @@ internal class SystemControlCoordinator(
         }
     }
 
-    fun stepSystemVolume(delta: Int) {
-        onTriggerClickHaptic()
-        setSystemVolume(uiState.value.systemAudio.volume + delta)
+    fun stepSystemVolume(delta: Int, triggerHaptic: Boolean = true) {
+        setSystemVolume(uiState.value.systemAudio.volume + delta, triggerHaptic = triggerHaptic)
     }
 
     fun toggleSystemMute() {
@@ -139,8 +176,8 @@ internal class SystemControlCoordinator(
         val newMute = !uiState.value.systemAudio.isMuted
         uiState.update { it.copy(systemAudio = it.systemAudio.copy(isMuted = newMute)) }
 
-        val profile = uiState.value.selectedProfile ?: return
         if (uiState.value.isSimulatedMode) return
+        val profile = resolveEffectiveProfile() ?: return
 
         scope.launch {
             systemRepo.toggleMute(profile, newMute).onFailure { err ->
@@ -186,8 +223,8 @@ internal class SystemControlCoordinator(
             )
         }
 
-        val profile = uiState.value.selectedProfile ?: return
         if (uiState.value.isSimulatedMode) return
+        val profile = resolveEffectiveProfile() ?: return
 
         brightnessJob?.cancel()
         brightnessJob = scope.launch {
@@ -207,7 +244,7 @@ internal class SystemControlCoordinator(
     }
 
     fun sendWakeOnLan() {
-        val profile = uiState.value.selectedProfile ?: return
+        val profile = resolveEffectiveProfile() ?: return
         onTriggerPowerHaptic()
 
         if (!profile.isWolEnabled) {
@@ -226,11 +263,23 @@ internal class SystemControlCoordinator(
             if (uiState.value.isSimulatedMode) {
                 onTriggerSuccessHaptic()
                 onShowNotification("Wake-on-LAN magic packet sent to ${profile.macAddress} [Simulated]", false)
+                delay(700L)
+                uiState.update {
+                    it.copy(
+                        isCompanionOnline = true,
+                        companionLatencyMs = 8L,
+                        isSseConnected = true,
+                        lastCheckedTimestamp = System.currentTimeMillis()
+                    )
+                }
+                onTriggerSuccessHaptic()
+                onShowNotification("${profile.name} woke up via Wake-on-LAN [Simulated]", false)
                 return@launch
             }
-            systemRepo.sendWakeOnLan(profile.macAddress).onSuccess {
+            systemRepo.sendWakeOnLan(profile.macAddress, profile.host, profile.subnetPrefixLength).onSuccess {
                 onTriggerSuccessHaptic()
                 onShowNotification(it, false)
+                onWakeOnLanSent()
             }.onFailure {
                 onTriggerErrorHaptic()
                 onShowNotification("WOL error: ${it.message}", true)
@@ -265,7 +314,6 @@ internal class SystemControlCoordinator(
     }
 
     fun onCleared() {
-        timerJob?.cancel()
         volumeJob?.cancel()
         brightnessJob?.cancel()
     }

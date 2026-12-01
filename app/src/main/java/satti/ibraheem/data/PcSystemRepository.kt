@@ -1,22 +1,57 @@
 package satti.ibraheem.data
 
+import okhttp3.OkHttpClient
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.network.CompanionStatusResult
+import satti.ibraheem.network.CompanionUpdateCheckResult
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.WakeOnLanUtil
 
 class PcSystemRepository(
     private val client: PcCompanionClient = PcCompanionClient()
 ) {
+    fun createSubnetProbeClient(expectedServerFingerprint: String?): OkHttpClient =
+        client.createSubnetProbeClient(expectedServerFingerprint)
+
     suspend fun checkStatus(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
     ): CompanionStatusResult {
         return client.checkStatus(profile, deviceId, deviceName)
+    }
+
+    suspend fun probeStatus(
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        expectedServerFingerprint: String? = null,
+        probeClient: OkHttpClient? = null
+    ): CompanionStatusResult {
+        return client.probeStatus(
+            host = host,
+            port = port,
+            useHttps = useHttps,
+            authToken = authToken,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            expectedServerFingerprint = expectedServerFingerprint,
+            probeClient = probeClient
+        )
+    }
+
+    suspend fun checkCompanionUpdates(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<CompanionUpdateCheckResult> {
+        return client.checkCompanionUpdates(profile, deviceId, deviceName)
     }
 
     suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> {
@@ -29,10 +64,6 @@ class PcSystemRepository(
 
     suspend fun toggleMute(profile: PcProfile, isMuted: Boolean): Result<Boolean> {
         return client.toggleMute(profile, isMuted)
-    }
-
-    suspend fun getDisplayBrightness(profile: PcProfile): Result<Int> {
-        return client.getDisplayBrightness(profile)
     }
 
     suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<satti.ibraheem.model.DisplayBrightnessState> {
@@ -51,8 +82,8 @@ class PcSystemRepository(
         return client.executePowerAction(profile, action, delaySeconds)
     }
 
-    suspend fun cancelScheduledShutdown(profile: PcProfile): Result<String> {
-        return client.cancelScheduledShutdown(profile)
+    suspend fun cancelScheduledShutdown(profile: PcProfile, action: PowerAction? = null): Result<String> {
+        return client.cancelScheduledShutdown(profile, action)
     }
 
     suspend fun executeSystemMediaAction(
@@ -62,8 +93,16 @@ class PcSystemRepository(
         return client.executeSystemMediaAction(profile, action)
     }
 
-    suspend fun sendWakeOnLan(macAddress: String): Result<String> {
-        return WakeOnLanUtil.sendWakeOnLan(macAddress)
+    suspend fun sendWakeOnLan(
+        macAddress: String,
+        hostIp: String = "",
+        subnetPrefixLength: Int = 24
+    ): Result<String> {
+        return WakeOnLanUtil.sendWakeOnLan(
+            macAddress = macAddress,
+            hostIp = hostIp,
+            subnetPrefixLength = subnetPrefixLength
+        )
     }
 
     suspend fun pairDevice(

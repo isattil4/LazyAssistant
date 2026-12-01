@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,7 +98,7 @@ fun PowerControlGrid(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Power Controls Disabled (Admin access required)",
+                            text = stringResource(R.string.power_guest_banner),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = PulseRose
@@ -106,7 +107,9 @@ fun PowerControlGrid(
                     }
                     Icon(
                         imageVector = if (guestExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (guestExpanded) "Hide locked controls" else "Show locked controls",
+                        contentDescription = stringResource(
+                            if (guestExpanded) R.string.power_hide_controls_cd else R.string.power_show_controls_cd
+                        ),
                         tint = PulseRose,
                         modifier = Modifier.size(18.dp)
                     )
@@ -123,8 +126,8 @@ fun PowerControlGrid(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             PowerActionButton(
-                title = "Shutdown",
-                subtitle = if (enabled) "Turn off PC safely" else "Admin only",
+                title = stringResource(R.string.power_shutdown),
+                subtitle = stringResource(if (enabled) R.string.power_shutdown_sub else R.string.power_admin_only),
                 icon = Icons.Default.PowerSettingsNew,
                 accentColor = PulseRose,
                 enabled = enabled,
@@ -135,8 +138,8 @@ fun PowerControlGrid(
             )
 
             PowerActionButton(
-                title = "Hibernate",
-                subtitle = if (enabled) "Save session to disk" else "Admin only",
+                title = stringResource(R.string.power_hibernate),
+                subtitle = stringResource(if (enabled) R.string.power_hibernate_sub else R.string.power_admin_only),
                 icon = ImageVector.vectorResource(R.drawable.ic_qs_hibernate),
                 accentColor = PulseAmber,
                 enabled = enabled,
@@ -147,13 +150,13 @@ fun PowerControlGrid(
             )
         }
 
-        // Secondary actions: Sleep, Restart, Lock
+        // Secondary actions: balanced 3-column row (Sleep, Restart, Lock PC)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             CompactPowerButton(
-                title = "Sleep",
+                title = stringResource(R.string.power_sleep),
                 icon = Icons.Default.NightlightRound,
                 accentColor = Color(0xFF818CF8),
                 enabled = enabled,
@@ -164,7 +167,7 @@ fun PowerControlGrid(
             )
 
             CompactPowerButton(
-                title = "Restart",
+                title = stringResource(R.string.power_restart),
                 icon = Icons.Default.RestartAlt,
                 accentColor = PulseCyan,
                 enabled = enabled,
@@ -175,7 +178,7 @@ fun PowerControlGrid(
             )
 
             CompactPowerButton(
-                title = "Lock PC",
+                title = stringResource(R.string.power_lock_pc),
                 icon = Icons.Default.Lock,
                 accentColor = Color(0xFF94A3B8),
                 enabled = enabled,
@@ -255,7 +258,7 @@ private fun PowerActionButton(
                 if (!enabled) {
                     Icon(
                         imageVector = Icons.Default.Lock,
-                        contentDescription = "Locked",
+                        contentDescription = stringResource(R.string.power_locked_cd),
                         tint = TextSecondaryDark,
                         modifier = Modifier.size(16.dp)
                     )
@@ -285,24 +288,29 @@ private fun CompactPowerButton(
     icon: ImageVector,
     accentColor: Color,
     enabled: Boolean = true,
+    containerColor: Color = PulseCardBg,
+    borderColor: Color? = null,
+    iconContentDescription: String = title,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val cardAlpha = if (enabled) 1.0f else 0.45f
     val effectiveAccent = if (enabled) accentColor else TextMutedDark
+    val effectiveBorderColor = borderColor ?: PulseBorder
 
     Card(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .alpha(cardAlpha)
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+        colors = CardDefaults.cardColors(containerColor = if (enabled) containerColor else PulseCardBg),
         border = CardDefaults.outlinedCardBorder().copy(
             brush = Brush.verticalGradient(
                 listOf(
-                    PulseBorder.copy(alpha = if (enabled) 1f else 0.3f),
-                    PulseBorder.copy(alpha = if (enabled) 1f else 0.3f)
+                    effectiveBorderColor.copy(alpha = if (enabled) 1f else 0.3f),
+                    effectiveBorderColor.copy(alpha = if (enabled) 1f else 0.3f)
                 )
             )
         )
@@ -315,7 +323,7 @@ private fun CompactPowerButton(
         ) {
             Icon(
                 imageVector = if (enabled) icon else Icons.Default.Lock,
-                contentDescription = title,
+                contentDescription = iconContentDescription,
                 tint = effectiveAccent,
                 modifier = Modifier.size(22.dp)
             )
@@ -326,7 +334,8 @@ private fun CompactPowerButton(
                     fontWeight = FontWeight.SemiBold,
                     color = if (enabled) TextPrimaryDark else TextSecondaryDark
                 ),
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Entry point for the Lazy Assistant PC Companion Server; initializes Flask, TLS, discovery, and WSGI serving.
 """
 Lazy Assistant Universal PC Companion Server
 --------------------------------------------
@@ -54,7 +55,55 @@ def check_already_running_early():
         pass
 
 
+def _maybe_run_folder_picker_helper():
+    """Run native folder selection dialog on a clean main thread when invoked with --pick-folder."""
+    if "--pick-folder" not in sys.argv:
+        return
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+                root.lift()
+                root.focus_force()
+            except Exception:
+                pass
+            chosen = filedialog.askdirectory(
+                parent=root,
+                title="Select a media folder for Lazy Assistant",
+                mustexist=True,
+            )
+            chosen_str = str(chosen or "").strip()
+            if chosen_str:
+                try:
+                    sys.stdout.buffer.write(chosen_str.encode("utf-8"))
+                    sys.stdout.buffer.flush()
+                except Exception:
+                    sys.stdout.write(chosen_str)
+                    sys.stdout.flush()
+                sys.exit(0)
+            sys.exit(1)
+        finally:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+    except SystemExit:
+        raise
+    except Exception as exc:
+        try:
+            sys.stderr.write(f"tk picker unavailable: {exc}\n")
+        except Exception:
+            pass
+        sys.exit(2)
+
+
 if __name__ == "__main__":
+    _maybe_run_folder_picker_helper()
     check_already_running_early()
 
 from flask import Flask
@@ -68,10 +117,14 @@ from server.auth import (  # noqa: F401 (re-exported for compatibility & tests)
 )
 from server.config import (  # noqa: F401
     BASE_DIR,
+    CERT_FILE,
     CLIENTS_FILE,
     DISCOVERY_PORT,
+    KEY_FILE,
+    LOG_FILE,
     OS_NAME,
     SETTINGS_FILE,
+    USER_DATA_DIR,
     cli_args,
     config_store,
     load_clients_data,
@@ -95,8 +148,11 @@ from server.network import (  # noqa: F401
     run_dual_server,
     select_network_adapter,
 )
+from server.autostart import get_autostart_status
 from server.routes_mobile import register_mobile_routes
 from server.routes_web import register_web_routes
+from server.tray import start_tray_or_serve
+from server.updates import update_checker
 from server.vlc import (  # noqa: F401
     VlcEventBroker,
     _apply_vlc_runtime_state,
@@ -105,9 +161,26 @@ from server.vlc import (  # noqa: F401
     vlc_event_broker,
 )
 
+_WINDOWS_MUTEX_HANDLE = None
+
+
+def _acquire_windows_app_mutex():
+    """Register a named Windows mutex so Inno Setup upgrades/uninstalls can detect running instances."""
+    global _WINDOWS_MUTEX_HANDLE
+    if "windows" not in OS_NAME:
+        return
+    try:
+        import ctypes
+
+        _WINDOWS_MUTEX_HANDLE = ctypes.windll.kernel32.CreateMutexW(
+            None, False, "LazyAssistantSingleInstanceMutex"
+        )
+    except Exception:
+        pass
+
 
 def create_app():
-    flask_app = Flask(__name__)
+    flask_app = Flask(__name__, static_folder=None)
     register_auth_hooks(flask_app)
     register_mobile_routes(flask_app)
     register_web_routes(flask_app)
@@ -118,6 +191,13 @@ app = create_app()
 
 
 def main():
+    try:
+        if os.path.isdir(BASE_DIR):
+            os.chdir(BASE_DIR)
+    except Exception:
+        pass
+    _acquire_windows_app_mutex()
+
     try:
         import comtypes
 
@@ -164,6 +244,8 @@ def main():
         try:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            if hasattr(ssl, "OP_NO_TICKET"):
+                ctx.options &= ~ssl.OP_NO_TICKET
             ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
             ssl_context = ctx
             runtime_state.active_use_https = True
@@ -186,21 +268,35 @@ def main():
     logger.info(" Multi-Client Sync: SSE Pub/Sub broker enabled at %s://0.0.0.0:%s/events", protocol_str, server_port)
     vlc_auth_str = "password configured" if vlc_pass else "no password"
     logger.info(" VLC Proxying: Active on %s://0.0.0.0:%s/vlc/ (VLC port %s, %s)", protocol_str, server_port, vlc_port, vlc_auth_str)
-    logger.info(" Local Auto-Discovery: UDP beacon active on port %s", DISCOVERY_PORT)
-    logger.info(" Broadcast Policy: Stops when connected | Restarts after 3h idle")
+    logger.info(" Local Auto-Reconnect: Silent encrypted UDP responder on port %s", DISCOVERY_PORT)
     if selected_adapter:
-        logger.info(" Selected Adapter: %s (%s) -> %s", selected_adapter["name"], selected_adapter["ip"], selected_adapter["broadcast"])
+        logger.info(" Selected Adapter: %s (%s)", selected_adapter["name"], selected_adapter["ip"])
     else:
-        logger.info(" Selected Adapter: All Network Interfaces (Global Broadcast)")
+        logger.info(" Preferred Adapter: Auto (All Network Interfaces)")
     logger.info(" Web Dashboard: http://localhost:%s (Localhost Only)", server_port)
     logger.info(" Mobile API Gateway: %s://0.0.0.0:%s", protocol_str, server_port)
+    logger.info(" User Data Dir: %s", USER_DATA_DIR)
+    try:
+        as_status = get_autostart_status()
+        if as_status.get("enabled"):
+            logger.info(" Launch at Login: Enabled (%s -> %s)", as_status.get("path"), as_status.get("registered_command") or as_status.get("command"))
+        elif as_status.get("diagnostic"):
+            logger.warning(" Launch at Login: Inactive (%s)", as_status.get("diagnostic"))
+        else:
+            logger.info(" Launch at Login: Disabled (%s)", as_status.get("path"))
+    except Exception:
+        pass
     logger.info("=" * 60)
 
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
+    update_checker.start_background_monitor()
     auto_open_browser(server_port)
 
-    run_dual_server(app, "0.0.0.0", server_port, ssl_context)
+    start_tray_or_serve(
+        lambda: run_dual_server(app, "0.0.0.0", server_port, ssl_context),
+        server_port,
+    )
 
 
 if __name__ == "__main__":

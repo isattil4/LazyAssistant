@@ -1,6 +1,6 @@
+# REST and SSE API routes consumed by the Lazy Assistant Android app (status, pairing, audio, brightness, power, VLC).
 import hmac
 import json
-import platform
 import queue
 import secrets
 import time
@@ -14,33 +14,56 @@ from server.auth import (
     verify_qr_signature,
 )
 from server.config import (
+    API_VERSION,
+    HOST_NAME,
     OS_NAME,
+    OS_PLATFORM,
+    SERVER_VERSION,
     _subscribers_lock,
     _system_event_subscribers,
     broadcast_system_event,
     get_active_clients,
+    get_clients_snapshot,
     load_clients_data,
     logger,
     record_client_activity,
     runtime_state,
     update_clients_data,
 )
+from server.discovery_crypto import decode_discovery_key, generate_discovery_key
+from server.network import detect_adapters
 from server.system_controls import (
     _dispatch_power_action,
     get_monitors_brightness,
+    get_scheduled_power_state,
     get_system_audio,
     send_system_media_key,
     set_system_brightness,
     set_system_mute,
     set_system_volume,
 )
+from server.updates import update_checker
 from server.vlc import (
     _apply_vlc_runtime_state,
+    _execute_vlc_aspect_ratio,
+    _execute_vlc_crop_reset,
+    _execute_vlc_delay_ms,
     _execute_vlc_subtitle_scale,
+    _fetch_vlc_binary,
     _fetch_vlc_http,
     _proxy_to_vlc,
     _record_vlc_command,
     _resolve_vlc_target,
+    arm_vlc_end_action,
+    attach_vlc_end_action_metadata,
+    attach_vlc_instance_metadata,
+    browse_allowed_media,
+    cancel_vlc_end_action,
+    check_vlc_installed,
+    get_vlc_end_action_state,
+    launch_vlc,
+    open_media_or_stream,
+    remove_recent_media,
     vlc_event_broker,
 )
 
@@ -54,31 +77,118 @@ def register_mobile_routes(app):
             {
                 "status": "ok",
                 "app": "Lazy Assistant",
+                "server_id": runtime_state.server_id,
+                "server_version": SERVER_VERSION,
+                "api_version": API_VERSION,
                 "state_version": runtime_state.get_state_version(),
             }
         )
 
     @app.route("/status", methods=["GET"])
     def status():
-        cdata = load_clients_data()
-        return jsonify(
-            {
-                "status": "online",
-                "app": "Lazy Assistant",
-                "hostname": platform.node(),
-                "os": OS_NAME,
-                "platform": platform.platform(),
-                "authenticated": True,
-                "e2ee_enabled": False,
-                "only_e2ee": False,
-                "use_https": runtime_state.active_use_https,
-                "state_version": runtime_state.get_state_version(),
-                "device_role": getattr(request, "_client_role", "admin"),
-                "device_id": getattr(request, "_device_id", "default_device"),
-                "active_clients": len(get_active_clients()),
-                "paired_clients": len(cdata.get("devices", {})),
-            }
-        )
+        paired_count = getattr(request, "_paired_clients_count", None)
+        if paired_count is None:
+            paired_count = len(get_clients_snapshot().get("devices", {}))
+
+        net_snap = runtime_state.get_network_snapshot()
+        selected_ad = net_snap.get("selected_adapter")
+        subnet_prefix = selected_ad.get("subnet_prefix") if selected_ad else None
+        if subnet_prefix is None:
+            req_ip = (request.host or "").split(":")[0]
+            adapters = detect_adapters()
+            matched_ad = next((ad for ad in adapters if ad.get("ip") == req_ip), None)
+            if not matched_ad and net_snap.get("active_ip"):
+                matched_ad = next((ad for ad in adapters if ad.get("ip") == net_snap.get("active_ip")), None)
+            if not matched_ad and adapters:
+                matched_ad = adapters[0]
+            subnet_prefix = matched_ad.get("subnet_prefix", 24) if matched_ad else 24
+
+        dev_id = getattr(request, "_device_id", "default_device")
+        dev_name = getattr(request, "_device_name", request.remote_addr or "Mobile Device")
+        discovery_key = ""
+        if getattr(request, "_is_authenticated", False) and dev_id and dev_id != "default_device":
+            cdata_snap = get_clients_snapshot()
+            revoked_snap = cdata_snap.get("revoked_devices", {})
+            if dev_id not in revoked_snap:
+                dev_entry = cdata_snap.get("devices", {}).get(dev_id)
+                existing_dkey = dev_entry.get("discovery_key", "") if isinstance(dev_entry, dict) else ""
+                if decode_discovery_key(existing_dkey) is not None:
+                    discovery_key = existing_dkey
+                elif dev_entry is not None or getattr(request, "_is_master_match", False):
+                    generated_dkey = generate_discovery_key()
+                    dev_role = getattr(request, "_client_role", "admin")
+                    remote_ip = request.remote_addr or ""
+                    now_ts = time.time()
+
+                    def _ensure_discovery_key(live_cdata):
+                        live_devices = live_cdata.setdefault("devices", {})
+                        live_revoked = live_cdata.get("revoked_devices", {})
+                        if dev_id in live_revoked:
+                            return ""
+                        existing = live_devices.get(dev_id)
+                        if isinstance(existing, dict):
+                            cur = existing.get("discovery_key", "")
+                            if decode_discovery_key(cur) is not None:
+                                return cur
+                            existing["discovery_key"] = generated_dkey
+                            return generated_dkey
+                        if getattr(request, "_is_master_match", False):
+                            live_devices[dev_id] = {
+                                "device_id": dev_id,
+                                "name": dev_name,
+                                "role": dev_role,
+                                "token": "",
+                                "discovery_key": generated_dkey,
+                                "paired_at": now_ts,
+                                "last_seen": now_ts,
+                                "last_ip": remote_ip,
+                            }
+                            return generated_dkey
+                        return ""
+
+                    discovery_key = update_clients_data(_ensure_discovery_key) or ""
+
+        status_payload = {
+            "status": "online",
+            "app": "Lazy Assistant",
+            "server_id": runtime_state.server_id,
+            "server_version": SERVER_VERSION,
+            "api_version": API_VERSION,
+            "hostname": HOST_NAME,
+            "os": OS_NAME,
+            "platform": OS_PLATFORM,
+            "authenticated": True,
+            "use_https": runtime_state.active_use_https,
+            "subnet_prefix": int(subnet_prefix),
+            "state_version": runtime_state.get_state_version(),
+            "device_role": getattr(request, "_client_role", "admin"),
+            "device_id": dev_id,
+            "active_clients": len(get_active_clients()),
+            "paired_clients": paired_count,
+            "scheduled_power": get_scheduled_power_state(),
+        }
+        if discovery_key:
+            status_payload["discovery_key"] = discovery_key
+        update_summary = update_checker.get_mobile_update_summary()
+        if update_summary is not None:
+            status_payload["update_available"] = update_summary
+        return jsonify(status_payload)
+
+    @app.route("/updates/check", methods=["POST"])
+    @require_admin("Checking for PC Companion updates")
+    def check_mobile_updates():
+        snap = update_checker.check_for_updates(force=True)
+        update_summary = update_checker.get_mobile_update_summary()
+        payload = {
+            "status": snap.get("status", "idle"),
+            "current_version": snap.get("current_version", SERVER_VERSION),
+            "api_version": snap.get("api_version", API_VERSION),
+            "last_checked_at": snap.get("last_checked_at"),
+            "error": snap.get("error"),
+        }
+        if update_summary is not None:
+            payload["update_available"] = update_summary
+        return jsonify(payload), 200
 
     @app.route("/events", methods=["GET"])
     def system_events_stream():
@@ -108,6 +218,8 @@ def register_mobile_routes(app):
                         "monitors": b_info.get("monitors", []),
                         "active_clients": len(get_active_clients()),
                         "role": client_role,
+                        "vlc_end_action": get_vlc_end_action_state(),
+                        "scheduled_power": get_scheduled_power_state(),
                     },
                     "timestamp": time.time(),
                 }
@@ -209,6 +321,7 @@ def register_mobile_routes(app):
 
         role = "admin" if is_admin else "guest"
         dev_token = secrets.token_hex(16)
+        discovery_key = generate_discovery_key()
         now = time.time()
         remote_ip = request.remote_addr
 
@@ -221,6 +334,7 @@ def register_mobile_routes(app):
                 "name": dev_name,
                 "role": role,
                 "token": dev_token,
+                "discovery_key": discovery_key,
                 "paired_at": now,
                 "last_seen": now,
                 "last_ip": remote_ip,
@@ -239,13 +353,14 @@ def register_mobile_routes(app):
         return jsonify(
             {
                 "status": "paired",
+                "server_id": runtime_state.server_id,
                 "device_id": dev_id,
                 "device_name": dev_name,
                 "role": role,
                 "token": dev_token,
+                "discovery_key": discovery_key,
                 "state_version": runtime_state.get_state_version(),
                 "use_https": runtime_state.active_use_https,
-                "e2ee_enabled": False,
             }
         )
 
@@ -324,21 +439,26 @@ def register_mobile_routes(app):
         result["state_version"] = ver
         return jsonify(result)
 
+    def _handle_media_action(action_name, win_vk, mac_cmds, linux_cmds):
+        send_system_media_key(win_vk, mac_cmds, linux_cmds)
+        ver = broadcast_system_event(
+            "media_action", {"action": action_name}, source_device_id=getattr(request, "_device_id", None)
+        )
+        return jsonify({"action": action_name, "status": "ok", "state_version": ver})
+
     @app.route("/media/play_pause", methods=["POST"])
     def media_play_pause():
-        send_system_media_key(
+        return _handle_media_action(
+            "play_pause",
             0xB3,
             [["osascript", "-e", 'tell application "System Events" to key code 16']],
             [["playerctl", "play-pause"], ["xdotool", "key", "XF86AudioPlay"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "play_pause"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "play_pause", "status": "ok", "state_version": ver})
 
     @app.route("/media/next", methods=["POST"])
     def media_next():
-        send_system_media_key(
+        return _handle_media_action(
+            "next",
             0xB0,
             [
                 ["osascript", "-e", 'tell application "Spotify" to next track'],
@@ -346,14 +466,11 @@ def register_mobile_routes(app):
             ],
             [["playerctl", "next"], ["xdotool", "key", "XF86AudioNext"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "next"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "next", "status": "ok", "state_version": ver})
 
     @app.route("/media/previous", methods=["POST"])
     def media_previous():
-        send_system_media_key(
+        return _handle_media_action(
+            "previous",
             0xB1,
             [
                 ["osascript", "-e", 'tell application "Spotify" to previous track'],
@@ -361,31 +478,37 @@ def register_mobile_routes(app):
             ],
             [["playerctl", "previous"], ["xdotool", "key", "XF86AudioPrev"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "previous"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "previous", "status": "ok", "state_version": ver})
 
     @app.route("/media/stop", methods=["POST"])
     def media_stop():
-        send_system_media_key(
+        return _handle_media_action(
+            "stop",
             0xB2,
             [["osascript", "-e", 'tell application "Spotify" to pause']],
             [["playerctl", "stop"], ["xdotool", "key", "XF86AudioStop"]],
         )
-        ver = broadcast_system_event(
-            "media_action", {"action": "stop"}, source_device_id=getattr(request, "_device_id", None)
-        )
-        return jsonify({"action": "stop", "status": "ok", "state_version": ver})
+
+    def _finalize_vlc_response(data, code, vlc_port, vlc_pass, record_params=None, notify_sse=True):
+        ok = code < 400
+        if isinstance(data, dict):
+            if ok:
+                if record_params is not None:
+                    _record_vlc_command(vlc_port, record_params, data=data)
+                _apply_vlc_runtime_state(vlc_port, data)
+            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=ok)
+            attach_vlc_end_action_metadata(data)
+            if not ok and data.get("vlc_instance_warning"):
+                data["error"] = data["vlc_instance_warning"]
+        if ok and notify_sse:
+            vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify(data), code
 
     @app.route("/vlc/status", methods=["GET"])
     def vlc_proxy_status():
         req_params = dict(request.args)
         vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
-        if code == 200 and isinstance(data, dict):
-            _apply_vlc_runtime_state(vlc_port, data)
-        return jsonify(data), code
+        return _finalize_vlc_response(data, code, vlc_port, vlc_pass, notify_sse=False)
 
     @app.route("/vlc/command", methods=["GET", "POST"])
     def vlc_proxy_command():
@@ -396,23 +519,146 @@ def register_mobile_routes(app):
                 req_params.update(body)
         vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
         cmd = str(req_params.get("command", "") or "").strip()
+
         if cmd == "subtitle_scale":
             data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
-            if code < 400:
-                vlc_event_broker.notify_command(vlc_port, vlc_pass)
-            return jsonify(data), code
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd in ("audiodelay_ms", "subdelay_ms"):
+            data, code = _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "aspectratio":
+            data, code = _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "crop_reset":
+            data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
         data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
-        if code == 200 and isinstance(data, dict):
-            _record_vlc_command(vlc_port, req_params, data=data)
-            _apply_vlc_runtime_state(vlc_port, data)
-            vlc_event_broker.notify_command(vlc_port, vlc_pass)
-        return jsonify(data), code
+        return _finalize_vlc_response(
+            data,
+            code,
+            vlc_port,
+            vlc_pass,
+            record_params=req_params if code == 200 else None,
+        )
+
+    @app.route("/vlc/launch", methods=["POST"])
+    def vlc_launch():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        vlc_port, vlc_pass = _resolve_vlc_target(params=body)
+        res = launch_vlc(vlc_port=vlc_port, vlc_pass=vlc_pass)
+        status_code = 200 if res.get("launched") else 404
+        return jsonify(res), status_code
+
+    @app.route("/vlc/media/browse", methods=["GET"])
+    def vlc_media_browse():
+        folder = request.args.get("folder")
+        try:
+            payload = browse_allowed_media(folder_path=folder)
+            return jsonify(payload), 200
+        except PermissionError as pe:
+            return jsonify({"error": str(pe)}), 403
+        except FileNotFoundError as fnf:
+            return jsonify({"error": str(fnf)}), 404
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.route("/vlc/media/recent/remove", methods=["POST", "DELETE"])
+    def vlc_media_recent_remove():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        target = body.get("target") or request.args.get("target")
+        media_type = body.get("media_type") or request.args.get("media_type")
+        clear_all = bool(body.get("clear_all", False))
+        recent = remove_recent_media(target=target, media_type=media_type, clear_all=clear_all)
+        return jsonify({"status": "ok", "recent": recent, "vlc_installed": check_vlc_installed()}), 200
+
+    @app.route("/vlc/open", methods=["POST"])
+    def vlc_open_media():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        vlc_port, vlc_pass = _resolve_vlc_target(params=body)
+        try:
+            data, code = open_media_or_stream(
+                path=body.get("path"),
+                url=body.get("url"),
+                enqueue=bool(body.get("enqueue", False)),
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+            return jsonify(data), code
+        except PermissionError as pe:
+            return jsonify({"error": str(pe)}), 403
+        except FileNotFoundError as fnf:
+            return jsonify({"error": str(fnf)}), 404
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():
         data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
         return jsonify(data), code
+
+    @app.route("/vlc/art", methods=["GET"])
+    def vlc_proxy_art():
+        req_params = dict(request.args)
+        vlc_port, vlc_pass = _resolve_vlc_target(params=req_params)
+        raw_bytes, content_type, code = _fetch_vlc_binary(
+            "art",
+            params=req_params,
+            vlc_port=vlc_port,
+            vlc_pass=vlc_pass,
+        )
+        if code >= 400 or not raw_bytes:
+            return jsonify({"error": content_type or "No artwork available"}), code
+        return Response(
+            raw_bytes,
+            status=code,
+            mimetype=content_type or "image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.route("/vlc/end-action", methods=["GET"])
+    def get_vlc_end_action():
+        return jsonify(get_vlc_end_action_state())
+
+    @app.route("/vlc/end-action", methods=["POST"])
+    @require_admin("Scheduling power action when VLC finishes")
+    def set_vlc_end_action():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        action = str(data.get("action", "sleep") or "sleep").strip().lower()
+        mode = str(data.get("mode", "after_playlist") or "after_playlist").strip().lower()
+        grace_seconds = data.get("grace_seconds", 30)
+        dev_id = getattr(request, "_device_id", None)
+        vlc_port, vlc_pass = _resolve_vlc_target(params=data)
+        try:
+            snap = arm_vlc_end_action(
+                action=action,
+                mode=mode,
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+                grace_seconds=grace_seconds,
+                armed_by=dev_id,
+            )
+            return jsonify({"status": "armed", "end_action": snap})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except RuntimeError as re_err:
+            return jsonify({"error": str(re_err)}), 502
+
+    @app.route("/vlc/end-action/cancel", methods=["POST"])
+    @app.route("/vlc/end-action", methods=["DELETE"])
+    @require_admin("Cancelling VLC end-of-playback action")
+    def clear_vlc_end_action():
+        dev_id = getattr(request, "_device_id", None)
+        snap = cancel_vlc_end_action(source_device_id=dev_id)
+        return jsonify({"status": "cancelled", "end_action": snap})
 
     @app.route("/vlc/events", methods=["GET"])
     def vlc_proxy_events():
@@ -486,4 +732,6 @@ def register_mobile_routes(app):
     @app.route("/power/cancel", methods=["POST"])
     @require_admin("Power actions (Cancel)")
     def cancel_shutdown():
+        dev_id = getattr(request, "_device_id", None)
+        cancel_vlc_end_action(source_device_id=dev_id)
         return jsonify(_dispatch_power_action("cancel"))

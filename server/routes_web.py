@@ -1,3 +1,4 @@
+# Localhost-only web dashboard HTML serving, CSRF-protected management API endpoints, and web SSE stream.
 import html
 import json
 import os
@@ -11,7 +12,9 @@ from flask import Response, jsonify, request, stream_with_context
 
 from server.auth import _serialize_clients, compute_qr_hmac, revoke_client_by_id
 from server.config import (
+    API_VERSION,
     OS_NAME,
+    SERVER_VERSION,
     _web_event_subscribers,
     _web_subscribers_lock,
     broadcast_system_event,
@@ -24,12 +27,22 @@ from server.config import (
     save_clients_data,
     save_settings,
 )
-from server.dashboard_ui import DASHBOARD_HTML_TEMPLATE, FAVICON_SVG
+from server.autostart import get_autostart_status, set_autostart_enabled
+from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
 from server.network import detect_adapters
+from server.system_controls import _dispatch_power_action, get_scheduled_power_state
+from server.updates import update_checker
 from server.vlc import (
+    add_allowed_media_folder,
     autoconfig_vlc_lua_http,
+    cancel_vlc_end_action,
     check_vlc_http_running,
     check_vlc_installed,
+    get_allowed_media_folders,
+    get_vlc_end_action_state,
+    get_vlc_instance_info,
+    pick_media_folder_dialog,
+    remove_allowed_media_folder,
 )
 
 
@@ -38,11 +51,24 @@ def register_web_routes(app):
 
     @app.route("/favicon.ico", methods=["GET"])
     def favicon():
+        icon_bytes, mimetype = load_favicon_bytes()
         return Response(
-            FAVICON_SVG,
+            icon_bytes,
             status=200,
-            mimetype="image/svg+xml",
+            mimetype=mimetype,
             headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.route("/static/<path:asset_name>", methods=["GET"])
+    def web_static_asset(asset_name):
+        content, mimetype = load_static_asset(asset_name)
+        if content is None:
+            return Response("Not found", status=404, mimetype="text/plain")
+        return Response(
+            content,
+            status=200,
+            mimetype=mimetype,
+            headers={"Cache-Control": "no-cache"},
         )
 
     @app.route("/", methods=["GET"])
@@ -50,11 +76,10 @@ def register_web_routes(app):
         with runtime_state._lock:
             cur_pin = runtime_state.admin_pin
             cur_token = runtime_state.auth_token
-        rendered = (
-            DASHBOARD_HTML_TEMPLATE
-            .replace("__CSRF_TOKEN__", runtime_state.dashboard_csrf_token)
-            .replace("__INITIAL_PIN__", html.escape(cur_pin or "", quote=True))
-            .replace("__INITIAL_TOKEN__", html.escape(cur_token or "", quote=True))
+        rendered = render_dashboard_html(
+            csrf_token=runtime_state.dashboard_csrf_token,
+            initial_pin=cur_pin,
+            initial_token=cur_token,
         )
         return Response(
             rendered,
@@ -100,12 +125,17 @@ def register_web_routes(app):
         vlc_port, vlc_pass = runtime_state.get_vlc_config()
         vlc_inst = check_vlc_installed()
         vlc_run = check_vlc_http_running(vlc_port)
+        vlc_diag = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=vlc_run)
         cdata = load_clients_data()
         net = runtime_state.get_network_snapshot()
 
         active_ip = net["active_ip"]
         if not active_ip and adapters:
             active_ip = adapters[0]["ip"]
+        matched_ad = next((ad for ad in adapters if ad.get("ip") == active_ip), None)
+        if not matched_ad and net.get("selected_adapter"):
+            matched_ad = net["selected_adapter"]
+        subnet_prefix = int((matched_ad or {}).get("subnet_prefix", 24) or 24)
 
         force_qr = request.args.get("refresh_qr") == "1"
         ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr)
@@ -114,6 +144,7 @@ def register_web_routes(app):
             server_port = runtime_state.port
             auth_token = runtime_state.auth_token
             admin_pin = runtime_state.admin_pin
+            server_id = runtime_state.server_id
 
         secret = auth_token or admin_pin
         admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, secret)
@@ -122,8 +153,10 @@ def register_web_routes(app):
         admin_payload = {
             "type": "lazyass_connection",
             "v": 1,
+            "server_id": server_id,
             "name": platform.node() or "PC",
             "host": active_ip,
+            "subnet_prefix": subnet_prefix,
             "port": server_port,
             "vlc_port": vlc_port,
             "https": True,
@@ -136,8 +169,10 @@ def register_web_routes(app):
         guest_payload = {
             "type": "lazyass_connection",
             "v": 1,
+            "server_id": server_id,
             "name": platform.node() or "PC",
             "host": active_ip,
+            "subnet_prefix": subnet_prefix,
             "port": server_port,
             "https": True,
             "role": "guest",
@@ -148,10 +183,14 @@ def register_web_routes(app):
 
         resp = jsonify(
             {
+                "server_id": server_id,
+                "server_version": SERVER_VERSION,
+                "api_version": API_VERSION,
                 "hostname": platform.node(),
                 "os": OS_NAME,
                 "port": server_port,
                 "active_ip": active_ip,
+                "subnet_prefix": subnet_prefix,
                 "active_adapter": net["adapter_name"],
                 "adapters": adapters,
                 "ip_changed": net["ip_changed"],
@@ -163,6 +202,9 @@ def register_web_routes(app):
                     "port": vlc_port,
                     "has_password": bool(vlc_pass),
                     "password": vlc_pass,
+                    "instance_count": vlc_diag["vlc_instance_count"],
+                    "http_owner_pid": vlc_diag["http_owner_pid"],
+                    "instance_warning": vlc_diag["vlc_instance_warning"],
                 },
                 "admin_pin": admin_pin,
                 "auth_token": auth_token,
@@ -170,6 +212,12 @@ def register_web_routes(app):
                 "guest_qr": json.dumps(guest_payload, separators=(",", ":")),
                 "clients": _serialize_clients(cdata.get("devices", {})),
                 "active_clients_count": len(get_active_clients()),
+                "autostart": get_autostart_status(),
+                "scheduled_power": get_scheduled_power_state(),
+                "vlc_end_action": get_vlc_end_action_state(),
+                "vlc_media_folders": get_allowed_media_folders(),
+                "updates": update_checker.get_status(),
+                "csrf_token": runtime_state.dashboard_csrf_token,
             }
         )
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -275,11 +323,109 @@ def register_web_routes(app):
         notify_web_subscribers("ip_alert_dismissed")
         return jsonify({"status": "ok"})
 
+    @app.route("/api/web/autostart", methods=["POST"])
+    def api_web_autostart():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or "enabled" not in data:
+            return jsonify({"error": "Missing 'enabled' boolean field"}), 400
+        try:
+            res = set_autostart_enabled(bool(data.get("enabled")))
+            return jsonify({"status": "ok", "autostart": res})
+        except Exception as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.route("/api/web/vlc/end-action/cancel", methods=["POST"])
+    def api_web_cancel_vlc_end_action():
+        snap = cancel_vlc_end_action(source_device_id="web_dashboard")
+        return jsonify({"status": "cancelled", "vlc_end_action": snap})
+
+    @app.route("/api/web/power/cancel", methods=["POST"])
+    def api_web_cancel_power_timer():
+        res = _dispatch_power_action("cancel", source_device_id="web_dashboard")
+        return jsonify(
+            {
+                "status": "cancelled",
+                "scheduled_power": get_scheduled_power_state(),
+                "state_version": res.get("state_version"),
+            }
+        )
+
+    def _handle_vlc_folder_mutation(mutator_fn):
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        try:
+            folders = mutator_fn(data.get("path", ""))
+            return jsonify({"status": "ok", "vlc_media_folders": folders})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @app.route("/api/web/vlc/folders/add", methods=["POST"])
+    def api_web_vlc_folders_add():
+        return _handle_vlc_folder_mutation(add_allowed_media_folder)
+
+    @app.route("/api/web/vlc/folders/pick", methods=["POST"])
+    def api_web_vlc_folders_pick():
+        try:
+            chosen = pick_media_folder_dialog()
+            if not chosen:
+                return jsonify(
+                    {
+                        "status": "cancelled",
+                        "cancelled": True,
+                        "vlc_media_folders": get_allowed_media_folders(),
+                    }
+                )
+            folders = add_allowed_media_folder(chosen)
+            return jsonify(
+                {
+                    "status": "ok",
+                    "cancelled": False,
+                    "path": chosen,
+                    "vlc_media_folders": folders,
+                }
+            )
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc), "picker_unavailable": True}), 501
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @app.route("/api/web/vlc/folders/remove", methods=["POST"])
+    def api_web_vlc_folders_remove():
+        return _handle_vlc_folder_mutation(remove_allowed_media_folder)
+
+    @app.route("/api/web/updates/check", methods=["POST"])
+    def api_web_updates_check():
+        snap = update_checker.check_for_updates(force=True)
+        return jsonify({"status": "ok", "updates": snap})
+
+    @app.route("/api/web/updates/config", methods=["POST"])
+    def api_web_updates_config():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "Invalid JSON object"}), 400
+        try:
+            snap = update_checker.configure(
+                channel=data.get("channel"),
+                policy=data.get("policy"),
+                manifest_url=data.get("manifest_url"),
+                public_key=data.get("public_key"),
+            )
+            return jsonify({"status": "ok", "updates": snap})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+
     @app.route("/api/web/shutdown", methods=["POST"])
     def api_web_shutdown():
         def do_exit():
-            time.sleep(0.5)
+            time.sleep(0.35)
             logger.info("[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
+            runtime_state.request_server_shutdown()
+            time.sleep(0.15)
             os._exit(0)
 
         threading.Thread(target=do_exit, daemon=True).start()

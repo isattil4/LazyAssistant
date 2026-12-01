@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.os.Build
@@ -105,7 +106,8 @@ object VlcMediaNotificationManager {
         context: Context,
         vlcStatus: VlcStatus,
         profile: PcProfile?,
-        seekSeconds: Int
+        seekSeconds: Int,
+        artwork: Bitmap? = null
     ) {
         val runnable = Runnable {
             try {
@@ -141,11 +143,18 @@ object VlcMediaNotificationManager {
                 val positionMs = (vlcStatus.timeSeconds * 1000L).coerceAtLeast(0L)
 
                 // Sync MediaSession Metadata & PlaybackState for native timeline scrubbing
+                val validArtwork = artwork?.takeUnless { it.isRecycled }
                 val metadata = MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
                     .putString(MediaMetadata.METADATA_KEY_ALBUM, vlcStatus.album)
                     .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+                    .apply {
+                        if (validArtwork != null) {
+                            putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, validArtwork)
+                            putBitmap(MediaMetadata.METADATA_KEY_ART, validArtwork)
+                        }
+                    }
                     .build()
                 session.setMetadata(metadata)
 
@@ -251,6 +260,9 @@ object VlcMediaNotificationManager {
                 }.apply {
                     setStyle(mediaStyle)
                     setSmallIcon(R.drawable.ic_vlc_notification)
+                    if (validArtwork != null) {
+                        setLargeIcon(validArtwork)
+                    }
                     setContentTitle(title)
                     setContentText(artist)
                     setContentIntent(contentIntent)

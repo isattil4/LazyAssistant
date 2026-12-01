@@ -1,3 +1,4 @@
+# Cross-platform PC hardware controls for system audio volume/mute, monitor brightness, media keys, and power actions.
 import re
 import shutil
 import threading
@@ -11,6 +12,7 @@ from server.config import (
     _run_cmd_quiet,
     broadcast_system_event,
     logger,
+    notify_web_subscribers,
 )
 
 # =============================================================================
@@ -177,8 +179,15 @@ MONITORS_CACHE = []
 _BRIGHTNESS_LOCK = threading.Lock()
 
 
-def get_monitors_brightness():
+def _cache_monitors_result(monitors):
     global CURRENT_BRIGHTNESS, MONITORS_CACHE
+    with _BRIGHTNESS_LOCK:
+        CURRENT_BRIGHTNESS = monitors[0]["brightness"]
+        MONITORS_CACHE = monitors
+    return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+
+
+def get_monitors_brightness():
     monitors = []
 
     try:
@@ -194,10 +203,7 @@ def get_monitors_brightness():
                         {"id": str(idx), "name": str(m_name), "brightness": max(0, min(100, int(m_val)))}
                     )
                 if monitors:
-                    with _BRIGHTNESS_LOCK:
-                        CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                        MONITORS_CACHE = monitors
-                    return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+                    return _cache_monitors_result(monitors)
         except Exception:
             pass
 
@@ -207,17 +213,10 @@ def get_monitors_brightness():
                 monitors.append(
                     {"id": str(idx), "name": f"Display {idx + 1}", "brightness": max(0, min(100, int(val)))}
                 )
-            with _BRIGHTNESS_LOCK:
-                CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                MONITORS_CACHE = monitors
-            return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+            return _cache_monitors_result(monitors)
         if isinstance(b, (int, float)):
             clamped = max(0, min(100, int(b)))
-            monitors = [{"id": "0", "name": "Primary Display", "brightness": clamped}]
-            with _BRIGHTNESS_LOCK:
-                CURRENT_BRIGHTNESS = clamped
-                MONITORS_CACHE = monitors
-            return {"supported": True, "brightness": clamped, "monitors": monitors}
+            return _cache_monitors_result([{"id": "0", "name": "Primary Display", "brightness": clamped}])
     except Exception:
         pass
 
@@ -239,51 +238,38 @@ def get_monitors_brightness():
                     monitors.append(
                         {"id": str(idx), "name": f"Monitor {idx + 1}", "brightness": max(0, min(100, int(line)))}
                     )
-                with _BRIGHTNESS_LOCK:
-                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                    MONITORS_CACHE = monitors
-                return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+                return _cache_monitors_result(monitors)
         except Exception:
             pass
 
     elif "darwin" in OS_NAME:
         try:
             out = _check_output_quiet(["brightness", "-l"], timeout=3.0)
-            display_count = 0
             for line in out.splitlines():
                 line_lower = line.lower()
-                if "brightness" in line_lower and ("=" in line or ":" in line):
+                if "brightness" not in line_lower:
+                    continue
+                val_str = None
+                if "=" in line or ":" in line:
                     val_str = line.split("=" if "=" in line else ":")[-1].strip()
-                    try:
-                        val = float(val_str)
-                        monitors.append(
-                            {
-                                "id": str(display_count),
-                                "name": f"Display {display_count + 1}",
-                                "brightness": max(0, min(100, int(val * 100))),
-                            }
-                        )
-                        display_count += 1
-                    except Exception:
-                        pass
-                elif "display" in line_lower and "brightness" in line_lower:
-                    try:
-                        val = float(line.split()[-1].strip())
-                        monitors.append(
-                            {
-                                "id": str(display_count),
-                                "name": f"Display {display_count + 1}",
-                                "brightness": max(0, min(100, int(val * 100))),
-                            }
-                        )
-                        display_count += 1
-                    except Exception:
-                        pass
+                elif "display" in line_lower:
+                    val_str = line.split()[-1].strip()
+                if val_str is None:
+                    continue
+                try:
+                    val = float(val_str)
+                    idx = len(monitors)
+                    monitors.append(
+                        {
+                            "id": str(idx),
+                            "name": f"Display {idx + 1}",
+                            "brightness": max(0, min(100, int(val * 100))),
+                        }
+                    )
+                except Exception:
+                    pass
             if monitors:
-                with _BRIGHTNESS_LOCK:
-                    CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-                    MONITORS_CACHE = monitors
-                return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+                return _cache_monitors_result(monitors)
         except Exception:
             pass
 
@@ -293,11 +279,7 @@ def get_monitors_brightness():
             max_b = _check_output_quiet(["brightnessctl", "m"], timeout=2.5).strip()
             if out.isdigit() and max_b.isdigit() and int(max_b) > 0:
                 val = max(0, min(100, int((int(out) / int(max_b)) * 100)))
-                monitors = [{"id": "0", "name": "Built-in Display", "brightness": val}]
-                with _BRIGHTNESS_LOCK:
-                    CURRENT_BRIGHTNESS = val
-                    MONITORS_CACHE = monitors
-                return {"supported": True, "brightness": val, "monitors": monitors}
+                return _cache_monitors_result([{"id": "0", "name": "Built-in Display", "brightness": val}])
         except Exception:
             pass
 
@@ -394,84 +376,144 @@ def send_system_media_key(key_code_win, mac_cmds, linux_cmds):
     return False
 
 
-def _delayed_exec(args, delay_sec=1.5):
+_POWER_TIMER_LOCK = threading.Lock()
+_PENDING_POWER_TIMER = None
+_POWER_TIMER_GEN = 0
+_SCHEDULED_POWER_STATE = None
+
+
+def get_scheduled_power_state():
+    with _POWER_TIMER_LOCK:
+        if not _SCHEDULED_POWER_STATE:
+            return None
+        remaining = int(round(_SCHEDULED_POWER_STATE["execute_at"] - time.monotonic()))
+        if remaining <= 0:
+            return None
+        return {
+            "action": _SCHEDULED_POWER_STATE["action"],
+            "seconds_remaining": remaining,
+        }
+
+
+def _cancel_pending_power_timer(abort_windows=False):
+    global _PENDING_POWER_TIMER, _POWER_TIMER_GEN, _SCHEDULED_POWER_STATE
+    with _POWER_TIMER_LOCK:
+        had_schedule = _SCHEDULED_POWER_STATE is not None
+        _POWER_TIMER_GEN += 1
+        timer = _PENDING_POWER_TIMER
+        _PENDING_POWER_TIMER = None
+        _SCHEDULED_POWER_STATE = None
+    if timer is not None:
+        timer.cancel()
+    if abort_windows and "windows" in OS_NAME:
+        _run_cmd_quiet(["shutdown", "/a"])
+    return had_schedule
+
+
+def _schedule_power_command(args=None, delay_sec=1.5, action_name=None, track_schedule=False):
+    global _PENDING_POWER_TIMER, _POWER_TIMER_GEN, _SCHEDULED_POWER_STATE
     clamped_delay = max(0.0, min(86400.0, float(delay_sec)))
 
-    def worker():
-        try:
-            time.sleep(clamped_delay)
-            _run_cmd_quiet(args, timeout=5.0)
-        except Exception as e:
-            logger.warning("[Power Error] Delayed command execution failed: %s", e)
+    with _POWER_TIMER_LOCK:
+        old_timer = _PENDING_POWER_TIMER
+        _POWER_TIMER_GEN += 1
+        my_gen = _POWER_TIMER_GEN
+        _SCHEDULED_POWER_STATE = (
+            {"action": action_name, "execute_at": time.monotonic() + clamped_delay}
+            if (track_schedule and action_name and clamped_delay > 0)
+            else None
+        )
 
-    threading.Thread(target=worker, daemon=True).start()
+        def worker():
+            global _PENDING_POWER_TIMER, _SCHEDULED_POWER_STATE
+            with _POWER_TIMER_LOCK:
+                if _POWER_TIMER_GEN != my_gen:
+                    return
+                _PENDING_POWER_TIMER = None
+                if track_schedule:
+                    _SCHEDULED_POWER_STATE = None
+            if args:
+                try:
+                    _run_cmd_quiet(args, timeout=5.0)
+                except Exception as e:
+                    logger.warning("[Power Error] Delayed command execution failed: %s", e)
+
+        new_timer = threading.Timer(clamped_delay, worker)
+        new_timer.daemon = True
+        _PENDING_POWER_TIMER = new_timer
+
+    if old_timer is not None:
+        old_timer.cancel()
+    new_timer.start()
 
 
-def _dispatch_power_action(action, delay=0):
+def _dispatch_power_action(action, delay=0, source_device_id=None):
     clamped_delay = max(0, min(86400, int(delay)))
-    source_id = getattr(request, "_device_id", None) if has_request_context() else None
+    source_id = source_device_id if source_device_id is not None else (getattr(request, "_device_id", None) if has_request_context() else None)
 
-    if action == "shutdown":
+    if action in ("shutdown", "restart"):
+        had_pending = get_scheduled_power_state() is not None
+        _cancel_pending_power_timer(abort_windows=had_pending)
         if "windows" in OS_NAME:
+            win_flag = "/s" if action == "shutdown" else "/r"
             if clamped_delay > 0:
-                _run_cmd_quiet(["shutdown", "/s", "/t", str(clamped_delay)])
+                _run_cmd_quiet(["shutdown", win_flag, "/t", str(clamped_delay)])
+                _schedule_power_command(
+                    args=None,
+                    delay_sec=clamped_delay,
+                    action_name=action,
+                    track_schedule=True,
+                )
             else:
-                _delayed_exec(["shutdown", "/s", "/t", "0"], 1.5)
+                _schedule_power_command(["shutdown", win_flag, "/t", "0"], 1.5)
         elif "darwin" in OS_NAME:
-            _delayed_exec(["sudo", "shutdown", "-h", "now"], 1.5 if clamped_delay == 0 else clamped_delay)
+            darwin_flag = "-h" if action == "shutdown" else "-r"
+            _schedule_power_command(
+                ["sudo", "shutdown", darwin_flag, "now"],
+                1.5 if clamped_delay == 0 else clamped_delay,
+                action_name=action,
+                track_schedule=(clamped_delay > 0),
+            )
         else:
-            _delayed_exec(["systemctl", "poweroff"], 1.5 if clamped_delay == 0 else clamped_delay)
+            linux_verb = "poweroff" if action == "shutdown" else "reboot"
+            _schedule_power_command(
+                ["systemctl", linux_verb],
+                1.5 if clamped_delay == 0 else clamped_delay,
+                action_name=action,
+                track_schedule=(clamped_delay > 0),
+            )
         ver = broadcast_system_event(
             "power_action",
-            {"action": "shutdown", "delay": clamped_delay},
+            {"action": action, "delay": clamped_delay},
             source_device_id=source_id,
         )
-        return {"result": "shutdown initiated", "delay": clamped_delay, "status": "scheduled", "state_version": ver}
+        notify_web_subscribers("power_action", {"action": action, "delay": clamped_delay})
+        return {"result": f"{action} initiated", "delay": clamped_delay, "status": "scheduled", "state_version": ver}
 
-    if action == "restart":
-        if "windows" in OS_NAME:
-            if clamped_delay > 0:
-                _run_cmd_quiet(["shutdown", "/r", "/t", str(clamped_delay)])
-            else:
-                _delayed_exec(["shutdown", "/r", "/t", "0"], 1.5)
-        elif "darwin" in OS_NAME:
-            _delayed_exec(["sudo", "shutdown", "-r", "now"], 1.5 if clamped_delay == 0 else clamped_delay)
-        else:
-            _delayed_exec(["systemctl", "reboot"], 1.5 if clamped_delay == 0 else clamped_delay)
-        ver = broadcast_system_event(
-            "power_action",
-            {"action": "restart", "delay": clamped_delay},
-            source_device_id=source_id,
-        )
-        return {"result": "restart initiated", "delay": clamped_delay, "status": "scheduled", "state_version": ver}
-
-    if action == "hibernate":
-        if "windows" in OS_NAME:
-            _delayed_exec(["shutdown", "/h"], 1.5)
-        elif "darwin" in OS_NAME:
-            _delayed_exec(["pmset", "sleepnow"], 1.5)
-        else:
-            _delayed_exec(["systemctl", "hibernate"], 1.5)
-        ver = broadcast_system_event(
-            "power_action",
-            {"action": "hibernate"},
-            source_device_id=source_id,
-        )
-        return {"result": "hibernate initiated", "status": "scheduled", "state_version": ver}
-
-    if action == "sleep":
-        if "windows" in OS_NAME:
-            _delayed_exec(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], 1.5)
-        elif "darwin" in OS_NAME:
-            _delayed_exec(["pmset", "sleepnow"], 1.5)
-        else:
-            _delayed_exec(["systemctl", "suspend"], 1.5)
-        ver = broadcast_system_event(
-            "power_action",
-            {"action": "sleep"},
-            source_device_id=source_id,
-        )
-        return {"result": "sleep initiated", "status": "scheduled", "state_version": ver}
+    delayed_commands = {
+        "hibernate": (
+            ["shutdown", "/h"],
+            ["pmset", "sleepnow"],
+            ["systemctl", "hibernate"],
+        ),
+        "sleep": (
+            [
+                "powershell.exe",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)",
+            ],
+            ["pmset", "sleepnow"],
+            ["systemctl", "suspend"],
+        ),
+    }
+    if action in delayed_commands:
+        win_cmd, mac_cmd, linux_cmd = delayed_commands[action]
+        target_cmd = win_cmd if "windows" in OS_NAME else (mac_cmd if "darwin" in OS_NAME else linux_cmd)
+        _schedule_power_command(target_cmd, 1.5)
+        ver = broadcast_system_event("power_action", {"action": action}, source_device_id=source_id)
+        return {"result": f"{action} initiated", "status": "scheduled", "state_version": ver}
 
     if action == "lock":
         if "windows" in OS_NAME:
@@ -480,21 +522,13 @@ def _dispatch_power_action(action, delay=0):
             _run_cmd_quiet(["pmset", "displaysleepnow"])
         else:
             _run_cmd_quiet(["loginctl", "lock-session"])
-        ver = broadcast_system_event(
-            "power_action",
-            {"action": "lock"},
-            source_device_id=source_id,
-        )
+        ver = broadcast_system_event("power_action", {"action": "lock"}, source_device_id=source_id)
         return {"result": "lock initiated", "state_version": ver}
 
     if action == "cancel":
-        if "windows" in OS_NAME:
-            _run_cmd_quiet(["shutdown", "/a"])
-        ver = broadcast_system_event(
-            "power_action",
-            {"action": "cancel"},
-            source_device_id=source_id,
-        )
+        _cancel_pending_power_timer(abort_windows=True)
+        ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=source_id)
+        notify_web_subscribers("power_action", {"action": "cancel"})
         return {"result": "cancelled", "state_version": ver}
 
     raise ValueError(f"Unsupported power action: {action}")

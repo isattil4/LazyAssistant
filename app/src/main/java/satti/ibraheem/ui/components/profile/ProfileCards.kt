@@ -24,9 +24,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,11 +45,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -65,9 +67,11 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 @Composable
 internal fun EmptyProfilesCard(
     isDark: Boolean,
+    isSimulatedMode: Boolean = false,
     onScanQr: () -> Unit,
-    onScanLan: () -> Unit,
-    onAddManually: () -> Unit
+    onAddManually: () -> Unit,
+    onTryDemo: () -> Unit = {},
+    onExitDemo: () -> Unit = {}
 ) {
     Card(
         modifier = Modifier
@@ -99,14 +103,14 @@ internal fun EmptyProfilesCard(
                 )
             }
             Text(
-                text = "No Computers Configured",
+                text = stringResource(R.string.profiles_empty_title),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = TextPrimaryDark
                 )
             )
             Text(
-                text = "Pair a PC quickly by scanning its Server QR code, discovering it on your LAN, or entering its address manually.",
+                text = stringResource(R.string.profiles_empty_body),
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondaryDark,
                     textAlign = TextAlign.Center
@@ -129,42 +133,44 @@ internal fun EmptyProfilesCard(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan Server QR", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.profiles_empty_scan_qr), fontWeight = FontWeight.Bold)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            OutlinedButton(
+                onClick = onAddManually,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
+                border = BorderStroke(1.dp, PulseBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("add_pc_button")
             ) {
-                OutlinedButton(
-                    onClick = onScanLan,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                    border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("scan_lan_button")
-                ) {
-                    Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Scan LAN", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.profiles_empty_add_manual), fontWeight = FontWeight.SemiBold)
+            }
 
-                OutlinedButton(
-                    onClick = onAddManually,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
-                    border = BorderStroke(1.dp, PulseBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("add_pc_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Manually", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                }
+            OutlinedButton(
+                onClick = if (isSimulatedMode) onExitDemo else onTryDemo,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = if (isSimulatedMode) PulseRose else PulseAmber
+                ),
+                border = BorderStroke(1.dp, (if (isSimulatedMode) PulseRose else PulseAmber).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("profiles_try_demo_button")
+            ) {
+                Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (isSimulatedMode) R.string.profiles_empty_exit_demo else R.string.profiles_empty_try_demo
+                    ),
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
@@ -255,7 +261,7 @@ internal fun PcProfileItemCard(
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "DEFAULT",
+                                        text = stringResource(R.string.profile_card_default_badge),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = PulseCyan,
                                             fontWeight = FontWeight.Bold,
@@ -295,7 +301,7 @@ internal fun PcProfileItemCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Active",
+                                text = stringResource(R.string.profile_card_active),
                                 color = PulseCyan,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -349,7 +355,7 @@ internal fun PcProfileItemCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "WOL",
+                                text = stringResource(R.string.profile_card_wol),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseEmerald,
                                     fontWeight = FontWeight.Bold
@@ -366,7 +372,7 @@ internal fun PcProfileItemCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "NO WOL",
+                                text = stringResource(R.string.profile_card_no_wol),
                                 style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
                                 maxLines = 1,
                                 softWrap = false
@@ -387,7 +393,7 @@ internal fun PcProfileItemCard(
                                 .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "GUEST",
+                                text = stringResource(R.string.common_guest_badge),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseAmber,
                                     fontWeight = FontWeight.Bold,
@@ -410,7 +416,7 @@ internal fun PcProfileItemCard(
                         ) {
                             Icon(
                                 Icons.Default.QrCode2,
-                                contentDescription = "Share via QR Code",
+                                contentDescription = stringResource(R.string.profile_card_share_qr_cd),
                                 tint = PulseCyan,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -424,7 +430,7 @@ internal fun PcProfileItemCard(
                         ) {
                             Icon(
                                 Icons.Default.StarOutline,
-                                contentDescription = "Set Default",
+                                contentDescription = stringResource(R.string.profile_card_set_default_cd),
                                 tint = TextMutedDark,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -438,7 +444,7 @@ internal fun PcProfileItemCard(
                         ) {
                             Icon(
                                 Icons.Default.Edit,
-                                contentDescription = "Edit Profile",
+                                contentDescription = stringResource(R.string.profile_card_edit_cd),
                                 tint = PulseCyan,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -451,7 +457,7 @@ internal fun PcProfileItemCard(
                     ) {
                         Icon(
                             Icons.Default.Delete,
-                            contentDescription = "Delete Profile",
+                            contentDescription = stringResource(R.string.profile_card_delete_cd),
                             tint = PulseRose,
                             modifier = Modifier.size(20.dp)
                         )
@@ -461,3 +467,4 @@ internal fun PcProfileItemCard(
         }
     }
 }
+

@@ -2,7 +2,6 @@ package satti.ibraheem.ui.components.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
@@ -36,11 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import satti.ibraheem.R
 import satti.ibraheem.model.LogLevel
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -65,7 +68,10 @@ internal fun DiagnosticsSettingsSection(
     val matchingLogCount = remember(logs, state.logLevel) {
         logs.count { it.level.priority >= state.logLevel.priority }
     }
-    SectionHeaderLabel(title = "DIAGNOSTICS & LOGGING", icon = Icons.Default.BugReport)
+    SectionHeaderLabel(
+        title = stringResource(R.string.diagnostics_section_title),
+        icon = Icons.Default.BugReport
+    )
 
     SettingsCard(modifier = Modifier.testTag("diagnostics_settings_card")) {
         Row(
@@ -80,18 +86,16 @@ internal fun DiagnosticsSettingsSection(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Debug Mode",
+                    text = stringResource(R.string.diagnostics_debug_title),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
                     )
                 )
                 Text(
-                    text = if (state.isDebugMode) {
-                        "Capturing network requests, pairing events, and heartbeat telemetry"
-                    } else {
-                        "Paused — enable Debug Mode to capture new app & network logs"
-                    },
+                    text = stringResource(
+                        if (state.isDebugMode) R.string.diagnostics_debug_on else R.string.diagnostics_debug_off
+                    ),
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
             }
@@ -107,7 +111,7 @@ internal fun DiagnosticsSettingsSection(
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "LOGGING VERBOSITY LEVEL",
+                text = stringResource(R.string.diagnostics_verbosity_header),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = PulseCyan,
                     fontWeight = FontWeight.Bold,
@@ -115,7 +119,7 @@ internal fun DiagnosticsSettingsSection(
                 )
             )
             Text(
-                text = "Filter messages displayed and stored in the application log buffer",
+                text = stringResource(R.string.diagnostics_verbosity_desc),
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
             )
 
@@ -136,7 +140,7 @@ internal fun DiagnosticsSettingsSection(
 
                     Box(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 54.dp, minHeight = 36.dp)
+                            .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) chipColor.copy(alpha = 0.25f) else PulseCardBg)
                             .border(
@@ -144,7 +148,11 @@ internal fun DiagnosticsSettingsSection(
                                 if (isSelected) chipColor else PulseBorder,
                                 RoundedCornerShape(8.dp)
                             )
-                            .clickable { onSetLogLevel(level) }
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.Tab,
+                                onClick = { onSetLogLevel(level) }
+                            )
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -185,7 +193,7 @@ internal fun DiagnosticsSettingsSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "View App & System Messages ($matchingLogCount)",
+                text = stringResource(R.string.diagnostics_view_logs, matchingLogCount),
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center
             )

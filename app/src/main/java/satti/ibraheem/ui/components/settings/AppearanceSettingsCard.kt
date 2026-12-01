@@ -3,7 +3,6 @@ package satti.ibraheem.ui.components.settings
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -30,9 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -51,7 +54,10 @@ internal fun AppearanceSettingsSection(
     onSetDynamicColor: (Boolean) -> Unit = {},
     onSetPortraitLocked: (Boolean) -> Unit
 ) {
-    SectionHeaderLabel(title = "APPEARANCE & THEME", icon = Icons.Default.Palette)
+    SectionHeaderLabel(
+        title = stringResource(R.string.appearance_section_title),
+        icon = Icons.Default.Palette
+    )
 
     SettingsCard(modifier = Modifier.testTag("theme_settings_card")) {
         Row(
@@ -66,7 +72,7 @@ internal fun AppearanceSettingsSection(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "AMOLED Dark Mode",
+                    text = stringResource(R.string.appearance_amoled_title),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
@@ -74,9 +80,9 @@ internal fun AppearanceSettingsSection(
                 )
                 Text(
                     text = if (isDarkTheme) {
-                        "Pure black (#000000) surfaces for OLED battery savings"
+                        stringResource(R.string.appearance_amoled_desc_dark)
                     } else {
-                        "Applies pure black (#000000) whenever dark mode is active"
+                        stringResource(R.string.appearance_amoled_desc_light)
                     },
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
@@ -114,7 +120,7 @@ internal fun AppearanceSettingsSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Dynamic Color (Material You)",
+                        text = stringResource(R.string.appearance_dynamic_color_title),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
@@ -123,9 +129,9 @@ internal fun AppearanceSettingsSection(
                 }
                 Text(
                     text = if (supportsDynamicColor) {
-                        "Adapt app accents and surfaces to your Android wallpaper palette"
+                        stringResource(R.string.appearance_dynamic_color_desc)
                     } else {
-                        "Requires Android 12 or higher"
+                        stringResource(R.string.appearance_dynamic_color_unsupported)
                     },
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )
@@ -142,7 +148,7 @@ internal fun AppearanceSettingsSection(
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         Text(
-            text = "THEME MODE PREFERENCE",
+            text = stringResource(R.string.appearance_theme_mode_header),
             style = MaterialTheme.typography.labelSmall.copy(
                 color = PulseCyan,
                 fontWeight = FontWeight.Bold,
@@ -157,9 +163,9 @@ internal fun AppearanceSettingsSection(
             AppThemeMode.entries.forEach { mode ->
                 val isSelected = state.themeMode == mode
                 val (icon, label) = when (mode) {
-                    AppThemeMode.SYSTEM -> Icons.Default.BrightnessAuto to "Auto"
-                    AppThemeMode.LIGHT -> Icons.Default.LightMode to "Light"
-                    AppThemeMode.DARK -> Icons.Default.DarkMode to "Dark"
+                    AppThemeMode.SYSTEM -> Icons.Default.BrightnessAuto to stringResource(R.string.appearance_theme_auto)
+                    AppThemeMode.LIGHT -> Icons.Default.LightMode to stringResource(R.string.appearance_theme_light)
+                    AppThemeMode.DARK -> Icons.Default.DarkMode to stringResource(R.string.appearance_theme_dark)
                 }
 
                 Box(
@@ -172,7 +178,11 @@ internal fun AppearanceSettingsSection(
                             if (isSelected) PulseCyan else PulseBorder,
                             RoundedCornerShape(8.dp)
                         )
-                        .clickable { onSetThemeMode(mode) }
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            onClick = { onSetThemeMode(mode) }
+                        )
                         .heightIn(min = 48.dp)
                         .padding(vertical = 10.dp, horizontal = 4.dp)
                         .testTag("theme_mode_button_${mode.name.lowercase()}"),
@@ -224,7 +234,7 @@ internal fun AppearanceSettingsSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Lock to Portrait Mode",
+                        text = stringResource(R.string.appearance_portrait_title),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
@@ -233,9 +243,9 @@ internal fun AppearanceSettingsSection(
                 }
                 Text(
                     text = if (state.isPortraitLocked) {
-                        "Orientation is locked to portrait mode (auto-rotation disabled)"
+                        stringResource(R.string.appearance_portrait_desc_on)
                     } else {
-                        "Lock display strictly to portrait orientation and prevent auto-rotation"
+                        stringResource(R.string.appearance_portrait_desc_off)
                     },
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                 )

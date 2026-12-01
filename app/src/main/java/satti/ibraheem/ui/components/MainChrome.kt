@@ -56,11 +56,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -76,15 +79,15 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 enum class LazyAssNavTab(
-    val title: String,
+    @StringRes val titleRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    DASHBOARD("Control", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    VLC("VLC", Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
-    PROFILES("Devices", Icons.Filled.Devices, Icons.Outlined.Devices),
+    DASHBOARD(R.string.nav_control, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    VLC(R.string.nav_vlc, Icons.Filled.OndemandVideo, Icons.Outlined.OndemandVideo),
+    PROFILES(R.string.nav_devices, Icons.Filled.Devices, Icons.Outlined.Devices),
     GUIDE(
-        "Guide",
+        R.string.nav_guide,
         Icons.AutoMirrored.Filled.HelpOutline,
         Icons.AutoMirrored.Outlined.HelpOutline
     )
@@ -116,7 +119,7 @@ fun LazyAssTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Computer,
-                        contentDescription = "Lazy Assistant Logo",
+                        contentDescription = stringResource(R.string.topbar_logo_cd),
                         tint = PulseCyan,
                         modifier = Modifier.size(20.dp)
                     )
@@ -131,7 +134,7 @@ fun LazyAssTopBar(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "Lazy Assistant",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             color = TextPrimaryDark,
@@ -142,7 +145,7 @@ fun LazyAssTopBar(
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.selectedProfile?.name ?: "Select PC",
+                                text = state.effectiveProfile?.name ?: stringResource(R.string.topbar_select_pc),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold
@@ -151,7 +154,7 @@ fun LazyAssTopBar(
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = "Choose PC",
+                                contentDescription = stringResource(R.string.topbar_choose_pc_cd),
                                 tint = PulseCyan,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -187,7 +190,7 @@ fun LazyAssTopBar(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "+ Manage Computers",
+                                        stringResource(R.string.topbar_manage_computers),
                                         color = PulseCyan,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -204,13 +207,13 @@ fun LazyAssTopBar(
         },
         actions = {
             val (statusColor, statusText) = when (state.overallStatus) {
-                OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, "Demo")
+                OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, stringResource(R.string.common_demo))
                 OverallConnectionStatus.ONLINE -> Pair(
                     PulseEmerald,
-                    "${state.primaryLatencyMs ?: 8}ms"
+                    stringResource(R.string.topbar_latency_ms, state.primaryLatencyMs ?: 8)
                 )
-                OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, "Partial")
-                OverallConnectionStatus.OFFLINE -> Pair(PulseRose, "Offline")
+                OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, stringResource(R.string.common_partial))
+                OverallConnectionStatus.OFFLINE -> Pair(PulseRose, stringResource(R.string.common_offline))
             }
 
             Box(
@@ -259,7 +262,7 @@ fun LazyAssTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Default.Settings,
-                    contentDescription = "Settings",
+                    contentDescription = stringResource(R.string.topbar_settings_cd),
                     tint = TextSecondaryDark,
                     modifier = Modifier.size(22.dp)
                 )
@@ -285,7 +288,7 @@ private fun NavTabIconWithBadge(
     val iconComposable: @Composable () -> Unit = {
         Icon(
             imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-            contentDescription = tab.title,
+            contentDescription = stringResource(tab.titleRes),
             modifier = Modifier.size(22.dp)
         )
     }
@@ -336,7 +339,7 @@ fun LazyAssNavRail(
                     },
                     label = {
                         Text(
-                            text = tab.title,
+                            text = stringResource(tab.titleRes),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -389,7 +392,7 @@ fun LazyAssBottomNav(
                     },
                     label = {
                         Text(
-                            text = tab.title,
+                            text = stringResource(tab.titleRes),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp,
                             maxLines = 1,

@@ -1,29 +1,46 @@
 package satti.ibraheem.ui.components.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -56,7 +73,7 @@ internal fun SectionHeaderLabel(
 @Composable
 internal fun SettingsCard(
     modifier: Modifier = Modifier,
-    verticalSpacing: androidx.compose.ui.unit.Dp = 12.dp,
+    verticalSpacing: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -104,6 +121,110 @@ internal fun GranularToggleRow(
             onCheckedChange = onToggle,
             colors = settingsSwitchColors()
         )
+    }
+}
+
+@Composable
+internal fun SettingsSecondsPresetChipsRow(
+    presets: List<Int>,
+    selectedSeconds: Int,
+    accentColor: Color,
+    onSelectSeconds: (Int) -> Unit,
+    testTagPrefix: String? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        presets.forEach { seconds ->
+            val isSelected = selectedSeconds == seconds
+            val chipModifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isSelected) accentColor.copy(alpha = 0.25f) else PulseCardBg)
+                .border(
+                    1.dp,
+                    if (isSelected) accentColor else PulseBorder,
+                    RoundedCornerShape(8.dp)
+                )
+                .selectable(
+                    selected = isSelected,
+                    role = Role.Tab,
+                    onClick = { onSelectSeconds(seconds) }
+                )
+                .let { mod ->
+                    if (testTagPrefix != null) mod.testTag("${testTagPrefix}_chip_$seconds") else mod
+                }
+
+            Box(
+                modifier = chipModifier,
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.common_seconds_short, seconds),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = if (isSelected) accentColor else TextMutedDark,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.sp
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsFineTuneStepperRow(
+    label: String,
+    currentSeconds: Int,
+    stepSeconds: Int,
+    minSeconds: Int,
+    maxSeconds: Int,
+    decreaseDescription: String,
+    increaseDescription: String,
+    onChangeSeconds: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedButton(
+                onClick = { onChangeSeconds((currentSeconds - stepSeconds).coerceAtLeast(minSeconds)) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = decreaseDescription, modifier = Modifier.size(16.dp))
+            }
+            Text(
+                text = stringResource(R.string.common_seconds_short, currentSeconds),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.Bold
+                ),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            OutlinedButton(
+                onClick = { onChangeSeconds((currentSeconds + stepSeconds).coerceAtMost(maxSeconds)) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = increaseDescription, modifier = Modifier.size(16.dp))
+            }
+        }
     }
 }
 

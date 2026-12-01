@@ -1,4 +1,4 @@
-import copy
+# Network adapter detection, self-signed TLS certificate management, encrypted UDP auto-reconnect responder, and dual HTTP/HTTPS WSGI server.
 import datetime
 import ipaddress
 import json
@@ -11,19 +11,31 @@ import threading
 import time
 
 from server.config import (
-    BASE_DIR,
+    CERT_FILE,
     CERT_RENEW_BEFORE_DAYS,
     DISCOVERY_PORT,
-    IDLE_RESTART_THRESHOLD,
+    HOST_NAME,
+    KEY_FILE,
     OS_NAME,
+    USER_DATA_DIR,
     _check_output_quiet,
     _run_cmd_quiet,
     cli_args,
+    get_clients_revision,
+    get_clients_snapshot,
     load_settings,
     logger,
     notify_web_subscribers,
     runtime_state,
     save_settings,
+)
+from server.discovery_crypto import (
+    DiscoveryLookupCache,
+    DiscoveryRateLimiter,
+    DiscoveryReplayCache,
+    decrypt_and_verify_probe,
+    encrypt_reply,
+    is_discovery_crypto_available,
 )
 
 
@@ -176,6 +188,14 @@ class AdapterManager:
             score += 10
         return -score
 
+    @staticmethod
+    def _clamp_prefix(value, default=24):
+        try:
+            prefix = int(value)
+            return prefix if 1 <= prefix <= 32 else default
+        except (TypeError, ValueError):
+            return default
+
     def _scan_adapters(self):
         adapters = []
         try:
@@ -184,8 +204,22 @@ class AdapterManager:
             for iface_name, addrs in psutil.net_if_addrs().items():
                 for addr in addrs:
                     if addr.family == socket.AF_INET and addr.address != "127.0.0.1":
-                        bcast = addr.broadcast or "255.255.255.255"
-                        adapters.append({"name": iface_name, "ip": addr.address, "broadcast": bcast})
+                        bcast = addr.broadcast
+                        prefix = 24
+                        if addr.netmask:
+                            try:
+                                net = ipaddress.IPv4Network(f"{addr.address}/{addr.netmask}", strict=False)
+                                prefix = self._clamp_prefix(net.prefixlen)
+                                if not bcast:
+                                    bcast = str(net.broadcast_address)
+                            except Exception:
+                                pass
+                        adapters.append({
+                            "name": iface_name,
+                            "ip": addr.address,
+                            "broadcast": bcast or "255.255.255.255",
+                            "subnet_prefix": prefix,
+                        })
             if adapters:
                 return self._finalize(adapters)
         except Exception:
@@ -210,14 +244,20 @@ class AdapterManager:
                     for item in items:
                         ip = item.get("IPAddress")
                         alias = item.get("InterfaceAlias", "Adapter")
-                        prefix = item.get("PrefixLength", 24)
+                        prefix = self._clamp_prefix(item.get("PrefixLength", 24))
                         if ip and ip != "127.0.0.1" and "loopback" not in alias.lower():
                             try:
                                 net = ipaddress.IPv4Network(f"{ip}/{prefix}", strict=False)
                                 bcast = str(net.broadcast_address)
+                                prefix = self._clamp_prefix(net.prefixlen, prefix)
                             except Exception:
                                 bcast = "255.255.255.255"
-                            adapters.append({"name": alias, "ip": ip, "broadcast": bcast})
+                            adapters.append({
+                                "name": alias,
+                                "ip": ip,
+                                "broadcast": bcast,
+                                "subnet_prefix": prefix,
+                            })
             except Exception:
                 pass
 
@@ -241,12 +281,19 @@ class AdapterManager:
                             if m:
                                 current_mask = m.group(1)
                         if current_ip and current_ip != "127.0.0.1":
+                            prefix = 24
                             try:
                                 net = ipaddress.IPv4Network(f"{current_ip}/{current_mask}", strict=False)
                                 bcast = str(net.broadcast_address)
+                                prefix = self._clamp_prefix(net.prefixlen)
                             except Exception:
                                 bcast = "255.255.255.255"
-                            adapters.append({"name": current_adapter, "ip": current_ip, "broadcast": bcast})
+                            adapters.append({
+                                "name": current_adapter,
+                                "ip": current_ip,
+                                "broadcast": bcast,
+                                "subnet_prefix": prefix,
+                            })
                             current_ip = None
                 except Exception:
                     pass
@@ -265,8 +312,28 @@ class AdapterManager:
                             bcast = "255.255.255.255"
                             if "broadcast" in parts and parts.index("broadcast") + 1 < len(parts):
                                 bcast = parts[parts.index("broadcast") + 1]
+                            prefix = 24
+                            if "netmask" in parts and parts.index("netmask") + 1 < len(parts):
+                                mask_tok = parts[parts.index("netmask") + 1]
+                                try:
+                                    mask_str = (
+                                        str(ipaddress.IPv4Address(int(mask_tok, 16)))
+                                        if mask_tok.startswith("0x")
+                                        else mask_tok
+                                    )
+                                    net = ipaddress.IPv4Network(f"{ip}/{mask_str}", strict=False)
+                                    prefix = self._clamp_prefix(net.prefixlen)
+                                    if bcast == "255.255.255.255":
+                                        bcast = str(net.broadcast_address)
+                                except Exception:
+                                    pass
                             if ip != "127.0.0.1":
-                                adapters.append({"name": current_iface, "ip": ip, "broadcast": bcast})
+                                adapters.append({
+                                    "name": current_iface,
+                                    "ip": ip,
+                                    "broadcast": bcast,
+                                    "subnet_prefix": prefix,
+                                })
             except Exception:
                 pass
 
@@ -277,12 +344,25 @@ class AdapterManager:
                     parts = line.strip().split()
                     if len(parts) >= 4:
                         iface = parts[1]
-                        ip = parts[3].split("/")[0]
+                        cidr = parts[3]
+                        ip = cidr.split("/")[0]
+                        prefix = 24
                         bcast = "255.255.255.255"
+                        try:
+                            net = ipaddress.IPv4Network(cidr, strict=False)
+                            prefix = self._clamp_prefix(net.prefixlen)
+                            bcast = str(net.broadcast_address)
+                        except Exception:
+                            pass
                         if "brd" in parts and parts.index("brd") + 1 < len(parts):
                             bcast = parts[parts.index("brd") + 1]
                         if iface != "lo" and ip != "127.0.0.1":
-                            adapters.append({"name": iface, "ip": ip, "broadcast": bcast})
+                            adapters.append({
+                                "name": iface,
+                                "ip": ip,
+                                "broadcast": bcast,
+                                "subnet_prefix": prefix,
+                            })
             except Exception:
                 pass
 
@@ -291,7 +371,12 @@ class AdapterManager:
                 host_ips = socket.gethostbyname_ex(socket.gethostname())[2]
                 for i, ip in enumerate(host_ips):
                     if ip != "127.0.0.1":
-                        adapters.append({"name": f"Interface {i + 1}", "ip": ip, "broadcast": "255.255.255.255"})
+                        adapters.append({
+                            "name": f"Interface {i + 1}",
+                            "ip": ip,
+                            "broadcast": "255.255.255.255",
+                            "subnet_prefix": 24,
+                        })
             except Exception:
                 pass
 
@@ -305,7 +390,9 @@ class AdapterManager:
                 continue
             seen_ips.add(ad["ip"])
             if not self._is_virtual_adapter(ad):
-                filtered.append(ad)
+                normalized = dict(ad)
+                normalized["subnet_prefix"] = self._clamp_prefix(ad.get("subnet_prefix", 24))
+                filtered.append(normalized)
         filtered.sort(key=self._adapter_rank)
         return filtered
 
@@ -313,11 +400,11 @@ class AdapterManager:
         with self._lock:
             now = time.monotonic()
             if not force and self._cache and (now - self._last_scan) < self.ttl_seconds:
-                return copy.deepcopy(self._cache)
+                return [dict(ad) for ad in self._cache]
             scanned = self._scan_adapters()
             self._cache = scanned
             self._last_scan = now
-            return copy.deepcopy(scanned)
+            return [dict(ad) for ad in scanned]
 
 
 adapter_manager = AdapterManager(ttl_seconds=8.0)
@@ -355,8 +442,8 @@ class TlsCertManager:
 
     @staticmethod
     def _resolve_paths(cert_path=None, key_path=None):
-        resolved_cert = os.path.join(BASE_DIR, "cert.pem") if (not cert_path or cert_path == "cert.pem") else cert_path
-        resolved_key = os.path.join(BASE_DIR, "key.pem") if (not key_path or key_path == "key.pem") else key_path
+        resolved_cert = CERT_FILE if (not cert_path or cert_path == "cert.pem") else cert_path
+        resolved_key = KEY_FILE if (not key_path or key_path == "key.pem") else key_path
         return resolved_cert, resolved_key
 
     @staticmethod
@@ -387,6 +474,11 @@ class TlsCertManager:
         if os.path.exists(cert_path) and os.path.exists(key_path) and cls._is_cert_valid(cert_path):
             return cert_path, key_path
 
+        for path in (cert_path, key_path):
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+
         logger.info("[HTTPS] Creating self-signed TLS certificate (%s, %s)...", cert_path, key_path)
         san_dns = ["localhost"]
         try:
@@ -414,10 +506,15 @@ class TlsCertManager:
         try:
             from cryptography import x509
             from cryptography.hazmat.primitives import hashes, serialization
-            from cryptography.hazmat.primitives.asymmetric import rsa
+            from cryptography.hazmat.primitives.asymmetric import ec, rsa
             from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-            key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            try:
+                key = ec.generate_private_key(ec.SECP256R1())
+                is_rsa = False
+            except Exception:
+                key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                is_rsa = True
             subject = issuer = x509.Name(
                 [
                     x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
@@ -446,7 +543,7 @@ class TlsCertManager:
                 .add_extension(
                     x509.KeyUsage(
                         digital_signature=True,
-                        key_encipherment=True,
+                        key_encipherment=is_rsa,
                         key_cert_sign=True,
                         content_commitment=False,
                         data_encipherment=False,
@@ -461,9 +558,14 @@ class TlsCertManager:
                 .sign(key, hashes.SHA256())
             )
 
+            key_format = (
+                serialization.PrivateFormat.TraditionalOpenSSL
+                if is_rsa
+                else serialization.PrivateFormat.PKCS8
+            )
             key_bytes = key.private_bytes(
                 encoding=serialization.Encoding.PEM,
-                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                format=key_format,
                 encryption_algorithm=serialization.NoEncryption(),
             )
             fd = os.open(key_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
@@ -516,13 +618,16 @@ def ensure_self_signed_cert(cert_path=None, key_path=None):
 # =============================================================================
 
 class NetworkDiscoveryService:
-    """Keeps active network interface current and broadcasts UDP discovery beacons when idle."""
+    """Keeps active network interface current and runs the silent encrypted UDP rebind responder."""
+
+    _lookup_cache = DiscoveryLookupCache()
+    _replay_cache = DiscoveryReplayCache()
+    _rate_limiter = DiscoveryRateLimiter()
 
     @staticmethod
     def start_network_monitoring():
         def monitor_worker():
-            while True:
-                time.sleep(8.0)
+            while not runtime_state.shutdown_event.wait(timeout=8.0):
                 try:
                     # Uses AdapterManager cache when fresh instead of spawning subprocesses every 4s
                     adapters = detect_adapters(force=False)
@@ -564,86 +669,120 @@ class NetworkDiscoveryService:
         threading.Thread(target=monitor_worker, daemon=True).start()
 
     @staticmethod
+    def _current_subnet_prefix():
+        net = runtime_state.get_network_snapshot()
+        ad = net["selected_adapter"]
+        if ad and ad.get("subnet_prefix"):
+            return AdapterManager._clamp_prefix(ad.get("subnet_prefix", 24))
+        cached_ads = detect_adapters()
+        adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
+        matched_ad = next((c for c in cached_ads if c.get("ip") == adapter_ip), None)
+        return AdapterManager._clamp_prefix(
+            (matched_ad or (cached_ads[0] if cached_ads else {})).get("subnet_prefix", 24)
+        )
+
+    @classmethod
+    def handle_encrypted_probe_packet(
+        cls,
+        data,
+        sender_ip,
+        now=None,
+        lookup_cache=None,
+        replay_cache=None,
+        rate_limiter=None,
+    ):
+        """
+        Validate an incoming UDP datagram against paired device keys in O(1) and return
+        an AES-256-GCM encrypted unicast reply packet, or None to silently drop.
+        """
+        if not is_discovery_crypto_available():
+            return None
+        limiter = rate_limiter or cls._rate_limiter
+        if not limiter.allow(sender_ip, now=now):
+            return None
+
+        lcache = lookup_cache or cls._lookup_cache
+        rcache = replay_cache or cls._replay_cache
+        lookup_index = lcache.get_index(get_clients_snapshot(), get_clients_revision(), now=now)
+        verified = decrypt_and_verify_probe(data, lookup_index, replay_cache=rcache, now=now)
+        if verified is None:
+            return None
+
+        _dev_id, key_bytes, lookup_id, probe_nonce = verified
+        identity = runtime_state.get_discovery_identity()
+        subnet_prefix = cls._current_subnet_prefix()
+        return encrypt_reply(
+            key_bytes=key_bytes,
+            lookup_id=lookup_id,
+            probe_nonce=probe_nonce,
+            server_id=identity["server_id"],
+            port=identity["port"],
+            use_https=identity["use_https"],
+            subnet_prefix=subnet_prefix,
+        )
+
+    @staticmethod
     def start_discovery_beacon(initial_adapter=None):
-        def beacon_worker():
+        """Start silent UDP port 5001 listener for paired encrypted auto-reconnect probes."""
+        def responder_worker():
+            if not is_discovery_crypto_available():
+                logger.warning(
+                    "[Discovery Warning] 'cryptography' library unavailable; encrypted UDP auto-reconnect disabled."
+                )
+                return
+
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             except Exception:
                 pass
-            try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            except Exception:
-                pass
 
-            bound = False
             try:
                 sock.bind(("", DISCOVERY_PORT))
-                bound = True
             except Exception as e:
                 logger.warning("[Discovery Warning] Could not bind UDP socket to port %s: %s", DISCOVERY_PORT, e)
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                return
 
             sock.settimeout(1.0)
-            last_broadcast_time = 0.0
-
-            while True:
-                now = time.time()
-                net = runtime_state.get_network_snapshot()
-                ad = net["selected_adapter"]
-
-                if ad and ad.get("broadcast"):
-                    broadcast_targets = [ad["broadcast"]]
-                    if ad["broadcast"] != "255.255.255.255":
-                        broadcast_targets.append("255.255.255.255")
-                    adapter_ip = ad.get("ip", "")
-                else:
-                    broadcast_targets = ["255.255.255.255", "<broadcast>"]
-                    cached_ads = detect_adapters()
-                    adapter_ip = net["active_ip"] or (cached_ads[0]["ip"] if cached_ads else "")
-
-                restarted, idle_sec = runtime_state.check_idle_and_reset_beacon(IDLE_RESTART_THRESHOLD)
-                if restarted and idle_sec > 0:
-                    logger.info(
-                        "[Auto-Discovery] No connection activity for %.1f hours. Restarting UDP beacon.",
-                        idle_sec / 3600.0,
-                    )
-
-                with runtime_state._lock:
-                    port = runtime_state.port
-
-                payload_dict = {"service": "lazyass", "port": port}
-                if adapter_ip:
-                    payload_dict["ip"] = adapter_ip
-                payload_bytes = json.dumps(payload_dict).encode("utf-8")
-
-                if not runtime_state.is_beacon_suppressed():
-                    if now - last_broadcast_time >= 3.0:
-                        for target_ip in broadcast_targets:
-                            try:
-                                sock.sendto(payload_bytes, (target_ip, DISCOVERY_PORT))
-                            except Exception:
-                                pass
-                        last_broadcast_time = now
-
-                if bound:
+            try:
+                while not runtime_state.shutdown_event.is_set():
                     try:
                         data, addr = sock.recvfrom(2048)
-                        if data:
-                            sock.sendto(payload_bytes, addr)
                     except socket.timeout:
-                        pass
+                        continue
                     except Exception:
                         time.sleep(0.2)
-                else:
-                    time.sleep(1.0)
+                        continue
 
-        threading.Thread(target=beacon_worker, daemon=True).start()
+                    if not data or not addr:
+                        continue
+                    reply_bytes = NetworkDiscoveryService.handle_encrypted_probe_packet(data, addr[0])
+                    if reply_bytes:
+                        try:
+                            sock.sendto(reply_bytes, addr)
+                        except Exception:
+                            pass
+            finally:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+
+        threading.Thread(target=responder_worker, daemon=True).start()
         target_desc = (
-            f"{initial_adapter['name']} ({initial_adapter['ip']}) -> {initial_adapter['broadcast']}"
+            f"{initial_adapter['name']} ({initial_adapter['ip']})"
             if initial_adapter
-            else "All Interfaces (255.255.255.255)"
+            else "All Interfaces"
         )
-        logger.info("[Discovery] UDP auto-discovery beacon running on port %s [%s]", DISCOVERY_PORT, target_desc)
+        logger.info(
+            "[Discovery] Silent encrypted UDP auto-reconnect responder active on port %s [%s]",
+            DISCOVERY_PORT,
+            target_desc,
+        )
 
 
 # =============================================================================
@@ -673,6 +812,22 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
         from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
         class CustomWSGIRequestHandler(WSGIRequestHandler):
+            protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
+
+            def setup(self):
+                try:
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except Exception:
+                    pass
+                super().setup()
+
+            def log_request(self, code="-", size="-"):
+                path = getattr(self, "path", "") or ""
+                if str(code) == "200" and path.startswith(("/status", "/vlc/status", "/audio/status")):
+                    return
+                super().log_request(code, size)
+
             def get_environ(self):
                 env = super().get_environ()
                 if isinstance(self.connection, ssl.SSLSocket):
@@ -680,6 +835,10 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                 return env
 
         class DualProtocolWSGIServer(ThreadedWSGIServer):
+            allow_reuse_address = True
+            daemon_threads = True
+            request_queue_size = 64
+
             def __init__(self, server_address, app_arg, tls_context=None):
                 self._tls_context = tls_context
                 super().__init__(
@@ -691,6 +850,10 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
 
             def process_request_thread(self, client_socket, client_address):
                 active_sock = client_socket
+                try:
+                    active_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except Exception:
+                    pass
                 if self._tls_context is not None:
                     try:
                         active_sock.settimeout(2.0)
@@ -707,8 +870,12 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                 super().process_request_thread(active_sock, client_address)
 
         server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)
+        runtime_state.set_wsgi_server(server)
         logger.info("[Server] Companion server active on %s:%s (PID: %s). Press Ctrl+C to stop.", host, port, os.getpid())
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            runtime_state.set_wsgi_server(None)
     except OSError as e:
         if getattr(e, "errno", None) in (98, 10048) or "address already in use" in str(e).lower():
             open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")

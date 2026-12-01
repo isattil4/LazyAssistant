@@ -19,10 +19,11 @@ data class PcProfileEntity(
     val osType: String = "WINDOWS",
     val isDefault: Boolean = false,
     val authToken: String = "",
-    val isE2eeEnabled: Boolean = false,
-    val encryptionKey: String = "",
     val useHttps: Boolean = true,
-    val role: String = "admin"
+    val role: String = "admin",
+    val subnetPrefixLength: Int = 24,
+    val serverId: String = "",
+    val discoveryKey: String = ""
 ) {
     fun toDomain(): PcProfile {
         val parsedOs = try {
@@ -42,10 +43,11 @@ data class PcProfileEntity(
             osType = parsedOs,
             isDefault = isDefault,
             authToken = authToken,
-            isE2eeEnabled = isE2eeEnabled,
-            encryptionKey = encryptionKey,
             useHttps = useHttps,
-            role = role
+            role = role,
+            subnetPrefixLength = subnetPrefixLength.coerceIn(1, 32),
+            serverId = serverId,
+            discoveryKey = discoveryKey
         )
     }
 
@@ -63,10 +65,11 @@ data class PcProfileEntity(
                 osType = domain.osType.name,
                 isDefault = domain.isDefault,
                 authToken = domain.authToken,
-                isE2eeEnabled = domain.isE2eeEnabled,
-                encryptionKey = domain.encryptionKey,
                 useHttps = domain.useHttps,
-                role = domain.role
+                role = domain.role,
+                subnetPrefixLength = domain.subnetPrefixLength.coerceIn(1, 32),
+                serverId = domain.serverId,
+                discoveryKey = domain.discoveryKey
             )
         }
     }

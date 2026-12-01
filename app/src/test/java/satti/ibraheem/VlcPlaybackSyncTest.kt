@@ -16,6 +16,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.buffer
 import okio.source
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +37,9 @@ import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.VlcClient
@@ -556,5 +560,681 @@ class VlcPlaybackSyncTest {
             openStreams.forEach { runCatching { it.close() } }
         }
     }
-}
 
+    @Test
+    fun vlcClient_parsesMultiInstanceAndOrphanedHttpWarnings() {
+        // 1. Live VLC 200 payload with multiple instances warning
+        val client = VlcClient(
+            client = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(502)
+                        .message("Bad Gateway")
+                        .body(
+                            """{"error":"2 VLC windows are open, but none is listening on HTTP port 8080.","vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows are open, but none is listening on HTTP port 8080."}"""
+                                .toResponseBody("application/json".toMediaType())
+                        )
+                        .build()
+                }
+                .build()
+        )
+
+        val liveMulti = client.parseVlcStatusJson(
+            """{"state":"playing","vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows detected — controlling the first window."}"""
+        )
+        assertTrue(liveMulti.isConnected)
+        assertEquals(2, liveMulti.vlcInstanceCount)
+        assertEquals(8080, liveMulti.vlcPort)
+        assertEquals("2 VLC windows detected — controlling the first window.", liveMulti.vlcInstanceWarning)
+        assertFalse(liveMulti.isSseTransportError)
+
+        // 2. SSE server-reported vlc_offline event preserves warning without flagging transport failure
+        val offlineEvent = client.parseVlcStatusJson(
+            """{"state":"stopped","vlc_offline":true,"vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows are open, but none is listening on HTTP port 8080."}"""
+        )
+        assertFalse(offlineEvent.isConnected)
+        assertFalse(offlineEvent.isSseTransportError)
+        assertEquals(2, offlineEvent.vlcInstanceCount)
+        assertTrue(offlineEvent.vlcInstanceWarning!!.contains("2 VLC windows"))
+
+        // 3. HTTP 502 /vlc/status extracts instance count and warning from JSON body
+        val profile = PcProfile(id = 1L, name = "Desktop", host = "192.168.1.50", agentPort = 5000, useHttps = false)
+        val polled = runBlocking { client.getStatus(profile) }
+        assertFalse(polled.isConnected)
+        assertEquals(2, polled.vlcInstanceCount)
+        assertEquals(8080, polled.vlcPort)
+        assertTrue(polled.vlcInstanceWarning!!.contains("none is listening on HTTP port 8080"))
+    }
+
+    @Test
+    fun vlcClient_andRepository_handleEndActionRepeatLoopAndCancel() = runBlocking {
+        val statusPayload = """
+            {
+              "state": "playing",
+              "time": 120,
+              "length": 600,
+              "repeat": true,
+              "loop": false,
+              "end_action": {
+                "armed": true,
+                "action": "sleep",
+                "mode": "after_track",
+                "grace_seconds": 30,
+                "countdown_remaining": 14,
+                "warning": "Repeat One is enabled in VLC — the current track will loop instead of finishing."
+              },
+              "information": {"category": {"meta": {"title": "Night Movie"}}}
+            }
+        """.trimIndent()
+        val armedResponse = """{"status":"armed","end_action":{"armed":true,"action":"sleep","mode":"after_track","grace_seconds":30,"countdown_remaining":null,"warning":"Repeat One warning"}}"""
+        val cancelledResponse = """{"status":"cancelled","end_action":{"armed":false,"action":null,"mode":null,"grace_seconds":30,"countdown_remaining":null,"warning":""}}"""
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val body = when (req.url.encodedPath) {
+                    "/vlc/status" -> statusPayload
+                    "/vlc/end-action" -> armedResponse
+                    "/vlc/end-action/cancel" -> cancelledResponse
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        val parsed = vlcClient.parseVlcStatusJson(statusPayload)
+        assertTrue(parsed.repeatEnabled)
+        assertFalse(parsed.loopEnabled)
+        assertTrue(parsed.endAction.armed)
+        assertEquals(PowerAction.SLEEP, parsed.endAction.action)
+        assertEquals(VlcEndActionMode.AFTER_TRACK, parsed.endAction.mode)
+        assertEquals(14, parsed.endAction.countdownSecondsRemaining)
+        assertTrue(parsed.endAction.warning!!.contains("Repeat One"))
+
+        val profile = PcProfile(
+            id = 5L,
+            name = "Bedroom PC",
+            host = "192.168.1.90",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "admin_tok",
+            useHttps = false
+        )
+        val mediaRepo = VlcMediaRepository(vlcClient)
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        playbackRepo.setDeviceIdentity("dev-99", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        recordedRequests.clear()
+        playbackRepo.armEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_TRACK)
+        awaitCondition {
+            recordedRequests.any { it.url.encodedPath == "/vlc/end-action" } &&
+                playbackRepo.vlcStatus.value.endAction.armed
+        }
+        assertTrue(playbackRepo.vlcStatus.value.endAction.armed)
+        assertEquals(PowerAction.SLEEP, playbackRepo.vlcStatus.value.endAction.action)
+        assertEquals(VlcEndActionMode.AFTER_TRACK, playbackRepo.vlcStatus.value.endAction.mode)
+
+        playbackRepo.cancelEndAction()
+        awaitCondition {
+            recordedRequests.any { it.url.encodedPath == "/vlc/end-action/cancel" } &&
+                !playbackRepo.vlcStatus.value.endAction.armed
+        }
+        assertFalse(playbackRepo.vlcStatus.value.endAction.armed)
+    }
+
+    @Test
+    fun vlcClient_parsesMediaBrowseJson_andVideoToolsStatusFields() {
+        val client = fakeHttpClient()
+        val vlcClient = VlcClient(client = client, sseClient = client)
+
+        val statusJson = """
+            {
+              "state": "playing",
+              "aspect_ratio": "16:9",
+              "crop_ratio": "2.35:1",
+              "vlc_installed": true
+            }
+        """.trimIndent()
+        val parsed = vlcClient.parseVlcStatusJson(statusJson)
+        assertTrue(parsed.isConnected)
+        assertEquals("16:9", parsed.aspectRatio)
+        assertEquals("2.35:1", parsed.cropRatio)
+        assertTrue(parsed.vlcInstalled)
+
+        val offlineNotInstalled = vlcClient.parseVlcStatusJson(
+            """{"vlc_offline":true,"vlc_installed":false,"error":"VLC offline"}"""
+        )
+        assertFalse(offlineNotInstalled.isConnected)
+        assertFalse(offlineNotInstalled.vlcInstalled)
+
+        val browseJson = """
+            {
+              "current_folder": "D:/Movies",
+              "root_folder": "D:/Movies",
+              "parent_folder": null,
+              "vlc_installed": true,
+              "folders": [
+                {"name": "Movies", "path": "D:/Movies"}
+              ],
+              "entries": [
+                {"name": "Sci-Fi", "path": "D:/Movies/Sci-Fi", "entry_type": "dir", "size_bytes": 0, "extension": ""},
+                {"name": "Interstellar.mkv", "path": "D:/Movies/Interstellar.mkv", "entry_type": "file", "size_bytes": 4294967296, "extension": ".mkv"}
+              ],
+              "recent": [
+                {"target": "https://streams.videolan.org/streams/mp4/sample.mp4", "name": "streams.videolan.org/streams/mp4/sample.mp4", "media_type": "stream", "played_at": 1700000.0},
+                {"target": "D:/Movies/Interstellar.mkv", "name": "Interstellar.mkv", "media_type": "file", "played_at": 1699999.0}
+              ]
+            }
+        """.trimIndent()
+        val browse = vlcClient.parseMediaBrowseJson(browseJson)
+        assertEquals("D:/Movies", browse.currentFolder)
+        assertNull(browse.parentFolder)
+        assertEquals(1, browse.folders.size)
+        assertEquals(2, browse.entries.size)
+        assertTrue(browse.entries[0].isDirectory)
+        assertFalse(browse.entries[1].isDirectory)
+        assertEquals(4294967296L, browse.entries[1].sizeBytes)
+        assertEquals(2, browse.recent.size)
+        assertEquals("stream", browse.recent[0].mediaType)
+    }
+
+    @Test
+    fun vlcPlaybackRepository_handlesLaunchBrowseStreamAspectAndCropCommands() = runBlocking {
+        val openBodies = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/open" && req.body != null) {
+                    val buf = okio.Buffer()
+                    req.body!!.writeTo(buf)
+                    openBodies.add(buf.readUtf8())
+                }
+                val body = when (path) {
+                    "/vlc/launch" -> """{"launched":true,"running":true,"vlc_installed":true,"vlc_port":8080}"""
+                    "/vlc/media/browse" -> """{"current_folder":null,"folders":[{"name":"Videos","path":"C:/Videos"}],"entries":[],"recent":[],"vlc_installed":true}"""
+                    "/vlc/open" -> """{"state":"playing","information":{"category":{"meta":{"title":"Opened Movie"}}}}"""
+                    "/vlc/status" -> """{"state":"playing","vlc_installed":true,"aspect_ratio":"16:9","crop_ratio":"16:10"}"""
+                    "/vlc/command" -> """{"state":"playing"}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcRepo)
+        val profile = PcProfile(
+            id = 21L,
+            name = "HTPC",
+            host = "192.168.1.44",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-21", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        var launchSuccess = false
+        playbackRepo.launchVlc { ok, _ -> launchSuccess = ok }
+        awaitCondition { launchSuccess && recordedRequests.any { it.url.encodedPath == "/vlc/launch" } }
+        assertTrue(playbackRepo.vlcStatus.value.isConnected)
+
+        playbackRepo.browseMedia(null)
+        awaitCondition { playbackRepo.mediaBrowseResult.value.folders.isNotEmpty() }
+        assertEquals("Videos", playbackRepo.mediaBrowseResult.value.folders.first().name)
+
+        recordedRequests.clear()
+        playbackRepo.setAspectRatio("16:9")
+        playbackRepo.cycleCrop()
+        playbackRepo.openMedia(path = "C:/Videos/movie.mkv", enqueue = true)
+        playbackRepo.openMedia(url = "rtsp://192.168.1.5:554/stream", enqueue = false)
+        awaitCondition {
+            recordedRequests.any { it.url.queryParameter("command") == "aspectratio" } &&
+                recordedRequests.any { it.url.queryParameter("command") == "key" && it.url.queryParameter("val") == "crop" } &&
+                openBodies.size == 2
+        }
+
+        val aspectCmd = recordedRequests.first { it.url.queryParameter("command") == "aspectratio" }
+        assertEquals("16:9", aspectCmd.url.queryParameter("val"))
+        val parsedOpenJsons = openBodies.map { JSONObject(it) }
+        val openPathJson = parsedOpenJsons.first { it.has("path") }
+        assertEquals("C:/Videos/movie.mkv", openPathJson.getString("path"))
+        assertTrue(openPathJson.getBoolean("enqueue"))
+        val openUrlJson = parsedOpenJsons.first { it.has("url") }
+        assertEquals("rtsp://192.168.1.5:554/stream", openUrlJson.getString("url"))
+        assertFalse(openUrlJson.getBoolean("enqueue"))
+    }
+
+    @Test
+    fun vlcClientAndRepository_resetAspectRatioAndCropAndCapRecentAtFour() = runBlocking {
+        val removeBodies = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/media/recent/remove" && req.body != null) {
+                    val buf = okio.Buffer()
+                    req.body!!.writeTo(buf)
+                    removeBodies.add(buf.readUtf8())
+                }
+                val body = when (path) {
+                    "/vlc/media/browse" -> """
+                        {
+                          "current_folder": null,
+                          "folders": [],
+                          "entries": [],
+                          "recent": [
+                            {"target": "https://ex.com/1.mp4", "name": "One", "media_type": "stream"},
+                            {"target": "https://ex.com/2.mp4", "name": "Two", "media_type": "stream"},
+                            {"target": "https://ex.com/3.mp4", "name": "Three", "media_type": "stream"},
+                            {"target": "https://ex.com/4.mp4", "name": "Four", "media_type": "stream"},
+                            {"target": "https://ex.com/5.mp4", "name": "Five", "media_type": "stream"}
+                          ]
+                        }
+                    """.trimIndent()
+                    "/vlc/media/recent/remove" -> if (removeBodies.lastOrNull()?.contains("\"clear_all\":true") == true) {
+                        """{"status":"ok","recent":[]}"""
+                    } else {
+                        """{"status":"ok","recent":[{"target":"https://ex.com/1.mp4","name":"One","media_type":"stream"}]}"""
+                    }
+                    "/vlc/command" -> {
+                        val cmd = req.url.queryParameter("command")
+                        val value = req.url.queryParameter("val")
+                        when (cmd) {
+                            "aspectratio" -> """{"state":"playing","aspect_ratio":"${value ?: "default"}"}"""
+                            "crop_reset" -> """{"state":"playing","crop_ratio":"Default"}"""
+                            else -> """{"state":"playing"}"""
+                        }
+                    }
+                    else -> """{"state":"playing"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        assertEquals("default", vlcClient.parseVlcStatusJson("""{"state":"playing","aspect_ratio":""}""").aspectRatio)
+        assertEquals("default", vlcClient.parseVlcStatusJson("""{"state":"playing","aspect_ratio":"0:0"}""").aspectRatio)
+
+        val mediaRepo = VlcMediaRepository(vlcClient)
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 31L,
+            name = "DeskPC",
+            host = "192.168.1.45",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-31", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        // Browse returns 5 items from server JSON, client caps at 4
+        playbackRepo.browseMedia(null)
+        awaitCondition { playbackRepo.mediaBrowseResult.value.recent.isNotEmpty() }
+        assertEquals(4, playbackRepo.mediaBrowseResult.value.recent.size)
+        assertEquals(listOf("One", "Two", "Three", "Four"), playbackRepo.mediaBrowseResult.value.recent.map { it.name })
+
+        // Remove single recent item & clear all
+        playbackRepo.removeRecentMedia("https://ex.com/2.mp4", "stream")
+        awaitCondition { removeBodies.size == 1 && playbackRepo.mediaBrowseResult.value.recent.size == 1 }
+        assertEquals("One", playbackRepo.mediaBrowseResult.value.recent.first().name)
+
+        playbackRepo.clearRecentMedia()
+        awaitCondition { removeBodies.size == 2 && playbackRepo.mediaBrowseResult.value.recent.isEmpty() }
+
+        // Cycle aspect ratio from "1:1" wraps back to "default", and resetCrop sends command=crop_reset
+        recordedRequests.clear()
+        playbackRepo.setAspectRatio("1:1")
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "aspectratio" && it.url.queryParameter("val") == "1:1" } }
+        playbackRepo.cycleAspectRatio()
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "aspectratio" && it.url.queryParameter("val") == "default" } }
+        assertEquals("default", playbackRepo.vlcStatus.value.aspectRatio)
+
+        playbackRepo.cycleCrop()
+        playbackRepo.resetCrop()
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "crop_reset" } }
+        assertEquals("Default", playbackRepo.vlcStatus.value.cropRatio)
+    }
+
+    @Test
+    fun vlcRepository_removePlaylistItemAndClearPlaylist_dispatchCommandsAndSyncState() = runBlocking {
+        val currentItems = CopyOnWriteArrayList(
+            listOf(
+                """{"type":"leaf","id":"10","name":"Track One","duration":120,"uri":"file:///one.mkv","current":"current"}""",
+                """{"type":"leaf","id":"20","name":"Track Two","duration":180,"uri":"file:///two.mkv"}"""
+            )
+        )
+        var clearedOnServer = false
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val body = when (req.url.encodedPath) {
+                    "/vlc/playlist" -> """{"type":"node","name":"Playlist","id":"1","children":[${currentItems.joinToString(",")}]}"""
+                    "/vlc/command" -> {
+                        val cmd = req.url.queryParameter("command")
+                        if (cmd == "pl_delete") {
+                            val id = req.url.queryParameter("id")
+                            currentItems.removeIf { it.contains(""""id":"$id"""") }
+                        } else if (cmd == "pl_empty") {
+                            currentItems.clear()
+                            clearedOnServer = true
+                        }
+                        if (clearedOnServer) {
+                            """{"state":"stopped","title":"No Media Playing"}"""
+                        } else {
+                            """{"state":"playing","title":"Track One"}"""
+                        }
+                    }
+                    else -> if (clearedOnServer) {
+                        """{"state":"stopped","title":"No Media Playing"}"""
+                    } else {
+                        """{"state":"playing","title":"Track One"}"""
+                    }
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcClient = VlcClient(client = client, sseClient = client)
+        val mediaRepo = VlcMediaRepository(vlcClient)
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 42L,
+            name = "PlaylistPC",
+            host = "192.168.1.46",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-42", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        playbackRepo.fetchPlaylist()
+        awaitCondition { playbackRepo.playlist.value.size == 2 }
+
+        playbackRepo.removePlaylistItem("20")
+        awaitCondition {
+            recordedRequests.any {
+                it.url.queryParameter("command") == "pl_delete" &&
+                    it.url.queryParameter("id") == "20"
+            } && playbackRepo.playlist.value.size == 1
+        }
+        assertEquals(listOf("10"), playbackRepo.playlist.value.map { it.id })
+
+        playbackRepo.clearPlaylist()
+        awaitCondition {
+            recordedRequests.any { it.url.queryParameter("command") == "pl_empty" } &&
+                playbackRepo.playlist.value.isEmpty() &&
+                playbackRepo.vlcStatus.value.state == PlaybackState.STOPPED
+        }
+    }
+
+    @Test
+    fun refreshConnectionStatus_manualTogglesIsManualRefreshing_whileBackgroundHeartbeatLeavesItFalse() = runBlocking {
+        val initialPc = PcProfile(
+            name = "RefreshPC",
+            host = "192.168.1.55",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok_55",
+            useHttps = false,
+            isDefault = true
+        )
+        runBlocking {
+            dao.insertProfile(PcProfileEntity.fromDomain(initialPc))
+            prefsRepo.markProfilesInitialized()
+            prefsRepo.setDemoModeExplicit(false)
+        }
+
+        val statusLatch = java.util.concurrent.CountDownLatch(1)
+        var holdSecondStatus = false
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                if (path == "/status" && holdSecondStatus) {
+                    statusLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                val (contentType, body) = when (path) {
+                    "/status" -> "application/json" to """{"status":"online","state_version":5,"device_role":"admin"}"""
+                    "/vlc/status" -> "application/json" to """{"state":"stopped","title":"No Media Playing"}"""
+                    "/events", "/vlc/events" -> "text/event-stream" to ""
+                    else -> "application/json" to "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(contentType.toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+
+        awaitCondition { viewModel.uiState.value.isCompanionOnline && !viewModel.uiState.value.isCheckingConnection }
+        assertFalse(viewModel.uiState.value.isManualRefreshing)
+
+        // Background heartbeat refresh must never trigger pull-to-refresh indicator
+        holdSecondStatus = true
+        viewModel.refreshConnectionStatus(isManual = false)
+        assertFalse(viewModel.uiState.value.isManualRefreshing)
+        statusLatch.countDown()
+        awaitCondition { !viewModel.uiState.value.isCheckingConnection }
+        assertFalse(viewModel.uiState.value.isManualRefreshing)
+
+        // Manual refresh toggles isManualRefreshing true while in-flight, then clears to false
+        val manualLatch = java.util.concurrent.CountDownLatch(1)
+        val manualClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/status") {
+                    manualLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"status":"online","state_version":6,"device_role":"admin"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val manualMediaRepo = VlcMediaRepository(VlcClient(client = manualClient, sseClient = manualClient))
+        val manualVm = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = PcSystemRepository(PcCompanionClient(client = manualClient, sseClient = manualClient)),
+            vlcPlaybackRepo = VlcPlaybackRepository(app, manualMediaRepo),
+            vlcMediaRepo = manualMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao
+        )
+        awaitCondition { manualVm.uiState.value.selectedProfile != null }
+        manualVm.refreshConnectionStatus(isManual = true)
+        awaitCondition { manualVm.uiState.value.isManualRefreshing }
+        assertTrue(manualVm.uiState.value.isManualRefreshing)
+        manualLatch.countDown()
+        awaitCondition { !manualVm.uiState.value.isManualRefreshing }
+        assertFalse(manualVm.uiState.value.isManualRefreshing)
+    }
+
+    @Test
+    fun pcCompanionClient_parsesScheduledRestartFromStatusAndInitialSse_andCancelsCleanly() = runBlocking {
+        val ssePayload = "data: {\"event\":\"initial_state\",\"version\":12,\"data\":{\"volume\":50,\"muted\":false,\"scheduled_power\":{\"action\":\"restart\",\"seconds_remaining\":885}}}\n\n"
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val (contentType, body) = when (req.url.encodedPath) {
+                    "/status" -> "application/json" to """{"status":"online","state_version":12,"device_role":"admin","scheduled_power":{"action":"restart","seconds_remaining":890}}"""
+                    "/power/restart" -> "application/json" to """{"result":"restart initiated","delay":900,"status":"scheduled","state_version":13}"""
+                    "/power/cancel" -> "application/json" to """{"result":"cancelled","state_version":14}"""
+                    "/events" -> "text/event-stream" to ssePayload
+                    else -> "application/json" to "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(contentType.toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val pcClient = PcCompanionClient(client = client, sseClient = client)
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50", agentPort = 5000)
+
+        val status = pcClient.checkStatus(profile)
+        assertTrue(status.isOnline)
+        assertEquals(PowerAction.RESTART, status.scheduledPowerAction)
+        assertEquals(890, status.scheduledPowerSecondsRemaining)
+
+        val initialEvent = pcClient.streamSystemEvents(profile).first()
+        assertEquals("initial_state", initialEvent.event)
+        assertEquals("restart", initialEvent.powerAction)
+        assertEquals(885, initialEvent.powerDelaySeconds)
+
+        val execResult = pcClient.executePowerAction(profile, PowerAction.RESTART, delaySeconds = 900)
+        assertTrue(execResult.isSuccess)
+        assertEquals("Restart scheduled in 15m", execResult.getOrNull())
+        val restartReq = recordedRequests.last { it.url.encodedPath == "/power/restart" }
+        val sink = okio.Buffer()
+        restartReq.body!!.writeTo(sink)
+        assertEquals(900, JSONObject(sink.readUtf8()).getInt("delay"))
+
+        val cancelResult = pcClient.cancelScheduledShutdown(profile, PowerAction.RESTART)
+        assertTrue(cancelResult.isSuccess)
+        assertEquals("Scheduled restart cancelled", cancelResult.getOrNull())
+    }
+
+    @Test
+    fun vlcPlaybackRepository_resetsSubtitleScaleTo100OnDisconnect() {
+        val client = fakeHttpClient()
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                subtitleScalePercent = 175,
+                hasReportedSubtitleScale = true
+            )
+        )
+        assertEquals(175, playbackRepo.vlcStatus.value.subtitleScalePercent)
+        assertTrue(playbackRepo.vlcStatus.value.hasReportedSubtitleScale)
+
+        // Subsequent connected poll without reported scale keeps 175%
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                subtitleScalePercent = 100,
+                hasReportedSubtitleScale = false
+            )
+        )
+        assertEquals(175, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        // Disconnect resets tracked scale back to 100%
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(isConnected = false)
+        )
+        assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+        assertFalse(playbackRepo.vlcStatus.value.hasReportedSubtitleScale)
+
+        // Reconnect without reported scale starts cleanly at 100%
+        playbackRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                hasReportedSubtitleScale = false
+            )
+        )
+        assertEquals(100, playbackRepo.vlcStatus.value.subtitleScalePercent)
+    }
+
+    @Test
+    fun pcCompanionClient_parsesServerVersionAndApiVersionFromStatus() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"status":"online","server_version":"1.0.4","api_version":1,"state_version":3,"update_available":{"version":"1.0.5","channel":"stable","release_notes":"Bug fixes","min_android_version_code":5,"url":"https://example.com/release"}}"""
+                            .toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+
+        val pcClient = PcCompanionClient(client = client, sseClient = client)
+        val status = pcClient.checkStatus(
+            PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50", agentPort = 5000)
+        )
+
+        assertTrue(status.isOnline)
+        assertEquals("1.0.4", status.serverVersion)
+        assertEquals(1, status.apiVersion)
+        assertNotNull(status.availableUpdate)
+        assertEquals("1.0.5", status.availableUpdate!!.version)
+        assertEquals("stable", status.availableUpdate!!.channel)
+        assertEquals("Bug fixes", status.availableUpdate!!.releaseNotes)
+        assertEquals(5, status.availableUpdate!!.minAndroidVersionCode)
+    }
+}

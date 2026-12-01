@@ -1,70 +1,59 @@
 package satti.ibraheem.ui.screens.vlc
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeMute
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.VlcRepeatMode
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
-import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
-import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+
+private val VLC_SEEK_INTERVAL_PRESETS = listOf(5, 10, 15, 30, 60)
+private val INLINE_MODE_CHIPS_MIN_WIDTH = 620.dp
 
 @Composable
 fun VlcPlayerControls(
@@ -76,127 +65,166 @@ fun VlcPlayerControls(
     onPrevious: () -> Unit,
     onSeekDelta: (Int) -> Unit,
     onSetVlcVolume: (Int) -> Unit,
+    onVlcVolumeSliderTick: () -> Unit = {},
     onToggleFullscreen: () -> Unit,
+    onToggleShuffle: () -> Unit = {},
+    onCycleRepeatMode: () -> Unit = {},
     onSetPlaybackRate: (Float) -> Unit,
     onSetSeekSeconds: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isPlaying = vlc.state == PlaybackState.PLAYING
-    var localVolume by remember { mutableFloatStateOf(vlc.volumePercent.toFloat()) }
-    var isUserDraggingVolume by remember { mutableStateOf(false) }
-
-    LaunchedEffect(vlc.volumePercent) {
-        if (!isUserDraggingVolume) {
-            localVolume = vlc.volumePercent.toFloat()
-        }
-    }
+    val repeatMode = vlc.repeatMode
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Main Transport Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Stop
-            IconButton(
-                onClick = onStop,
-                modifier = Modifier.testTag("vlc_full_stop_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = "Stop",
-                    tint = TextSecondaryDark,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+        // Main Transport Controls with adaptive labeled Shuffle & Repeat/Loop placement
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val showModeChipsInline = maxWidth >= INLINE_MODE_CHIPS_MIN_WIDTH
 
-            // Previous
-            IconButton(
-                onClick = onPrevious,
-                modifier = Modifier.testTag("vlc_full_previous_button")
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.SkipPrevious,
-                    contentDescription = "Previous Track",
-                    tint = TextPrimaryDark,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showModeChipsInline) {
+                        VlcShuffleModeButton(
+                            isEnabled = vlc.shuffleEnabled,
+                            onClick = onToggleShuffle
+                        )
+                    }
 
-            // Jump -vlcSeekSeconds
-            IconButton(
-                onClick = { onSeekDelta(-vlcSeekSeconds) },
-                modifier = Modifier.testTag("vlc_full_rewind_10_button")
-            ) {
-                SeekJumpIcon(
-                    seconds = vlcSeekSeconds,
-                    isForward = false,
-                    tint = PulseCyan,
-                    size = 30.dp
-                )
-            }
+                    IconButton(
+                        onClick = onStop,
+                        modifier = Modifier.testTag("vlc_full_stop_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = stringResource(R.string.vlc_ctrl_stop_cd),
+                            tint = TextSecondaryDark,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
 
-            // Play / Pause (Hero Button)
-            Button(
-                onClick = onTogglePlayPause,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseAmber,
-                    contentColor = Color.Black
-                ),
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier
-                    .size(68.dp)
-                    .testTag("vlc_full_play_pause_button")
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(38.dp)
-                )
-            }
+                    IconButton(
+                        onClick = onPrevious,
+                        modifier = Modifier.testTag("vlc_full_previous_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = stringResource(R.string.media_prev_cd),
+                            tint = TextPrimaryDark,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
 
-            // Jump +vlcSeekSeconds
-            IconButton(
-                onClick = { onSeekDelta(vlcSeekSeconds) },
-                modifier = Modifier.testTag("vlc_full_forward_10_button")
-            ) {
-                SeekJumpIcon(
-                    seconds = vlcSeekSeconds,
-                    isForward = true,
-                    tint = PulseCyan,
-                    size = 30.dp
-                )
-            }
+                    IconButton(
+                        onClick = { onSeekDelta(-vlcSeekSeconds) },
+                        modifier = Modifier.testTag("vlc_full_rewind_10_button")
+                    ) {
+                        SeekJumpIcon(
+                            seconds = vlcSeekSeconds,
+                            isForward = false,
+                            tint = PulseCyan,
+                            size = 30.dp
+                        )
+                    }
 
-            // Next
-            IconButton(
-                onClick = onNext,
-                modifier = Modifier.testTag("vlc_full_next_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.SkipNext,
-                    contentDescription = "Next Track",
-                    tint = TextPrimaryDark,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
+                    Button(
+                        onClick = onTogglePlayPause,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PulseAmber,
+                            contentColor = Color.Black
+                        ),
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .size(68.dp)
+                            .testTag("vlc_full_play_pause_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = stringResource(
+                                if (isPlaying) R.string.vlc_pause else R.string.vlc_play
+                            ),
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
 
-            // Fullscreen
-            IconButton(
-                onClick = onToggleFullscreen,
-                modifier = Modifier.testTag("vlc_fullscreen_button")
-            ) {
-                Icon(
-                    imageVector = if (vlc.isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                    contentDescription = "Toggle Fullscreen",
-                    tint = if (vlc.isFullscreen) PulseAmber else TextSecondaryDark,
-                    modifier = Modifier.size(28.dp)
-                )
+                    IconButton(
+                        onClick = { onSeekDelta(vlcSeekSeconds) },
+                        modifier = Modifier.testTag("vlc_full_forward_10_button")
+                    ) {
+                        SeekJumpIcon(
+                            seconds = vlcSeekSeconds,
+                            isForward = true,
+                            tint = PulseCyan,
+                            size = 30.dp
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onNext,
+                        modifier = Modifier.testTag("vlc_full_next_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = stringResource(R.string.media_next_cd),
+                            tint = TextPrimaryDark,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onToggleFullscreen,
+                        modifier = Modifier.testTag("vlc_fullscreen_button")
+                    ) {
+                        Icon(
+                            imageVector = if (vlc.isFullscreen) {
+                                Icons.Default.FullscreenExit
+                            } else {
+                                Icons.Default.Fullscreen
+                            },
+                            contentDescription = stringResource(R.string.vlc_ctrl_fullscreen_cd),
+                            tint = if (vlc.isFullscreen) PulseAmber else TextSecondaryDark,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+
+                    if (showModeChipsInline) {
+                        VlcRepeatModeButton(
+                            repeatMode = repeatMode,
+                            onClick = onCycleRepeatMode
+                        )
+                    }
+                }
+
+                if (!showModeChipsInline) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VlcShuffleModeButton(
+                            isEnabled = vlc.shuffleEnabled,
+                            onClick = onToggleShuffle,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VlcRepeatModeButton(
+                            repeatMode = repeatMode,
+                            onClick = onCycleRepeatMode,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
 
@@ -209,268 +237,134 @@ fun VlcPlayerControls(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Seek Interval",
+                text = stringResource(R.string.vlc_ctrl_seek_interval),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = TextMutedDark,
                     fontWeight = FontWeight.SemiBold
                 )
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(5, 10, 15, 30, 60).forEach { sec ->
-                    val isSelected = vlcSeekSeconds == sec
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .border(
-                                1.dp,
-                                if (isSelected) PulseAmber else Color.Transparent,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable { onSetSeekSeconds?.invoke(sec) }
-                            .heightIn(min = 36.dp)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${sec}s",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (isSelected) PulseAmber else TextSecondaryDark,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 11.sp
-                            ),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                VLC_SEEK_INTERVAL_PRESETS.forEach { sec ->
+                    VlcControlChip(
+                        label = stringResource(R.string.common_seconds_short, sec),
+                        isSelected = vlcSeekSeconds == sec,
+                        selectedContainerColor = PulseAmber.copy(alpha = 0.25f),
+                        selectedContentColor = PulseAmber,
+                        unselectedContentColor = TextSecondaryDark,
+                        shape = RoundedCornerShape(6.dp),
+                        showSelectedBorder = true,
+                        horizontalPadding = 10.dp,
+                        fontSize = 11.sp,
+                        selectableRole = Role.Tab,
+                        onClick = { onSetSeekSeconds?.invoke(sec) }
+                    )
                 }
             }
         }
 
-        // VLC Dedicated Volume Card
-        val displayVolume = if (isUserDraggingVolume) localVolume.toInt() else vlc.volumePercent
+        VlcVolumeControlCard(
+            volumePercent = vlc.volumePercent,
+            onSetVlcVolume = onSetVlcVolume,
+            onVolumeDragTick = onVlcVolumeSliderTick
+        )
 
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("vlc_volume_card"),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-            border = CardDefaults.outlinedCardBorder()
-                .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (displayVolume == 0) Icons.AutoMirrored.Filled.VolumeMute else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = null,
-                            tint = if (displayVolume > 100) PulseRose else PulseAmber,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "VLC Player Volume",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimaryDark
-                                )
-                            )
-                            Text(
-                                text = if (displayVolume > 100) "Audio Boost Active (up to 200%)" else "Standard Volume (0-100%)",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (displayVolume > 100) PulseRose else TextMutedDark,
-                                    fontSize = 10.sp
-                                )
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = if (displayVolume > 100) "$displayVolume% BOOST" else "$displayVolume%",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = if (displayVolume > 100) PulseRose else PulseAmber
-                        ),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Slider(
-                    value = localVolume,
-                    onValueChange = {
-                        isUserDraggingVolume = true
-                        localVolume = it
-                    },
-                    onValueChangeFinished = {
-                        isUserDraggingVolume = false
-                        onSetVlcVolume(localVolume.toInt())
-                    },
-                    valueRange = 0f..200f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("vlc_volume_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = if (displayVolume > 100) PulseRose else PulseAmber,
-                        activeTrackColor = if (displayVolume > 100) PulseRose else PulseAmber,
-                        inactiveTrackColor = PulseCardBgElevated
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Quick steppers
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        -10 to "-10%",
-                        -5 to "-5%",
-                        5 to "+5%",
-                        10 to "+10%"
-                    ).forEach { (delta, label) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(PulseCardBgElevated)
-                                .clickable {
-                                    val newVol = (vlc.volumePercent + delta).coerceIn(0, 200)
-                                    localVolume = newVol.toFloat()
-                                    onSetVlcVolume(newVol)
-                                }
-                                .heightIn(min = 40.dp)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondaryDark,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Preset chips
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        0 to "Mute",
-                        50 to "50%",
-                        100 to "100%",
-                        150 to "150%",
-                        200 to "200% Max"
-                    ).forEach { (vol, label) ->
-                        val isSelected = displayVolume == vol
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isSelected) {
-                                        if (vol > 100) PulseRose.copy(alpha = 0.25f) else PulseAmber.copy(alpha = 0.25f)
-                                    } else PulseCardBgElevated
-                                )
-                                .clickable {
-                                    localVolume = vol.toFloat()
-                                    onSetVlcVolume(vol)
-                                }
-                                .heightIn(min = 40.dp)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isSelected) {
-                                        if (vol > 100) PulseRose else PulseAmber
-                                    } else TextMutedDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Playback Speed Selector
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-            border = CardDefaults.outlinedCardBorder()
-                .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Speed,
-                        contentDescription = null,
-                        tint = PulseCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Playback Speed",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { rate ->
-                        val isSelected =
-                            (vlc.playbackRate - rate).let { kotlin.math.abs(it) < 0.05f }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                .clickable { onSetPlaybackRate(rate) }
-                                .heightIn(min = 40.dp)
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${rate}x",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isSelected) PulseCyan else TextMutedDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        VlcPlaybackSpeedCard(
+            playbackRate = vlc.playbackRate,
+            onSetPlaybackRate = onSetPlaybackRate
+        )
     }
 }
+
+@Composable
+private fun VlcShuffleModeButton(
+    isEnabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentDesc = stringResource(
+        if (isEnabled) R.string.vlc_mode_shuffle_on_cd else R.string.vlc_mode_shuffle_off_cd
+    )
+    VlcControlChip(
+        label = stringResource(R.string.vlc_mode_shuffle),
+        icon = Icons.Default.Shuffle,
+        isSelected = isEnabled,
+        selectedContainerColor = PulseCyan.copy(alpha = 0.22f),
+        selectedContentColor = PulseCyan,
+        unselectedContentColor = TextSecondaryDark,
+        shape = RoundedCornerShape(10.dp),
+        showSelectedBorder = true,
+        horizontalPadding = 12.dp,
+        fontSize = 11.sp,
+        selectableRole = Role.Checkbox,
+        useToggleSemantics = true,
+        modifier = modifier
+            .semantics { contentDescription = contentDesc }
+            .testTag("vlc_shuffle_button"),
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun VlcRepeatModeButton(
+    repeatMode: VlcRepeatMode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val spec = when (repeatMode) {
+        VlcRepeatMode.OFF -> RepeatVisualSpec(
+            labelRes = R.string.vlc_mode_repeat_off,
+            icon = Icons.Default.Repeat,
+            isActive = false,
+            activeColor = TextSecondaryDark,
+            cdRes = R.string.vlc_mode_repeat_off_cd,
+            stateRes = R.string.vlc_mode_state_off
+        )
+        VlcRepeatMode.LOOP_QUEUE -> RepeatVisualSpec(
+            labelRes = R.string.vlc_mode_repeat_queue,
+            icon = Icons.Default.Repeat,
+            isActive = true,
+            activeColor = PulseCyan,
+            cdRes = R.string.vlc_mode_repeat_queue_cd,
+            stateRes = R.string.vlc_mode_state_loop_queue
+        )
+        VlcRepeatMode.LOOP_ONE -> RepeatVisualSpec(
+            labelRes = R.string.vlc_mode_repeat_one,
+            icon = Icons.Default.RepeatOne,
+            isActive = true,
+            activeColor = PulseAmber,
+            cdRes = R.string.vlc_mode_repeat_one_cd,
+            stateRes = R.string.vlc_mode_state_loop_one
+        )
+    }
+    val contentDesc = stringResource(spec.cdRes)
+    val stateDesc = stringResource(spec.stateRes)
+
+    VlcControlChip(
+        label = stringResource(spec.labelRes),
+        icon = spec.icon,
+        isSelected = spec.isActive,
+        selectedContainerColor = spec.activeColor.copy(alpha = 0.22f),
+        selectedContentColor = spec.activeColor,
+        unselectedContentColor = TextSecondaryDark,
+        shape = RoundedCornerShape(10.dp),
+        showSelectedBorder = true,
+        horizontalPadding = 12.dp,
+        fontSize = 11.sp,
+        modifier = modifier
+            .semantics {
+                contentDescription = contentDesc
+                stateDescription = stateDesc
+            }
+            .testTag("vlc_repeat_mode_button"),
+        onClick = onClick
+    )
+}
+
+private data class RepeatVisualSpec(
+    val labelRes: Int,
+    val icon: ImageVector,
+    val isActive: Boolean,
+    val activeColor: Color,
+    val cdRes: Int,
+    val stateRes: Int
+)

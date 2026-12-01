@@ -1,3 +1,5 @@
+# Request authentication, HMAC-SHA256 verification, QR pairing signature validation, and role-based access control hooks.
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import html
@@ -10,6 +12,7 @@ from flask import Response, has_request_context, jsonify, request
 from server.config import (
     CLIENT_ACTIVE_TTL_SECONDS,
     REPLAY_WINDOW_SECONDS,
+    get_clients_snapshot,
     get_device_role,
     load_clients_data,
     logger,
@@ -26,6 +29,8 @@ from server.vlc import vlc_event_broker
 # Security Helpers, Request Guards & Flask Hooks
 # =============================================================================
 
+_CLIENT_PERSIST_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clients-persist")
+
 
 def get_multi_header(*names, default=""):
     for name in names:
@@ -38,7 +43,8 @@ def get_multi_header(*names, default=""):
 def is_localhost_ip(remote_ip):
     if not remote_ip:
         return False
-    return remote_ip in ("127.0.0.1", "::1", "localhost") or str(remote_ip).startswith("127.")
+    ip_str = str(remote_ip).strip().lower()
+    return ip_str in ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1") or ip_str.startswith("127.") or ip_str.startswith("::ffff:127.")
 
 
 def is_localhost_origin(origin_or_referer):
@@ -234,7 +240,11 @@ def register_auth_hooks(app):
 
     @app.before_request
     def guard_web_dashboard():
-        if not (request.path == "/" or request.path.startswith("/api/web/")):
+        if not (
+            request.path == "/"
+            or request.path.startswith("/api/web/")
+            or request.path.startswith("/static/")
+        ):
             return None
 
         if not is_localhost_ip(request.remote_addr):
@@ -273,26 +283,28 @@ def register_auth_hooks(app):
 
     @app.before_request
     def authenticate_request():
-        if request.path in ("/", "/favicon.ico", "/health", "/pair") or request.path.startswith("/api/web/"):
+        if (
+            request.path in ("/", "/favicon.ico", "/health", "/pair")
+            or request.path.startswith("/api/web/")
+            or request.path.startswith("/static/")
+        ):
             return None
 
         raw_device_id = get_multi_header(
             "X-LazyAss-Device-Id",
             "X-LazyAssistant-Device-Id",
-            "X-DeskPulse-Device-Id",
             "X-Device-Id",
             default="",
         ).strip()
         raw_device_name = get_multi_header(
             "X-LazyAss-Device-Name",
             "X-LazyAssistant-Device-Name",
-            "X-DeskPulse-Device-Name",
             "X-Device-Name",
             default="",
         ).strip()
 
         auth_header = request.headers.get("Authorization", "")
-        custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token", "X-DeskPulse-Token")
+        custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token")
         token = ""
         if auth_header.startswith("Bearer "):
             token = auth_header[7:].strip()
@@ -302,7 +314,7 @@ def register_auth_hooks(app):
         with runtime_state._lock:
             master_token = runtime_state.auth_token
 
-        cdata = load_clients_data()
+        cdata = get_clients_snapshot()
         known_devices = cdata.get("devices", {})
         revoked_devices = cdata.get("revoked_devices", {})
         is_valid_device_token = False
@@ -391,12 +403,12 @@ def register_auth_hooks(app):
                     401,
                 )
 
-        sig = get_multi_header("X-LazyAssistant-Signature", "X-LazyAss-Signature", "X-DeskPulse-Signature")
-        ts = get_multi_header("X-LazyAssistant-Timestamp", "X-LazyAss-Timestamp", "X-DeskPulse-Timestamp")
+        sig = get_multi_header("X-LazyAssistant-Signature", "X-LazyAss-Signature")
+        ts = get_multi_header("X-LazyAssistant-Timestamp", "X-LazyAss-Timestamp")
         if sig and ts:
             if not _validate_hmac_timestamp(ts):
                 return jsonify({"error": "Forbidden: Request timestamp expired or outside replay window."}), 403
-            body_str = request.get_data(as_text=True)
+            body_str = request.get_data(as_text=True) if request.content_length else ""
             payload = f"{ts}\n{request.method.upper()}\n{request.path}\n{body_str}"
             effective_key = token if is_valid_device_token else master_token
             if effective_key:
@@ -407,7 +419,7 @@ def register_auth_hooks(app):
         first_connect = runtime_state.record_connection()
         if first_connect:
             logger.info(
-                "[Auto-Discovery] Connection established with client %s (%s %s). Stopping UDP beacon.",
+                "[Connection] Client connected from %s (%s %s).",
                 request.remote_addr,
                 request.method,
                 request.path,
@@ -416,7 +428,10 @@ def register_auth_hooks(app):
         record_client_activity(device_id, device_name, request.remote_addr)
         request._device_id = device_id
         request._device_name = device_name
-        request._client_role = get_device_role(device_id, provided_token=token)
+        request._is_authenticated = is_authenticated
+        request._is_master_match = is_master_match
+        request._client_role = get_device_role(device_id, provided_token=token, cdata=cdata)
+        request._paired_clients_count = len(known_devices)
 
         need_persist = auto_register_alias
         if not need_persist and device_id in known_devices:
@@ -432,6 +447,13 @@ def register_auth_hooks(app):
         if need_persist:
             now = time.time()
             remote_ip = request.remote_addr
+            if device_id in known_devices:
+                # Optimistically update in-memory snapshot immediately so concurrent polls don't duplicate disk writes
+                dinfo_mem = known_devices[device_id]
+                dinfo_mem["last_seen"] = now
+                dinfo_mem["last_ip"] = remote_ip
+                if raw_device_name:
+                    dinfo_mem["name"] = raw_device_name
 
             def _persist_client_seen(live_cdata):
                 live_devices = live_cdata.setdefault("devices", {})
@@ -452,5 +474,8 @@ def register_auth_hooks(app):
                     return True
                 return False
 
-            update_clients_data(_persist_client_seen)
+            if auto_register_alias:
+                update_clients_data(_persist_client_seen)
+            else:
+                _CLIENT_PERSIST_EXECUTOR.submit(update_clients_data, _persist_client_seen)
         return None

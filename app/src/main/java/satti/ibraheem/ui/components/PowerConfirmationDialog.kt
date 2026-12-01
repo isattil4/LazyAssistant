@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -31,10 +34,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,8 +49,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
@@ -57,6 +69,15 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
+private val POWER_TIMER_OPTIONS = listOf(
+    0 to R.string.power_timer_now,
+    15 to R.string.power_timer_15m,
+    30 to R.string.power_timer_30m,
+    60 to R.string.power_timer_1h
+)
+
+private const val MAX_CUSTOM_TIMER_MINUTES = 1440
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PowerConfirmationDialog(
@@ -66,7 +87,11 @@ fun PowerConfirmationDialog(
     onConfirm: (delayMinutes: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedDelayMinutes by remember { mutableIntStateOf(0) }
+    var selectedDelayMinutes by remember(action) { mutableIntStateOf(0) }
+    var isCustomSelected by remember(action) { mutableStateOf(false) }
+    var customMinutesText by remember(action) { mutableStateOf("10") }
+    val parsedCustomMinutes = customMinutesText.toIntOrNull()?.takeIf { it in 1..MAX_CUSTOM_TIMER_MINUTES }
+    val effectiveDelayMinutes = if (isCustomSelected) (parsedCustomMinutes ?: 0) else selectedDelayMinutes
     val isRestrictedPowerAction = action in listOf(
         PowerAction.SHUTDOWN,
         PowerAction.HIBERNATE,
@@ -114,14 +139,14 @@ fun PowerConfirmationDialog(
                 }
                 Column {
                     Text(
-                        text = "Confirm ${action.title}",
+                        text = stringResource(R.string.power_confirm_title, action.title),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimaryDark
                         )
                     )
                     Text(
-                        text = "Target: $pcName",
+                        text = stringResource(R.string.power_confirm_target, pcName),
                         style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                     )
                 }
@@ -157,14 +182,14 @@ fun PowerConfirmationDialog(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Admin Authorization Required",
+                                    text = stringResource(R.string.power_admin_req_title),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontWeight = FontWeight.Bold,
                                         color = PulseRose
                                     )
                                 )
                                 Text(
-                                    text = "This device is connected as Guest. Power operations (${action.title}) are restricted to Admin devices. Enter the PC's 4-digit PIN in App Settings to pair as Admin.",
+                                    text = stringResource(R.string.power_admin_req_body, action.title),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         color = TextSecondaryDark,
                                         lineHeight = 16.sp
@@ -176,14 +201,16 @@ fun PowerConfirmationDialog(
                 }
 
                 Text(
-                    text = when (action) {
-                        PowerAction.SHUTDOWN -> "Are you sure you want to shut down this computer? Any unsaved files may be lost."
-                        PowerAction.HIBERNATE -> "Are you sure you want to hibernate this computer? Current sessions and windows will be saved to disk before powering down."
-                        PowerAction.SLEEP -> "Put this computer into sleep standby mode?"
-                        PowerAction.RESTART -> "Restart the computer operating system now?"
-                        PowerAction.LOCK -> "Lock the user session on this computer?"
-                        PowerAction.WAKE_ON_LAN -> "Broadcast Wake-on-LAN magic packet to wake this computer?"
-                    },
+                    text = stringResource(
+                        when (action) {
+                            PowerAction.SHUTDOWN -> R.string.power_confirm_shutdown
+                            PowerAction.HIBERNATE -> R.string.power_confirm_hibernate
+                            PowerAction.SLEEP -> R.string.power_confirm_sleep
+                            PowerAction.RESTART -> R.string.power_confirm_restart
+                            PowerAction.LOCK -> R.string.power_confirm_lock
+                            PowerAction.WAKE_ON_LAN -> R.string.power_confirm_wol
+                        }
+                    ),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         color = TextSecondaryDark,
                         lineHeight = 20.sp
@@ -193,7 +220,7 @@ fun PowerConfirmationDialog(
                 if (action.supportsTimer && !isRestrictedByRole) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "SCHEDULE TIMER",
+                        text = stringResource(R.string.power_schedule_timer),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = PulseCyan,
                             fontWeight = FontWeight.Bold,
@@ -202,31 +229,32 @@ fun PowerConfirmationDialog(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    val timerOptions = listOf(
-                        0 to "Immediately",
-                        15 to "in 15 min",
-                        30 to "in 30 min",
-                        60 to "in 1 hour"
-                    )
-
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        timerOptions.forEach { (mins, label) ->
-                            val isSelected = selectedDelayMinutes == mins
+                        POWER_TIMER_OPTIONS.forEach { (mins, labelRes) ->
+                            val isSelected = !isCustomSelected && selectedDelayMinutes == mins
                             Box(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                    .clickable { selectedDelayMinutes = mins }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                    }
+                                    .clickable {
+                                        isCustomSelected = false
+                                        selectedDelayMinutes = mins
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    .testTag("power_timer_option_$mins"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = label,
+                                    text = stringResource(labelRes),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         color = if (isSelected) PulseCyan else TextMutedDark,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
@@ -236,19 +264,138 @@ fun PowerConfirmationDialog(
                                 )
                             }
                         }
+
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isCustomSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = isCustomSelected
+                                }
+                                .clickable {
+                                    isCustomSelected = true
+                                    if (parsedCustomMinutes == null) {
+                                        customMinutesText = "10"
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .testTag("power_timer_option_custom"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.power_timer_custom),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (isCustomSelected) PulseCyan else TextMutedDark,
+                                    fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Normal
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    if (isCustomSelected) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val base = parsedCustomMinutes ?: 10
+                                    customMinutesText = (base - 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("power_timer_custom_minus_5")
+                            ) {
+                                Text(stringResource(R.string.power_timer_minus5), fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedTextField(
+                                value = customMinutesText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(4)
+                                    customMinutesText = if (digits.isEmpty()) {
+                                        ""
+                                    } else {
+                                        (digits.toIntOrNull() ?: MAX_CUSTOM_TIMER_MINUTES)
+                                            .coerceAtMost(MAX_CUSTOM_TIMER_MINUTES)
+                                            .toString()
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.power_timer_minutes)) },
+                                singleLine = true,
+                                isError = parsedCustomMinutes == null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = PulseCyan,
+                                    unfocusedBorderColor = Color(0xFF334155),
+                                    focusedLabelColor = PulseCyan,
+                                    unfocusedLabelColor = TextMutedDark,
+                                    focusedTextColor = TextPrimaryDark,
+                                    unfocusedTextColor = TextPrimaryDark
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("power_timer_custom_input")
+                            )
+
+                            OutlinedButton(
+                                onClick = {
+                                    val base = parsedCustomMinutes ?: 0
+                                    customMinutesText = (base + 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("power_timer_custom_plus_5")
+                            ) {
+                                Text(stringResource(R.string.power_timer_plus5), fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val customHelper = if (parsedCustomMinutes != null) {
+                            val hours = parsedCustomMinutes / 60
+                            val mins = parsedCustomMinutes % 60
+                            if (hours > 0) {
+                                stringResource(R.string.power_timer_exec_hm, hours, mins, parsedCustomMinutes)
+                            } else {
+                                stringResource(R.string.power_timer_exec_m, parsedCustomMinutes)
+                            }
+                        } else {
+                            stringResource(R.string.power_timer_range_error)
+                        }
+                        Text(
+                            text = customHelper,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (parsedCustomMinutes != null) PulseCyan else PulseRose
+                            ),
+                            modifier = Modifier.testTag("power_timer_custom_helper")
+                        )
                     }
                 }
             }
         },
         confirmButton = {
+            val isConfirmEnabled = !isRestrictedByRole && (!isCustomSelected || parsedCustomMinutes != null)
             Button(
                 onClick = {
-                    if (!isRestrictedByRole) {
-                        onConfirm(selectedDelayMinutes)
+                    if (isConfirmEnabled) {
+                        onConfirm(effectiveDelayMinutes)
                         onDismiss()
                     }
                 },
-                enabled = !isRestrictedByRole,
+                enabled = isConfirmEnabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = actionColor,
                     contentColor = Color.White,
@@ -256,10 +403,16 @@ fun PowerConfirmationDialog(
                     disabledContentColor = Color(0xFF94A3B8)
                 ),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("confirm_power_action_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_power_action_button")
             ) {
                 Text(
-                    text = if (isRestrictedByRole) "Admin Privileges Required" else if (selectedDelayMinutes > 0) "Schedule ${action.title}" else "Execute ${action.title}",
+                    text = when {
+                        isRestrictedByRole -> stringResource(R.string.power_admin_privileges_required)
+                        effectiveDelayMinutes > 0 -> stringResource(R.string.power_schedule_action, action.title)
+                        else -> stringResource(R.string.power_execute_action, action.title)
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -268,9 +421,10 @@ fun PowerConfirmationDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark)
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.common_cancel))
             }
         }
     )

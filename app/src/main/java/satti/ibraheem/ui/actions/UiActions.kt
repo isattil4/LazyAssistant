@@ -7,6 +7,7 @@ import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.util.HapticIntensity
 import satti.ibraheem.util.QrConnectionPayload
 
@@ -34,7 +35,16 @@ data class DashboardActions(
     val onOpenQrScan: () -> Unit = {},
     val onReorderControls: (Int, Int) -> Unit = { _, _ -> },
     val onMoveControl: (DashboardControlElement, Int) -> Unit = { _, _ -> },
-    val onResetControlOrder: () -> Unit = {}
+    val onResetControlOrder: () -> Unit = {},
+    val onTryDemo: () -> Unit = {},
+    val onExitDemo: () -> Unit = {},
+    val onToggleDemoRole: () -> Unit = {},
+    val onToggleDemoPcOnline: () -> Unit = {},
+    val onCycleDemoVlc: () -> Unit = {},
+    val onToggleDemoBrightnessSupported: () -> Unit = {},
+    val onTriggerDemoTimer: () -> Unit = {},
+    val onResetDemoSession: () -> Unit = {},
+    val onFindMovedPc: () -> Unit = {}
 )
 
 @Immutable
@@ -46,18 +56,38 @@ data class VlcActions(
     val onSeekDelta: (Int) -> Unit,
     val onSeekPosition: (Float) -> Unit,
     val onSetVlcVolume: (Int) -> Unit,
+    val onVlcVolumeSliderTick: () -> Unit = {},
     val onToggleFullscreen: () -> Unit,
+    val onToggleShuffle: () -> Unit = {},
+    val onCycleRepeatMode: () -> Unit = {},
     val onSetPlaybackRate: (Float) -> Unit = {},
     val onOpenConnectionDetails: () -> Unit = {},
     val onFetchPlaylist: () -> Unit,
     val onPlayPlaylistItem: (String) -> Unit,
+    val onRemovePlaylistItem: (String) -> Unit = {},
+    val onClearPlaylist: () -> Unit = {},
     val onSetAudioTrack: (Int) -> Unit,
     val onSetSubtitleTrack: (Int) -> Unit,
     val onSetSubtitleScale: (Int) -> Unit = {},
     val onStepSubtitleScale: (Int) -> Unit = {},
     val onResetSubtitleScale: () -> Unit = {},
+    val onSetAspectRatio: (String) -> Unit = {},
+    val onCycleAspectRatio: () -> Unit = {},
+    val onCycleCrop: () -> Unit = {},
+    val onResetCrop: () -> Unit = {},
+    val onLaunchVlc: () -> Unit = {},
+    val onBrowseMedia: (String?) -> Unit = {},
+    val onRemoveRecentMedia: (String, String) -> Unit = { _, _ -> },
+    val onClearRecentMedia: () -> Unit = {},
+    val onOpenMediaPath: (String, Boolean) -> Unit = { _, _ -> },
+    val onOpenStreamUrl: (String, Boolean) -> Unit = { _, _ -> },
     val onRefreshConnection: () -> Unit,
-    val onSetSeekSeconds: ((Int) -> Unit)? = null
+    val onSetSeekSeconds: ((Int) -> Unit)? = null,
+    val onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit = { _, _ -> },
+    val onCancelEndAction: () -> Unit = {},
+    val onCycleDemoVlc: () -> Unit = {},
+    val onExitDemo: () -> Unit = {},
+    val onFindMovedPc: () -> Unit = {}
 )
 
 @Immutable
@@ -67,7 +97,9 @@ data class ProfileActions(
     val onDeleteProfile: (PcProfile) -> Unit,
     val onSetDefaultProfile: (PcProfile) -> Unit,
     val onImportProfiles: (List<PcProfile>, Boolean) -> Unit = { _, _ -> },
-    val onScanQr: (QrConnectionPayload) -> Unit = {}
+    val onScanQr: (QrConnectionPayload) -> Unit = {},
+    val onTryDemo: () -> Unit = {},
+    val onExitDemo: () -> Unit = {}
 )
 
 @Immutable
@@ -85,6 +117,7 @@ data class SettingsActions(
     val onSetAutoHeartbeat: (Boolean) -> Unit,
     val onSetHeartbeatInterval: (Int) -> Unit,
     val onSetVlcSeekSeconds: (Int) -> Unit,
+    val onSetVolumeKeysControlRemote: (Boolean) -> Unit = {},
     val onSetQuickTilesRequireUnlock: (Boolean) -> Unit = {},
     val onSetQuickTilesShutdownDelay: (Int) -> Unit = {},
     val onSetQuickTilesRestartDelay: (Int) -> Unit = {},
@@ -96,5 +129,6 @@ data class SettingsActions(
     val onScanQr: (QrConnectionPayload) -> Unit = {},
     val onToggleDebugMode: (Boolean) -> Unit = {},
     val onSetLogLevel: (LogLevel) -> Unit = {},
-    val onClearLogs: () -> Unit = {}
+    val onClearLogs: () -> Unit = {},
+    val onCheckCompanionUpdate: () -> Unit = {}
 )

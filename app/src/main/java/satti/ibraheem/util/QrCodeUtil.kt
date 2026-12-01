@@ -27,13 +27,13 @@ data class QrConnectionPayload(
     val role: String = "guest", // "guest" or "admin"
     val token: String = "",
     val pin: String = "",
-    val encryptionKey: String = "",
-    val isE2eeEnabled: Boolean = false,
     val vlcPassword: String = "",
     val macAddress: String = "",
     val osType: String = "WINDOWS",
     val ts: Long = 0L,
-    val sig: String = ""
+    val sig: String = "",
+    val subnetPrefixLength: Int = 24,
+    val serverId: String = ""
 ) {
     val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
 
@@ -43,6 +43,7 @@ data class QrConnectionPayload(
             put("v", version)
             put("name", name)
             put("host", host)
+            put("subnet_prefix", subnetPrefixLength.coerceIn(1, 32))
             put("port", port)
             if (vlcPort > 0) put("vlc_port", vlcPort)
             put("https", useHttps)
@@ -54,6 +55,7 @@ data class QrConnectionPayload(
             put("os", osType)
             if (ts > 0L) put("ts", ts)
             if (sig.isNotBlank()) put("sig", sig)
+            if (serverId.isNotBlank()) put("server_id", serverId)
         }.toString()
     }
 
@@ -70,13 +72,13 @@ data class QrConnectionPayload(
             vlcPort = if (vlcPort > 0) vlcPort else port,
             useHttps = true,
             authToken = token,
-            encryptionKey = "",
-            isE2eeEnabled = false,
             vlcPassword = vlcPassword,
             macAddress = macAddress,
             isWolEnabled = macAddress.isNotBlank(),
             osType = detectedOs,
-            role = role
+            role = role,
+            subnetPrefixLength = subnetPrefixLength.coerceIn(1, 32),
+            serverId = serverId
         )
     }
 
@@ -105,13 +107,13 @@ data class QrConnectionPayload(
                 // Provide token or pin only if admin (Option C)
                 token = if (isAdmin) profile.authToken else "",
                 pin = if (isAdmin) pin else "",
-                encryptionKey = "",
-                isE2eeEnabled = false,
                 vlcPassword = "",
                 macAddress = if (isAdmin) profile.macAddress else "",
                 osType = profile.osType.name,
                 ts = ts,
-                sig = calculatedSig
+                sig = calculatedSig,
+                subnetPrefixLength = profile.subnetPrefixLength.coerceIn(1, 32),
+                serverId = profile.serverId
             )
         }
 
@@ -123,6 +125,9 @@ data class QrConnectionPayload(
                     val host = json.optString("host", "")
                     if (host.isBlank()) return null
                     val useHttps = json.optBoolean("https", true)
+                    val rawPrefix = json.optInt("subnet_prefix", 24)
+                    val prefix = if (rawPrefix in 1..32) rawPrefix else 24
+                    val parsedServerId = json.optString("server_id", json.optString("serverId", "")).trim()
                     QrConnectionPayload(
                         name = json.optString("name", "Remote PC"),
                         host = host,
@@ -132,13 +137,13 @@ data class QrConnectionPayload(
                         role = json.optString("role", "guest"),
                         token = json.optString("token", ""),
                         pin = json.optString("pin", ""),
-                        encryptionKey = "",
-                        isE2eeEnabled = false,
                         vlcPassword = json.optString("vlc_pwd", ""),
                         macAddress = json.optString("mac", ""),
                         osType = json.optString("os", "WINDOWS"),
                         ts = json.optLong("ts", 0L),
-                        sig = json.optString("sig", "")
+                        sig = json.optString("sig", ""),
+                        subnetPrefixLength = prefix,
+                        serverId = parsedServerId
                     )
                 } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
                     val uri = trimmed.toUri()
@@ -155,6 +160,8 @@ data class QrConnectionPayload(
                     } else {
                         uri.scheme?.equals("https", ignoreCase = true) ?: true
                     }
+                    val prefix = uri.getQueryParameter("subnet_prefix")?.toIntOrNull()?.takeIf { it in 1..32 } ?: 24
+                    val parsedServerId = (uri.getQueryParameter("server_id") ?: uri.getQueryParameter("serverId") ?: "").trim()
                     QrConnectionPayload(
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
@@ -164,13 +171,13 @@ data class QrConnectionPayload(
                         role = uri.getQueryParameter("role") ?: "guest",
                         token = uri.getQueryParameter("token") ?: "",
                         pin = uri.getQueryParameter("pin") ?: "",
-                        encryptionKey = "",
-                        isE2eeEnabled = false,
                         vlcPassword = uri.getQueryParameter("vlc_pwd") ?: "",
                         macAddress = uri.getQueryParameter("mac") ?: "",
                         osType = uri.getQueryParameter("os") ?: "WINDOWS",
                         ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,
-                        sig = uri.getQueryParameter("sig") ?: ""
+                        sig = uri.getQueryParameter("sig") ?: "",
+                        subnetPrefixLength = prefix,
+                        serverId = parsedServerId
                     )
                 } else {
                     null

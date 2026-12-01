@@ -87,4 +87,14 @@ class MainActivityRotationTest {
             composeRule.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
     }
+
+    @Test
+    fun firstLaunch_startsWithZeroComputerProfiles_andShowsOnboardingState() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dashboard_empty_onboarding_card").assertIsDisplayed()
+
+        composeRule.onAllNodesWithTag("nav_tab_profiles").onFirst().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("0 saved computer profiles").assertIsDisplayed()
+    }
 }

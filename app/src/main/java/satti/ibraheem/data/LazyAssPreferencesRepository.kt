@@ -50,6 +50,7 @@ private val KEY_DEVICE_TOKEN = stringPreferencesKey("device_token")
 private val KEY_PROFILES_INITIALIZED = booleanPreferencesKey("profiles_initialized")
 private val KEY_DEBUG_MODE = booleanPreferencesKey("debug_mode")
 private val KEY_LOG_LEVEL = stringPreferencesKey("log_level")
+private val KEY_VOLUME_KEYS_REMOTE = booleanPreferencesKey("volume_keys_control_remote")
 
 data class UserSettings(
     val hapticEnabled: Boolean = true,
@@ -74,7 +75,8 @@ data class UserSettings(
     val deviceRole: String = "admin",
     val deviceToken: String = "",
     val isDebugMode: Boolean = false,
-    val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG
+    val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG,
+    val volumeKeysControlRemote: Boolean = false
 )
 
 class LazyAssPreferencesRepository private constructor(private val context: Context) {
@@ -133,7 +135,8 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
                 deviceRole = prefs[KEY_DEVICE_ROLE] ?: "admin",
                 deviceToken = prefs[KEY_DEVICE_TOKEN] ?: "",
                 isDebugMode = prefs[KEY_DEBUG_MODE] ?: false,
-                logLevel = logLevel
+                logLevel = logLevel,
+                volumeKeysControlRemote = prefs[KEY_VOLUME_KEYS_REMOTE] ?: false
             )
         }
 
@@ -258,6 +261,10 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
 
     suspend fun setLogLevel(level: satti.ibraheem.model.LogLevel) {
         dataStore.edit { it[KEY_LOG_LEVEL] = level.name }
+    }
+
+    suspend fun setVolumeKeysControlRemote(enabled: Boolean) {
+        dataStore.edit { it[KEY_VOLUME_KEYS_REMOTE] = enabled }
     }
 
     companion object {

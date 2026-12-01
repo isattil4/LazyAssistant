@@ -20,10 +20,11 @@ data class PcProfile(
     val isReachable: Boolean = false,
     val latencyMs: Long? = null,
     val authToken: String = "",
-    val isE2eeEnabled: Boolean = false,
-    val encryptionKey: String = "",
     val useHttps: Boolean = true,
-    val role: String = "admin"
+    val role: String = "admin",
+    val subnetPrefixLength: Int = 24,
+    val serverId: String = "",
+    val discoveryKey: String = ""
 ) {
     val isGuest: Boolean get() = role.equals("guest", ignoreCase = true)
     val isAdmin: Boolean get() = !isGuest

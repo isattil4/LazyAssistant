@@ -1,21 +1,58 @@
 package satti.ibraheem
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
+import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcMediaFolder
+import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.network.CompanionUpdateInfo
+import satti.ibraheem.ui.actions.DashboardActions
+import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.components.ConnectionStatusDialog
+import satti.ibraheem.ui.components.PowerConfirmationDialog
+import satti.ibraheem.ui.components.SettingsDialog
+import satti.ibraheem.ui.components.dashboard.PowerControlGrid
+import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
+import satti.ibraheem.ui.screens.DashboardScreen
+import satti.ibraheem.ui.screens.GuideScreen
+import satti.ibraheem.ui.screens.VlcEndActionBanner
+import satti.ibraheem.ui.screens.VlcScreen
+import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
+import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
+import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
+import satti.ibraheem.ui.screens.vlc.VlcToolsSheet
 import satti.ibraheem.ui.screens.vlc.VlcTrackSelectorSheet
 import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.viewmodel.LazyAssUiState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -113,5 +150,936 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithTag("vlc_subtitle_unreported_hint").assertDoesNotExist()
         assertEquals(1, composeRule.onAllNodesWithContentDescription("Selected").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun vlcInstanceWarningBanner_displaysMultiWindowNoticeWhenReported() {
+        composeRule.setContent {
+            LazyAssTheme {
+                satti.ibraheem.ui.screens.VlcInstanceWarningBanner(
+                    instanceCount = 2,
+                    isVlcHttpConnected = true,
+                    message = "2 VLC windows detected — remote controls only apply to the first window on port 8080.",
+                    onRefresh = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_instance_warning_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("2 VLC Windows Open").assertIsDisplayed()
+        composeRule.onNodeWithText("2 VLC windows detected — remote controls only apply to the first window on port 8080.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun vlcEndActionBanner_displaysCountdownAndInvokesCancel() {
+        var cancelled = false
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcEndActionBanner(
+                    endAction = VlcEndActionState(
+                        armed = true,
+                        action = PowerAction.SLEEP,
+                        mode = VlcEndActionMode.AFTER_PLAYLIST,
+                        countdownSecondsRemaining = 18
+                    ),
+                    onOpenSheet = {},
+                    onCancel = { cancelled = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Sleep in 18s").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_cancel_button").performClick()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun vlcEndActionSheet_blocksGuestAndShowsRepeatWarningForAdmin() {
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcEndActionSheet(
+                    show = true,
+                    vlc = VlcStatus(isConnected = true, repeatEnabled = true),
+                    isAdmin = false,
+                    isSimulatedMode = false,
+                    onDismiss = {},
+                    onArmEndAction = { _, _ -> },
+                    onCancelEndAction = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_admin_notice").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_repeat_warning").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_arm_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun vlcEndActionSheet_adminCanSelectModeAndArmAction() {
+        var armedAction: PowerAction? = null
+        var armedMode: VlcEndActionMode? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcEndActionSheet(
+                    show = true,
+                    vlc = VlcStatus(isConnected = true, loopEnabled = true),
+                    isAdmin = true,
+                    isSimulatedMode = false,
+                    onDismiss = {},
+                    onArmEndAction = { action, mode ->
+                        armedAction = action
+                        armedMode = mode
+                    },
+                    onCancelEndAction = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_admin_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_end_action_repeat_warning").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_mode_after_track").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_end_action_repeat_warning").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_end_action_choice_shutdown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_end_action_arm_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+
+        assertEquals(PowerAction.SHUTDOWN, armedAction)
+        assertEquals(VlcEndActionMode.AFTER_TRACK, armedMode)
+    }
+
+    @Test
+    fun vlcToolsSheet_invokesAspectRatioAndCropCallbacks_withoutSyncDelayControls() {
+        val selectedAspects = mutableListOf<String>()
+        var aspectCycled = false
+        var cropCycled = false
+        var cropReset = false
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcToolsSheet(
+                    show = true,
+                    vlc = VlcStatus(
+                        isConnected = true,
+                        aspectRatio = "16:9",
+                        cropRatio = "4:3"
+                    ),
+                    onDismiss = {},
+                    onSetAspectRatio = { selectedAspects.add(it) },
+                    onCycleAspectRatio = { aspectCycled = true },
+                    onCycleCrop = { cropCycled = true },
+                    onResetCrop = { cropReset = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_audio_delay_value").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_subtitle_delay_value").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("vlc_aspect_ratio_4_3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_aspect_ratio_default").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_aspect_ratio_cycle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_crop_cycle_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_crop_reset_button").performScrollTo().performClick()
+
+        assertEquals(listOf("4:3", "default"), selectedAspects)
+        assertTrue(aspectCycled)
+        assertTrue(cropCycled)
+        assertTrue(cropReset)
+    }
+
+    @Test
+    fun vlcMediaBrowserSheet_navigatesFoldersAndPlaysStreamUrl() {
+        val browsedPaths = mutableListOf<String?>()
+        val openedFiles = mutableListOf<Pair<String, Boolean>>()
+        val openedStreams = mutableListOf<Pair<String, Boolean>>()
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = VlcMediaBrowseResult(
+                        currentFolder = "D:/Movies",
+                        rootFolder = "D:/Movies",
+                        parentFolder = null,
+                        folders = listOf(VlcMediaFolder("Movies", "D:/Movies")),
+                        entries = listOf(
+                            VlcMediaEntry("Action", "D:/Movies/Action", isDirectory = true),
+                            VlcMediaEntry("Dune.mkv", "D:/Movies/Dune.mkv", isDirectory = false, sizeBytes = 2048L, extension = ".mkv")
+                        )
+                    ),
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = { browsedPaths.add(it) },
+                    onOpenMediaPath = { path, enqueue -> openedFiles.add(path to enqueue) },
+                    onOpenStreamUrl = { url, enqueue -> openedStreams.add(url to enqueue) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_media_enqueue_Dune.mkv").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_media_up_button").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("vlc_media_tab_stream").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_stream_url_input").performScrollTo()
+            .performTextInput("https://streams.videolan.org/streams/mp4/sample.mp4")
+        composeRule.onNodeWithTag("vlc_stream_queue_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_stream_play_button").performScrollTo().performClick()
+
+        assertTrue(openedFiles.contains("D:/Movies/Dune.mkv" to true))
+        assertTrue(browsedPaths.contains(null))
+        assertEquals(
+            listOf(
+                "https://streams.videolan.org/streams/mp4/sample.mp4" to true,
+                "https://streams.videolan.org/streams/mp4/sample.mp4" to false
+            ),
+            openedStreams
+        )
+    }
+
+    @Test
+    fun vlcMediaBrowserSheet_limitsRecentTo4AndInvokesRemoveAndClearAll() {
+        val removedItems = mutableListOf<Pair<String, String>>()
+        var clearedAll = false
+        val sixRecent = (1..6).map { idx ->
+            satti.ibraheem.model.VlcRecentMediaItem(
+                target = "D:/Movies/Movie$idx.mkv",
+                name = "Movie$idx.mkv",
+                mediaType = "file"
+            )
+        }
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = VlcMediaBrowseResult(recent = sixRecent),
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = {},
+                    onOpenMediaPath = { _, _ -> },
+                    onOpenStreamUrl = { _, _ -> },
+                    onRemoveRecent = { target, type -> removedItems.add(target to type) },
+                    onClearRecent = { clearedAll = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_media_tab_recent").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_recent_item_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_recent_item_3").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_recent_item_4").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("vlc_recent_remove_1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_recent_clear_all").performScrollTo().performClick()
+
+        assertEquals(listOf("D:/Movies/Movie2.mkv" to "file"), removedItems)
+        assertTrue(clearedAll)
+    }
+
+    @Test
+    fun vlcScreen_showsOfflineLaunchCardAndTriggersLaunch() {
+        var launched = false
+        val profile = PcProfile(
+            id = 1L,
+            name = "Gaming PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            useHttps = false
+        )
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        isSimulatedMode = false,
+                        vlcStatus = VlcStatus(isConnected = false, vlcInstalled = true)
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onLaunchVlc = { launched = true },
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_offline_launch_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_launch_button").assertIsEnabled().performClick()
+        assertTrue(launched)
+    }
+
+    @Test
+    fun vlcPlaylistSheet_removesSingleItemAndClearsAllWithoutDismissingOnRemove() {
+        val removedIds = mutableListOf<String>()
+        var clearedAll = false
+        var dismissed = false
+        val items = listOf(
+            VlcPlaylistItem(id = "1", name = "First Episode", durationSeconds = 1400, isCurrent = true),
+            VlcPlaylistItem(id = "2", name = "Second Episode", durationSeconds = 1500, isCurrent = false)
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcPlaylistSheet(
+                    show = true,
+                    playlist = items,
+                    isLoading = false,
+                    onPlayItem = {},
+                    onRemoveItem = { removedIds.add(it) },
+                    onClearPlaylist = { clearedAll = true },
+                    onRefresh = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_playlist_item_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_playlist_item_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_playlist_remove_2").performClick()
+
+        assertEquals(listOf("2"), removedIds)
+        assertTrue(!dismissed)
+
+        composeRule.onNodeWithTag("vlc_playlist_clear_all").assertIsDisplayed().performClick()
+        assertTrue(clearedAll)
+    }
+
+    @Test
+    fun vlcPlaylistSheet_hidesClearAllWhenPlaylistEmpty() {
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcPlaylistSheet(
+                    show = true,
+                    playlist = emptyList(),
+                    isLoading = false,
+                    onPlayItem = {},
+                    onRemoveItem = {},
+                    onClearPlaylist = {},
+                    onRefresh = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_playlist_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_playlist_clear_all").assertDoesNotExist()
+    }
+
+    @Test
+    fun guideScreen_rendersSimplifiedInstallerQuickStartAndAllTabs() {
+        composeRule.setContent {
+            LazyAssTheme {
+                GuideScreen()
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Quick Start is the default tab and avoids developer/CLI setup steps
+        composeRule.onNodeWithTag("guide_tab_start").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_start_guide_card").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("pip install", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("pyinstaller", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag("guide_tab_vlc").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_web_setup_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guide_tab_shortcuts").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("qs_tiles_guide_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guide_tab_help").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("security_overview_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun powerControlGrid_rendersFiveActionsWithoutScreenToggle() {
+        val selected = mutableListOf<PowerAction>()
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerControlGrid(
+                    isGuest = false,
+                    onActionSelected = { selected.add(it) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_screen_off_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("power_shutdown_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_hibernate_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_sleep_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("power_restart_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_lock_button").assertIsDisplayed().performClick()
+
+        assertEquals(listOf(PowerAction.SLEEP, PowerAction.LOCK), selected)
+    }
+
+    @Test
+    fun pullToRefresh_dashboard_triggersOnRefreshViaSwipeDown() {
+        var dashboardRefreshes = 0
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50")
+
+        composeRule.setContent {
+            LazyAssTheme {
+                DashboardScreen(
+                    state = LazyAssUiState(
+                        selectedProfile = profile,
+                        profiles = listOf(profile),
+                        isCompanionOnline = true
+                    ),
+                    actions = DashboardActions(
+                        onExecutePowerAction = { _, _ -> },
+                        onCancelShutdown = {},
+                        onSetVolume = {},
+                        onStepVolume = {},
+                        onToggleMute = {},
+                        onSetBrightness = {},
+                        onStepBrightness = {},
+                        onVlcTogglePlayPause = {},
+                        onVlcStop = {},
+                        onVlcNext = {},
+                        onVlcPrevious = {},
+                        onVlcSeekDelta = {},
+                        onSendWakeOnLan = {},
+                        onRefreshConnection = { dashboardRefreshes++ },
+                        onOpenConnectionDetails = {},
+                        onNavigateToVlc = {},
+                        onNavigateToProfiles = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("dashboard_pull_to_refresh").performTouchInput {
+            swipeDown(startY = height * 0.2f, endY = height * 0.9f)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, dashboardRefreshes)
+    }
+
+    @Test
+    fun pullToRefresh_vlc_triggersOnRefreshViaSwipeDown() {
+        var vlcRefreshes = 0
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50")
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        selectedProfile = profile,
+                        profiles = listOf(profile),
+                        isCompanionOnline = true
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onRefreshConnection = { vlcRefreshes++ }
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_pull_to_refresh").performTouchInput {
+            swipeDown(startY = height * 0.2f, endY = height * 0.9f)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, vlcRefreshes)
+    }
+
+    @Test
+    fun powerConfirmationDialog_restart_showsScheduleTimerAndPassesSelectedDelay() {
+        var confirmedDelay: Int? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = PowerAction.RESTART,
+                    pcName = "Studio PC",
+                    deviceRole = "admin",
+                    onConfirm = { delay -> confirmedDelay = delay },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("SCHEDULE TIMER").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_timer_option_30").performClick()
+        composeRule.onNodeWithText("Schedule Restart").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_power_action_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(30, confirmedDelay)
+    }
+
+    @Test
+    fun shutdownTimerBanner_restart_displaysRestartScheduled() {
+        var cancelled = false
+        composeRule.setContent {
+            LazyAssTheme {
+                ShutdownTimerBanner(
+                    secondsRemaining = 900,
+                    action = PowerAction.RESTART,
+                    onCancel = { cancelled = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shutdown_timer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Restart Scheduled").assertIsDisplayed()
+        composeRule.onNodeWithText("Executing in 15:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_shutdown_button").performClick()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun powerConfirmationDialog_customTimer_acceptsCustomMinutesAndConfirms() {
+        var confirmedDelay: Int? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = PowerAction.SHUTDOWN,
+                    pcName = "Studio PC",
+                    deviceRole = "admin",
+                    onConfirm = { delay -> confirmedDelay = delay },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_timer_option_custom").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_timer_custom_input").performScrollTo().performTextReplacement("45")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_timer_custom_plus_5").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Executes in 50 min").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("power_timer_custom_minus_5").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Executes in 45 min").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Schedule Shutdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_power_action_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(45, confirmedDelay)
+    }
+
+    @Test
+    fun vlcTrackSelectorSheet_showsSubtitleScaleSyncHint() {
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            subtitleScalePercent = 125
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcTrackSelectorSheet(
+                    show = true,
+                    vlc = status,
+                    onDismiss = {},
+                    onSetAudioTrack = {},
+                    onSetSubtitleTrack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_subtitle_scale_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_subtitle_scale_sync_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Tracked from app commands — value may differ if changed directly in VLC (uses 10% steps)."
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsDialog_systemCategoryShowsAboutSectionWithAppVersion() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_settings_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_app_version_badge").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_app_version_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_companion_version_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("v${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        composeRule.onNodeWithText("${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Not connected").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_mismatch_hint").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsDialog_aboutSectionShowsCompanionVersionAndMismatchHint() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        companionServerVersion = "1.0.2"
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_companion_version_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("v1.0.2").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_version_mismatch_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_copy_diagnostics_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsDialog_aboutSectionShowsUpdateBannerAndCopiesDiagnostics() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        companionServerVersion = BuildConfig.VERSION_NAME,
+                        companionApiVersion = 1,
+                        companionUpdateAvailable = CompanionUpdateInfo(
+                            version = "1.0.5",
+                            channel = "stable",
+                            releaseNotes = "Improved pairing stability",
+                            minAndroidVersionCode = 5
+                        )
+                    ),
+                    isDarkTheme = false,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_companion_update_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("PC Update Available: v1.0.5 (stable)").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_copy_diagnostics_button").performScrollTo().performClick()
+    }
+
+    @Test
+    fun connectionStatusDialog_displaysCompanionVersionAndUpdateNotice() {
+        val profile = PcProfile(id = 1L, name = "Studio PC", host = "192.168.1.50", agentPort = 5000)
+        composeRule.setContent {
+            LazyAssTheme(darkTheme = false) {
+                ConnectionStatusDialog(
+                    state = LazyAssUiState(
+                        selectedProfile = profile,
+                        profiles = listOf(profile),
+                        isCompanionOnline = true,
+                        companionLatencyMs = 12L,
+                        companionServerVersion = "1.0.4",
+                        companionUpdateAvailable = CompanionUpdateInfo(version = "1.0.5")
+                    ),
+                    onRefresh = {},
+                    onOpenGuide = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("192.168.1.50:5000 • v1.0.4").assertIsDisplayed()
+        composeRule.onNodeWithTag("connection_dialog_update_notice").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsDialog_aboutSection_viewReleaseShownOnlyForValidHttpUrl() {
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        companionServerVersion = BuildConfig.VERSION_NAME,
+                        companionUpdateAvailable = CompanionUpdateInfo(
+                            version = "1.0.6",
+                            channel = "stable",
+                            url = "https://github.com/example/lazy-assistant/releases/tag/v1.0.6"
+                        )
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_view_release_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+    }
+
+    @Test
+    fun settingsDialog_aboutSection_checkUpdateGatedForGuestAndTriggersForAdmin() {
+        var checkCalls = 0
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        deviceRole = "guest",
+                        companionServerVersion = BuildConfig.VERSION_NAME
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {},
+                        onCheckCompanionUpdate = { checkCalls++ }
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_check_update_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("about_check_update_hint").performScrollTo().assertIsDisplayed()
+        assertEquals(0, checkCalls)
+    }
+
+    @Test
+    fun settingsDialog_aboutSection_adminCanTriggerCompanionUpdateCheck() {
+        var checkCalls = 0
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        deviceRole = "admin",
+                        companionServerVersion = BuildConfig.VERSION_NAME
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {},
+                        onCheckCompanionUpdate = { checkCalls++ }
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_check_update_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, checkCalls)
+    }
+
+    @Test
+    fun settingsDialog_refactoredPresetChipsAndSteppers_invokeCallbacks() {
+        val shutdownDelays = mutableListOf<Int>()
+        val restartDelays = mutableListOf<Int>()
+        val seekSeconds = mutableListOf<Int>()
+        val heartbeatIntervals = mutableListOf<Int>()
+
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        quickTilesShutdownDelaySeconds = 0,
+                        quickTilesRestartDelaySeconds = 5,
+                        vlcSeekSeconds = 10,
+                        autoHeartbeatEnabled = true,
+                        heartbeatIntervalSeconds = 3
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = { heartbeatIntervals.add(it) },
+                        onSetVlcSeekSeconds = { seekSeconds.add(it) },
+                        onSetQuickTilesShutdownDelay = { shutdownDelays.add(it) },
+                        onSetQuickTilesRestartDelay = { restartDelays.add(it) },
+                        onToggleSimulator = {}
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Controls").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("qs_shutdown_delay_chip_10").performScrollTo().performClick()
+        composeRule.onNodeWithTag("qs_restart_delay_chip_30").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_seek_chip_30").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Increase seek time").performScrollTo().performClick()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("monitoring_interval_chip_10").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Increase interval").performScrollTo().performClick()
+
+        assertEquals(listOf(10), shutdownDelays)
+        assertEquals(listOf(30), restartDelays)
+        assertEquals(listOf(30, 15), seekSeconds)
+        assertEquals(listOf(10, 4), heartbeatIntervals)
     }
 }

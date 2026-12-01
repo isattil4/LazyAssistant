@@ -1,7 +1,6 @@
 package satti.ibraheem.ui.components.dashboard
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,10 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,9 +40,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.DisplayBrightnessState
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -50,6 +54,9 @@ import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+
+private val BRIGHTNESS_STEP_DELTAS = listOf(-10, -5, 5, 10)
+private val BRIGHTNESS_PERCENT_PRESETS = listOf(0, 25, 50, 75, 100)
 
 @Composable
 fun DisplayBrightnessCard(
@@ -94,7 +101,7 @@ fun DisplayBrightnessCard(
                         )
                         Text(
                             text = brightnessState.unsupportedReason
-                                ?: "Display brightness control is not supported by this PC's hardware or connected display.",
+                                ?: stringResource(R.string.brightness_fallback_unsupported),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = PulseRose,
                                 fontWeight = FontWeight.SemiBold
@@ -129,7 +136,7 @@ fun DisplayBrightnessCard(
                                 effectiveBrightness < 70 -> Icons.Default.BrightnessMedium
                                 else -> Icons.Default.BrightnessHigh
                             },
-                            contentDescription = "Display Brightness Icon",
+                            contentDescription = stringResource(R.string.brightness_icon_cd),
                             tint = if (isSupported) PulseAmber else TextMutedDark,
                             modifier = Modifier.size(20.dp)
                         )
@@ -137,7 +144,11 @@ fun DisplayBrightnessCard(
 
                     Column {
                         Text(
-                            text = if (isSupported) "$effectiveBrightness%" else "Unsupported",
+                            text = if (isSupported) {
+                                stringResource(R.string.common_percent, effectiveBrightness)
+                            } else {
+                                stringResource(R.string.brightness_unsupported)
+                            },
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isSupported) PulseAmber else TextMutedDark
@@ -145,10 +156,13 @@ fun DisplayBrightnessCard(
                         )
                         Text(
                             text = when {
-                                !isSupported -> "Hardware control disabled"
+                                !isSupported -> stringResource(R.string.brightness_disabled_sub)
                                 selectedMonitor != null -> selectedMonitor.name
-                                brightnessState.monitors.isNotEmpty() -> "All Displays (${brightnessState.monitors.size})"
-                                else -> "Monitor Brightness"
+                                brightnessState.monitors.isNotEmpty() -> stringResource(
+                                    R.string.brightness_all_displays_count,
+                                    brightnessState.monitors.size
+                                )
+                                else -> stringResource(R.string.brightness_monitor_title)
                             },
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                         )
@@ -170,7 +184,9 @@ fun DisplayBrightnessCard(
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("brightness_quick_toggle_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("brightness_quick_toggle_button")
                 ) {
                     Icon(
                         imageVector = if (effectiveBrightness > 50) Icons.Default.BrightnessLow else Icons.Default.BrightnessHigh,
@@ -179,7 +195,7 @@ fun DisplayBrightnessCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (effectiveBrightness > 50) "Dim (25%)" else "Max (100%)",
+                        text = stringResource(if (effectiveBrightness > 50) R.string.brightness_dim else R.string.brightness_max),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
@@ -198,10 +214,16 @@ fun DisplayBrightnessCard(
                     val isAllSelected = brightnessState.selectedMonitorId == null
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isAllSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .clickable { onSelectMonitor(null) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .selectable(
+                                selected = isAllSelected,
+                                role = Role.Tab,
+                                onClick = { onSelectMonitor(null) }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -214,7 +236,7 @@ fun DisplayBrightnessCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "All Displays",
+                                text = stringResource(R.string.brightness_all_displays),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (isAllSelected) PulseAmber else TextMutedDark,
                                     fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium
@@ -227,10 +249,16 @@ fun DisplayBrightnessCard(
                         val isSelected = brightnessState.selectedMonitorId == mon.id
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                .clickable { onSelectMonitor(mon.id) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.Tab,
+                                    onClick = { onSelectMonitor(mon.id) }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "${mon.name} (${mon.brightness}%)",
@@ -253,7 +281,7 @@ fun DisplayBrightnessCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.BrightnessLow,
-                    contentDescription = "Min Brightness",
+                    contentDescription = stringResource(R.string.brightness_min_cd),
                     tint = if (isSupported) TextMutedDark else TextMutedDark.copy(alpha = 0.4f),
                     modifier = Modifier.size(18.dp)
                 )
@@ -278,7 +306,7 @@ fun DisplayBrightnessCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.Default.BrightnessHigh,
-                    contentDescription = "Max Brightness",
+                    contentDescription = stringResource(R.string.brightness_max_cd),
                     tint = if (isSupported) PulseAmber else TextMutedDark.copy(alpha = 0.4f),
                     modifier = Modifier.size(18.dp)
                 )
@@ -291,26 +319,14 @@ fun DisplayBrightnessCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                VolumeStepChip(
-                    label = "-10%",
-                    onClick = { if (isSupported) onStepBrightness(-10) },
-                    modifier = Modifier.weight(1f)
-                )
-                VolumeStepChip(
-                    label = "-5%",
-                    onClick = { if (isSupported) onStepBrightness(-5) },
-                    modifier = Modifier.weight(1f)
-                )
-                VolumeStepChip(
-                    label = "+5%",
-                    onClick = { if (isSupported) onStepBrightness(5) },
-                    modifier = Modifier.weight(1f)
-                )
-                VolumeStepChip(
-                    label = "+10%",
-                    onClick = { if (isSupported) onStepBrightness(10) },
-                    modifier = Modifier.weight(1f)
-                )
+                BRIGHTNESS_STEP_DELTAS.forEach { delta ->
+                    VolumeStepChip(
+                        label = if (delta > 0) "+$delta%" else "$delta%",
+                        enabled = isSupported,
+                        onClick = { onStepBrightness(delta) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -320,25 +336,28 @@ fun DisplayBrightnessCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(
-                    0 to "Off",
-                    25 to "25%",
-                    50 to "50%",
-                    75 to "75%",
-                    100 to "100%"
-                ).forEach { (targetVal, label) ->
+                BRIGHTNESS_PERCENT_PRESETS.forEach { targetVal ->
                     val isSelected = isSupported && effectiveBrightness == targetVal
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .clickable(enabled = isSupported) { onBrightnessChange(targetVal) }
-                            .padding(vertical = 8.dp),
+                            .selectable(
+                                selected = isSelected,
+                                enabled = isSupported,
+                                role = Role.Tab,
+                                onClick = { onBrightnessChange(targetVal) }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = label,
+                            text = if (targetVal == 0) {
+                                stringResource(R.string.brightness_off)
+                            } else {
+                                stringResource(R.string.common_percent, targetVal)
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = when {
                                     !isSupported -> TextMutedDark.copy(alpha = 0.4f)
