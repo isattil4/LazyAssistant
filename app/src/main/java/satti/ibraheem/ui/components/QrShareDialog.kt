@@ -202,8 +202,8 @@ fun QrShareDialog(
                     )
                 }
 
-                // If Admin is selected, show optional PIN field
-                if (isAdmin) {
+                // Show optional PIN fallback only if the current profile lacks an authToken to sign the Admin QR
+                if (isAdmin && profile.authToken.isBlank()) {
                     OutlinedTextField(
                         value = adminPin,
                         onValueChange = { if (it.length <= 6) adminPin = it.filter { ch -> ch.isDigit() } },

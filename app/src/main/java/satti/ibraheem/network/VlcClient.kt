@@ -22,9 +22,6 @@ class VlcClient(
 
     internal companion object {
         private const val VLC_OFFLINE_MESSAGE = "VLC Player is not running on PC or HTTP interface is disabled"
-
-        internal fun parseEndActionState(obj: JSONObject?): VlcEndActionState =
-            VlcJsonParser.parseEndActionState(obj)
     }
 
     suspend fun getStatus(
@@ -63,7 +60,7 @@ class VlcClient(
                         instanceCount = errJson.optInt("vlc_instance_count", 0).coerceAtLeast(0)
                         instanceWarning = errJson.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
                         reportedPort = errJson.optInt("vlc_port", 0).takeIf { it > 0 }
-                        endActionState = parseEndActionState(errJson.optJSONObject("end_action"))
+                        endActionState = VlcJsonParser.parseEndActionState(errJson.optJSONObject("end_action"))
                         if (errJson.has("vlc_installed")) {
                             vlcInstalled = errJson.optBoolean("vlc_installed", true)
                         }
@@ -136,7 +133,7 @@ class VlcClient(
         ) { response, _ ->
             val body = response.body?.string()
             if (!body.isNullOrBlank()) {
-                parsePlaylistJson(body)
+                VlcJsonParser.parsePlaylistJson(body)
             } else {
                 emptyList()
             }
@@ -198,7 +195,7 @@ class VlcClient(
         ) { response ->
             val raw = response.body?.string().orEmpty()
             val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
-            parseEndActionState(root.optJSONObject("end_action") ?: root)
+            VlcJsonParser.parseEndActionState(root.optJSONObject("end_action") ?: root)
         }
     }
 
@@ -220,7 +217,7 @@ class VlcClient(
         ) { response ->
             val raw = response.body?.string().orEmpty()
             val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
-            parseEndActionState(root.optJSONObject("end_action") ?: root)
+            VlcJsonParser.parseEndActionState(root.optJSONObject("end_action") ?: root)
         }
     }
 
@@ -334,15 +331,9 @@ class VlcClient(
         }
     }
 
-    private fun parsePlaylistJson(jsonString: String): List<VlcPlaylistItem> =
-        VlcJsonParser.parsePlaylistJson(jsonString)
-
     internal fun parseVlcStatusJson(jsonString: String, latencyMs: Long? = null): VlcStatus =
         VlcJsonParser.parseVlcStatusJson(jsonString, latencyMs)
 
     internal fun parseMediaBrowseJson(jsonString: String): VlcMediaBrowseResult =
         VlcJsonParser.parseMediaBrowseJson(jsonString)
-
-    internal fun parseEndActionState(obj: JSONObject?): VlcEndActionState =
-        VlcJsonParser.parseEndActionState(obj)
 }

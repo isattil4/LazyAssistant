@@ -157,15 +157,16 @@ internal class DevicePairingCoordinator(
             } else null
 
             val (finalProfile, statusToast) = if (existingByServerId != null) {
-                val merged = existingByServerId.toDomain().copy(
-                    name = baseDomain.name.ifBlank { existingByServerId.name },
+                val existingDomain = existingByServerId.toDomain()
+                val merged = existingDomain.copy(
+                    name = baseDomain.name.ifBlank { existingDomain.name },
                     host = baseDomain.host,
                     agentPort = baseDomain.agentPort,
-                    vlcPort = if (payload.vlcPort > 0) payload.vlcPort else existingByServerId.vlcPort,
+                    vlcPort = if (payload.vlcPort > 0) payload.vlcPort else existingDomain.vlcPort,
                     useHttps = payload.useHttps,
-                    authToken = payload.token.ifBlank { existingByServerId.authToken },
-                    macAddress = payload.macAddress.ifBlank { existingByServerId.macAddress },
-                    isWolEnabled = payload.macAddress.isNotBlank() || existingByServerId.isWolEnabled,
+                    authToken = payload.token.ifBlank { existingDomain.authToken },
+                    macAddress = payload.macAddress.ifBlank { existingDomain.macAddress },
+                    isWolEnabled = payload.macAddress.isNotBlank() || existingDomain.isWolEnabled,
                     osType = baseDomain.osType,
                     role = payload.role,
                     subnetPrefixLength = baseDomain.subnetPrefixLength,

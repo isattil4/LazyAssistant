@@ -106,18 +106,6 @@ object CryptoUtil {
     }
 
     /**
-     * Creates standard signing payload string from timestamp, method, path, and body.
-     */
-    fun buildSignaturePayload(
-        timestampMs: Long,
-        method: String,
-        path: String,
-        body: String
-    ): String {
-        return "$timestampMs\n${method.uppercase()}\n$path\n$body"
-    }
-
-    /**
      * Creates nonce-bound signing payload string matching server v2 canonicalization.
      */
     fun buildSignaturePayload(

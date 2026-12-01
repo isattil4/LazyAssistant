@@ -39,23 +39,6 @@ from server.discovery_crypto import (
 )
 
 
-def parse_port_from_argv(default_port=5000):
-    port = default_port
-    try:
-        for idx, arg in enumerate(sys.argv):
-            if arg in ("--port", "-p") and idx + 1 < len(sys.argv):
-                port = int(sys.argv[idx + 1])
-                break
-            if arg.startswith("--port="):
-                port = int(arg.split("=", 1)[1])
-                break
-        else:
-            port = int(os.environ.get("LAZY_ASSISTANT_PORT", os.environ.get("LAZYASS_PORT", str(default_port))))
-    except Exception:
-        port = default_port
-    return max(1, min(65535, port))
-
-
 def open_dashboard_and_exit(port, reason=None, no_browser=None):
     if no_browser is None:
         no_browser = "--no-browser" in sys.argv
@@ -76,23 +59,6 @@ def open_dashboard_and_exit(port, reason=None, no_browser=None):
         except Exception:
             pass
     sys.exit(0)
-
-
-def check_already_running_early():
-    """Detect before heavy imports if an instance is already listening on the configured port."""
-    port = parse_port_from_argv(5000)
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            if s.connect_ex(("127.0.0.1", port)) == 0:
-                open_dashboard_and_exit(
-                    port,
-                    reason=f"Lazy Assistant Companion Server is already active on port {port}.",
-                )
-    except SystemExit:
-        raise
-    except Exception:
-        pass
 
 
 # =============================================================================

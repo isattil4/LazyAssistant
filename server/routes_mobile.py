@@ -530,11 +530,43 @@ def register_mobile_routes(app):
             vlc_event_broker.notify_command(vlc_port, vlc_pass)
         return jsonify(data), code
 
+    _ALLOWED_VLC_COMMANDS = frozenset({
+        "pl_pause",
+        "pl_play",
+        "pl_stop",
+        "pl_next",
+        "pl_previous",
+        "pl_loop",
+        "pl_repeat",
+        "pl_random",
+        "pl_empty",
+        "pl_delete",
+        "fullscreen",
+        "volume",
+        "seek",
+        "rate",
+        "audio_track",
+        "subtitle_track",
+        "audiodelay",
+        "subdelay",
+        "snapshot",
+    })
+    _ALLOWED_VLC_HOTKEYS = frozenset({
+        "subtitle-text-scale-up",
+        "subtitle-text-scale-down",
+        "subtitle-text-scale-normal",
+        "crop",
+        "aspect-ratio",
+        "audiodelay-up",
+        "audiodelay-down",
+        "subdelay-up",
+        "subdelay-down",
+    })
+
     @app.route("/vlc/status", methods=["GET"])
     def vlc_proxy_status():
-        req_params = dict(request.args)
         vlc_port, vlc_pass = _resolve_vlc_target()
-        data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        data, code = _fetch_vlc_http("status.json", params=None, vlc_port=vlc_port, vlc_pass=vlc_pass)
         return _finalize_vlc_response(data, code, vlc_port, vlc_pass, notify_sse=False)
 
     @app.route("/vlc/command", methods=["GET", "POST"])
@@ -560,13 +592,29 @@ def register_mobile_routes(app):
             data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
             return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
-        data, code = _fetch_vlc_http("status.json", params=req_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if cmd == "key":
+            hotkey = str(req_params.get("val", "") or "").strip()
+            if hotkey not in _ALLOWED_VLC_HOTKEYS:
+                return jsonify({"error": f"Unsupported VLC hotkey: {hotkey or '(empty)'}"}), 400
+            safe_params = {"command": "key", "val": hotkey}
+        elif cmd in _ALLOWED_VLC_COMMANDS:
+            if "input" in req_params:
+                return jsonify({"error": "Use /vlc/open to open allowlisted media or streams."}), 400
+            safe_params = {"command": cmd}
+            if "val" in req_params and req_params["val"] is not None:
+                safe_params["val"] = str(req_params["val"])
+            if "id" in req_params and req_params["id"] is not None:
+                safe_params["id"] = str(req_params["id"])
+        else:
+            return jsonify({"error": f"Unsupported VLC command: {cmd or '(empty)'}. Use /vlc/open for media."}), 400
+
+        data, code = _fetch_vlc_http("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         return _finalize_vlc_response(
             data,
             code,
             vlc_port,
             vlc_pass,
-            record_params=req_params if code == 200 else None,
+            record_params=safe_params if code == 200 else None,
         )
 
     @app.route("/vlc/launch", methods=["POST"])
@@ -624,16 +672,15 @@ def register_mobile_routes(app):
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():
-        data, code = _proxy_to_vlc("playlist.json", params=dict(request.args))
+        data, code = _proxy_to_vlc("playlist.json", params=None)
         return jsonify(data), code
 
     @app.route("/vlc/art", methods=["GET"])
     def vlc_proxy_art():
-        req_params = dict(request.args)
         vlc_port, vlc_pass = _resolve_vlc_target()
         raw_bytes, content_type, code = _fetch_vlc_binary(
             "art",
-            params=req_params,
+            params=None,
             vlc_port=vlc_port,
             vlc_pass=vlc_pass,
         )

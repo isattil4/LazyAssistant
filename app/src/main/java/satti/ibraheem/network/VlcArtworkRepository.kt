@@ -26,7 +26,12 @@ import kotlin.math.max
  * Shares a bounded LRU cache between the VLC screen card and MediaSession notification.
  */
 class VlcArtworkRepository internal constructor(
-    private val client: OkHttpClient = NetworkClientProvider.sharedClient
+    private val client: OkHttpClient = NetworkClientProvider.sharedClient,
+    private val publicClient: OkHttpClient = if (client === NetworkClientProvider.sharedClient) {
+        NetworkClientProvider.publicHttpsClient
+    } else {
+        client
+    }
 ) {
     private val bitmapCache = LruCache<String, Bitmap>(MAX_CACHED_ARTWORKS)
     private val negativeCache = ConcurrentHashMap<String, Long>()
@@ -126,7 +131,7 @@ class VlcArtworkRepository internal constructor(
         if (trimmedUrl.startsWith("https://", ignoreCase = true)) {
             return try {
                 val request = Request.Builder().url(trimmedUrl).get().build()
-                client.newCall(request).execute().use { response ->
+                publicClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val raw = readBoundedBytes(response.body) ?: return@use null
                     decodeDownsampledBitmap(raw, MAX_ARTWORK_DIM_PX)

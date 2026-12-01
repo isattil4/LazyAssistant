@@ -597,22 +597,21 @@ def register_auth_hooks(app):
         is_master_match = bool(master_token and token and hmac.compare_digest(master_token, token))
         is_authenticated = is_master_match or is_valid_device_token
         if not is_authenticated:
-            if master_token or request.path not in ("/status", "/events"):
-                return (
-                    jsonify(
-                        {
-                            "error": "Authentication required: PC server requires an Auth Token or paired device PIN, "
-                            "but your app profile has an invalid or missing token."
-                        }
-                    ),
-                    401,
-                )
+            return (
+                jsonify(
+                    {
+                        "error": "Authentication required: PC server requires an Auth Token or paired device PIN, "
+                        "but your app profile has an invalid or missing token."
+                    }
+                ),
+                401,
+            )
 
         sig = get_multi_header("X-LazyAssistant-Signature", "X-LazyAss-Signature")
         ts = get_multi_header("X-LazyAssistant-Timestamp", "X-LazyAss-Timestamp")
         nonce = get_multi_header("X-LazyAssistant-Nonce", "X-LazyAss-Nonce")
         effective_key = token if is_valid_device_token else master_token
-        if is_authenticated and effective_key:
+        if effective_key:
             if not sig or not ts or not nonce:
                 return (
                     jsonify({"error": "Forbidden: Missing HMAC signature, timestamp, or request nonce headers."}),

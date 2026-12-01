@@ -2879,6 +2879,59 @@ class ServerIntegrationTests(unittest.TestCase):
         finally:
             srv_logger.removeHandler(mh)
 
+    def test_security_vlc_command_allowlist_and_fail_closed_auth(self):
+        captured_calls = []
+
+        def fake_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            captured_calls.append((subpath, params))
+            return {"state": "playing"}, 200
+
+        with patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_fetch):
+            # 1. /vlc/status strips query params so VLC cannot execute commands via /vlc/status?command=...
+            r_status = self.client.get(
+                "/vlc/status?command=in_play&input=file:///etc/passwd",
+                headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_status.status_code, 200)
+            self.assertEqual(captured_calls[-1], ("status.json", None))
+
+            # 2. /vlc/command blocks media injection commands and disallowed hotkeys
+            for bad_url in (
+                "/vlc/command?command=in_play&input=file:///C:/secret.mp4",
+                "/vlc/command?command=in_enqueue&input=http://127.0.0.1:8080/internal",
+                "/vlc/command?command=addsubtitle&val=/etc/passwd",
+                "/vlc/command?command=pl_play&id=5&input=file:///C:/secret.mp4",
+                "/vlc/command?command=key&val=quit",
+            ):
+                r_bad = self.client.get(
+                    bad_url,
+                    headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_bad.status_code, 400, f"Expected 400 for {bad_url}")
+
+            # 3. Valid allowlisted playback command succeeds with stripped unexpected params
+            r_good = self.client.get(
+                "/vlc/command?command=pl_pause&extra=ignored",
+                headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_good.status_code, 200)
+            self.assertEqual(captured_calls[-1], ("status.json", {"command": "pl_pause"}))
+
+        # 4. Unauthenticated /status and /events always fail closed with 401 even if auth_token were empty
+        orig_token = runtime_state.auth_token
+        try:
+            runtime_state.set_auth_token("")
+            r_unauth = self.raw_client.get(
+                "/status",
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_unauth.status_code, 401)
+        finally:
+            runtime_state.set_auth_token(orig_token)
+
 
 if __name__ == "__main__":
     unittest.main()

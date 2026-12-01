@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * Legacy plaintext entries (without the `enc:v1:` prefix) decrypt transparently so existing
  * installations migrate seamlessly on next write. In pure JVM unit tests without AndroidKeyStore,
- * [DefaultKeyProvider] returns null cleanly without crashing.
+ * [AndroidKeyStoreKeyProvider] returns null cleanly without crashing.
  */
 object LocalSecretBox {
 

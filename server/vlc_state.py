@@ -8,8 +8,6 @@ import threading
 import time
 import urllib.parse
 
-from flask import has_request_context, request
-
 from server.config import runtime_state
 
 _VLC_POOL_LOCK = threading.Lock()
@@ -21,36 +19,16 @@ _vlc_runtime_state = {}
 _CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
 
 
-def _resolve_vlc_target(params=None, port=None, password=None, allow_request_overrides=False):
+def _resolve_vlc_target(port=None, password=None):
     default_port, default_pass = runtime_state.get_vlc_config()
 
-    if port is not None:
-        raw_port = port
-    elif allow_request_overrides:
-        req_headers = request.headers if has_request_context() else {}
-        raw_port = (
-            req_headers.get("X-VLC-Port")
-            or (params.get("vlc_port") if params else None)
-            or default_port
-        )
-    else:
-        raw_port = default_port
-
+    raw_port = port if port is not None else default_port
     try:
         vlc_port = max(1, min(65535, int(raw_port)))
     except Exception:
         vlc_port = default_port or 8080
 
-    if password is not None:
-        vlc_pass = str(password)
-    elif allow_request_overrides:
-        req_headers = request.headers if has_request_context() else {}
-        hdr_pass = req_headers.get("X-VLC-Password")
-        param_pass = params.get("vlc_password") if params else None
-        vlc_pass = hdr_pass if hdr_pass is not None else (param_pass if param_pass is not None else default_pass)
-    else:
-        vlc_pass = default_pass
-
+    vlc_pass = str(password) if password is not None else default_pass
     return vlc_port, str(vlc_pass or "")
 
 
@@ -175,7 +153,7 @@ def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None)
 
 
 def _proxy_to_vlc(subpath, params=None, port=None, password=None):
-    vlc_port, vlc_pass = _resolve_vlc_target(params=params, port=port, password=password)
+    vlc_port, vlc_pass = _resolve_vlc_target(port=port, password=password)
     return _fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 
