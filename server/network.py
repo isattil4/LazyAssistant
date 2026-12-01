@@ -844,11 +844,11 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
             disable_nagle_algorithm = True
 
             def setup(self):
+                super().setup()
                 try:
                     self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 except Exception:
                     pass
-                super().setup()
 
             def log_request(self, code="-", size="-"):
                 path = getattr(self, "path", "") or ""
@@ -856,9 +856,9 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                     return
                 super().log_request(code, size)
 
-            def get_environ(self):
-                env = super().get_environ()
-                is_tls = isinstance(self.connection, ssl.SSLSocket)
+            def _apply_tls_environ(self, env):
+                sock = getattr(self, "connection", None) or getattr(self, "request", None)
+                is_tls = isinstance(sock, ssl.SSLSocket) or callable(getattr(sock, "cipher", None))
                 if is_tls:
                     env["wsgi.url_scheme"] = "https"
                 env["LAZYASS_TLS"] = "1" if is_tls else "0"
@@ -866,6 +866,12 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                     "1" if getattr(self.server, "_tls_context", None) is not None else "0"
                 )
                 return env
+
+            def make_environ(self):
+                return self._apply_tls_environ(super().make_environ())
+
+            def get_environ(self):
+                return self._apply_tls_environ(super().get_environ())
 
         class DualProtocolWSGIServer(ThreadedWSGIServer):
             allow_reuse_address = True
@@ -917,6 +923,7 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
         raise
     except Exception as e:
         logger.warning("[Server Warning] Dual WSGI server fallback (%s); launching standard runner.", e)
+        runtime_state.set_tls_serving(ssl_ctx is not None)
         try:
             if ssl_ctx:
                 flask_app.run(host=host, port=port, ssl_context=ssl_ctx, threaded=True)
@@ -926,3 +933,5 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
             if getattr(e2, "errno", None) in (98, 10048) or "address already in use" in str(e2).lower():
                 open_dashboard_and_exit(port, reason=f"Port {port} is already in use by another running instance.")
             raise
+        finally:
+            runtime_state.set_tls_serving(False)

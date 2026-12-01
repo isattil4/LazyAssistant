@@ -2658,6 +2658,78 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(r_web.status_code, 200)
 
+        # Verify CustomWSGIRequestHandler.make_environ (used by Werkzeug) marks TLS connections as HTTPS
+        captured_server = {}
+
+        class _FakeBaseWSGIServer:
+            def __init__(self, host_arg, port_arg, app_arg, handler=None):
+                self.ssl_context = None
+                self._handler_cls = handler
+                captured_server["server"] = self
+
+            def serve_forever(self):
+                pass
+
+        class _FakeWerkzeugHandler:
+            def setup(self):
+                self.connection = self.request
+
+            def make_environ(self):
+                return {"wsgi.url_scheme": "http"}
+
+            def get_environ(self):
+                return {"wsgi.url_scheme": "http"}
+
+        fake_werkzeug = types.ModuleType("werkzeug")
+        fake_serving = types.ModuleType("werkzeug.serving")
+        fake_serving.ThreadedWSGIServer = _FakeBaseWSGIServer
+        fake_serving.WSGIRequestHandler = _FakeWerkzeugHandler
+        fake_werkzeug.serving = fake_serving
+
+        class _FakeTlsSocket:
+            def setsockopt(self, *args):
+                pass
+
+            def cipher(self):
+                return ("TLS_AES_256_GCM_SHA384", "TLSv1.3", 256)
+
+        class _FakePlainSocket:
+            def setsockopt(self, *args):
+                pass
+
+        with patch.dict(sys.modules, {"werkzeug": fake_werkzeug, "werkzeug.serving": fake_serving}):
+            import server.network as srv_net
+
+            srv_net.run_dual_server(srv_net.runtime_state, "127.0.0.1", 5000, ssl_ctx=object())
+
+        srv_inst = captured_server["server"]
+        handler_cls = srv_inst._handler_cls
+
+        tls_handler = handler_cls.__new__(handler_cls)
+        tls_handler.server = srv_inst
+        tls_handler.request = _FakeTlsSocket()
+        tls_handler.setup()
+        tls_env = tls_handler.make_environ()
+        self.assertEqual(tls_env["wsgi.url_scheme"], "https")
+        self.assertEqual(tls_env["LAZYASS_TLS"], "1")
+        self.assertEqual(tls_env["LAZYASS_TLS_REQUIRED"], "1")
+
+        plain_handler = handler_cls.__new__(handler_cls)
+        plain_handler.server = srv_inst
+        plain_handler.request = _FakePlainSocket()
+        plain_handler.setup()
+        plain_env = plain_handler.make_environ()
+        self.assertEqual(plain_env["wsgi.url_scheme"], "http")
+        self.assertEqual(plain_env["LAZYASS_TLS"], "0")
+        self.assertEqual(plain_env["LAZYASS_TLS_REQUIRED"], "1")
+
+        # Passing the exact Werkzeug make_environ fields into remote /health succeeds over TLS and rejects HTTP
+        runtime_state.set_tls_serving(True)
+        tls_env["REMOTE_ADDR"] = "192.168.100.32"
+        plain_env["REMOTE_ADDR"] = "192.168.100.32"
+        self.assertEqual(self.raw_client.get("/health", environ_base=tls_env).status_code, 200)
+        self.assertEqual(self.raw_client.get("/health", environ_base=plain_env).status_code, 426)
+
     def test_security_vlc_ssrf_overrides_ignored_and_cli_password_omitted(self):
         runtime_state.set_vlc_config(8080, "real_vlc_secret")
         captured_calls = []
