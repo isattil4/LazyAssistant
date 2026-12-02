@@ -150,15 +150,45 @@ internal class VlcMediaSessionActions(
                     mediaRepo.browseMedia(profile, mediaBrowseResult.value.currentFolder, devId, devName)
                         .onSuccess { mediaBrowseResult.value = it.copy(recent = it.recent.take(4)) }
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
-                        ?: path?.substringAfterLast('/')?.substringAfterLast('\\')
-                        ?: url
-                        ?: "Media"
+                        ?: filenameLabel(path, fallback = url ?: "Media")
                     onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
                 }
                 .onFailure { err ->
                     val detail = err.message ?: "Failed to open media in VLC"
                     emitCommandError(detail)
                     onResult?.invoke(false, detail)
+                }
+        }
+    }
+
+    fun loadSubtitle(
+        path: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        if (!currentStatus().hasActiveMedia) {
+            onResult?.invoke(false, "There is no media playing in VLC.")
+            return
+        }
+        if (isSimulatedMode()) {
+            simulationController.loadSubtitle(path, onResult)
+            return
+        }
+
+        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            mediaRepo.loadSubtitle(profile, path, devId, devName)
+                .onSuccess { returnedStatus ->
+                    if (returnedStatus.errorMessage.isNullOrBlank()) {
+                        updateStatus(returnedStatus.copy(latencyMs = currentStatus().latencyMs))
+                    }
+                    onResult?.invoke(true, "Loaded subtitle: ${filenameLabel(path, fallback = "Subtitle")}")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to load subtitle in VLC"
+                    if (onResult != null) {
+                        onResult.invoke(false, detail)
+                    } else {
+                        emitCommandError(detail)
+                    }
                 }
         }
     }
@@ -256,5 +286,10 @@ internal class VlcMediaSessionActions(
                 onComplete?.invoke()
             }
         }
+    }
+
+    private fun filenameLabel(path: String?, fallback: String): String {
+        return path?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?.takeIf { it.isNotBlank() } ?: fallback
     }
 }

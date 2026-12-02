@@ -359,7 +359,8 @@ internal object VlcJsonParser {
                                 path = path,
                                 isDirectory = obj.optString("entry_type", "file") == "dir",
                                 sizeBytes = obj.optLong("size_bytes", 0L),
-                                extension = obj.optString("extension", "")
+                                extension = obj.optString("extension", ""),
+                                mediaKind = obj.optString("media_kind", "")
                             )
                         )
                     }

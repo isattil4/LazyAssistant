@@ -40,6 +40,7 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
+import satti.ibraheem.model.VlcMediaKind
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.VlcClient
@@ -730,8 +731,10 @@ class VlcPlaybackSyncTest {
                 {"name": "Movies", "path": "D:/Movies"}
               ],
               "entries": [
-                {"name": "Sci-Fi", "path": "D:/Movies/Sci-Fi", "entry_type": "dir", "size_bytes": 0, "extension": ""},
-                {"name": "Interstellar.mkv", "path": "D:/Movies/Interstellar.mkv", "entry_type": "file", "size_bytes": 4294967296, "extension": ".mkv"}
+                {"name": "Sci-Fi", "path": "D:/Movies/Sci-Fi", "entry_type": "dir", "media_kind": "dir", "size_bytes": 0, "extension": ""},
+                {"name": "Interstellar.mkv", "path": "D:/Movies/Interstellar.mkv", "entry_type": "file", "media_kind": "video", "size_bytes": 4294967296, "extension": "mkv"},
+                {"name": "Interstellar.srt", "path": "D:/Movies/Interstellar.srt", "entry_type": "file", "media_kind": "subtitle", "size_bytes": 4096, "extension": "srt"},
+                {"name": "Soundtrack.flac", "path": "D:/Movies/Soundtrack.flac", "entry_type": "file", "media_kind": "audio", "size_bytes": 1048576, "extension": "flac"}
               ],
               "recent": [
                 {"target": "https://streams.videolan.org/streams/mp4/sample.mp4", "name": "streams.videolan.org/streams/mp4/sample.mp4", "media_type": "stream", "played_at": 1700000.0},
@@ -743,9 +746,13 @@ class VlcPlaybackSyncTest {
         assertEquals("D:/Movies", browse.currentFolder)
         assertNull(browse.parentFolder)
         assertEquals(1, browse.folders.size)
-        assertEquals(2, browse.entries.size)
+        assertEquals(4, browse.entries.size)
         assertTrue(browse.entries[0].isDirectory)
+        assertEquals(VlcMediaKind.DIRECTORY, browse.entries[0].resolvedMediaKind)
         assertFalse(browse.entries[1].isDirectory)
+        assertEquals(VlcMediaKind.VIDEO, browse.entries[1].resolvedMediaKind)
+        assertEquals(VlcMediaKind.SUBTITLE, browse.entries[2].resolvedMediaKind)
+        assertEquals(VlcMediaKind.AUDIO, browse.entries[3].resolvedMediaKind)
         assertEquals(4294967296L, browse.entries[1].sizeBytes)
         assertEquals(2, browse.recent.size)
         assertEquals("stream", browse.recent[0].mediaType)
@@ -825,6 +832,57 @@ class VlcPlaybackSyncTest {
         val openUrlJson = parsedOpenJsons.first { it.has("url") }
         assertEquals("rtsp://192.168.1.5:554/stream", openUrlJson.getString("url"))
         assertFalse(openUrlJson.getBoolean("enqueue"))
+    }
+
+    @Test
+    fun vlcPlaybackRepository_loadSubtitleRequiresActiveMediaAndPostsSubtitleEndpoint() = runBlocking {
+        val subtitleBodies = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(req)
+                val path = req.url.encodedPath
+                if (path == "/vlc/subtitle/load" && req.body != null) {
+                    val buf = okio.Buffer()
+                    req.body!!.writeTo(buf)
+                    subtitleBodies.add(buf.readUtf8())
+                }
+                val body = when (path) {
+                    "/vlc/open", "/vlc/subtitle/load" ->
+                        """{"state":"playing","length":240,"information":{"category":{"meta":{"title":"Dune","filename":"Dune.mkv"}}}}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val playbackRepo = VlcPlaybackRepository(app, VlcMediaRepository(VlcClient(client = client, sseClient = client)))
+        val profile = PcProfile(id = 22L, name = "HTPC", host = "192.168.1.44", agentPort = 5000, authToken = "tok", useHttps = false)
+        playbackRepo.setDeviceIdentity("dev-22", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        // With no media playing, loadSubtitle must fail immediately with an informative message and make no HTTP call
+        var stoppedResult: Pair<Boolean, String>? = null
+        playbackRepo.loadSubtitle("D:/Movies/Dune.srt") { ok, msg -> stoppedResult = ok to msg }
+        assertEquals(false, stoppedResult?.first)
+        assertTrue(stoppedResult?.second?.contains("no media playing", ignoreCase = true) == true)
+        assertTrue(subtitleBodies.isEmpty())
+
+        // Start playback, then load subtitle -> hits /vlc/subtitle/load
+        playbackRepo.openMedia(path = "D:/Movies/Dune.mkv")
+        awaitCondition { playbackRepo.vlcStatus.value.hasActiveMedia }
+
+        var loadedResult: Pair<Boolean, String>? = null
+        playbackRepo.loadSubtitle("D:/Movies/Dune.srt") { ok, msg -> loadedResult = ok to msg }
+        awaitCondition { loadedResult != null && subtitleBodies.isNotEmpty() }
+        assertEquals(true, loadedResult?.first)
+        assertEquals("D:/Movies/Dune.srt", JSONObject(subtitleBodies.first()).getString("path"))
     }
 
     @Test

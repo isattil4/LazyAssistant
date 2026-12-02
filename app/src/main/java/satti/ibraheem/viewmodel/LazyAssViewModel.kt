@@ -601,6 +601,9 @@ class LazyAssViewModel(
     fun openVlcMediaPath(path: String, enqueue: Boolean = false) =
         vlcControlCoordinator.openMediaPath(path, enqueue)
 
+    fun loadVlcSubtitlePath(path: String) =
+        vlcControlCoordinator.loadSubtitlePath(path)
+
     fun openVlcStreamUrl(url: String, enqueue: Boolean = false) =
         vlcControlCoordinator.openStreamUrl(url, enqueue)
 

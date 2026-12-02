@@ -1168,14 +1168,26 @@ class ServerIntegrationTests(unittest.TestCase):
             sub_dir = os.path.join(media_root, "SciFi")
             os.makedirs(sub_dir, exist_ok=True)
             movie_path = os.path.join(sub_dir, "Arrival.mkv")
+            audio_path = os.path.join(sub_dir, "Soundtrack.flac")
+            playlist_path = os.path.join(sub_dir, "Queue.m3u8")
+            sub_path = os.path.join(sub_dir, "Arrival.en.srt")
             notes_path = os.path.join(sub_dir, "readme.txt")
             secret_path = os.path.join(forbidden_dir, "secret.mp4")
+            secret_sub_path = os.path.join(forbidden_dir, "secret.srt")
             with open(movie_path, "wb") as f:
                 f.write(b"fake-mkv")
+            with open(audio_path, "wb") as f:
+                f.write(b"fake-flac")
+            with open(playlist_path, "w", encoding="utf-8") as f:
+                f.write("#EXTM3U\n")
+            with open(sub_path, "w", encoding="utf-8") as f:
+                f.write("1\n00:00:01,000 --> 00:00:03,000\nHello\n")
             with open(notes_path, "w", encoding="utf-8") as f:
                 f.write("ignored")
             with open(secret_path, "wb") as f:
                 f.write(b"secret")
+            with open(secret_sub_path, "w", encoding="utf-8") as f:
+                f.write("1\n00:00:01,000 --> 00:00:02,000\nSecret\n")
 
             # Add allowlisted folder via web dashboard
             add_resp = self.client.post(
@@ -1194,7 +1206,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(root_resp.status_code, 200)
             self.assertEqual(len(root_resp.get_json()["folders"]), 1)
 
-            # Browse inside SciFi filters out .txt and returns Arrival.mkv
+            # Browse inside SciFi filters out .txt and classifies video, audio, subtitle, playlist
             sub_resp = self.client.get(
                 f"/vlc/media/browse?folder={urllib.parse.quote(sub_dir)}",
                 headers=mob_headers,
@@ -1202,7 +1214,75 @@ class ServerIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(sub_resp.status_code, 200)
             entries = sub_resp.get_json()["entries"]
-            self.assertEqual([e["name"] for e in entries], ["Arrival.mkv"])
+            self.assertEqual(
+                {e["name"]: e["media_kind"] for e in entries},
+                {
+                    "Arrival.en.srt": "subtitle",
+                    "Arrival.mkv": "video",
+                    "Queue.m3u8": "playlist",
+                    "Soundtrack.flac": "audio",
+                },
+            )
+
+            # Opening a subtitle via /vlc/open directly must be rejected cleanly
+            open_sub_resp = self.client.post(
+                "/vlc/open",
+                json={"path": sub_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(open_sub_resp.status_code, 400)
+
+            # Loading a subtitle outside allowlist is blocked with 403
+            forbidden_sub_resp = self.client.post(
+                "/vlc/subtitle/load",
+                json={"path": secret_sub_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(forbidden_sub_resp.status_code, 403)
+
+            # Loading a non-subtitle file on /vlc/subtitle/load is rejected with 400
+            bad_sub_ext = self.client.post(
+                "/vlc/subtitle/load",
+                json={"path": movie_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_sub_ext.status_code, 400)
+
+            # Loading a subtitle when VLC is stopped / no media playing returns 409
+            with patch("server.vlc._fetch_vlc_http", return_value=({"state": "stopped"}, 200)):
+                no_media_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(no_media_resp.status_code, 409)
+            self.assertIn("no media playing", no_media_resp.get_json()["error"].lower())
+
+            # Loading a subtitle while VLC is playing invokes addsubtitle with file:// URI
+            with patch(
+                "server.vlc._fetch_vlc_http",
+                side_effect=[
+                    ({"state": "playing", "length": 120}, 200),
+                    ({"state": "playing"}, 200),
+                    ({"state": "playing", "length": 120}, 200),
+                ],
+            ) as mock_sub_http, patch.object(server_vlc.vlc_event_broker, "notify_command") as mock_notify:
+                load_sub_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(load_sub_resp.status_code, 200)
+            self.assertEqual(load_sub_resp.get_json()["loaded_subtitle"], "Arrival.en.srt")
+            addsub_call = mock_sub_http.call_args_list[1]
+            self.assertEqual(addsub_call.kwargs["params"]["command"], "addsubtitle")
+            self.assertTrue(addsub_call.kwargs["params"]["val"].startswith("file:///"))
+            mock_notify.assert_called_once()
 
             # Path traversal outside allowlist must be blocked with 403
             traversal = os.path.join(media_root, "..", os.path.basename(forbidden_dir))

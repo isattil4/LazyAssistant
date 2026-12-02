@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,17 +71,18 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcMediaKind
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulsePurple
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import java.util.Locale
-
-private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "ogg", "m4a", "opus", "wma", "alac")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,6 +94,7 @@ fun VlcMediaBrowserSheet(
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
     onOpenStreamUrl: (String, Boolean) -> Unit,
+    onLoadSubtitlePath: (String) -> Unit = {},
     onRemoveRecent: (String, String) -> Unit = { _, _ -> },
     onClearRecent: () -> Unit = {}
 ) {
@@ -220,6 +224,7 @@ fun VlcMediaBrowserSheet(
                             onOpenMediaPath(path, enqueue)
                             if (!enqueue) onDismiss()
                         },
+                        onLoadSubtitlePath = onLoadSubtitlePath,
                         onSwitchToStreamTab = { selectedTab = 2 }
                     )
                 }
@@ -308,6 +313,7 @@ private fun FoldersTabContent(
     isLoading: Boolean,
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
+    onLoadSubtitlePath: (String) -> Unit,
     onSwitchToStreamTab: () -> Unit
 ) {
     if (browse.currentFolder != null) {
@@ -442,10 +448,10 @@ private fun FoldersTabContent(
                 MediaEntryRow(
                     entry = entry,
                     onClick = {
-                        if (entry.isDirectory) {
-                            onBrowse(entry.path)
-                        } else {
-                            onOpenMediaPath(entry.path, false)
+                        when {
+                            entry.isDirectory -> onBrowse(entry.path)
+                            entry.resolvedMediaKind == VlcMediaKind.SUBTITLE -> onLoadSubtitlePath(entry.path)
+                            else -> onOpenMediaPath(entry.path, false)
                         }
                     },
                     onEnqueue = {
@@ -464,7 +470,31 @@ private fun MediaEntryRow(
     onEnqueue: () -> Unit
 ) {
     val extClean = entry.extension.trimStart('.').lowercase(Locale.US)
-    val isAudio = extClean in AUDIO_EXTENSIONS
+    val kind = entry.resolvedMediaKind
+    val icon = when (kind) {
+        VlcMediaKind.DIRECTORY -> Icons.Default.Folder
+        VlcMediaKind.SUBTITLE -> Icons.Default.Subtitles
+        VlcMediaKind.AUDIO -> Icons.Default.AudioFile
+        VlcMediaKind.PLAYLIST -> Icons.AutoMirrored.Filled.QueueMusic
+        VlcMediaKind.VIDEO, VlcMediaKind.OTHER -> Icons.Default.Movie
+    }
+    val accentColor = when (kind) {
+        VlcMediaKind.DIRECTORY, VlcMediaKind.SUBTITLE -> PulseAmber
+        VlcMediaKind.AUDIO -> PulseEmerald
+        VlcMediaKind.PLAYLIST -> PulsePurple
+        VlcMediaKind.VIDEO -> PulseCyan
+        VlcMediaKind.OTHER -> TextSecondaryDark
+    }
+    val badgeLabel = when (kind) {
+        VlcMediaKind.DIRECTORY -> null
+        VlcMediaKind.VIDEO -> stringResource(R.string.vlc_media_badge_video)
+        VlcMediaKind.AUDIO -> stringResource(R.string.vlc_media_badge_audio)
+        VlcMediaKind.SUBTITLE -> stringResource(R.string.vlc_media_badge_subtitle)
+        VlcMediaKind.PLAYLIST -> stringResource(R.string.vlc_media_badge_playlist)
+        VlcMediaKind.OTHER -> stringResource(R.string.vlc_media_badge_file)
+    }
+    val showEnqueue = !entry.isDirectory && kind != VlcMediaKind.SUBTITLE
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -474,21 +504,20 @@ private fun MediaEntryRow(
             .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("vlc_media_entry_${entry.name}")
-            .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 14.dp, end = if (showEnqueue) 4.dp else 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(
-            imageVector = when {
-                entry.isDirectory -> Icons.Default.Folder
-                isAudio -> Icons.Default.AudioFile
-                else -> Icons.Default.Movie
-            },
+            imageVector = icon,
             contentDescription = null,
-            tint = if (entry.isDirectory) PulseAmber else PulseCyan,
+            tint = accentColor,
             modifier = Modifier.size(22.dp)
         )
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Text(
                 text = entry.name,
                 style = MaterialTheme.typography.bodyMedium.copy(
@@ -500,16 +529,32 @@ private fun MediaEntryRow(
             )
             val meta = when {
                 entry.isDirectory -> stringResource(R.string.vlc_media_folder_type)
-                entry.sizeBytes > 0L -> "${extClean.uppercase(Locale.US)} • ${formatFileSize(entry.sizeBytes)}"
+                entry.sizeBytes > 0L && extClean.isNotEmpty() ->
+                    "${extClean.uppercase(Locale.US)} • ${formatFileSize(entry.sizeBytes)}"
+                entry.sizeBytes > 0L -> formatFileSize(entry.sizeBytes)
                 extClean.isNotEmpty() -> extClean.uppercase(Locale.US)
                 else -> stringResource(R.string.vlc_media_file_type)
             }
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (badgeLabel != null) {
+                    MediaTypeBadge(
+                        label = badgeLabel,
+                        color = accentColor,
+                        modifier = Modifier.testTag("vlc_media_type_badge_${entry.name}")
+                    )
+                }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        if (!entry.isDirectory) {
+        if (showEnqueue) {
             IconButton(
                 onClick = onEnqueue,
                 modifier = Modifier
@@ -523,6 +568,31 @@ private fun MediaEntryRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MediaTypeBadge(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.16f))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = color,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp
+            ),
+            maxLines = 1
+        )
     }
 }
 

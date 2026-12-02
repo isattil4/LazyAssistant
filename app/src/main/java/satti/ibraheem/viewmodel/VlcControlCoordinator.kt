@@ -273,6 +273,11 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
+    fun loadSubtitlePath(path: String) {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.loadSubtitle(path = path, onResult = ::notifyOperationResult)
+    }
+
     fun openStreamUrl(url: String, enqueue: Boolean = false) {
         val cleaned = url.trim()
         if (cleaned.isBlank()) {

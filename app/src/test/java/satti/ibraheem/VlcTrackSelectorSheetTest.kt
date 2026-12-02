@@ -347,6 +347,62 @@ class VlcTrackSelectorSheetTest {
     }
 
     @Test
+    fun vlcMediaBrowserSheet_displaysMediaTypeBadgesAndLoadsSubtitleOnTap() {
+        val loadedSubtitles = mutableListOf<String>()
+        val openedFiles = mutableListOf<Pair<String, Boolean>>()
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = VlcMediaBrowseResult(
+                        currentFolder = "D:/Media",
+                        rootFolder = "D:/Media",
+                        parentFolder = null,
+                        folders = listOf(VlcMediaFolder("Media", "D:/Media")),
+                        entries = listOf(
+                            VlcMediaEntry("Movie.mkv", "D:/Media/Movie.mkv", isDirectory = false, sizeBytes = 4096L, extension = "mkv", mediaKind = "video"),
+                            VlcMediaEntry("Track.flac", "D:/Media/Track.flac", isDirectory = false, sizeBytes = 2048L, extension = "flac", mediaKind = "audio"),
+                            VlcMediaEntry("Movie.en.srt", "D:/Media/Movie.en.srt", isDirectory = false, sizeBytes = 512L, extension = "srt", mediaKind = "subtitle"),
+                            VlcMediaEntry("Queue.m3u8", "D:/Media/Queue.m3u8", isDirectory = false, sizeBytes = 256L, extension = "m3u8", mediaKind = "playlist")
+                        )
+                    ),
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = {},
+                    onOpenMediaPath = { path, enqueue -> openedFiles.add(path to enqueue) },
+                    onOpenStreamUrl = { _, _ -> },
+                    onLoadSubtitlePath = { loadedSubtitles.add(it) }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Movie.mkv").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Movie.mkv", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Video", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Track.flac").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Track.flac", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Audio", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Movie.en.srt").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Movie.en.srt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Subtitle", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Queue.m3u8").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Queue.m3u8", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Playlist", useUnmergedTree = true).assertIsDisplayed()
+
+        // Subtitle entry should not show the queue button; tapping it invokes onLoadSubtitlePath
+        composeRule.onNodeWithTag("vlc_media_enqueue_Movie.en.srt").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_media_entry_Movie.en.srt").performScrollTo().performClick()
+
+        assertEquals(listOf("D:/Media/Movie.en.srt"), loadedSubtitles)
+        assertTrue(openedFiles.isEmpty())
+    }
+
+    @Test
     fun vlcMediaBrowserSheet_limitsRecentTo4AndInvokesRemoveAndClearAll() {
         val removedItems = mutableListOf<Pair<String, String>>()
         var clearedAll = false

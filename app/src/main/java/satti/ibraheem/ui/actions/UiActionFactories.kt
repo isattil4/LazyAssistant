@@ -93,6 +93,7 @@ internal fun rememberLazyAssUiActionBundle(
             },
             onClearRecentMedia = { viewModel.clearVlcRecentMedia() },
             onOpenMediaPath = { path, enqueue -> viewModel.openVlcMediaPath(path, enqueue) },
+            onLoadSubtitlePath = { path -> viewModel.loadVlcSubtitlePath(path) },
             onOpenStreamUrl = { url, enqueue -> viewModel.openVlcStreamUrl(url, enqueue) },
             onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
             onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },

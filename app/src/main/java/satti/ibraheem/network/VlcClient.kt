@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import org.json.JSONObject
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
@@ -321,13 +322,35 @@ class VlcClient(
             authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
-        ) { response ->
-            val body = response.body?.string()
-            if (!body.isNullOrBlank()) {
-                VlcJsonParser.parseVlcStatusJson(body)
-            } else {
-                VlcStatus(isConnected = true)
-            }
+        ) { response -> parseStatusResponse(response) }
+    }
+
+    suspend fun loadSubtitle(
+        profile: PcProfile,
+        path: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("path", path)
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/subtitle/load",
+            jsonBody = payload.toString(),
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response -> parseStatusResponse(response) }
+    }
+
+    private fun parseStatusResponse(response: Response): VlcStatus {
+        val body = response.body?.string()
+        return if (!body.isNullOrBlank()) {
+            VlcJsonParser.parseVlcStatusJson(body)
+        } else {
+            VlcStatus(isConnected = true)
         }
     }
 }

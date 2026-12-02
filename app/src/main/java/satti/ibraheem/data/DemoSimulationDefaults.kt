@@ -278,19 +278,23 @@ internal object DemoSimulationDefaults {
         )
         val (parentFolder, demoEntries) = when (folder) {
             "/Simulated/Movies" -> null to listOf(
-                VlcMediaEntry("Sci-Fi Collection", "/Simulated/Movies/Sci-Fi", isDirectory = true),
-                VlcMediaEntry("Interstellar.2014.1080p.mkv", "/Simulated/Movies/Interstellar.2014.1080p.mkv", isDirectory = false, sizeBytes = 4_200_000_000L, extension = "mkv"),
-                VlcMediaEntry("Blade.Runner.2049.mp4", "/Simulated/Movies/Blade.Runner.2049.mp4", isDirectory = false, sizeBytes = 2_800_000_000L, extension = "mp4")
+                VlcMediaEntry("Sci-Fi Collection", "/Simulated/Movies/Sci-Fi", isDirectory = true, mediaKind = "dir"),
+                VlcMediaEntry("Interstellar.2014.1080p.mkv", "/Simulated/Movies/Interstellar.2014.1080p.mkv", isDirectory = false, sizeBytes = 4_200_000_000L, extension = "mkv", mediaKind = "video"),
+                VlcMediaEntry("Interstellar.2014.1080p.en.srt", "/Simulated/Movies/Interstellar.2014.1080p.en.srt", isDirectory = false, sizeBytes = 94_200L, extension = "srt", mediaKind = "subtitle"),
+                VlcMediaEntry("Blade.Runner.2049.mp4", "/Simulated/Movies/Blade.Runner.2049.mp4", isDirectory = false, sizeBytes = 2_800_000_000L, extension = "mp4", mediaKind = "video"),
+                VlcMediaEntry("Blade.Runner.2049.ar.ass", "/Simulated/Movies/Blade.Runner.2049.ar.ass", isDirectory = false, sizeBytes = 128_000L, extension = "ass", mediaKind = "subtitle")
             )
             "/Simulated/Movies/Sci-Fi" -> "/Simulated/Movies" to listOf(
-                VlcMediaEntry("Arrival (2016).mkv", "/Simulated/Movies/Sci-Fi/Arrival (2016).mkv", isDirectory = false, sizeBytes = 3_100_000_000L, extension = "mkv")
+                VlcMediaEntry("Arrival (2016).mkv", "/Simulated/Movies/Sci-Fi/Arrival (2016).mkv", isDirectory = false, sizeBytes = 3_100_000_000L, extension = "mkv", mediaKind = "video"),
+                VlcMediaEntry("Arrival (2016).en.vtt", "/Simulated/Movies/Sci-Fi/Arrival (2016).en.vtt", isDirectory = false, sizeBytes = 76_400L, extension = "vtt", mediaKind = "subtitle")
             )
             "/Simulated/Music" -> null to listOf(
-                VlcMediaEntry("Hans Zimmer - Time.flac", "/Simulated/Music/Hans Zimmer - Time.flac", isDirectory = false, sizeBytes = 42_000_000L, extension = "flac"),
-                VlcMediaEntry("Daft Punk - Solar Sailer.mp3", "/Simulated/Music/Daft Punk - Solar Sailer.mp3", isDirectory = false, sizeBytes = 9_400_000L, extension = "mp3")
+                VlcMediaEntry("Hans Zimmer - Time.flac", "/Simulated/Music/Hans Zimmer - Time.flac", isDirectory = false, sizeBytes = 42_000_000L, extension = "flac", mediaKind = "audio"),
+                VlcMediaEntry("Daft Punk - Solar Sailer.mp3", "/Simulated/Music/Daft Punk - Solar Sailer.mp3", isDirectory = false, sizeBytes = 9_400_000L, extension = "mp3", mediaKind = "audio")
             )
             "/Simulated/Series" -> null to listOf(
-                VlcMediaEntry("Planet Earth II - S01E01.mp4", "/Simulated/Series/Planet Earth II - S01E01.mp4", isDirectory = false, sizeBytes = 1_450_000_000L, extension = "mp4")
+                VlcMediaEntry("Planet Earth II - S01E01.mp4", "/Simulated/Series/Planet Earth II - S01E01.mp4", isDirectory = false, sizeBytes = 1_450_000_000L, extension = "mp4", mediaKind = "video"),
+                VlcMediaEntry("Planet Earth II - S01E01.srt", "/Simulated/Series/Planet Earth II - S01E01.srt", isDirectory = false, sizeBytes = 64_500L, extension = "srt", mediaKind = "subtitle")
             )
             else -> null to emptyList()
         }

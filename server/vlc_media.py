@@ -15,13 +15,33 @@ from server.config import (
     save_settings,
 )
 
-MEDIA_EXTENSIONS = frozenset({
+VIDEO_EXTENSIONS = frozenset({
     ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv", ".mpg", ".mpeg", ".3gp", ".ogv",
-    ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".opus", ".wma", ".alac",
-    ".m3u", ".m3u8", ".pls",
 })
+AUDIO_EXTENSIONS = frozenset({
+    ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".opus", ".wma", ".alac",
+})
+PLAYLIST_EXTENSIONS = frozenset({".m3u", ".m3u8", ".pls"})
+SUBTITLE_EXTENSIONS = frozenset({".srt", ".ass", ".ssa", ".sub", ".vtt", ".idx", ".smi"})
+MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS | PLAYLIST_EXTENSIONS
+BROWSEABLE_EXTENSIONS = MEDIA_EXTENSIONS | SUBTITLE_EXTENSIONS
 ALLOWED_STREAM_SCHEMES = frozenset({"http", "https", "rtsp", "rtsps", "rtp", "udp", "mms", "mmsh"})
 MAX_RECENT_MEDIA_ITEMS = 4
+
+
+def classify_media_kind(ext):
+    norm = str(ext or "").strip().lower()
+    if norm and not norm.startswith("."):
+        norm = f".{norm}"
+    if norm in SUBTITLE_EXTENSIONS:
+        return "subtitle"
+    if norm in AUDIO_EXTENSIONS:
+        return "audio"
+    if norm in PLAYLIST_EXTENSIONS:
+        return "playlist"
+    if norm in VIDEO_EXTENSIONS:
+        return "video"
+    return "file"
 _MEDIA_LIST_LOCK = threading.Lock()
 _FOLDER_PICK_LOCK = threading.Lock()
 
@@ -446,21 +466,24 @@ def browse_allowed_media(folder_path=None):
                             "name": entry.name,
                             "path": os.path.realpath(entry.path),
                             "entry_type": "dir",
+                            "media_kind": "dir",
                             "size_bytes": 0,
                             "extension": "",
                         }
                     )
                 elif entry.is_file(follow_symlinks=False):
                     _, ext = os.path.splitext(entry.name)
-                    if ext.lower() in MEDIA_EXTENSIONS:
+                    ext_lower = ext.lower()
+                    if ext_lower in BROWSEABLE_EXTENSIONS:
                         st_info = entry.stat(follow_symlinks=False)
                         files.append(
                             {
                                 "name": entry.name,
                                 "path": os.path.realpath(entry.path),
                                 "entry_type": "file",
+                                "media_kind": classify_media_kind(ext_lower),
                                 "size_bytes": int(st_info.st_size),
-                                "extension": ext.lower().lstrip("."),
+                                "extension": ext_lower.lstrip("."),
                             }
                         )
             except OSError:
@@ -501,6 +524,9 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
         real_file, _ = _resolve_safe_media_path(raw_path)
         if not os.path.isfile(real_file):
             raise FileNotFoundError(f"Media file not found: {real_file}")
+        _, ext = os.path.splitext(real_file)
+        if ext.lower() in SUBTITLE_EXTENSIONS:
+            raise ValueError("Subtitle files cannot be played directly; select them while media is playing.")
         target_uri = pathlib.Path(real_file).as_uri()
         display_name = os.path.basename(real_file)
         media_type = "file"
@@ -549,6 +575,71 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
             attach_vlc_end_action_metadata(data)
             data["opened_name"] = display_name
             data["opened_type"] = media_type
+        vlc_event_broker.notify_command(resolved_port, resolved_pass)
+    elif isinstance(data, dict):
+        attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=False)
+        attach_vlc_end_action_metadata(data)
+
+    return data, code
+
+
+def load_subtitle_file(path=None, vlc_port=None, vlc_pass=None):
+    """Attach an allowlisted subtitle file to the media currently playing in VLC."""
+    from server.vlc import (
+        _apply_vlc_runtime_state,
+        _fetch_vlc_http,
+        _resolve_vlc_target,
+        attach_vlc_end_action_metadata,
+        attach_vlc_instance_metadata,
+        vlc_event_broker,
+    )
+
+    raw_path = str(path or "").strip()
+    if not raw_path:
+        raise ValueError("Provide a subtitle file path.")
+
+    real_file, _ = _resolve_safe_media_path(raw_path)
+    if not os.path.isfile(real_file):
+        raise FileNotFoundError(f"Subtitle file not found: {real_file}")
+
+    _, ext = os.path.splitext(real_file)
+    if ext.lower() not in SUBTITLE_EXTENSIONS:
+        raise ValueError("Unsupported subtitle file format.")
+
+    resolved_port, resolved_pass = _resolve_vlc_target(port=vlc_port, password=vlc_pass)
+    status_data, status_code = _fetch_vlc_http(
+        "status.json",
+        vlc_port=resolved_port,
+        vlc_pass=resolved_pass,
+    )
+    if status_code >= 400 or not isinstance(status_data, dict):
+        return {"error": "There is no media playing in VLC.", "vlc_offline": True}, 409
+
+    vlc_state = str(status_data.get("state", "") or "").strip().lower()
+    if vlc_state not in ("playing", "paused"):
+        return {"error": "There is no media playing in VLC."}, 409
+
+    subtitle_uri = pathlib.Path(real_file).as_uri()
+    data, code = _fetch_vlc_http(
+        "status.json",
+        params={"command": "addsubtitle", "val": subtitle_uri},
+        vlc_port=resolved_port,
+        vlc_pass=resolved_pass,
+    )
+
+    if code < 400:
+        refreshed, refreshed_code = _fetch_vlc_http(
+            "status.json",
+            vlc_port=resolved_port,
+            vlc_pass=resolved_pass,
+        )
+        if refreshed_code < 400 and isinstance(refreshed, dict):
+            data = refreshed
+        if isinstance(data, dict):
+            _apply_vlc_runtime_state(resolved_port, data)
+            attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=True)
+            attach_vlc_end_action_metadata(data)
+            data["loaded_subtitle"] = os.path.basename(real_file)
         vlc_event_broker.notify_command(resolved_port, resolved_pass)
     elif isinstance(data, dict):
         attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=False)

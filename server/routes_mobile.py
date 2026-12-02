@@ -65,6 +65,7 @@ from server.vlc import (
     check_vlc_installed,
     get_vlc_end_action_state,
     launch_vlc,
+    load_subtitle_file,
     open_media_or_stream,
     remove_recent_media,
     vlc_event_broker,
@@ -659,6 +660,26 @@ def register_mobile_routes(app):
                 path=body.get("path"),
                 url=body.get("url"),
                 enqueue=bool(body.get("enqueue", False)),
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+            return jsonify(data), code
+        except PermissionError as pe:
+            return jsonify({"error": str(pe)}), 403
+        except FileNotFoundError as fnf:
+            return jsonify({"error": str(fnf)}), 404
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+
+    @app.route("/vlc/subtitle/load", methods=["POST"])
+    def vlc_load_subtitle():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        try:
+            data, code = load_subtitle_file(
+                path=body.get("path"),
                 vlc_port=vlc_port,
                 vlc_pass=vlc_pass,
             )

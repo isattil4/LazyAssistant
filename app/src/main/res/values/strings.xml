@@ -466,9 +466,14 @@
     <string name="vlc_media_no_folders_title">No allowed media folders configured</string>
     <string name="vlc_media_no_folders_body">On your PC Web Dashboard, add folders under Allowed Media Folders (Phone Browser) to browse movies and music from your phone.</string>
     <string name="vlc_media_paste_stream_cta">Paste Stream URL Instead</string>
-    <string name="vlc_media_entries_empty">No playable media files or subfolders in this folder.</string>
+    <string name="vlc_media_entries_empty">No media, subtitles, or subfolders in this folder.</string>
     <string name="vlc_media_folder_type">Folder</string>
     <string name="vlc_media_file_type">Media file</string>
+    <string name="vlc_media_badge_video">Video</string>
+    <string name="vlc_media_badge_audio">Audio</string>
+    <string name="vlc_media_badge_subtitle">Subtitle</string>
+    <string name="vlc_media_badge_playlist">Playlist</string>
+    <string name="vlc_media_badge_file">File</string>
     <string name="vlc_media_queue_cd">Queue %1$s in VLC</string>
     <string name="vlc_media_recent_empty">No recently opened files or streams yet. Play a file or paste a stream link to build history.</string>
     <string name="vlc_media_recent_header">RECENT (%1$d/4)</string>

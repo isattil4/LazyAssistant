@@ -294,6 +294,7 @@ fun VlcScreen(
         onDismiss = { showMediaBrowserSheet = false },
         onBrowse = actions.onBrowseMedia,
         onOpenMediaPath = actions.onOpenMediaPath,
+        onLoadSubtitlePath = actions.onLoadSubtitlePath,
         onOpenStreamUrl = actions.onOpenStreamUrl,
         onRemoveRecent = actions.onRemoveRecentMedia,
         onClearRecent = actions.onClearRecentMedia

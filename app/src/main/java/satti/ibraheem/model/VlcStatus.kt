@@ -1,5 +1,6 @@
 package satti.ibraheem.model
 
+import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class PlaybackState {
@@ -67,13 +68,57 @@ data class VlcMediaFolder(
     val path: String
 )
 
+enum class VlcMediaKind(val wireValue: String) {
+    DIRECTORY("dir"),
+    VIDEO("video"),
+    AUDIO("audio"),
+    SUBTITLE("subtitle"),
+    PLAYLIST("playlist"),
+    OTHER("file");
+
+    companion object {
+        private val VIDEO_EXTS = setOf(
+            "mp4", "mkv", "avi", "mov", "webm", "wmv", "m4v", "ts", "flv", "mpg", "mpeg", "3gp", "ogv"
+        )
+        private val AUDIO_EXTS = setOf(
+            "mp3", "flac", "wav", "aac", "ogg", "m4a", "opus", "wma", "alac"
+        )
+        private val SUBTITLE_EXTS = setOf(
+            "srt", "ass", "ssa", "sub", "vtt", "idx", "smi"
+        )
+        private val PLAYLIST_EXTS = setOf("m3u", "m3u8", "pls")
+
+        fun resolve(isDirectory: Boolean, wireKind: String, extension: String): VlcMediaKind {
+            if (isDirectory) return DIRECTORY
+            return when (wireKind.trim().lowercase(Locale.US)) {
+                "dir" -> DIRECTORY
+                "video" -> VIDEO
+                "audio" -> AUDIO
+                "subtitle" -> SUBTITLE
+                "playlist" -> PLAYLIST
+                else -> when (extension.trimStart('.').lowercase(Locale.US)) {
+                    in SUBTITLE_EXTS -> SUBTITLE
+                    in AUDIO_EXTS -> AUDIO
+                    in PLAYLIST_EXTS -> PLAYLIST
+                    in VIDEO_EXTS -> VIDEO
+                    else -> OTHER
+                }
+            }
+        }
+    }
+}
+
 data class VlcMediaEntry(
     val name: String,
     val path: String,
     val isDirectory: Boolean,
     val sizeBytes: Long = 0L,
-    val extension: String = ""
-)
+    val extension: String = "",
+    val mediaKind: String = ""
+) {
+    val resolvedMediaKind: VlcMediaKind
+        get() = VlcMediaKind.resolve(isDirectory, mediaKind, extension)
+}
 
 data class VlcRecentMediaItem(
     val target: String,
@@ -155,6 +200,17 @@ data class VlcStatus(
             if (!isConnected || state == PlaybackState.STOPPED) return ""
             if (title.isBlank() && filename.isBlank()) return ""
             return "$artworkUrl|$title|$artist|$album|$filename"
+        }
+
+    val hasActiveMedia: Boolean
+        get() {
+            if (!isConnected) return false
+            if (state != PlaybackState.PLAYING && state != PlaybackState.PAUSED) return false
+            val trimmedTitle = title.trim()
+            val hasMeaningfulTitle = trimmedTitle.isNotEmpty() &&
+                !trimmedTitle.equals("No media loaded", ignoreCase = true) &&
+                !trimmedTitle.equals("No Media Playing", ignoreCase = true)
+            return hasMeaningfulTitle || filename.isNotBlank() || lengthSeconds > 0L
         }
 
     companion object {

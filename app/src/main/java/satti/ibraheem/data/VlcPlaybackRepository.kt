@@ -865,6 +865,11 @@ class VlcPlaybackRepository internal constructor(
         onResult: ((Boolean, String) -> Unit)? = null
     ) = mediaSessionActions.openMedia(path, url, enqueue, onResult)
 
+    fun loadSubtitle(
+        path: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) = mediaSessionActions.loadSubtitle(path, onResult)
+
     fun armEndAction(
         action: PowerAction,
         mode: VlcEndActionMode,

@@ -259,6 +259,35 @@ internal class VlcSimulationController(
         onResult?.invoke(true, "Playing $label [Simulated]")
     }
 
+    fun loadSubtitle(
+        path: String,
+        onResult: ((Boolean, String) -> Unit)?
+    ) {
+        val curr = currentStatus()
+        if (!curr.hasActiveMedia) {
+            onResult?.invoke(false, "There is no media playing in VLC.")
+            return
+        }
+        val label = path.substringAfterLast('/').substringAfterLast('\\')
+            .takeIf { it.isNotBlank() } ?: "Subtitle"
+        val existing = curr.subtitleTracks.firstOrNull { it.name.equals(label, ignoreCase = true) }
+        val nextId = existing?.id ?: ((curr.subtitleTracks.maxOfOrNull { it.id } ?: 2) + 1)
+        val updatedTracks = if (existing != null) {
+            curr.subtitleTracks.map { it.copy(isSelected = it.id == nextId) }
+        } else {
+            curr.subtitleTracks.map { it.copy(isSelected = false) } +
+                VlcTrackInfo(id = nextId, name = label, isSelected = true, language = "External", codec = "subt")
+        }
+        applyStatus(
+            curr.copy(
+                subtitleTracks = updatedTracks,
+                currentSubtitleTrackId = nextId,
+                hasReportedSubtitleTrack = true
+            )
+        )
+        onResult?.invoke(true, "Loaded subtitle: $label [Simulated]")
+    }
+
     fun launchVlc(onResult: ((Boolean, String) -> Unit)?) {
         sampleMode = DemoVlcSampleMode.VIDEO
         if (currentPlaylist().isEmpty()) {

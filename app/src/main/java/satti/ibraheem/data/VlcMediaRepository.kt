@@ -89,6 +89,15 @@ class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
         return vlcClient.openMedia(profile, path, url, enqueue, deviceId, deviceName)
     }
 
+    suspend fun loadSubtitle(
+        profile: PcProfile,
+        path: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcStatus> {
+        return vlcClient.loadSubtitle(profile, path, deviceId, deviceName)
+    }
+
     fun streamVlcEvents(
         profile: PcProfile,
         deviceId: String = "",
