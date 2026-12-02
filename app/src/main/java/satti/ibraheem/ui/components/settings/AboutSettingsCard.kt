@@ -59,7 +59,8 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 internal fun AboutSettingsSection(
     state: LazyAssUiState,
-    onCheckCompanionUpdate: () -> Unit = {}
+    onCheckCompanionUpdate: () -> Unit = {},
+    onCheckAppUpdate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -136,6 +137,21 @@ internal fun AboutSettingsSection(
             )
         }
 
+        val appUpdate = state.appUpdateAvailable
+        if (appUpdate != null) {
+            ReleaseUpdateBanner(
+                title = stringResource(
+                    R.string.about_app_update_available,
+                    appUpdate.versionName,
+                    appUpdate.channel
+                ),
+                releaseNotes = appUpdate.releaseNotes,
+                releaseUrl = appUpdate.url.trim().takeIf { it.startsWith("https://", ignoreCase = true) },
+                bannerTestTag = "about_app_update_banner",
+                buttonTestTag = "about_app_view_release_button"
+            )
+        }
+
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         val serverVer = state.companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
@@ -183,104 +199,23 @@ internal fun AboutSettingsSection(
 
         val availableUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
         if (availableUpdate != null) {
-            val releaseUrl = availableUpdate.url.trim().takeIf {
-                it.startsWith("https://", ignoreCase = true) ||
-                    it.startsWith("http://", ignoreCase = true)
-            }
-            val openErrorMsg = stringResource(R.string.about_unable_open_release)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PulseEmerald.copy(alpha = 0.1f))
-                    .border(0.8.dp, PulseEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .testTag("about_companion_update_banner"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdateAlt,
-                        contentDescription = null,
-                        tint = PulseEmerald,
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(15.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(
-                                R.string.about_update_available,
-                                availableUpdate.version,
-                                availableUpdate.channel
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = PulseEmerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                        if (availableUpdate.releaseNotes.isNotBlank()) {
-                            Text(
-                                text = availableUpdate.releaseNotes.trim(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondaryDark,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp
-                                ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (availableUpdate.minAndroidVersionCode != null &&
-                            availableUpdate.minAndroidVersionCode > BuildConfig.VERSION_CODE
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.about_requires_android_build,
-                                    availableUpdate.minAndroidVersionCode
-                                ),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PulseAmber,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp
-                                )
-                            )
-                        }
-                    }
-                }
-                if (releaseUrl != null) {
-                    TextButton(
-                        onClick = {
-                            runCatching { uriHandler.openUri(releaseUrl) }.onFailure {
-                                AppToast.show(context, openErrorMsg, isError = true)
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .heightIn(min = 48.dp)
-                            .testTag("about_view_release_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_view_release),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                color = PulseEmerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = PulseEmerald,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
+            val minBuild = availableUpdate.minAndroidVersionCode
+                ?.takeIf { it > BuildConfig.VERSION_CODE }
+            ReleaseUpdateBanner(
+                title = stringResource(
+                    R.string.about_update_available,
+                    availableUpdate.version,
+                    availableUpdate.channel
+                ),
+                releaseNotes = availableUpdate.releaseNotes,
+                warningText = minBuild?.let { stringResource(R.string.about_requires_android_build, it) },
+                releaseUrl = availableUpdate.url.trim().takeIf {
+                    it.startsWith("https://", ignoreCase = true) ||
+                        it.startsWith("http://", ignoreCase = true)
+                },
+                bannerTestTag = "about_companion_update_banner",
+                buttonTestTag = "about_view_release_button"
+            )
         }
 
         if (isVersionMismatch && serverVer != null) {
@@ -385,6 +320,56 @@ internal fun AboutSettingsSection(
             )
         }
 
+        OutlinedButton(
+            onClick = onCheckAppUpdate,
+            enabled = !state.isCheckingAppUpdate,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("about_check_app_update_button")
+        ) {
+            if (state.isCheckingAppUpdate) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = PulseCyan
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.SystemUpdateAlt,
+                    contentDescription = null,
+                    tint = PulseCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (state.isCheckingAppUpdate) {
+                    stringResource(R.string.about_checking_app_updates)
+                } else {
+                    stringResource(R.string.about_check_app_update)
+                },
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+
+        val appStatusNote = state.lastAppUpdateCheckStatus
+        if (!appStatusNote.isNullOrBlank()) {
+            Text(
+                text = appStatusNote,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_status")
+            )
+        }
+
         val diagnosticsLabel = stringResource(R.string.about_diagnostics_label)
         val diagnosticsCopiedMsg = stringResource(R.string.about_diagnostics_copied)
         val clipboardUnavailableMsg = stringResource(R.string.about_clipboard_unavailable)
@@ -444,4 +429,102 @@ internal fun buildDiagnosticsSummary(state: LazyAssUiState): String {
             appendLine("PC Update Available: v${upd.version} (${upd.channel})")
         }
     }.trim()
+}
+
+@Composable
+private fun ReleaseUpdateBanner(
+    title: String,
+    releaseNotes: String,
+    releaseUrl: String?,
+    bannerTestTag: String,
+    buttonTestTag: String,
+    warningText: String? = null
+) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val openErrorMsg = stringResource(R.string.about_unable_open_release)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(PulseEmerald.copy(alpha = 0.1f))
+            .border(0.8.dp, PulseEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag(bannerTestTag),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.SystemUpdateAlt,
+                contentDescription = null,
+                tint = PulseEmerald,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(15.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = PulseEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+                if (releaseNotes.isNotBlank()) {
+                    Text(
+                        text = releaseNotes.trim(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = TextSecondaryDark,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!warningText.isNullOrBlank()) {
+                    Text(
+                        text = warningText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = PulseAmber,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp
+                        )
+                    )
+                }
+            }
+        }
+        if (releaseUrl != null) {
+            TextButton(
+                onClick = {
+                    runCatching { uriHandler.openUri(releaseUrl) }.onFailure {
+                        AppToast.show(context, openErrorMsg, isError = true)
+                    }
+                },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = 48.dp)
+                    .testTag(buttonTestTag)
+            ) {
+                Text(
+                    text = stringResource(R.string.about_view_release),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = PulseEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    tint = PulseEmerald,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
 }

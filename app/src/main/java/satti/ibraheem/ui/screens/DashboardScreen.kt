@@ -1,8 +1,13 @@
 package satti.ibraheem.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,6 +74,7 @@ import satti.ibraheem.ui.components.dashboard.PowerControlGrid
 import satti.ibraheem.ui.components.dashboard.ReorderDragHandle
 import satti.ibraheem.ui.components.dashboard.SectionHeader
 import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
+import satti.ibraheem.ui.components.dashboard.UpdateBannerCard
 import satti.ibraheem.ui.components.dashboard.computeDropIndex
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -128,6 +134,17 @@ fun DashboardScreen(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+            if (state.showDashboardUpdateBanner) {
+                item(key = "dashboard_update_banner") {
+                    UpdateBannerCard(
+                        appUpdate = if (state.isAppUpdateBannerVisible) state.appUpdateAvailable else null,
+                        companionUpdate = if (state.isCompanionUpdateBannerVisible) state.activeCompanionUpdate else null,
+                        onDismiss = actions.onDismissUpdateBanner,
+                        modifier = Modifier.animateItem()
+                    )
+                }
+            }
+
             if (hasNoProfiles) {
                 item(key = "dashboard_onboarding_hero") {
                     DashboardEmptyOnboardingCard(

@@ -12,6 +12,7 @@ import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.AppUpdateInfo
 import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.util.HapticIntensity
 
@@ -38,6 +39,11 @@ data class LazyAssUiState(
     val companionUpdateAvailable: CompanionUpdateInfo? = null,
     val isCheckingCompanionUpdate: Boolean = false,
     val lastCompanionUpdateCheckStatus: String? = null,
+    val appUpdateAvailable: AppUpdateInfo? = null,
+    val isCheckingAppUpdate: Boolean = false,
+    val lastAppUpdateCheckStatus: String? = null,
+    val dismissedAppUpdateCode: Int = 0,
+    val dismissedCompanionUpdateVersion: String = "",
     val isVlcOnline: Boolean = false,
     val vlcLatencyMs: Long? = null,
     val isCheckingConnection: Boolean = false,
@@ -115,4 +121,20 @@ data class LazyAssUiState(
 
     val effectiveProfile: PcProfile?
         get() = selectedProfile ?: if (isSimulatedMode) DemoSimulationDefaults.demoProfile else null
+
+    val activeCompanionUpdate: CompanionUpdateInfo?
+        get() = if (isCompanionOnline) companionUpdateAvailable else null
+
+    val hasAvailableUpdateBadge: Boolean
+        get() = appUpdateAvailable != null || activeCompanionUpdate != null
+
+    val isAppUpdateBannerVisible: Boolean
+        get() = appUpdateAvailable != null && appUpdateAvailable.versionCode > dismissedAppUpdateCode
+
+    val isCompanionUpdateBannerVisible: Boolean
+        get() = activeCompanionUpdate != null &&
+            !activeCompanionUpdate!!.version.equals(dismissedCompanionUpdateVersion, ignoreCase = true)
+
+    val showDashboardUpdateBanner: Boolean
+        get() = isAppUpdateBannerVisible || isCompanionUpdateBannerVisible
 }

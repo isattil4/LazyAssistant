@@ -63,18 +63,27 @@
     <string name="about_companion_connected_unknown">Connected (version unknown)</string>
     <string name="about_companion_not_connected">Not connected</string>
     <string name="about_update_available">PC Update Available: v%1$s (%2$s)</string>
+    <string name="about_app_update_available">App Update Available: v%1$s (%2$s)</string>
     <string name="about_requires_android_build">Requires Android app build %1$d+</string>
     <string name="about_view_release">View Release</string>
     <string name="about_unable_open_release">Unable to open release link</string>
     <string name="about_version_mismatch_hint">Version mismatch: PC companion is v%1$s while app is v%2$s. Update both sides for full feature parity.</string>
     <string name="about_checking_updates">Checking PC Updates...</string>
     <string name="about_check_pc_update">Check for PC Update</string>
+    <string name="about_checking_app_updates">Checking App Updates...</string>
+    <string name="about_check_app_update">Check for App Update</string>
     <string name="about_check_update_connect_hint">Connect to your PC companion to check for server updates.</string>
     <string name="about_check_update_admin_hint">Admin role required to trigger a PC companion update check.</string>
     <string name="about_copy_diagnostics">Copy Version &amp; Diagnostics</string>
     <string name="about_diagnostics_label">Lazy Assistant Diagnostics</string>
     <string name="about_diagnostics_copied">Version &amp; diagnostics copied</string>
     <string name="about_clipboard_unavailable">Clipboard unavailable</string>
+    <string name="dashboard_update_both_title">Updates Available: App v%1$s &amp; PC v%2$s</string>
+    <string name="dashboard_update_app_title">App Update Available: v%1$s</string>
+    <string name="dashboard_update_pc_title">PC Update Available: v%1$s</string>
+    <string name="dashboard_update_dismiss_cd">Dismiss update notice</string>
+    <string name="dashboard_update_default_notes">A new signed release is ready on GitHub Releases.</string>
+    <string name="topbar_settings_update_cd">Settings (update available)</string>
 
     <!-- Appearance Settings -->
     <string name="appearance_section_title">APPEARANCE &amp; THEME</string>

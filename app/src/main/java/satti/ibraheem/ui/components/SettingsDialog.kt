@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -72,6 +73,7 @@ import satti.ibraheem.ui.components.settings.VlcSettingsSection
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
@@ -240,16 +242,30 @@ fun SettingsDialog(
                             ) {
                                 SettingsCategory.entries.forEach { category ->
                                     val selected = selectedCategory == category
+                                    val showUpdateDot = category == SettingsCategory.SYSTEM && state.hasAvailableUpdateBadge
                                     FilterChip(
                                         selected = selected,
                                         onClick = { selectedCategory = category },
-                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_category_${category.name.lowercase()}"),
                                         label = {
                                             Text(
                                                 text = stringResource(category.labelRes),
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                             )
                                         },
+                                        trailingIcon = if (showUpdateDot) {
+                                            {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(PulseEmerald)
+                                                        .testTag("settings_system_update_badge")
+                                                )
+                                            }
+                                        } else null,
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = PulseCyan.copy(alpha = 0.2f),
                                             selectedLabelColor = PulseCyan,
@@ -351,7 +367,8 @@ fun SettingsDialog(
 
                             AboutSettingsSection(
                                 state = state,
-                                onCheckCompanionUpdate = actions.onCheckCompanionUpdate
+                                onCheckCompanionUpdate = actions.onCheckCompanionUpdate,
+                                onCheckAppUpdate = actions.onCheckAppUpdate
                             )
                         }
                     }

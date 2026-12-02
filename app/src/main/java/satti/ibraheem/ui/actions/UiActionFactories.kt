@@ -55,7 +55,8 @@ internal fun rememberLazyAssUiActionBundle(
             onToggleDemoBrightnessSupported = { viewModel.toggleDemoBrightnessSupported() },
             onTriggerDemoTimer = { viewModel.triggerDemoScheduledTimer() },
             onResetDemoSession = { viewModel.resetDemoSession() },
-            onFindMovedPc = { viewModel.findMovedPc() }
+            onFindMovedPc = { viewModel.findMovedPc() },
+            onDismissUpdateBanner = { viewModel.dismissUpdateBanner() }
         )
 
         val vlc = VlcActions(
@@ -149,7 +150,8 @@ internal fun rememberLazyAssUiActionBundle(
             onToggleDebugMode = { viewModel.setDebugMode(it) },
             onSetLogLevel = { viewModel.setLogLevel(it) },
             onClearLogs = { viewModel.clearLogs() },
-            onCheckCompanionUpdate = { viewModel.checkForCompanionUpdate() }
+            onCheckCompanionUpdate = { viewModel.checkForCompanionUpdate() },
+            onCheckAppUpdate = { viewModel.checkForAppUpdate() }
         )
 
         LazyAssUiActionBundle(

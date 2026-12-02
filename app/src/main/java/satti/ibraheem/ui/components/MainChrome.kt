@@ -260,12 +260,39 @@ fun LazyAssTopBar(
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("top_bar_settings_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = stringResource(R.string.topbar_settings_cd),
-                    tint = TextSecondaryDark,
-                    modifier = Modifier.size(22.dp)
+                val settingsCd = stringResource(
+                    if (state.hasAvailableUpdateBadge) {
+                        R.string.topbar_settings_update_cd
+                    } else {
+                        R.string.topbar_settings_cd
+                    }
                 )
+                if (state.hasAvailableUpdateBadge) {
+                    BadgedBox(
+                        badge = {
+                            Badge(
+                                containerColor = PulseEmerald,
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .testTag("top_bar_settings_update_badge")
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = settingsCd,
+                            tint = TextSecondaryDark,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = settingsCd,
+                        tint = TextSecondaryDark,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(

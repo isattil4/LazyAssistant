@@ -179,6 +179,168 @@ Confirm it loads at:
 ## Part 3: Verify & How Android Uses It
 
 1. **Test on PC:** Open `http://localhost:5000` and click **Check for Updates**. It should show `Update v1.0.5 available` with your release notes and download button.
-2. **Test on Android:** Open **About** in the Android app (connected as Admin) and tap **Check for PC Update**.
-   - **What works automatically today:** The Android app reads the verified PC Companion update from the server (`GET /status` and `POST /updates/check`), warns if `min_android_version_code` is newer than the installed app, and opens the download link.
-   - **Optional future step for Android self-updates:** Currently the Android app does not fetch `latest.json` directly on its own. To alert users about standalone Android `.apk` releases even when the PC server hasn't changed, wire `NetworkClientProvider.publicHttpsClient` to fetch `latest.json`, verify the Ed25519 `signature`, and compare `android.versionCode > BuildConfig.VERSION_CODE`.
+2. **Test on Android:**
+   - **Automatic periodic checks:** The Android app automatically checks `latest.json` every **12 hours** on launch / foreground resume, verifies the Ed25519 signature (`Js1Au2lDjquldU9+N+42EcIvchEEax2cNjuSuUuuHiw=`), shows a **dismissible update banner card** at the top of the Dashboard, and adds a **green dot badge** on the **Settings** gear icon (and **System** tab).
+   - **Manual check:** Open **Settings -> System -> About** and tap **Check for App Update** (works anytime, even offline from PC) or **Check for PC Update** (when connected as Admin).
+
+---
+
+## Part 4: Automate Releases with GitHub Actions
+
+Instead of building, uploading `.exe`/`.apk`, and signing `latest.json` by hand, you can automate the entire flow with a GitHub Actions workflow (`.github/workflows/release.yml`) in your **main source repository**:
+
+### 1. Add Repository Secrets (One-Time)
+In your main source repo on GitHub, go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add:
+1. **`UPDATES_REPO_TOKEN`**: A GitHub Fine-Grained Personal Access Token with **Contents: Read & Write** permission scoped to `isattil4/LazyAssistant_Updates` (needed so the workflow can create releases and push `latest.json` to your separate updates repo).
+2. **`ED25519_PRIVATE_KEY`**: Full contents of your `ed25519_private.pem` private key.
+3. **Android Release Signing Secrets** (matches `app/build.gradle.kts`):
+   - `KEYSTORE_BASE64`: Base64-encoded `.jks` upload keystore (`base64 -w0 my-upload-key.jks`)
+   - `STORE_PASSWORD`: Your keystore password
+   - `KEY_PASSWORD`: Your upload key password
+
+### 2. Add `.github/workflows/release.yml` to Your Main Repo
+Whenever you bump `version.json` and push a tag (`git tag v1.0.5 && git push origin v1.0.5`), this workflow builds both installers, creates the GitHub Release on `isattil4/LazyAssistant_Updates`, uploads the binaries, signs `latest.json`, and pushes it to `main`:
+
+```yaml
+name: Build & Publish Updates
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Python dependencies & PyInstaller
+        run: pip install flask psutil pycaw comtypes cryptography screen_brightness_control pystray pillow pyinstaller
+      - name: Build Tray Executable
+        run: |
+          python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
+            --icon=app_icon.ico --version-file=version_info.txt `
+            --add-data "server/static;server/static" --add-data "version.json;." --add-data "app_icon.ico;." `
+            --collect-submodules pystray --collect-submodules PIL `
+            --name LazyAssistantServer lazy_assistant_server.py
+      - name: Build Inno Setup Installer
+        run: |
+          choco install innosetup -y
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" ".\installer.iss"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/installer/LazyAssistantSetup.exe
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Decode Release Keystore & Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          gradle :app:assembleRelease
+          VER=$(python3 -c 'import json; print(json.load(open("version.json"))["android"]["versionName"])')
+          cp app/build/outputs/apk/release/app-release.apk "LazyAssistant-v${VER}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: LazyAssistant-v*.apk
+
+  publish-updates:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - uses: actions/checkout@v4
+        repository: isattil4/LazyAssistant_Updates
+        token: ${{ secrets.UPDATES_REPO_TOKEN }}
+        path: updates-repo
+      - name: Publish Release & Sign latest.json
+        env:
+          GH_TOKEN: ${{ secrets.UPDATES_REPO_TOKEN }}
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+        run: |
+          pip install cryptography
+          VER=$(python3 -c 'import json; print(json.load(open("version.json"))["server"]["version"])')
+          AND_VER=$(python3 -c 'import json; print(json.load(open("version.json"))["android"]["versionName"])')
+          AND_CODE=$(python3 -c 'import json; print(json.load(open("version.json"))["android"]["versionCode"])')
+          EXE_FILE="release-assets/windows-installer/LazyAssistantSetup.exe"
+          APK_FILE=$(ls release-assets/android-apk/LazyAssistant-v*.apk | head -n 1)
+          APK_NAME=$(basename "$APK_FILE")
+
+          gh release create "v${VER}" "$EXE_FILE" "$APK_FILE" \
+            --repo isattil4/LazyAssistant_Updates \
+            --title "Lazy Assistant v${VER}" \
+            --generate-notes
+
+          python3 - <<PY
+          import base64, datetime, hashlib, json, os
+          from cryptography.hazmat.primitives import serialization
+
+          def sha256(p):
+              h = hashlib.sha256()
+              with open(p, "rb") as f:
+                  for c in iter(lambda: f.read(65536), b""):
+                      h.update(c)
+              return h.hexdigest().lower()
+
+          dl = f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v${VER}"
+          manifest = {
+              "version": "${VER}",
+              "api_version": 1,
+              "min_android_version_code": int("${AND_CODE}"),
+              "channel": "stable",
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "release_notes": "Lazy Assistant v${VER} release.",
+              "artifacts": {
+                  "win-x64": {"url": f"{dl}/LazyAssistantSetup.exe", "sha256": sha256("${EXE_FILE}")}
+              },
+              "android": {
+                  "versionName": "${AND_VER}",
+                  "versionCode": int("${AND_CODE}"),
+                  "url": f"{dl}/${APK_NAME}",
+                  "sha256": sha256("${APK_FILE}")
+              }
+          }
+          canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+          priv = serialization.load_pem_private_key(os.environ["ED25519_PRIVATE_KEY"].encode("utf-8"), password=None)
+          manifest["signature"] = base64.b64encode(priv.sign(canonical)).decode("ascii")
+          with open("updates-repo/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+          PY
+
+          cd updates-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          git commit -m "Release v${VER}"
+          git push origin main
+```
+
+### 3. Releasing After Setup
+```bash
+python3 scripts/bump_version.py --both --patch
+git add version.json app/build.gradle.kts server/config.py version_info.txt installer.iss
+git commit -m "Bump version to v1.0.5"
+git tag v1.0.5
+git push origin main --tags
+```

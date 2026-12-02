@@ -44,7 +44,8 @@ data class DashboardActions(
     val onToggleDemoBrightnessSupported: () -> Unit = {},
     val onTriggerDemoTimer: () -> Unit = {},
     val onResetDemoSession: () -> Unit = {},
-    val onFindMovedPc: () -> Unit = {}
+    val onFindMovedPc: () -> Unit = {},
+    val onDismissUpdateBanner: () -> Unit = {}
 )
 
 @Immutable
@@ -130,5 +131,6 @@ data class SettingsActions(
     val onToggleDebugMode: (Boolean) -> Unit = {},
     val onSetLogLevel: (LogLevel) -> Unit = {},
     val onClearLogs: () -> Unit = {},
-    val onCheckCompanionUpdate: () -> Unit = {}
+    val onCheckCompanionUpdate: () -> Unit = {},
+    val onCheckAppUpdate: () -> Unit = {}
 )

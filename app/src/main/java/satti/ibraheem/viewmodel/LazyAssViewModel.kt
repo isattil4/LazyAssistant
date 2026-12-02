@@ -116,6 +116,17 @@ class LazyAssViewModel(
         onShowNotification = ::showNotification
     )
 
+    private val updateCoordinator = UpdateCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        isAppInForeground = _isAppInForeground.asStateFlow(),
+        prefsRepo = prefsRepo,
+        onTriggerClickHaptic = ::triggerClickHaptic,
+        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+        onTriggerErrorHaptic = ::triggerErrorHaptic,
+        onShowNotification = ::showNotification
+    )
+
     init {
         systemControlCoordinator = SystemControlCoordinator(
             scope = viewModelScope,
@@ -138,6 +149,7 @@ class LazyAssViewModel(
         profileCoordinator.observeProfiles()
         initDeviceIdentity()
         connectionCoordinator.startHeartbeat()
+        updateCoordinator.startPeriodicChecks()
     }
 
     fun setForegroundState(inForeground: Boolean) {
@@ -146,12 +158,14 @@ class LazyAssViewModel(
         if (inForeground) {
             AppLogger.d("Lifecycle", "App entered foreground - resuming monitoring")
             connectionCoordinator.startHeartbeat()
+            updateCoordinator.onForegroundResumed()
             if (!_uiState.value.isSimulatedMode && _uiState.value.selectedProfile != null) {
                 refreshConnectionStatus(isManual = false)
             }
         } else {
             AppLogger.d("Lifecycle", "App entered background - pausing heartbeat and SSE listeners")
             connectionCoordinator.pauseMonitoring()
+            updateCoordinator.pausePeriodicChecks()
         }
     }
 
@@ -184,6 +198,9 @@ class LazyAssViewModel(
                 AppLogger.setDebugMode(settings.isDebugMode)
                 AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
                 val targetSimulated = demoSessionOverride ?: settings.demoModeUserExplicitlyEnabled
+                val cachedAppUpdate = settings.cachedAppUpdate?.takeIf {
+                    it.versionCode > satti.ibraheem.BuildConfig.VERSION_CODE
+                }
                 _uiState.update { current ->
                     current.copy(
                         hapticEnabled = settings.hapticEnabled,
@@ -206,7 +223,10 @@ class LazyAssViewModel(
                         controlOrder = settings.controlOrder,
                         isDebugMode = settings.isDebugMode,
                         logLevel = settings.logLevel,
-                        volumeKeysControlRemote = settings.volumeKeysControlRemote
+                        volumeKeysControlRemote = settings.volumeKeysControlRemote,
+                        dismissedAppUpdateCode = settings.dismissedAppUpdateCode,
+                        dismissedCompanionUpdateVersion = settings.dismissedCompanionUpdateVersion,
+                        appUpdateAvailable = current.appUpdateAvailable ?: cachedAppUpdate
                     )
                 }
                 vlcPlaybackRepo.setSeekSeconds(settings.vlcSeekSeconds)
@@ -445,6 +465,10 @@ class LazyAssViewModel(
 
     fun checkForCompanionUpdate() = connectionCoordinator.checkForCompanionUpdate()
 
+    fun checkForAppUpdate() = updateCoordinator.checkForAppUpdate(isManual = true)
+
+    fun dismissUpdateBanner() = updateCoordinator.dismissUpdateBanner()
+
     fun dismissModeMismatchWarning() {
         _uiState.update { it.copy(modeMismatchWarning = null) }
     }
@@ -649,5 +673,6 @@ class LazyAssViewModel(
         vlcPlaybackRepo.stopStream()
         connectionCoordinator.onCleared()
         systemControlCoordinator.onCleared()
+        updateCoordinator.onCleared()
     }
 }
