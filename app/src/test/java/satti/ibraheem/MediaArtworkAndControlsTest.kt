@@ -140,7 +140,7 @@ class MediaArtworkAndControlsTest {
             }
         """.trimIndent()
 
-        val status = client.parseVlcStatusJson(raw)
+        val status = satti.ibraheem.network.VlcJsonParser.parseVlcStatusJson(raw)
         assertTrue(status.shuffleEnabled)
         assertFalse(status.repeatEnabled)
         assertTrue(status.loopEnabled)

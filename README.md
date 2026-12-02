@@ -99,4 +99,3 @@ gradle :app:assembleDebug
 - **[BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md)** — Step-by-step PyInstaller (`--onedir`), Inno Setup (`installer.iss`), and Authenticode code signing instructions.
 - **[SERVER_UPDATE_STRATEGY.md](SERVER_UPDATE_STRATEGY.md)** — Signed `latest.json` update architecture and user-data separation.
 - **[UPDATES_SETUP_GUIDE.md](UPDATES_SETUP_GUIDE.md)** — Simple step-by-step guide to set up and publish signed releases via `LazyAssistant_Updates`.
-- **[pluginPlan.md](pluginPlan.md)** — Planned host plugin & dynamic UI extension architecture.

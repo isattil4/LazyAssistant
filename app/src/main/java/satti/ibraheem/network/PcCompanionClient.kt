@@ -172,19 +172,14 @@ class PcCompanionClient(
     }
 
 
-    suspend fun getSystemAudio(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<SystemAudioStatus> = withContext(Dispatchers.IO) {
+    suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> = withContext(Dispatchers.IO) {
         CompanionHttpHelper.executeGet(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
             path = "/audio/status",
-            authToken = authToken
+            authToken = profile.authToken
         ) { response, _ ->
             val body = response.body?.string() ?: throw IllegalStateException("Empty body")
             val json = JSONObject(body)
@@ -196,89 +191,52 @@ class PcCompanionClient(
         }
     }
 
-    suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> =
-        getSystemAudio(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
-
-    suspend fun setSystemVolume(
-        host: String,
-        port: Int,
-        volume: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun setSystemVolume(profile: PcProfile, volume: Int): Result<Int> = withContext(Dispatchers.IO) {
         val clamped = volume.coerceIn(0, 100)
         val payload = JSONObject().put("volume", clamped).toString()
         CompanionHttpHelper.executePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
             path = "/audio/volume",
             jsonBody = payload,
-            authToken = authToken
+            authToken = profile.authToken
         ) { clamped }
     }
 
-    suspend fun setSystemVolume(profile: PcProfile, volume: Int): Result<Int> =
-        setSystemVolume(profile.host, profile.agentPort, volume, profile.authToken, profile.useHttps)
-
-    suspend fun toggleMute(
-        host: String,
-        port: Int,
-        mute: Boolean,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun toggleMute(profile: PcProfile, mute: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("muted", mute).toString()
         CompanionHttpHelper.executePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
             path = "/audio/mute",
             jsonBody = payload,
-            authToken = authToken
+            authToken = profile.authToken
         ) { mute }
     }
 
-    suspend fun toggleMute(profile: PcProfile, mute: Boolean): Result<Boolean> =
-        toggleMute(profile.host, profile.agentPort, mute, profile.authToken, profile.useHttps)
-
-    suspend fun toggleMute(profile: PcProfile): Result<Boolean> {
-        val currentAudio = getSystemAudio(profile).getOrNull()
-        val targetMute = !(currentAudio?.isMuted ?: false)
-        return toggleMute(profile, targetMute)
-    }
-
-    suspend fun getDisplayBrightnessStatus(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<DisplayBrightnessState> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
-            client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
-            path = "/display/brightness",
-            authToken = authToken
-        ) { response, _ ->
-            val body = response.body?.string() ?: throw IllegalStateException("Empty body")
-            CompanionJsonParser.parseDisplayBrightnessState(body)
-        }
-    }
-
     suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<DisplayBrightnessState> =
-        getDisplayBrightnessStatus(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
+        withContext(Dispatchers.IO) {
+            CompanionHttpHelper.executeGet(
+                client = client,
+                host = profile.host,
+                port = profile.agentPort,
+                useHttps = profile.useHttps,
+                path = "/display/brightness",
+                authToken = profile.authToken
+            ) { response, _ ->
+                val body = response.body?.string() ?: throw IllegalStateException("Empty body")
+                CompanionJsonParser.parseDisplayBrightnessState(body)
+            }
+        }
 
     suspend fun setDisplayBrightness(
-        host: String,
-        port: Int,
+        profile: PcProfile,
         brightness: Int,
-        displayId: String? = null,
-        authToken: String = "",
-        useHttps: Boolean = true
+        displayId: String? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         val clamped = brightness.coerceIn(0, 100)
         val payload = JSONObject().apply {
@@ -287,35 +245,19 @@ class PcCompanionClient(
         }.toString()
         CompanionHttpHelper.executePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
             path = "/display/brightness",
             jsonBody = payload,
-            authToken = authToken
+            authToken = profile.authToken
         ) { clamped }
     }
 
-    suspend fun setDisplayBrightness(
-        profile: PcProfile,
-        brightness: Int,
-        displayId: String? = null
-    ): Result<Int> = setDisplayBrightness(
-        host = profile.host,
-        port = profile.agentPort,
-        brightness = brightness,
-        displayId = displayId,
-        authToken = profile.authToken,
-        useHttps = profile.useHttps
-    )
-
     suspend fun executePowerAction(
-        host: String,
-        port: Int,
+        profile: PcProfile,
         action: PowerAction,
-        delaySeconds: Int = 0,
-        authToken: String = "",
-        useHttps: Boolean = true
+        delaySeconds: Int = 0
     ): Result<String> = withContext(Dispatchers.IO) {
         val endpoint = when (action) {
             PowerAction.SHUTDOWN -> "shutdown"
@@ -331,52 +273,31 @@ class PcCompanionClient(
 
         CompanionHttpHelper.executePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
             path = "/power/$endpoint",
             jsonBody = payload,
-            authToken = authToken
+            authToken = profile.authToken
         ) {
-            if (delaySeconds > 0) "${action.title} scheduled in ${formatDelayLabel(delaySeconds)}"
+            if (delaySeconds > 0) "${action.title} scheduled in ${CompanionJsonParser.formatDelayLabel(delaySeconds)}"
             else "${action.title} executed successfully"
         }
     }
 
-    suspend fun executePowerAction(
-        profile: PcProfile,
-        action: PowerAction,
-        delaySeconds: Int = 0
-    ): Result<String> = executePowerAction(
-        host = profile.host,
-        port = profile.agentPort,
-        action = action,
-        delaySeconds = delaySeconds,
-        authToken = profile.authToken,
-        useHttps = profile.useHttps
-    )
-
-    suspend fun cancelScheduledShutdown(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true,
-        action: PowerAction? = null
-    ): Result<String> = withContext(Dispatchers.IO) {
-        val label = action?.title?.lowercase() ?: "power timer"
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
-            path = "/power/cancel",
-            jsonBody = "{}",
-            authToken = authToken
-        ) { "Scheduled $label cancelled" }
-    }
-
     suspend fun cancelScheduledShutdown(profile: PcProfile, action: PowerAction? = null): Result<String> =
-        cancelScheduledShutdown(profile.host, profile.agentPort, profile.authToken, profile.useHttps, action)
+        withContext(Dispatchers.IO) {
+            val label = action?.title?.lowercase() ?: "power timer"
+            CompanionHttpHelper.executePost(
+                client = client,
+                host = profile.host,
+                port = profile.agentPort,
+                useHttps = profile.useHttps,
+                path = "/power/cancel",
+                jsonBody = "{}",
+                authToken = profile.authToken
+            ) { "Scheduled $label cancelled" }
+        }
 
     suspend fun executeSystemMediaAction(
         profile: PcProfile,
@@ -521,14 +442,4 @@ class PcCompanionClient(
         }
     }
 
-    companion object {
-        internal fun parseCompanionUpdateInfo(upd: JSONObject?): CompanionUpdateInfo? =
-            CompanionJsonParser.parseCompanionUpdateInfo(upd)
-
-        internal fun parseScheduledPowerAction(raw: String?): PowerAction? =
-            CompanionJsonParser.parseScheduledPowerAction(raw)
-
-        internal fun formatDelayLabel(delaySeconds: Int): String =
-            CompanionJsonParser.formatDelayLabel(delaySeconds)
-    }
 }

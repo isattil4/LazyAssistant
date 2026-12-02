@@ -156,8 +156,8 @@ data class QrConnectionPayload(
                     val useHttps = json.optBoolean("https", true)
                     val rawPrefix = json.optInt("subnet_prefix", 24)
                     val prefix = if (rawPrefix in 1..32) rawPrefix else 24
-                    val parsedServerId = json.optString("server_id", json.optString("serverId", "")).trim()
-                    val parsedCertFp = json.optString("cert_fp", json.optString("certFingerprint", "")).trim().lowercase()
+                    val parsedServerId = json.optString("server_id", "").trim()
+                    val parsedCertFp = json.optString("cert_fp", "").trim().lowercase()
                     QrConnectionPayload(
                         version = json.optInt("v", if (parsedCertFp.isNotBlank()) 2 else 1),
                         name = json.optString("name", "Remote PC"),
@@ -177,7 +177,7 @@ data class QrConnectionPayload(
                         serverId = parsedServerId,
                         certFingerprint = parsedCertFp
                     )
-                } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:") || trimmed.startsWith("deskpulse:")) {
+                } else if (trimmed.contains("://") || trimmed.startsWith("lazyass:")) {
                     val uri = trimmed.toUri()
                     val queryHost = uri.getQueryParameter("host")?.takeIf { it.isNotBlank() }
                     val host = queryHost
@@ -193,8 +193,8 @@ data class QrConnectionPayload(
                         uri.scheme?.equals("https", ignoreCase = true) ?: true
                     }
                     val prefix = uri.getQueryParameter("subnet_prefix")?.toIntOrNull()?.takeIf { it in 1..32 } ?: 24
-                    val parsedServerId = (uri.getQueryParameter("server_id") ?: uri.getQueryParameter("serverId") ?: "").trim()
-                    val parsedCertFp = (uri.getQueryParameter("cert_fp") ?: uri.getQueryParameter("certFingerprint") ?: "").trim().lowercase()
+                    val parsedServerId = (uri.getQueryParameter("server_id") ?: "").trim()
+                    val parsedCertFp = (uri.getQueryParameter("cert_fp") ?: "").trim().lowercase()
                     QrConnectionPayload(
                         version = uri.getQueryParameter("v")?.toIntOrNull() ?: if (parsedCertFp.isNotBlank()) 2 else 1,
                         name = uri.getQueryParameter("name") ?: "Remote PC",

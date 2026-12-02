@@ -285,7 +285,6 @@ from server.config import (  # noqa: E402
     _web_subscribers_lock,
     config_store,
     get_user_data_dir,
-    migrate_legacy_user_files,
     runtime_state,
 )
 from server.network import TlsCertManager  # noqa: E402
@@ -739,42 +738,6 @@ class ServerIntegrationTests(unittest.TestCase):
             env={"LAZY_ASSISTANT_DATA_DIR": "/custom/lazy_data", "XDG_DATA_HOME": "/ignored"},
         )
         self.assertEqual(env_override, os.path.abspath("/custom/lazy_data"))
-
-    def test_migrate_legacy_user_files_copies_and_preserves_existing(self):
-        with tempfile.TemporaryDirectory() as legacy_dir, tempfile.TemporaryDirectory() as target_dir:
-            with open(os.path.join(legacy_dir, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"vlc_port": 9090}, f)
-            with open(os.path.join(legacy_dir, "clients.json"), "w", encoding="utf-8") as f:
-                json.dump({"admin_pin": "1357", "devices": {}}, f)
-            with open(os.path.join(legacy_dir, "cert.pem"), "wb") as f:
-                f.write(b"LEGACY-CERT")
-            with open(os.path.join(legacy_dir, "key.pem"), "wb") as f:
-                f.write(b"LEGACY-KEY")
-
-            migrated = migrate_legacy_user_files(
-                legacy_dir=legacy_dir,
-                target_dir=target_dir,
-                remove_legacy=True,
-            )
-            self.assertEqual(set(migrated), {"settings.json", "clients.json", "cert.pem", "key.pem"})
-            for fname in ("settings.json", "clients.json", "cert.pem", "key.pem"):
-                self.assertTrue(os.path.isfile(os.path.join(target_dir, fname)))
-                self.assertFalse(os.path.exists(os.path.join(legacy_dir, fname)))
-
-            # Re-running when target already exists must NOT overwrite newer target data
-            with open(os.path.join(target_dir, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"vlc_port": 7070}, f)
-            with open(os.path.join(legacy_dir, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"vlc_port": 5555}, f)
-
-            second = migrate_legacy_user_files(
-                legacy_dir=legacy_dir,
-                target_dir=target_dir,
-                remove_legacy=False,
-            )
-            self.assertEqual(second, [])
-            with open(os.path.join(target_dir, "settings.json"), "r", encoding="utf-8") as f:
-                self.assertEqual(json.load(f)["vlc_port"], 7070)
 
     def test_tls_cert_manager_resolves_default_paths_in_user_data_dir(self):
         cert_path, key_path = TlsCertManager._resolve_paths("cert.pem", "key.pem")

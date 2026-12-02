@@ -136,8 +136,6 @@ object ProfileBackupUtil {
                 } else {
                     return Result.failure(IllegalArgumentException("Invalid backup: Missing 'profiles' array"))
                 }
-            } else if (trimmed.startsWith("[")) {
-                JSONArray(trimmed)
             } else {
                 return Result.failure(IllegalArgumentException("Invalid JSON format"))
             }
@@ -182,8 +180,8 @@ object ProfileBackupUtil {
                         useHttps = item.optBoolean("useHttps", true),
                         role = item.optString("role", "admin"),
                         subnetPrefixLength = prefix,
-                        serverId = item.optString("serverId", item.optString("server_id", "")).trim(),
-                        discoveryKey = item.optString("discoveryKey", item.optString("discovery_key", "")).trim()
+                        serverId = item.optString("serverId", "").trim(),
+                        discoveryKey = item.optString("discoveryKey", "").trim()
                     )
                 )
             }

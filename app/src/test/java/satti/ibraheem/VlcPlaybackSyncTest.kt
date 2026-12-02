@@ -43,6 +43,7 @@ import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.PcCompanionClient
 import satti.ibraheem.network.VlcClient
+import satti.ibraheem.network.VlcJsonParser
 import satti.ibraheem.util.HapticFeedbackManager
 import satti.ibraheem.util.QrConnectionPayload
 import satti.ibraheem.viewmodel.LazyAssViewModel
@@ -258,7 +259,7 @@ class VlcPlaybackSyncTest {
             }
         """.trimIndent()
 
-        val status = vlcClient.parseVlcStatusJson(rawJson)
+        val status = VlcJsonParser.parseVlcStatusJson(rawJson)
         assertEquals(listOf(1, 2), status.audioTracks.map { it.id })
         assertEquals(listOf(3, 10), status.subtitleTracks.map { it.id })
         assertEquals(2, status.currentAudioTrackId)
@@ -287,7 +288,7 @@ class VlcPlaybackSyncTest {
               }
             }
         """.trimIndent()
-        val status1 = vlcClient.parseVlcStatusJson(selectedYesJson)
+        val status1 = VlcJsonParser.parseVlcStatusJson(selectedYesJson)
         assertTrue(status1.hasReportedSubtitleTrack)
         assertEquals(2, status1.currentSubtitleTrackId)
         assertTrue(status1.subtitleTracks.first { it.id == 2 }.isSelected)
@@ -303,7 +304,7 @@ class VlcPlaybackSyncTest {
               }
             }
         """.trimIndent()
-        val status2 = vlcClient.parseVlcStatusJson(decodedJson)
+        val status2 = VlcJsonParser.parseVlcStatusJson(decodedJson)
         assertTrue(status2.hasReportedSubtitleTrack)
         assertEquals(3, status2.currentSubtitleTrackId)
         assertTrue(status2.subtitleTracks.first { it.id == 3 }.isSelected)
@@ -319,7 +320,7 @@ class VlcPlaybackSyncTest {
               }
             }
         """.trimIndent()
-        val status3 = vlcClient.parseVlcStatusJson(explicitDisabledJson)
+        val status3 = VlcJsonParser.parseVlcStatusJson(explicitDisabledJson)
         assertTrue(status3.hasReportedSubtitleTrack)
         assertEquals(-1, status3.currentSubtitleTrackId)
         assertFalse(status3.subtitleTracks.first { it.id == 2 }.isSelected)
@@ -582,7 +583,7 @@ class VlcPlaybackSyncTest {
                 .build()
         )
 
-        val liveMulti = client.parseVlcStatusJson(
+        val liveMulti = VlcJsonParser.parseVlcStatusJson(
             """{"state":"playing","vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows detected — controlling the first window."}"""
         )
         assertTrue(liveMulti.isConnected)
@@ -592,7 +593,7 @@ class VlcPlaybackSyncTest {
         assertFalse(liveMulti.isSseTransportError)
 
         // 2. SSE server-reported vlc_offline event preserves warning without flagging transport failure
-        val offlineEvent = client.parseVlcStatusJson(
+        val offlineEvent = VlcJsonParser.parseVlcStatusJson(
             """{"state":"stopped","vlc_offline":true,"vlc_instance_count":2,"vlc_port":8080,"vlc_instance_warning":"2 VLC windows are open, but none is listening on HTTP port 8080."}"""
         )
         assertFalse(offlineEvent.isConnected)
@@ -653,7 +654,7 @@ class VlcPlaybackSyncTest {
             .build()
 
         val vlcClient = VlcClient(client = client, sseClient = client)
-        val parsed = vlcClient.parseVlcStatusJson(statusPayload)
+        val parsed = VlcJsonParser.parseVlcStatusJson(statusPayload)
         assertTrue(parsed.repeatEnabled)
         assertFalse(parsed.loopEnabled)
         assertTrue(parsed.endAction.armed)
@@ -707,13 +708,13 @@ class VlcPlaybackSyncTest {
               "vlc_installed": true
             }
         """.trimIndent()
-        val parsed = vlcClient.parseVlcStatusJson(statusJson)
+        val parsed = VlcJsonParser.parseVlcStatusJson(statusJson)
         assertTrue(parsed.isConnected)
         assertEquals("16:9", parsed.aspectRatio)
         assertEquals("2.35:1", parsed.cropRatio)
         assertTrue(parsed.vlcInstalled)
 
-        val offlineNotInstalled = vlcClient.parseVlcStatusJson(
+        val offlineNotInstalled = VlcJsonParser.parseVlcStatusJson(
             """{"vlc_offline":true,"vlc_installed":false,"error":"VLC offline"}"""
         )
         assertFalse(offlineNotInstalled.isConnected)
@@ -738,7 +739,7 @@ class VlcPlaybackSyncTest {
               ]
             }
         """.trimIndent()
-        val browse = vlcClient.parseMediaBrowseJson(browseJson)
+        val browse = VlcJsonParser.parseMediaBrowseJson(browseJson)
         assertEquals("D:/Movies", browse.currentFolder)
         assertNull(browse.parentFolder)
         assertEquals(1, browse.folders.size)
@@ -881,8 +882,8 @@ class VlcPlaybackSyncTest {
             .build()
 
         val vlcClient = VlcClient(client = client, sseClient = client)
-        assertEquals("default", vlcClient.parseVlcStatusJson("""{"state":"playing","aspect_ratio":""}""").aspectRatio)
-        assertEquals("default", vlcClient.parseVlcStatusJson("""{"state":"playing","aspect_ratio":"0:0"}""").aspectRatio)
+        assertEquals("default", VlcJsonParser.parseVlcStatusJson("""{"state":"playing","aspect_ratio":""}""").aspectRatio)
+        assertEquals("default", VlcJsonParser.parseVlcStatusJson("""{"state":"playing","aspect_ratio":"0:0"}""").aspectRatio)
 
         val mediaRepo = VlcMediaRepository(vlcClient)
         val playbackRepo = VlcPlaybackRepository(app, mediaRepo)

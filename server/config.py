@@ -9,7 +9,6 @@ import os
 import platform
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -262,96 +261,6 @@ def setup_logging(log_dir):
 
 logger = setup_logging(USER_DATA_DIR)
 
-
-def _copy_file_atomic(src, dst, private_perms=False):
-    target_dir = os.path.dirname(dst)
-    os.makedirs(target_dir, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".mig_", dir=target_dir)
-    try:
-        with os.fdopen(fd, "wb") as out_f:
-            with open(src, "rb") as in_f:
-                shutil.copyfileobj(in_f, out_f)
-            out_f.flush()
-            os.fsync(out_f.fileno())
-        if private_perms and os.name == "posix":
-            try:
-                os.chmod(tmp_path, 0o600)
-            except Exception:
-                pass
-        os.replace(tmp_path, dst)
-    except Exception:
-        try:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-        except Exception:
-            pass
-        raise
-
-
-def migrate_legacy_user_files(legacy_dir=BASE_DIR, target_dir=USER_DATA_DIR, remove_legacy=None):
-    """One-time migration of mutable state from legacy binary directory to OS user data directory."""
-    if not legacy_dir or not target_dir:
-        return []
-    if os.path.abspath(legacy_dir) == os.path.abspath(target_dir):
-        return []
-    if remove_legacy is None:
-        remove_legacy = getattr(sys, "frozen", False)
-
-    migrated = []
-    os.makedirs(target_dir, exist_ok=True)
-
-    # Single JSON config files
-    for filename, is_private in (("settings.json", True), ("clients.json", True)):
-        src = os.path.join(legacy_dir, filename)
-        dst = os.path.join(target_dir, filename)
-        if os.path.isfile(src) and not os.path.exists(dst):
-            try:
-                _copy_file_atomic(src, dst, private_perms=is_private)
-                migrated.append(filename)
-                if remove_legacy:
-                    try:
-                        os.unlink(src)
-                    except OSError:
-                        pass
-            except Exception as e:
-                logger.warning("[Migration] Could not migrate %s to %s: %s", src, target_dir, e)
-
-    # Migrate TLS cert.pem + key.pem together as an atomic pair
-    src_cert = os.path.join(legacy_dir, "cert.pem")
-    src_key = os.path.join(legacy_dir, "key.pem")
-    dst_cert = os.path.join(target_dir, "cert.pem")
-    dst_key = os.path.join(target_dir, "key.pem")
-    if (
-        os.path.isfile(src_cert)
-        and os.path.isfile(src_key)
-        and not os.path.exists(dst_cert)
-        and not os.path.exists(dst_key)
-    ):
-        try:
-            _copy_file_atomic(src_key, dst_key, private_perms=True)
-            _copy_file_atomic(src_cert, dst_cert, private_perms=False)
-            migrated.extend(["cert.pem", "key.pem"])
-            if remove_legacy:
-                for p in (src_cert, src_key):
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
-        except Exception as e:
-            for p in (dst_cert, dst_key):
-                try:
-                    if os.path.exists(p):
-                        os.unlink(p)
-                except OSError:
-                    pass
-            logger.warning("[Migration] Could not migrate TLS certificate pair to %s: %s", target_dir, e)
-
-    if migrated:
-        logger.info("[Migration] Migrated %s from %s -> %s", ", ".join(migrated), legacy_dir, target_dir)
-    return migrated
-
-
-migrate_legacy_user_files()
 
 
 def _subprocess_kwargs():

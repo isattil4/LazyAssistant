@@ -1,12 +1,7 @@
 package satti.ibraheem
 
 import android.content.Context
-import androidx.room.Room
-import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.sqlite.db.SupportSQLiteOpenHelper
-import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +12,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.network.NetworkDiscoveryManager
@@ -181,239 +175,7 @@ class DiscoveryTest {
     }
 
     @Test
-    fun testRoomMigration4To5PreservesRowsAndAddsSubnetPrefix() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_test_4_5.db"
-        context.deleteDatabase(dbName)
-
-        // Create version 4 schema with legacy isE2eeEnabled and encryptionKey columns
-        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context)
-                .name(dbName)
-                .callback(object : SupportSQLiteOpenHelper.Callback(4) {
-                    override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL(
-                            """
-                            CREATE TABLE IF NOT EXISTS `pc_profiles` (
-                                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                                `name` TEXT NOT NULL,
-                                `host` TEXT NOT NULL,
-                                `agentPort` INTEGER NOT NULL,
-                                `vlcPort` INTEGER NOT NULL,
-                                `vlcPassword` TEXT NOT NULL,
-                                `macAddress` TEXT NOT NULL,
-                                `isWolEnabled` INTEGER NOT NULL,
-                                `osType` TEXT NOT NULL,
-                                `isDefault` INTEGER NOT NULL,
-                                `authToken` TEXT NOT NULL,
-                                `isE2eeEnabled` INTEGER NOT NULL,
-                                `encryptionKey` TEXT NOT NULL,
-                                `useHttps` INTEGER NOT NULL,
-                                `role` TEXT NOT NULL
-                            )
-                            """.trimIndent()
-                        )
-                    }
-
-                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
-                })
-                .build()
-        )
-        openHelper.writableDatabase.use { v4Db ->
-            v4Db.execSQL(
-                """
-                INSERT INTO `pc_profiles` (
-                    `id`, `name`, `host`, `agentPort`, `vlcPort`, `vlcPassword`,
-                    `macAddress`, `isWolEnabled`, `osType`, `isDefault`,
-                    `authToken`, `isE2eeEnabled`, `encryptionKey`, `useHttps`, `role`
-                ) VALUES (
-                    1, 'Studio Workstation', '192.168.10.42', 5000, 8080, 'vlcpass',
-                    'AA:BB:CC:DD:EE:FF', 1, 'WINDOWS', 1,
-                    'tok_migrated', 1, 'legacy_key', 1, 'admin'
-                )
-                """.trimIndent()
-            )
-        }
-
-        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
-            .allowMainThreadQueries()
-            .build()
-
-        try {
-            val allProfiles = kotlinx.coroutines.runBlocking {
-                migratedDb.pcProfileDao().getAllProfiles().first()
-            }
-            assertEquals(1, allProfiles.size)
-            val row = allProfiles.first()
-            assertEquals(1L, row.id)
-            assertEquals("Studio Workstation", row.name)
-            assertEquals("192.168.10.42", row.host)
-            assertEquals("tok_migrated", row.authToken)
-            assertEquals("AA:BB:CC:DD:EE:FF", row.macAddress)
-            assertEquals(24, row.subnetPrefixLength)
-            assertEquals("", row.serverId)
-            assertEquals("", row.discoveryKey)
-            assertTrue(row.useHttps)
-        } finally {
-            migratedDb.close()
-            context.deleteDatabase(dbName)
-        }
-    }
-
-    @Test
-    fun testRoomMigration5To6AddsServerIdAndPreservesRows() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_test_5_6.db"
-        context.deleteDatabase(dbName)
-
-        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context)
-                .name(dbName)
-                .callback(object : SupportSQLiteOpenHelper.Callback(5) {
-                    override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL(
-                            """
-                            CREATE TABLE IF NOT EXISTS `pc_profiles` (
-                                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                                `name` TEXT NOT NULL,
-                                `host` TEXT NOT NULL,
-                                `agentPort` INTEGER NOT NULL,
-                                `vlcPort` INTEGER NOT NULL,
-                                `vlcPassword` TEXT NOT NULL,
-                                `macAddress` TEXT NOT NULL,
-                                `isWolEnabled` INTEGER NOT NULL,
-                                `osType` TEXT NOT NULL,
-                                `isDefault` INTEGER NOT NULL,
-                                `authToken` TEXT NOT NULL,
-                                `useHttps` INTEGER NOT NULL,
-                                `role` TEXT NOT NULL,
-                                `subnetPrefixLength` INTEGER NOT NULL DEFAULT 24
-                            )
-                            """.trimIndent()
-                        )
-                    }
-
-                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
-                })
-                .build()
-        )
-        openHelper.writableDatabase.use { v5Db ->
-            v5Db.execSQL(
-                """
-                INSERT INTO `pc_profiles` (
-                    `id`, `name`, `host`, `agentPort`, `vlcPort`, `vlcPassword`,
-                    `macAddress`, `isWolEnabled`, `osType`, `isDefault`,
-                    `authToken`, `useHttps`, `role`, `subnetPrefixLength`
-                ) VALUES (
-                    7, 'Living Room HTPC', '10.0.1.25', 5000, 8080, 'pw',
-                    '11:22:33:44:55:66', 1, 'LINUX', 1,
-                    'tok_v5', 1, 'admin', 23
-                )
-                """.trimIndent()
-            )
-        }
-
-        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
-            .allowMainThreadQueries()
-            .build()
-
-        try {
-            val allProfiles = kotlinx.coroutines.runBlocking {
-                migratedDb.pcProfileDao().getAllProfiles().first()
-            }
-            assertEquals(1, allProfiles.size)
-            val row = allProfiles.first()
-            assertEquals(7L, row.id)
-            assertEquals("Living Room HTPC", row.name)
-            assertEquals("10.0.1.25", row.host)
-            assertEquals(23, row.subnetPrefixLength)
-            assertEquals("", row.serverId)
-            assertEquals("", row.discoveryKey)
-        } finally {
-            migratedDb.close()
-            context.deleteDatabase(dbName)
-        }
-    }
-
-    @Test
-    fun testRoomMigration6To7AddsDiscoveryKeyAndPreservesRows() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_test_6_7.db"
-        context.deleteDatabase(dbName)
-
-        val openHelper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context)
-                .name(dbName)
-                .callback(object : SupportSQLiteOpenHelper.Callback(6) {
-                    override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL(
-                            """
-                            CREATE TABLE IF NOT EXISTS `pc_profiles` (
-                                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                                `name` TEXT NOT NULL,
-                                `host` TEXT NOT NULL,
-                                `agentPort` INTEGER NOT NULL,
-                                `vlcPort` INTEGER NOT NULL,
-                                `vlcPassword` TEXT NOT NULL,
-                                `macAddress` TEXT NOT NULL,
-                                `isWolEnabled` INTEGER NOT NULL,
-                                `osType` TEXT NOT NULL,
-                                `isDefault` INTEGER NOT NULL,
-                                `authToken` TEXT NOT NULL,
-                                `useHttps` INTEGER NOT NULL,
-                                `role` TEXT NOT NULL,
-                                `subnetPrefixLength` INTEGER NOT NULL DEFAULT 24,
-                                `serverId` TEXT NOT NULL DEFAULT ''
-                            )
-                            """.trimIndent()
-                        )
-                    }
-
-                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
-                })
-                .build()
-        )
-        openHelper.writableDatabase.use { v6Db ->
-            v6Db.execSQL(
-                """
-                INSERT INTO `pc_profiles` (
-                    `id`, `name`, `host`, `agentPort`, `vlcPort`, `vlcPassword`,
-                    `macAddress`, `isWolEnabled`, `osType`, `isDefault`,
-                    `authToken`, `useHttps`, `role`, `subnetPrefixLength`, `serverId`
-                ) VALUES (
-                    9, 'Office Rig', '10.0.5.50', 5000, 8080, 'pw',
-                    'AA:BB:CC:DD:EE:11', 1, 'WINDOWS', 1,
-                    'tok_v6', 1, 'admin', 24, 'srv-v6-99'
-                )
-                """.trimIndent()
-            )
-        }
-
-        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_6_7)
-            .allowMainThreadQueries()
-            .build()
-
-        try {
-            val allProfiles = kotlinx.coroutines.runBlocking {
-                migratedDb.pcProfileDao().getAllProfiles().first()
-            }
-            assertEquals(1, allProfiles.size)
-            val row = allProfiles.first()
-            assertEquals(9L, row.id)
-            assertEquals("Office Rig", row.name)
-            assertEquals("srv-v6-99", row.serverId)
-            assertEquals("", row.discoveryKey)
-        } finally {
-            migratedDb.close()
-            context.deleteDatabase(dbName)
-        }
-    }
-
-    @Test
-    fun testProfileBackupUtilRoundtripAndLegacyDefault() {
+    fun testProfileBackupUtilRoundtripAndDefaults() {
         val original = listOf(
             PcProfile(
                 name = "Workstation",
@@ -434,48 +196,38 @@ class DiscoveryTest {
         assertEquals(22, parsed[0].subnetPrefixLength)
         assertEquals("tok_123", parsed[0].authToken)
 
-        val legacyJson = """
+        val minimalJson = """
             {
               "app": "Lazy Ass",
               "version": 1,
               "profiles": [
                 {
-                  "name": "Legacy HTPC",
+                  "name": "Minimal HTPC",
                   "host": "192.168.1.99",
                   "agentPort": 5000,
                   "vlcPort": 8080,
                   "osType": "LINUX",
-                  "authToken": "old_tok",
-                  "isE2eeEnabled": true,
-                  "encryptionKey": "ignored_key",
+                  "authToken": "tok_min",
                   "useHttps": true
                 }
               ]
             }
         """.trimIndent()
-        val parsedLegacy = ProfileBackupUtil.parseFromJson(legacyJson).getOrThrow()
-        assertEquals(1, parsedLegacy.size)
-        assertEquals(24, parsedLegacy[0].subnetPrefixLength)
-        assertEquals("Legacy HTPC", parsedLegacy[0].name)
-        assertEquals(OsType.LINUX, parsedLegacy[0].osType)
-        assertEquals("", parsedLegacy[0].serverId)
-        assertEquals("", parsedLegacy[0].discoveryKey)
+        val parsedMinimal = ProfileBackupUtil.parseFromJson(minimalJson).getOrThrow()
+        assertEquals(1, parsedMinimal.size)
+        assertEquals(24, parsedMinimal[0].subnetPrefixLength)
+        assertEquals("Minimal HTPC", parsedMinimal[0].name)
+        assertEquals(OsType.LINUX, parsedMinimal[0].osType)
+        assertEquals("", parsedMinimal[0].serverId)
+        assertEquals("", parsedMinimal[0].discoveryKey)
 
-        // serverId & discoveryKey round-trip + snake_case fallback in backup JSON
+        // serverId & discoveryKey round-trip in backup JSON
         val dKey = "abcdef0123456789".repeat(4)
         val withIds = listOf(original.first().copy(serverId = "srv-uuid-roundtrip", discoveryKey = dKey))
         val exportedWithIds = ProfileBackupUtil.exportToJson(withIds)
         val parsedWithIds = ProfileBackupUtil.parseFromJson(exportedWithIds).getOrThrow()
         assertEquals("srv-uuid-roundtrip", parsedWithIds.first().serverId)
         assertEquals(dKey, parsedWithIds.first().discoveryKey)
-
-        val snakeCaseBackup = legacyJson.replace(
-            "\"useHttps\": true",
-            "\"useHttps\": true,\n                  \"server_id\": \"srv-snake-case\",\n                  \"discovery_key\": \"$dKey\""
-        )
-        val parsedSnake = ProfileBackupUtil.parseFromJson(snakeCaseBackup).getOrThrow()
-        assertEquals("srv-snake-case", parsedSnake.first().serverId)
-        assertEquals(dKey, parsedSnake.first().discoveryKey)
     }
 
     @Test

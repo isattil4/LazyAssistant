@@ -225,7 +225,7 @@ internal fun AboutSettingsSection(
             )
         }
 
-        if (isVersionMismatch && serverVer != null) {
+        if (isVersionMismatch) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

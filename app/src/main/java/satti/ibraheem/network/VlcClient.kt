@@ -42,7 +42,7 @@ class VlcClient(
         ) { response, elapsed ->
             val body = response.body?.string()
             if (!body.isNullOrBlank()) {
-                parseVlcStatusJson(body, elapsed)
+                VlcJsonParser.parseVlcStatusJson(body, elapsed)
             } else {
                 VlcStatus(isConnected = true, latencyMs = elapsed)
             }
@@ -108,7 +108,7 @@ class VlcClient(
         ) { response, _ ->
             val body = response.body?.string()
             if (!body.isNullOrBlank()) {
-                parseVlcStatusJson(body)
+                VlcJsonParser.parseVlcStatusJson(body)
             } else {
                 VlcStatus(isConnected = true)
             }
@@ -150,7 +150,7 @@ class VlcClient(
         path = "/vlc/events",
         deviceId = deviceId,
         deviceName = deviceName,
-        parseData = { rawData -> parseVlcStatusJson(rawData) },
+        parseData = { rawData -> VlcJsonParser.parseVlcStatusJson(rawData) },
         onFailure = { errMsg ->
             VlcStatus(
                 isConnected = false,
@@ -260,7 +260,7 @@ class VlcClient(
             deviceName = deviceName
         ) { response, _ ->
             val body = response.body?.string().orEmpty()
-            parseMediaBrowseJson(body)
+            VlcJsonParser.parseMediaBrowseJson(body)
         }
     }
 
@@ -324,16 +324,10 @@ class VlcClient(
         ) { response ->
             val body = response.body?.string()
             if (!body.isNullOrBlank()) {
-                parseVlcStatusJson(body)
+                VlcJsonParser.parseVlcStatusJson(body)
             } else {
                 VlcStatus(isConnected = true)
             }
         }
     }
-
-    internal fun parseVlcStatusJson(jsonString: String, latencyMs: Long? = null): VlcStatus =
-        VlcJsonParser.parseVlcStatusJson(jsonString, latencyMs)
-
-    internal fun parseMediaBrowseJson(jsonString: String): VlcMediaBrowseResult =
-        VlcJsonParser.parseMediaBrowseJson(jsonString)
 }
