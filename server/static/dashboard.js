@@ -357,6 +357,7 @@ function renderUpdateSection(updates) {
     if (dlLink) {
       if (avail.artifact_url) {
         dlLink.href = avail.artifact_url;
+        dlLink.textContent = avail.platform_key === 'win-x64' ? 'Download Installer (.exe)' : 'Download Update';
         dlLink.style.display = 'inline-flex';
       } else {
         dlLink.style.display = 'none';

@@ -462,4 +462,37 @@ class AppUpdateFeatureTest {
         composeRule.waitForIdle()
         assertEquals(1, appUpdateClicks)
     }
+
+    @Test
+    fun viewReleaseUrls_resolveToApkOnAppEvenFromTagOrWindowsExeUrls() {
+        assertEquals(
+            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+            satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                rawUrl = "https://github.com/isattil4/LazyAssistant_Updates/releases/tag/v1.0.9",
+                versionName = "1.0.9"
+            )
+        )
+        assertEquals(
+            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+            satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                rawUrl = "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistantSetup.exe",
+                versionName = "1.0.9"
+            )
+        )
+
+        val parsedCompanion = satti.ibraheem.network.CompanionJsonParser.parseCompanionUpdateInfo(
+            org.json.JSONObject(
+                """{
+                    "version": "1.0.9",
+                    "channel": "stable",
+                    "url": "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistantSetup.exe",
+                    "android_url": "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk"
+                }"""
+            )
+        )
+        assertEquals(
+            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+            parsedCompanion?.url
+        )
+    }
 }

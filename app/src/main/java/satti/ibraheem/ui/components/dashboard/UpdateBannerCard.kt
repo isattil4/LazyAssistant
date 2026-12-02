@@ -78,10 +78,12 @@ fun UpdateBannerCard(
         ?: companionUpdate?.releaseNotes?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.dashboard_update_default_notes))
 
-    val targetUrl = (appUpdate?.url?.takeIf { it.startsWith("https://", ignoreCase = true) }
-        ?: companionUpdate?.url?.takeIf {
-            it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
-        })
+    val targetUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+        rawUrl = appUpdate?.url?.takeIf { it.isNotBlank() } ?: companionUpdate?.url,
+        versionName = appUpdate?.versionName?.takeIf { it.isNotBlank() } ?: companionUpdate?.version,
+        allowHttp = appUpdate == null,
+        fallbackToDefaultWhenBlank = true
+    )
 
     Card(
         modifier = modifier

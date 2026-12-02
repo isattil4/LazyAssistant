@@ -28,11 +28,14 @@ from server.config import (
 # (or override via LAZY_ASSISTANT_UPDATE_URL / LAZY_ASSISTANT_UPDATE_PUBKEY / settings.json).
 DEFAULT_UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/isattil4/LazyAssistant_Updates/main/latest.json"
 DEFAULT_UPDATE_PUBLIC_KEY_B64 = "Js1Au2lDjquldU9+N+42EcIvchEEax2cNjuSuUuuHiw="
+DEFAULT_RELEASES_REPO_URL = "https://github.com/isattil4/LazyAssistant_Updates"
 
 DEFAULT_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 4.0
 VALID_CHANNELS = ("stable", "beta")
 VALID_POLICIES = ("notify", "manual")
+
+_GITHUB_REPO_RE = re.compile(r"^(https://github\.com/[^/]+/[^/]+)(?:/.*)?$", re.IGNORECASE)
 
 _SEMVER_RE = re.compile(
     r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"
@@ -285,6 +288,52 @@ def get_platform_artifact_key():
     return "linux-x64"
 
 
+def _resolve_release_asset_url(raw_url, version, extension, asset_filename, error_label):
+    """Resolve a signed manifest URL to a direct HTTPS binary asset URL when hosted on GitHub."""
+    cleaned = str(raw_url or "").strip()
+    if cleaned and not cleaned.lower().startswith("https://"):
+        raise ValueError(f"{error_label} must use HTTPS")
+    clean_ver = str(version or "").strip().lstrip("vV")
+    path_only = cleaned.split("?", 1)[0].split("#", 1)[0]
+    if path_only.lower().endswith(extension):
+        return cleaned
+    if clean_ver:
+        other_ext = ".apk" if extension == ".exe" else ".exe"
+        match = _GITHUB_REPO_RE.match(path_only)
+        if match:
+            repo_base = match.group(1)
+            if (
+                repo_base.lower() == DEFAULT_RELEASES_REPO_URL.lower()
+                or "/releases/" in path_only.lower()
+                or path_only.lower().endswith(other_ext)
+            ):
+                return f"{repo_base}/releases/download/v{clean_ver}/{asset_filename}"
+        if not cleaned or path_only.lower().endswith(other_ext):
+            return f"{DEFAULT_RELEASES_REPO_URL}/releases/download/v{clean_ver}/{asset_filename}"
+    return cleaned
+
+
+def _resolve_windows_exe_url(raw_url, version):
+    return _resolve_release_asset_url(
+        raw_url=raw_url,
+        version=version,
+        extension=".exe",
+        asset_filename="LazyAssistantSetup.exe",
+        error_label="Artifact download URL",
+    )
+
+
+def _resolve_android_apk_url(raw_url, version):
+    clean_ver = str(version or "").strip().lstrip("vV")
+    return _resolve_release_asset_url(
+        raw_url=raw_url,
+        version=clean_ver,
+        extension=".apk",
+        asset_filename=f"LazyAssistant-v{clean_ver}.apk" if clean_ver else "LazyAssistant.apk",
+        error_label="Android download URL",
+    )
+
+
 class UpdateChecker:
     """Thread-safe signed release manifest checker with periodic background checks and offline tolerance."""
 
@@ -381,13 +430,16 @@ class UpdateChecker:
             if not self._available_update:
                 return None
             avail = self._available_update
+            android_url = avail.get("android_url") or ""
             return {
                 "version": avail["version"],
                 "channel": avail["channel"],
                 "published_at": avail.get("published_at", ""),
                 "release_notes": avail.get("release_notes", ""),
                 "min_android_version_code": avail.get("min_android_version_code"),
-                "url": avail.get("artifact_url", ""),
+                "url": android_url or avail.get("artifact_url", ""),
+                "android_url": android_url,
+                "exe_url": avail.get("artifact_url", "") if avail.get("platform_key") == "win-x64" else "",
             }
 
     def check_for_updates(self, force=False, timeout=DEFAULT_REQUEST_TIMEOUT_SECONDS, fetcher=None):
@@ -473,12 +525,16 @@ class UpdateChecker:
                 self._error = None
             return self.get_status()
 
+        plat_key = get_platform_artifact_key()
         artifacts = manifest.get("artifacts")
         if not isinstance(artifacts, dict):
-            raise ValueError("Update manifest missing 'artifacts' object")
+            if plat_key != "win-x64":
+                raise ValueError("Update manifest missing 'artifacts' object")
+            artifacts = {}
 
-        plat_key = get_platform_artifact_key()
         artifact = artifacts.get(plat_key)
+        if artifact is None and plat_key == "win-x64":
+            artifact = artifacts.get("windows")
         artifact_url = ""
         artifact_sha256 = ""
         if isinstance(artifact, dict):
@@ -488,6 +544,12 @@ class UpdateChecker:
                 raise ValueError("Artifact download URL must use HTTPS")
             if artifact_sha256 and not re.fullmatch(r"[0-9a-f]{64}", artifact_sha256):
                 raise ValueError("Artifact sha256 must be a 64-char hex digest")
+        if plat_key == "win-x64":
+            artifact_url = _resolve_windows_exe_url(artifact_url, candidate_version)
+
+        android_obj = manifest.get("android") if isinstance(manifest.get("android"), dict) else {}
+        android_ver = str(android_obj.get("versionName", "") or candidate_version).strip()
+        android_url = _resolve_android_apk_url(android_obj.get("url", ""), android_ver)
 
         update_entry = {
             "version": candidate_version,
@@ -499,6 +561,7 @@ class UpdateChecker:
             "platform_key": plat_key,
             "artifact_url": artifact_url,
             "artifact_sha256": artifact_sha256,
+            "android_url": android_url,
         }
         with self._lock:
             self._status = "update_available"

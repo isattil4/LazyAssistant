@@ -146,7 +146,12 @@ internal fun AboutSettingsSection(
                     appUpdate.channel
                 ),
                 releaseNotes = appUpdate.releaseNotes,
-                releaseUrl = appUpdate.url.trim().takeIf { it.startsWith("https://", ignoreCase = true) },
+                releaseUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                    rawUrl = appUpdate.url,
+                    versionName = appUpdate.versionName,
+                    allowHttp = false,
+                    fallbackToDefaultWhenBlank = true
+                ),
                 bannerTestTag = "about_app_update_banner",
                 buttonTestTag = "about_app_view_release_button"
             )
@@ -209,10 +214,12 @@ internal fun AboutSettingsSection(
                 ),
                 releaseNotes = availableUpdate.releaseNotes,
                 warningText = minBuild?.let { stringResource(R.string.about_requires_android_build, it) },
-                releaseUrl = availableUpdate.url.trim().takeIf {
-                    it.startsWith("https://", ignoreCase = true) ||
-                        it.startsWith("http://", ignoreCase = true)
-                },
+                releaseUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                    rawUrl = availableUpdate.url,
+                    versionName = availableUpdate.version,
+                    allowHttp = true,
+                    fallbackToDefaultWhenBlank = false
+                ),
                 bannerTestTag = "about_companion_update_banner",
                 buttonTestTag = "about_view_release_button"
             )

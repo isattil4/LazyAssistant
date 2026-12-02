@@ -2317,6 +2317,51 @@ class ServerIntegrationTests(unittest.TestCase):
             ).get_json()["updates"]
         self.assertEqual(off_resp["status"], "offline")
 
+        # 5. Windows server artifact_url resolves to .exe while mobile summary URL resolves to .apk
+        signed_split = _sign({
+            "version": "1.0.9",
+            "api_version": 1,
+            "min_android_version_code": 9,
+            "channel": "stable",
+            "release_notes": "Split platform binaries.",
+            "artifacts": {
+                "win-x64": {
+                    "url": "https://github.com/isattil4/LazyAssistant_Updates/releases/tag/v1.0.9",
+                    "sha256": good_sha,
+                }
+            },
+            "android": {
+                "versionName": "1.0.9",
+                "versionCode": 9,
+                "url": "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+                "sha256": good_sha,
+            },
+        })
+        with patch.object(server_updates, "get_platform_artifact_key", return_value="win-x64"):
+            with patch.object(
+                server_updates.UpdateChecker,
+                "_fetch_manifest_bytes",
+                return_value=json.dumps(signed_split).encode("utf-8"),
+            ):
+                win_resp = self.client.post(
+                    "/api/web/updates/check",
+                    headers=csrf_headers,
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                ).get_json()["updates"]
+        self.assertEqual(
+            win_resp["available_update"]["artifact_url"],
+            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistantSetup.exe",
+        )
+        mobile_summary = server_updates.update_checker.get_mobile_update_summary()
+        self.assertEqual(
+            mobile_summary["url"],
+            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+        )
+        self.assertEqual(
+            mobile_summary["exe_url"],
+            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistantSetup.exe",
+        )
+
     def test_version_files_consistency_and_bump_script(self):
         import re
         import shutil

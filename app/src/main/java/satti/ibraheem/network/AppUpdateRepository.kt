@@ -8,6 +8,7 @@ import org.json.JSONObject
 import satti.ibraheem.BuildConfig
 import satti.ibraheem.util.CanonicalManifestJson
 import satti.ibraheem.util.Ed25519Verifier
+import satti.ibraheem.util.ReleaseUrlResolver
 import java.io.IOException
 
 data class AppUpdateInfo(
@@ -206,7 +207,17 @@ class AppUpdateRepository(
             .trim()
         val publishedAt = json.optString("published_at", "").trim()
         val rawUrl = androidObj.optString("url", "").trim()
-        val safeUrl = rawUrl.takeIf { it.startsWith("https://", ignoreCase = true) } ?: RELEASES_FALLBACK_URL
+        val resolvedVersion = candidateVerName.ifBlank { json.optString("version", "").trim() }
+        val safeUrl = ReleaseUrlResolver.resolveApkDownloadUrl(
+            rawUrl = rawUrl,
+            versionName = resolvedVersion,
+            allowHttp = false,
+            fallbackToDefaultWhenBlank = true
+        ) ?: if (resolvedVersion.isNotBlank()) {
+            ReleaseUrlResolver.buildDefaultApkUrl(resolvedVersion)
+        } else {
+            RELEASES_FALLBACK_URL
+        }
         val sha256 = androidObj.optString("sha256", "").trim().lowercase()
 
         val hasNewerCode = candidateVerCode > currentVersionCode

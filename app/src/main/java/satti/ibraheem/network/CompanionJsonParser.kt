@@ -193,13 +193,22 @@ internal object CompanionJsonParser {
         val minBuild = if (upd.has("min_android_version_code") && !upd.isNull("min_android_version_code")) {
             upd.optInt("min_android_version_code", -1).takeIf { it > 0 }
         } else null
+        val rawUrl = upd.optString("android_url", "")
+            .ifBlank { upd.optString("url", "") }
+            .trim()
+        val resolvedUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+            rawUrl = rawUrl,
+            versionName = ver,
+            allowHttp = true,
+            fallbackToDefaultWhenBlank = false
+        ).orEmpty()
         return CompanionUpdateInfo(
             version = ver,
             channel = upd.optString("channel", "stable").ifBlank { "stable" },
             publishedAt = upd.optString("published_at", ""),
             releaseNotes = upd.optString("release_notes", ""),
             minAndroidVersionCode = minBuild,
-            url = upd.optString("url", "")
+            url = resolvedUrl
         )
     }
 
