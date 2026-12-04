@@ -38,7 +38,7 @@ def _build_vlc_query(params):
     if not params:
         return ""
     filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
-    return ("?" + urllib.parse.urlencode(filtered)) if filtered else ""
+    return ("?" + urllib.parse.urlencode(filtered, doseq=True, quote_via=urllib.parse.quote)) if filtered else ""
 
 
 def _set_tcp_nodelay(conn):

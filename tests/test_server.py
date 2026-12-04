@@ -1328,7 +1328,7 @@ class ServerIntegrationTests(unittest.TestCase):
                 side_effect=[
                     (initial_with_embedded_sub, 200),
                     (initial_with_embedded_sub, 200),
-                    *([(initial_with_embedded_sub, 200)] * 5),
+                    *([(initial_with_embedded_sub, 200)] * 8),
                     (poll_with_new_sub, 200),
                     (selected_sub_status, 200),
                 ],
@@ -1341,7 +1341,76 @@ class ServerIntegrationTests(unittest.TestCase):
                 )
             self.assertEqual(fb_sub_resp.status_code, 200)
             self.assertEqual(mock_fb_http.call_args_list[1].kwargs["params"]["val"], os.path.realpath(sub_path))
-            self.assertTrue(mock_fb_http.call_args_list[7].kwargs["params"]["val"].startswith("file:///"))
+            self.assertTrue(mock_fb_http.call_args_list[10].kwargs["params"]["val"].startswith("file:///"))
+
+            # VLC query builder must percent-encode spaces as %20 (not '+') and support multi-option params
+            from server.vlc_pool import _build_vlc_query
+
+            q_sub = _build_vlc_query({"command": "addsubtitle", "val": r"C:\My Movies\Arrival (2016).srt"})
+            self.assertIn("My%20Movies", q_sub)
+            self.assertNotIn("+", q_sub)
+            q_multi = _build_vlc_query({
+                "command": "in_play",
+                "input": "file:///C:/My%20Movies/film.mkv",
+                "option": ["sub-file=C:\\My Movies\\sub.srt", "start-time=42"],
+            })
+            self.assertIn("option=sub-file", q_multi)
+            self.assertIn("option=start-time%3D42", q_multi)
+            self.assertNotIn("+", q_multi)
+
+            # Fallback: if addsubtitle fails across all candidates (e.g. VLC 3.x make_uri bug), reload current playlist item with sub-file
+            playlist_with_current = {
+                "ro": "rw",
+                "children": [
+                    {
+                        "type": "node",
+                        "name": "Playlist",
+                        "children": [
+                            {
+                                "type": "leaf",
+                                "id": "5",
+                                "name": "Arrival.mkv",
+                                "uri": "file:///movies/Arrival.mkv",
+                                "current": "current",
+                            }
+                        ],
+                    }
+                ],
+            }
+            paused_before = dict(initial_with_embedded_sub, state="paused", time=125)
+            with patch("server.vlc_media.time.sleep"), patch(
+                "server.vlc._fetch_vlc_http",
+                side_effect=[
+                    (paused_before, 200),
+                    (paused_before, 200),
+                    *([(paused_before, 200)] * 8),
+                    (paused_before, 200),
+                    *([(paused_before, 200)] * 8),
+                    (playlist_with_current, 200),
+                    (poll_with_new_sub, 200),
+                    (poll_with_new_sub, 200),
+                    (selected_sub_status, 200),
+                ],
+            ) as mock_reload_http:
+                reload_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(reload_resp.status_code, 200)
+            in_play_call = mock_reload_http.call_args_list[20]
+            self.assertEqual(in_play_call.kwargs["params"]["command"], "in_play")
+            self.assertEqual(in_play_call.kwargs["params"]["input"], "file:///movies/Arrival.mkv")
+            self.assertEqual(
+                in_play_call.kwargs["params"]["option"],
+                [f"sub-file={os.path.realpath(sub_path)}", "start-time=125"],
+            )
+            self.assertEqual(mock_reload_http.call_args_list[21].kwargs["params"], {"command": "pl_forcepause"})
+            self.assertEqual(
+                mock_reload_http.call_args_list[22].kwargs["params"],
+                {"command": "subtitle_track", "val": "4"},
+            )
 
             # Fail closed with 422 if VLC never adds a new subtitle stream (never claim false success)
             with patch("server.vlc_media.time.sleep"), patch(
