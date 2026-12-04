@@ -115,6 +115,7 @@ class AppUpdateRepository(
             val req = Request.Builder()
                 .url(manifestUrl)
                 .header("Accept", "application/json")
+                .header("Cache-Control", "no-cache")
                 .header("User-Agent", "LazyAssistantAndroid/${BuildConfig.VERSION_NAME}")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -202,6 +203,7 @@ class AppUpdateRepository(
             .trim()
         val candidateVerCode = androidObj.optInt("versionCode", -1)
         val releaseNotes = androidObj.optString("release_notes", "")
+            .ifBlank { androidObj.optString("releaseNotes", "") }
             .ifBlank { json.optString("releaseNotes", "") }
             .ifBlank { json.optString("release_notes", "") }
             .trim()
@@ -220,11 +222,12 @@ class AppUpdateRepository(
         }
         val sha256 = androidObj.optString("sha256", "").trim().lowercase()
 
-        val hasNewerCode = candidateVerCode > currentVersionCode
         val hasNewerSemver = candidateVerName.isNotEmpty() && isNewerSemver(candidateVerName, currentVersionName)
         val isUpdateAvailable = when {
-            candidateVerCode > 0 -> hasNewerCode
-            else -> hasNewerSemver
+            candidateVerCode > currentVersionCode -> true
+            candidateVerCode == currentVersionCode -> hasNewerSemver
+            candidateVerCode <= 0 -> hasNewerSemver
+            else -> false
         }
         if (!isUpdateAvailable) {
             return AppUpdateCheckResult.UpToDate(currentVersionName)

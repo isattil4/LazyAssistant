@@ -55,6 +55,9 @@ internal fun buildDiagnosticsSummary(state: LazyAssUiState): String {
         appendLine("PC Companion: $pcLine")
         state.companionApiVersion?.let { appendLine("API Version: v$it") }
         appendLine("VLC Status: ${if (state.isVlcOnline) "Connected" else "Offline"}")
+        state.appUpdateAvailable?.let { upd ->
+            appendLine("App Update Available: v${upd.versionName} (${upd.channel})")
+        }
         state.companionUpdateAvailable?.let { upd ->
             appendLine("PC Update Available: v${upd.version} (${upd.channel})")
         }

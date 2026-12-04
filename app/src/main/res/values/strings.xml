@@ -72,6 +72,8 @@
     <string name="about_check_pc_update">Check for PC Update</string>
     <string name="about_checking_app_updates">Checking App Updates...</string>
     <string name="about_check_app_update">Check for App Update</string>
+    <string name="about_check_app_update_hint">Checks signed releases directly without needing your PC server.</string>
+    <string name="about_app_last_checked">Last checked independently: %1$s</string>
     <string name="about_check_update_connect_hint">Connect to your PC companion to check for server updates.</string>
     <string name="about_check_update_admin_hint">Admin role required to trigger a PC companion update check.</string>
     <string name="about_copy_diagnostics">Copy Version &amp; Diagnostics</string>

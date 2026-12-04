@@ -252,9 +252,10 @@ object NetworkClientProvider {
     /** Standard system-CA-verified HTTPS client for external URLs (never uses LAN TOFU trust). */
     val publicHttpsClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(4500, TimeUnit.MILLISECONDS)
-            .writeTimeout(3000, TimeUnit.MILLISECONDS)
+            .connectTimeout(8000, TimeUnit.MILLISECONDS)
+            .readTimeout(10000, TimeUnit.MILLISECONDS)
+            .writeTimeout(5000, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 }

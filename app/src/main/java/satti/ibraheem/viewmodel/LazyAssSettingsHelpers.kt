@@ -6,6 +6,7 @@ import satti.ibraheem.BuildConfig
 import satti.ibraheem.data.UserSettings
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.DashboardControlElement
+import satti.ibraheem.network.AppUpdateRepository
 import satti.ibraheem.util.AppLogger
 
 internal fun applyObservedSettings(
@@ -19,7 +20,9 @@ internal fun applyObservedSettings(
     AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
     val targetSimulated = demoSessionOverride ?: settings.demoModeUserExplicitlyEnabled
     val cachedAppUpdate = settings.cachedAppUpdate?.takeIf {
-        it.versionCode > BuildConfig.VERSION_CODE
+        it.versionCode > BuildConfig.VERSION_CODE ||
+            (it.versionCode == BuildConfig.VERSION_CODE &&
+                AppUpdateRepository.isNewerSemver(it.versionName, BuildConfig.VERSION_NAME))
     }
     uiState.update { current ->
         current.copy(
@@ -44,6 +47,7 @@ internal fun applyObservedSettings(
             isDebugMode = settings.isDebugMode,
             logLevel = settings.logLevel,
             volumeKeysControlRemote = settings.volumeKeysControlRemote,
+            lastAppUpdateCheckMs = maxOf(current.lastAppUpdateCheckMs, settings.lastAppUpdateCheckMs),
             dismissedAppUpdateCode = settings.dismissedAppUpdateCode,
             dismissedCompanionUpdateVersion = settings.dismissedCompanionUpdateVersion,
             appUpdateAvailable = current.appUpdateAvailable ?: cachedAppUpdate

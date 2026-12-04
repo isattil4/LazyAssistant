@@ -3,6 +3,7 @@ package satti.ibraheem.ui.components.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -154,6 +155,79 @@ internal fun AboutSettingsSection(
             )
         }
 
+        OutlinedButton(
+            onClick = onCheckAppUpdate,
+            enabled = !state.isCheckingAppUpdate,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("about_check_app_update_button")
+        ) {
+            if (state.isCheckingAppUpdate) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = PulseCyan
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.SystemUpdateAlt,
+                    contentDescription = null,
+                    tint = PulseCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (state.isCheckingAppUpdate) {
+                    stringResource(R.string.about_checking_app_updates)
+                } else {
+                    stringResource(R.string.about_check_app_update)
+                },
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+
+        val appStatusNote = state.lastAppUpdateCheckStatus
+        if (!appStatusNote.isNullOrBlank()) {
+            Text(
+                text = appStatusNote,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_status")
+            )
+        } else if (state.lastAppUpdateCheckMs > 0L) {
+            val relativeTime = DateUtils.getRelativeTimeSpanString(
+                state.lastAppUpdateCheckMs,
+                System.currentTimeMillis(),
+                DateUtils.MINUTE_IN_MILLIS
+            ).toString()
+            Text(
+                text = stringResource(R.string.about_app_last_checked, relativeTime),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_status")
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.about_check_app_update_hint),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextMutedDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_hint")
+            )
+        }
+
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         val serverVer = state.companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
@@ -255,8 +329,6 @@ internal fun AboutSettingsSection(
             }
         }
 
-        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
-
         val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
         val canCheckUpdate = !state.isCheckingCompanionUpdate &&
             (state.isSimulatedMode || (state.isCompanionOnline && isAdmin))
@@ -324,55 +396,7 @@ internal fun AboutSettingsSection(
             )
         }
 
-        OutlinedButton(
-            onClick = onCheckAppUpdate,
-            enabled = !state.isCheckingAppUpdate,
-            shape = RoundedCornerShape(10.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("about_check_app_update_button")
-        ) {
-            if (state.isCheckingAppUpdate) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = PulseCyan
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.SystemUpdateAlt,
-                    contentDescription = null,
-                    tint = PulseCyan,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = if (state.isCheckingAppUpdate) {
-                    stringResource(R.string.about_checking_app_updates)
-                } else {
-                    stringResource(R.string.about_check_app_update)
-                },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = TextPrimaryDark,
-                    fontWeight = FontWeight.SemiBold
-                )
-            )
-        }
-
-        val appStatusNote = state.lastAppUpdateCheckStatus
-        if (!appStatusNote.isNullOrBlank()) {
-            Text(
-                text = appStatusNote,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = TextSecondaryDark,
-                    fontSize = 11.sp
-                ),
-                modifier = Modifier.testTag("about_check_app_update_status")
-            )
-        }
+        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         val diagnosticsLabel = stringResource(R.string.about_diagnostics_label)
         val diagnosticsCopiedMsg = stringResource(R.string.about_diagnostics_copied)

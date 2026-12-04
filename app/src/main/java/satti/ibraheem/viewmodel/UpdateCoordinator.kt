@@ -62,6 +62,7 @@ internal class UpdateCoordinator(
         if (uiState.value.isSimulatedMode || uiState.value.isCheckingAppUpdate) return
         val now = clockMs()
         val settings = prefsRepo.getSettings()
+        if (settings.demoModeUserExplicitlyEnabled) return
         val elapsedSinceSuccess = now - settings.lastAppUpdateCheckMs
         val elapsedSinceFailure = now - lastFailureRetryAtMs
         if (elapsedSinceSuccess >= PERIODIC_CHECK_INTERVAL_MS &&
@@ -109,13 +110,15 @@ internal class UpdateCoordinator(
             ) {
                 is AppUpdateCheckResult.UpdateAvailable -> {
                     val upd = result.update
-                    prefsRepo.saveAppUpdateCheckResult(clockMs(), upd)
+                    val checkedAtMs = clockMs()
+                    prefsRepo.saveAppUpdateCheckResult(checkedAtMs, upd)
                     lastFailureRetryAtMs = 0L
                     val msg = "App update ready: v${upd.versionName}"
                     uiState.update {
                         it.copy(
                             isCheckingAppUpdate = false,
                             appUpdateAvailable = upd,
+                            lastAppUpdateCheckMs = checkedAtMs,
                             lastAppUpdateCheckStatus = msg
                         )
                     }
@@ -126,13 +129,15 @@ internal class UpdateCoordinator(
                 }
 
                 is AppUpdateCheckResult.UpToDate -> {
-                    prefsRepo.saveAppUpdateCheckResult(clockMs(), null)
+                    val checkedAtMs = clockMs()
+                    prefsRepo.saveAppUpdateCheckResult(checkedAtMs, null)
                     lastFailureRetryAtMs = 0L
                     val msg = "Android app is up to date"
                     uiState.update {
                         it.copy(
                             isCheckingAppUpdate = false,
                             appUpdateAvailable = null,
+                            lastAppUpdateCheckMs = checkedAtMs,
                             lastAppUpdateCheckStatus = if (isManual) msg else it.lastAppUpdateCheckStatus
                         )
                     }

@@ -42,6 +42,7 @@ data class LazyAssUiState(
     val appUpdateAvailable: AppUpdateInfo? = null,
     val isCheckingAppUpdate: Boolean = false,
     val lastAppUpdateCheckStatus: String? = null,
+    val lastAppUpdateCheckMs: Long = 0L,
     val dismissedAppUpdateCode: Int = 0,
     val dismissedCompanionUpdateVersion: String = "",
     val isVlcOnline: Boolean = false,

@@ -3,6 +3,8 @@ package satti.ibraheem
 import android.app.Application
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -218,6 +220,14 @@ class AppUpdateFeatureTest {
         val upToDateRes = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 99, currentVersionName = "1.0.9")
         assertTrue(upToDateRes is AppUpdateCheckResult.UpToDate)
 
+        // Same versionCode with newer semver versionName -> UpdateAvailable
+        val sameCodeNewerSemver = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 99, currentVersionName = "1.0.8")
+        assertTrue(sameCodeNewerSemver is AppUpdateCheckResult.UpdateAvailable)
+
+        // Higher local versionCode -> strictly UpToDate (no downgrade)
+        val higherLocalCode = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 100, currentVersionName = "1.0.8")
+        assertTrue(higherLocalCode is AppUpdateCheckResult.UpToDate)
+
         // Tampered manifest -> signature failure Error
         val tamperedJson = signedJson.replace("1.0.9", "9.9.9")
         val tamperedRes = repo.verifyAndEvaluateManifest(tamperedJson, currentVersionCode = 4, currentVersionName = "1.0.4")
@@ -301,6 +311,7 @@ class AppUpdateFeatureTest {
 
             assertEquals(1, fetchCount)
             assertNotNull(uiState.value.appUpdateAvailable)
+            assertEquals(fakeNow, uiState.value.lastAppUpdateCheckMs)
             assertTrue(uiState.value.showDashboardUpdateBanner)
             assertTrue(uiState.value.hasAvailableUpdateBadge)
 
@@ -494,5 +505,53 @@ class AppUpdateFeatureTest {
             "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
             parsedCompanion?.url
         )
+    }
+
+    @Test
+    fun settingsDialog_appUpdateCheckWorksIndependentlyWhenServerIsDisconnected() {
+        var appUpdateClicks = 0
+        composeRule.setContent {
+            LazyAssTheme {
+                SettingsDialog(
+                    state = LazyAssUiState(
+                        selectedProfile = null,
+                        isCompanionOnline = false
+                    ),
+                    isDarkTheme = true,
+                    actions = SettingsActions(
+                        onSetThemeMode = {},
+                        onSetAmoledDark = {},
+                        onSetHapticEnabled = {},
+                        onSetHapticIntensity = {},
+                        onSetHapticOnButtons = {},
+                        onSetHapticOnSliders = {},
+                        onSetHapticOnPowerActions = {},
+                        onTestHaptic = {},
+                        onSetAutoHeartbeat = {},
+                        onSetHeartbeatInterval = {},
+                        onSetVlcSeekSeconds = {},
+                        onToggleSimulator = {},
+                        onCheckAppUpdate = { appUpdateClicks++ }
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("System").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("about_check_app_update_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("about_check_app_update_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, appUpdateClicks)
+
+        composeRule.onNodeWithTag("about_check_update_button")
+            .performScrollTo()
+            .assertIsNotEnabled()
     }
 }
