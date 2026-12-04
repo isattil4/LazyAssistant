@@ -79,7 +79,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
 import satti.ibraheem.viewmodel.LazyAssUiState
 
-private enum class SettingsCategory(@StringRes val labelRes: Int) {
+private enum class SettingsCategory(@param:StringRes val labelRes: Int) {
     ALL(R.string.settings_cat_all),
     THEME(R.string.settings_cat_theme),
     CONTROLS(R.string.settings_cat_controls),

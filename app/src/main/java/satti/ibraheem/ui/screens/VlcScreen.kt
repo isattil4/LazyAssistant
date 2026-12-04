@@ -290,6 +290,7 @@ fun VlcScreen(
     VlcMediaBrowserSheet(
         show = showMediaBrowserSheet,
         browse = state.vlcMediaBrowse,
+        vlc = vlc,
         isLoading = state.isBrowsingVlcMedia,
         onDismiss = { showMediaBrowserSheet = false },
         onBrowse = actions.onBrowseMedia,

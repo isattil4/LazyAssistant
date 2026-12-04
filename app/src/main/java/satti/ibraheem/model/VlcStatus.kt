@@ -28,7 +28,21 @@ data class VlcTrackInfo(
     val isSelected: Boolean = false,
     val language: String = "",
     val codec: String = ""
-)
+) {
+    val isGenericLabel: Boolean
+        get() = name.startsWith("Stream ", ignoreCase = true) ||
+            (codec.isNotBlank() && name.equals(codec, ignoreCase = true))
+
+    fun matchesSubtitleName(subtitleFilename: String): Boolean {
+        val trimmed = subtitleFilename.trim()
+        if (trimmed.isBlank()) return false
+        val stem = trimmed.substringBeforeLast('.')
+        return name.equals(trimmed, ignoreCase = true) ||
+            name.contains(trimmed, ignoreCase = true) ||
+            trimmed.contains(name, ignoreCase = true) ||
+            (stem.isNotBlank() && name.contains(stem, ignoreCase = true))
+    }
+}
 
 data class VlcPlaylistItem(
     val id: String,
@@ -179,6 +193,7 @@ data class VlcStatus(
     val vlcInstanceCount: Int = 0,
     val vlcInstanceWarning: String? = null,
     val vlcPort: Int? = null,
+    val activeExternalSubtitle: String = "",
     val isSseTransportError: Boolean = false,
     val errorMessage: String? = null
 ) {
@@ -213,7 +228,43 @@ data class VlcStatus(
             return hasMeaningfulTitle || filename.isNotBlank() || lengthSeconds > 0L
         }
 
+    val activeSubtitleTrack: VlcTrackInfo?
+        get() = if (currentSubtitleTrackId == -1) {
+            null
+        } else {
+            subtitleTracks.firstOrNull { it.id == currentSubtitleTrackId }
+        }
+
+    val activeSubtitleDisplayName: String
+        get() = if (hasActiveMedia && currentSubtitleTrackId != -1) {
+            activeExternalSubtitle.ifBlank { activeSubtitleTrack?.name.orEmpty() }
+        } else {
+            ""
+        }
+
+    fun matchesActiveSubtitle(entryName: String): Boolean {
+        if (!hasActiveMedia || currentSubtitleTrackId == -1) return false
+        if (activeExternalSubtitle.isNotBlank() &&
+            entryName.equals(activeExternalSubtitle, ignoreCase = true)
+        ) {
+            return true
+        }
+        return activeSubtitleTrack?.matchesSubtitleName(entryName) == true
+    }
+
     companion object {
+        private val DEFAULT_ASPECT_VALUES = setOf("", "default", "reset", "none", "0:0")
+
+        fun normalizeAspectRatio(raw: String): String {
+            val trimmed = raw.trim()
+            return if (trimmed.lowercase(Locale.US) in DEFAULT_ASPECT_VALUES) "default" else trimmed
+        }
+
+        fun filenameFromPath(path: String?, fallback: String): String {
+            return path?.substringAfterLast('/')?.substringAfterLast('\\')
+                ?.takeIf { it.isNotBlank() } ?: fallback
+        }
+
         fun percentToRawVolume(percent: Int): Int {
             return ((percent.coerceIn(0, 200) / 100.0) * 256.0).roundToInt().coerceIn(0, 512)
         }
@@ -228,9 +279,9 @@ data class VlcStatus(
             val mins = (seconds % 3600) / 60
             val secs = seconds % 60
             return if (hrs > 0) {
-                String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+                String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
             } else {
-                String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+                String.format(Locale.US, "%02d:%02d", mins, secs)
             }
         }
     }

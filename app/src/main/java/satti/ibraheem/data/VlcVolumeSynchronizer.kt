@@ -84,6 +84,8 @@ internal class VlcVolumeSynchronizer(
         }
     }
 
+    fun isDispatchPending(): Boolean = dispatchedSeq.get() != completedSeq.get()
+
     fun shouldKeepPendingVolume(incoming: VlcStatus): Boolean {
         if (!incoming.isConnected) return false
         if (dispatchedSeq.get() != completedSeq.get() || clockMs() < ignoreIncomingVolumeUntilMs) {

@@ -1,220 +1,44 @@
-# VLC HTTP connection pooling, target resolution, runtime track/scale/delay/crop state, and specialized command executors.
-import base64
+# VLC HTTP runtime track/scale/delay/crop state tracking and specialized command executors.
 import http.client
-import json
-import queue
-import socket
+import re
 import threading
 import time
-import urllib.parse
 
-from server.config import runtime_state
-
-_VLC_POOL_LOCK = threading.Lock()
-_VLC_CONN_POOLS = {}
-_VLC_POOL_MAX_PER_PORT = 4
+from server.vlc_pool import (  # noqa: F401
+    _VLC_CONN_POOLS,
+    _VLC_POOL_LOCK,
+    _VLC_POOL_MAX_PER_PORT,
+    _borrow_vlc_conn,
+    _build_vlc_headers,
+    _build_vlc_query,
+    _close_quiet,
+    _execute_pooled_vlc_request,
+    _fetch_vlc_binary,
+    _fetch_vlc_http,
+    _proxy_to_vlc,
+    _resolve_vlc_target,
+    _return_vlc_conn,
+    _send_on_conn,
+    _set_tcp_nodelay,
+)
 
 _vlc_runtime_lock = threading.Lock()
 _vlc_runtime_state = {}
 _CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
+_STREAM_KEY_RE = re.compile(r"^stream\s*(\d+)$", re.IGNORECASE)
 
 
-def _resolve_vlc_target(port=None, password=None):
-    default_port, default_pass = runtime_state.get_vlc_config()
-
-    raw_port = port if port is not None else default_port
-    try:
-        vlc_port = max(1, min(65535, int(raw_port)))
-    except Exception:
-        vlc_port = default_port or 8080
-
-    vlc_pass = str(password) if password is not None else default_pass
-    return vlc_port, str(vlc_pass or "")
+def _clamp_delay_ms(ms_val):
+    return max(-10000, min(10000, int(ms_val)))
 
 
-def _set_tcp_nodelay(conn):
-    sock = getattr(conn, "sock", None)
-    if sock is not None:
-        try:
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except Exception:
-            pass
+def _clamp_sub_scale(scale_val):
+    return max(10, min(500, int(scale_val)))
 
 
-def _borrow_vlc_conn(vlc_port):
-    port_key = int(vlc_port)
-    with _VLC_POOL_LOCK:
-        q = _VLC_CONN_POOLS.get(port_key)
-        if q is not None:
-            try:
-                return q.get_nowait()
-            except queue.Empty:
-                pass
-    return http.client.HTTPConnection("127.0.0.1", port_key, timeout=3.5)
-
-
-def _return_vlc_conn(vlc_port, conn):
-    port_key = int(vlc_port)
-    with _VLC_POOL_LOCK:
-        q = _VLC_CONN_POOLS.get(port_key)
-        if q is None:
-            q = queue.LifoQueue(maxsize=_VLC_POOL_MAX_PER_PORT)
-            _VLC_CONN_POOLS[port_key] = q
-        try:
-            q.put_nowait(conn)
-            return
-        except queue.Full:
-            pass
-    try:
-        conn.close()
-    except Exception:
-        pass
-
-
-def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
-    query = ""
-    if params:
-        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
-        if filtered:
-            query = "?" + urllib.parse.urlencode(filtered)
-
-    headers = {"Connection": "keep-alive"}
-    if vlc_pass:
-        auth_bytes = f":{vlc_pass}".encode("utf-8")
-        headers["Authorization"] = f"Basic {base64.b64encode(auth_bytes).decode('ascii')}"
-
-    path = f"/requests/{subpath}{query}"
-    own_conn = conn is None
-
-    def _run_once(active_conn):
-        if getattr(active_conn, "sock", None) is None:
-            active_conn.connect()
-            _set_tcp_nodelay(active_conn)
-        active_conn.request("GET", path, headers=headers)
-        _set_tcp_nodelay(active_conn)
-        resp = active_conn.getresponse()
-        status = resp.status
-        body = resp.read().decode("utf-8", errors="replace")
-        will_close = bool(getattr(resp, "will_close", True))
-        return status, body, will_close
-
-    if not own_conn:
-        try:
-            status, body, _ = _run_once(conn)
-            if status >= 400:
-                return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
-            try:
-                return json.loads(body), status
-            except Exception:
-                return {"raw": body}, status
-        except Exception as e:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-            return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({e})"}, 502
-
-    last_err = None
-    for attempt in range(2):
-        pooled_conn = _borrow_vlc_conn(vlc_port)
-        try:
-            status, body, will_close = _run_once(pooled_conn)
-            if will_close:
-                try:
-                    pooled_conn.close()
-                except Exception:
-                    pass
-            else:
-                _return_vlc_conn(vlc_port, pooled_conn)
-
-            if status >= 400:
-                return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
-            try:
-                return json.loads(body), status
-            except Exception:
-                return {"raw": body}, status
-        except (http.client.HTTPException, OSError) as e:
-            last_err = e
-            try:
-                pooled_conn.close()
-            except Exception:
-                pass
-            if attempt == 0:
-                continue
-        except Exception as e:
-            last_err = e
-            try:
-                pooled_conn.close()
-            except Exception:
-                pass
-            break
-    return {"error": f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({last_err})"}, 502
-
-
-def _proxy_to_vlc(subpath, params=None, port=None, password=None):
-    vlc_port, vlc_pass = _resolve_vlc_target(port=port, password=password)
-    return _fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
-
-
-def _fetch_vlc_binary(subpath="art", params=None, vlc_port=8080, vlc_pass="", max_bytes=5 * 1024 * 1024):
-    query = ""
-    if params:
-        filtered = {k: v for k, v in params.items() if k not in ("vlc_port", "vlc_password")}
-        if filtered:
-            query = "?" + urllib.parse.urlencode(filtered)
-
-    headers = {"Connection": "keep-alive"}
-    if vlc_pass:
-        auth_bytes = f":{vlc_pass}".encode("utf-8")
-        headers["Authorization"] = f"Basic {base64.b64encode(auth_bytes).decode('ascii')}"
-
-    path = f"/{str(subpath).lstrip('/')}{query}"
-    last_err = None
-    for attempt in range(2):
-        pooled_conn = _borrow_vlc_conn(vlc_port)
-        try:
-            if getattr(pooled_conn, "sock", None) is None:
-                pooled_conn.connect()
-                _set_tcp_nodelay(pooled_conn)
-            pooled_conn.request("GET", path, headers=headers)
-            _set_tcp_nodelay(pooled_conn)
-            resp = pooled_conn.getresponse()
-            status = resp.status
-            content_type = resp.getheader("Content-Type") or "image/jpeg"
-            raw_bytes = resp.read(max_bytes + 1)
-            will_close = bool(getattr(resp, "will_close", True))
-            if will_close:
-                try:
-                    pooled_conn.close()
-                except Exception:
-                    pass
-            else:
-                _return_vlc_conn(vlc_port, pooled_conn)
-
-            if status >= 400:
-                return None, f"VLC HTTP {status}", status
-            if len(raw_bytes) > max_bytes:
-                return None, "Artwork exceeds size limit", 413
-            if not raw_bytes:
-                return None, "Empty artwork response", 404
-            return raw_bytes, content_type, status
-        except (http.client.HTTPException, OSError) as e:
-            last_err = e
-            try:
-                pooled_conn.close()
-            except Exception:
-                pass
-            if attempt == 0:
-                continue
-        except Exception as e:
-            last_err = e
-            try:
-                pooled_conn.close()
-            except Exception:
-                pass
-            break
-    return None, f"Cannot reach VLC at 127.0.0.1:{vlc_port} ({last_err})", 502
+def _normalize_aspect_ratio(raw_val):
+    cleaned = str(raw_val or "").strip()
+    return "default" if cleaned.lower() in ("", "default", "reset", "none", "0:0") else cleaned
 
 
 def _vlc_media_key(data):
@@ -256,6 +80,46 @@ def _vlc_stream_signature(data):
     return tuple(sig_items)
 
 
+def _extract_vlc_subtitle_streams(data):
+    """Extract ordered subtitle stream entries from VLC status.json information.category."""
+    if not isinstance(data, dict):
+        return []
+    categories = data.get("information", {}).get("category", {})
+    if not isinstance(categories, dict):
+        return []
+
+    parsed = []
+    for cat_key, cat_val in categories.items():
+        if not isinstance(cat_val, dict):
+            continue
+        match = _STREAM_KEY_RE.match(str(cat_key).strip())
+        if not match or str(cat_val.get("Type", "") or "").strip().lower() != "subtitle":
+            continue
+        stream_num = int(match.group(1))
+        raw_id = cat_val.get("id", cat_val.get("track_id", cat_val.get("es_id")))
+        try:
+            stream_id = int(raw_id) if raw_id is not None and str(raw_id).strip() != "" else stream_num
+        except Exception:
+            stream_id = stream_num
+        selected_raw = str(cat_val.get("selected", cat_val.get("active", "")) or "").strip().lower()
+        parsed.append({
+            "key": cat_key,
+            "stream_num": stream_num,
+            "id": stream_id,
+            "selected": selected_raw in ("true", "yes", "1", "active", "selected"),
+            "description": str(cat_val.get("Description", "") or ""),
+            "language": str(cat_val.get("Language", "") or ""),
+        })
+    parsed.sort(key=lambda item: item["stream_num"])
+    return parsed
+
+
+def _clear_vlc_subtitle_override(vlc_port):
+    """Clear cached subtitle_track runtime override before loading a new external subtitle."""
+    with _vlc_runtime_lock:
+        _get_vlc_runtime_entry(vlc_port)["subtitle_track"] = None
+
+
 def _get_vlc_runtime_entry(vlc_port):
     port_key = int(vlc_port)
     entry = _vlc_runtime_state.get(port_key)
@@ -295,47 +159,33 @@ def _apply_vlc_runtime_state(vlc_port, data):
             _reset_vlc_media_fields_unlocked(entry)
         entry["media_key"] = media_key
 
-        if "audio_track" in data and data["audio_track"] is not None:
-            try:
-                entry["audio_track"] = int(data["audio_track"])
-            except Exception:
-                pass
-        elif entry["audio_track"] is not None:
-            data["audio_track"] = entry["audio_track"]
-
-        if "subtitle_track" in data and data["subtitle_track"] is not None:
-            try:
-                entry["subtitle_track"] = int(data["subtitle_track"])
-            except Exception:
-                pass
-        elif entry["subtitle_track"] is not None:
-            data["subtitle_track"] = entry["subtitle_track"]
+        for key in ("audio_track", "subtitle_track"):
+            if key in data and data[key] is not None:
+                try:
+                    entry[key] = int(data[key])
+                except Exception:
+                    pass
+            elif entry[key] is not None:
+                data[key] = entry[key]
 
         if "sub_text_scale" in data and data["sub_text_scale"] is not None:
             try:
-                entry["sub_text_scale"] = max(10, min(500, int(data["sub_text_scale"])))
+                entry["sub_text_scale"] = _clamp_sub_scale(data["sub_text_scale"])
             except Exception:
                 pass
         else:
             data["sub_text_scale"] = entry["sub_text_scale"]
 
-        if "audiodelay" in data and data["audiodelay"] is not None:
-            try:
-                entry["audio_delay_ms"] = max(-10000, min(10000, int(round(float(data["audiodelay"]) * 1000))))
-            except Exception:
-                pass
-        data["audio_delay_ms"] = int(entry["audio_delay_ms"])
-
-        if "subtitledelay" in data and data["subtitledelay"] is not None:
-            try:
-                entry["subtitle_delay_ms"] = max(-10000, min(10000, int(round(float(data["subtitledelay"]) * 1000))))
-            except Exception:
-                pass
-        data["subtitle_delay_ms"] = int(entry["subtitle_delay_ms"])
+        for wire_key, state_key in (("audiodelay", "audio_delay_ms"), ("subtitledelay", "subtitle_delay_ms")):
+            if wire_key in data and data[wire_key] is not None:
+                try:
+                    entry[state_key] = _clamp_delay_ms(round(float(data[wire_key]) * 1000))
+                except Exception:
+                    pass
+            data[state_key] = int(entry[state_key])
 
         if "aspectratio" in data:
-            raw_ar = str(data.get("aspectratio") or "").strip()
-            entry["aspect_ratio"] = "default" if raw_ar.lower() in ("", "default", "reset", "none", "0:0") else raw_ar
+            entry["aspect_ratio"] = _normalize_aspect_ratio(data.get("aspectratio"))
         data["aspect_ratio"] = entry["aspect_ratio"]
         data["crop_ratio"] = _CROP_CYCLE_LABELS[entry["crop_step"] % len(_CROP_CYCLE_LABELS)]
     return data
@@ -352,45 +202,35 @@ def _record_vlc_command(vlc_port, req_params, data=None):
                 _reset_vlc_media_fields_unlocked(entry)
             entry["media_key"] = media_key
 
-        if cmd == "audio_track" and val is not None:
+        if cmd in ("audio_track", "subtitle_track") and val is not None:
             try:
-                entry["audio_track"] = int(val)
+                entry[cmd] = int(val)
             except Exception:
                 pass
-        elif cmd == "subtitle_track" and val is not None:
+        elif cmd in ("audiodelay", "subdelay") and val is not None:
+            state_key = "audio_delay_ms" if cmd == "audiodelay" else "subtitle_delay_ms"
             try:
-                entry["subtitle_track"] = int(val)
-            except Exception:
-                pass
-        elif cmd == "audiodelay" and val is not None:
-            try:
-                entry["audio_delay_ms"] = max(-10000, min(10000, int(round(float(val) * 1000))))
-            except Exception:
-                pass
-        elif cmd == "subdelay" and val is not None:
-            try:
-                entry["subtitle_delay_ms"] = max(-10000, min(10000, int(round(float(val) * 1000))))
+                entry[state_key] = _clamp_delay_ms(round(float(val) * 1000))
             except Exception:
                 pass
         elif cmd == "aspectratio" and val is not None:
-            raw_ar = str(val).strip()
-            entry["aspect_ratio"] = "default" if raw_ar.lower() in ("", "default", "reset", "none", "0:0") else raw_ar
+            entry["aspect_ratio"] = _normalize_aspect_ratio(val)
         elif cmd == "key" and val is not None:
             val_s = str(val).strip()
             if val_s == "subtitle-text-scale-normal":
                 entry["sub_text_scale"] = 100
             elif val_s == "subtitle-text-scale-up":
-                entry["sub_text_scale"] = min(500, int(entry["sub_text_scale"]) + 10)
+                entry["sub_text_scale"] = _clamp_sub_scale(int(entry["sub_text_scale"]) + 10)
             elif val_s == "subtitle-text-scale-down":
-                entry["sub_text_scale"] = max(10, int(entry["sub_text_scale"]) - 10)
+                entry["sub_text_scale"] = _clamp_sub_scale(int(entry["sub_text_scale"]) - 10)
             elif val_s == "audiodelay-up":
-                entry["audio_delay_ms"] = min(10000, int(entry["audio_delay_ms"]) + 50)
+                entry["audio_delay_ms"] = _clamp_delay_ms(int(entry["audio_delay_ms"]) + 50)
             elif val_s == "audiodelay-down":
-                entry["audio_delay_ms"] = max(-10000, int(entry["audio_delay_ms"]) - 50)
+                entry["audio_delay_ms"] = _clamp_delay_ms(int(entry["audio_delay_ms"]) - 50)
             elif val_s == "subdelay-up":
-                entry["subtitle_delay_ms"] = min(10000, int(entry["subtitle_delay_ms"]) + 50)
+                entry["subtitle_delay_ms"] = _clamp_delay_ms(int(entry["subtitle_delay_ms"]) + 50)
             elif val_s == "subdelay-down":
-                entry["subtitle_delay_ms"] = max(-10000, int(entry["subtitle_delay_ms"]) - 50)
+                entry["subtitle_delay_ms"] = _clamp_delay_ms(int(entry["subtitle_delay_ms"]) - 50)
             elif val_s == "crop":
                 entry["crop_step"] = (int(entry["crop_step"]) + 1) % len(_CROP_CYCLE_LABELS)
         elif cmd == "pl_empty":
@@ -404,8 +244,7 @@ def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
     state_field = "audio_delay_ms" if is_audio else "subtitle_delay_ms"
 
     with _vlc_runtime_lock:
-        entry = _get_vlc_runtime_entry(vlc_port)
-        current_ms = int(entry[state_field])
+        current_ms = int(_get_vlc_runtime_entry(vlc_port)[state_field])
 
     if "delta" in req_params:
         try:
@@ -419,18 +258,16 @@ def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
         except Exception:
             target_ms = 0
 
-    target_ms = max(-10000, min(10000, target_ms))
-    target_sec_str = f"{target_ms / 1000.0:.3f}"
+    target_ms = _clamp_delay_ms(target_ms)
     data, code = _fetch_vlc_http(
         "status.json",
-        params={"command": vlc_cmd, "val": target_sec_str},
+        params={"command": vlc_cmd, "val": f"{target_ms / 1000.0:.3f}"},
         vlc_port=vlc_port,
         vlc_pass=vlc_pass,
     )
     if code < 400:
         with _vlc_runtime_lock:
-            entry = _get_vlc_runtime_entry(vlc_port)
-            entry[state_field] = target_ms
+            _get_vlc_runtime_entry(vlc_port)[state_field] = target_ms
         if isinstance(data, dict):
             _apply_vlc_runtime_state(vlc_port, data)
             data[state_field] = target_ms
@@ -439,7 +276,7 @@ def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
 
 def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
     try:
-        target = max(10, min(500, int(target_percent)))
+        target = _clamp_sub_scale(target_percent)
     except Exception:
         target = 100
 
@@ -448,24 +285,13 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
     def send_with_reconnect(params):
         nonlocal conn
         data_res, status_code = _fetch_vlc_http(
-            "status.json",
-            params=params,
-            vlc_port=vlc_port,
-            vlc_pass=vlc_pass,
-            conn=conn,
+            "status.json", params=params, vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn
         )
         if status_code == 502:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            _close_quiet(conn)
             conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=3.5)
             data_res, status_code = _fetch_vlc_http(
-                "status.json",
-                params=params,
-                vlc_port=vlc_port,
-                vlc_pass=vlc_pass,
-                conn=conn,
+                "status.json", params=params, vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn
             )
         return data_res, status_code
 
@@ -483,15 +309,10 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
                 if code >= 400:
                     break
     finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        _close_quiet(conn)
 
     with _vlc_runtime_lock:
-        entry = _get_vlc_runtime_entry(vlc_port)
-        entry["sub_text_scale"] = target
+        _get_vlc_runtime_entry(vlc_port)["sub_text_scale"] = target
 
     if isinstance(data, dict):
         _apply_vlc_runtime_state(vlc_port, data)
@@ -501,7 +322,7 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
 def _execute_vlc_aspect_ratio(raw_val, vlc_port, vlc_pass):
     """Apply aspect ratio cleanly; VLC requires empty val='' (not 'default') to reset aspect-ratio to Default."""
     val_str = str(raw_val or "").strip()
-    is_default = val_str.lower() in ("", "default", "reset", "none", "0:0")
+    is_default = _normalize_aspect_ratio(val_str) == "default"
     wire_val = "" if is_default else val_str
 
     data, code = _fetch_vlc_http(
@@ -525,12 +346,10 @@ def _execute_vlc_aspect_ratio(raw_val, vlc_port, vlc_pass):
                     if step_code >= 400 or not isinstance(step_data, dict):
                         break
                     data, code = step_data, step_code
-                    reported = str(data.get("aspectratio") or "").strip().lower()
-                    if reported in ("", "default", "0:0"):
+                    if str(data.get("aspectratio") or "").strip().lower() in ("", "default", "0:0"):
                         break
             with _vlc_runtime_lock:
-                entry = _get_vlc_runtime_entry(vlc_port)
-                entry["aspect_ratio"] = "default"
+                _get_vlc_runtime_entry(vlc_port)["aspect_ratio"] = "default"
             _apply_vlc_runtime_state(vlc_port, data)
             data["aspect_ratio"] = "default"
         else:
@@ -543,8 +362,7 @@ def _execute_vlc_crop_reset(vlc_port, vlc_pass):
     """Step VLC's crop hotkey back to index 0 (Default) and synchronize tracked state."""
     total_steps = len(_CROP_CYCLE_LABELS)
     with _vlc_runtime_lock:
-        entry = _get_vlc_runtime_entry(vlc_port)
-        curr_step = int(entry.get("crop_step", 0)) % total_steps
+        curr_step = int(_get_vlc_runtime_entry(vlc_port).get("crop_step", 0)) % total_steps
         steps_needed = (total_steps - curr_step) % total_steps
 
     if steps_needed == 0:
@@ -565,8 +383,7 @@ def _execute_vlc_crop_reset(vlc_port, vlc_pass):
 
     if code < 400:
         with _vlc_runtime_lock:
-            entry = _get_vlc_runtime_entry(vlc_port)
-            entry["crop_step"] = 0
+            _get_vlc_runtime_entry(vlc_port)["crop_step"] = 0
         if isinstance(data, dict):
             _apply_vlc_runtime_state(vlc_port, data)
             data["crop_ratio"] = _CROP_CYCLE_LABELS[0]

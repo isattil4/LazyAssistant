@@ -372,12 +372,23 @@ class VlcTrackSelectorSheetTest {
                     onBrowse = {},
                     onOpenMediaPath = { path, enqueue -> openedFiles.add(path to enqueue) },
                     onOpenStreamUrl = { _, _ -> },
-                    onLoadSubtitlePath = { loadedSubtitles.add(it) }
+                    onLoadSubtitlePath = { loadedSubtitles.add(it) },
+                    vlc = VlcStatus(
+                        isConnected = true,
+                        state = PlaybackState.PLAYING,
+                        title = "Movie",
+                        lengthSeconds = 120L,
+                        subtitleTracks = listOf(VlcTrackInfo(id = 4, name = "Movie.en.srt", isSelected = true)),
+                        currentSubtitleTrackId = 4,
+                        hasReportedSubtitleTrack = true,
+                        activeExternalSubtitle = "Movie.en.srt"
+                    )
                 )
             }
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("vlc_media_active_subtitle_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_media_entry_Movie.mkv").performScrollTo()
         composeRule.onNodeWithTag("vlc_media_type_badge_Movie.mkv", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Video", useUnmergedTree = true).assertIsDisplayed()
@@ -388,7 +399,9 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithTag("vlc_media_entry_Movie.en.srt").performScrollTo()
         composeRule.onNodeWithTag("vlc_media_type_badge_Movie.en.srt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_active_badge_Movie.en.srt", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Subtitle", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active", useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("vlc_media_entry_Queue.m3u8").performScrollTo()
         composeRule.onNodeWithTag("vlc_media_type_badge_Queue.m3u8", useUnmergedTree = true).assertIsDisplayed()

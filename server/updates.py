@@ -1,5 +1,4 @@
 # Signed latest.json release manifest verification, semantic version comparison, and offline-safe background update checker.
-import base64
 import hashlib
 import hmac
 import json
@@ -22,6 +21,15 @@ from server.config import (
     runtime_state,
     save_settings,
 )
+from server.ed25519_pure import (  # noqa: F401
+    _ED25519_B,
+    _ED25519_L,
+    _decode_key_or_sig_bytes,
+    _ed25519_verify_pure,
+    _ed_encode_point,
+    _ed_scalarmult,
+    _load_ed25519_public_bytes,
+)
 
 # Configurable default release feed & embedded Ed25519 verifying key.
 # Distributors shipping public builds should embed their release Ed25519 public key here
@@ -36,7 +44,6 @@ VALID_CHANNELS = ("stable", "beta")
 VALID_POLICIES = ("notify", "manual")
 
 _GITHUB_REPO_RE = re.compile(r"^(https://github\.com/[^/]+/[^/]+)(?:/.*)?$", re.IGNORECASE)
-
 _SEMVER_RE = re.compile(
     r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"
 )
@@ -53,12 +60,10 @@ def parse_semver(version_str):
     pre_raw = match.group(4)
     if not pre_raw:
         return core, None
-    pre_parts = []
-    for part in pre_raw.split("."):
-        if part.isdigit():
-            pre_parts.append((0, int(part)))
-        else:
-            pre_parts.append((1, part.lower()))
+    pre_parts = [
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in pre_raw.split(".")
+    ]
     return core, tuple(pre_parts)
 
 
@@ -68,7 +73,6 @@ def is_newer_version(candidate_version, current_version=SERVER_VERSION):
     curr_core, curr_pre = parse_semver(current_version)
     if cand_core != curr_core:
         return cand_core > curr_core
-    # Equal core: stable release (None) is newer than any pre-release.
     if cand_pre is None and curr_pre is None:
         return False
     if cand_pre is None:
@@ -88,148 +92,6 @@ def canonical_manifest_bytes(manifest_dict):
         if k not in ("signature", "sig")
     }
     return json.dumps(stripped, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-def _decode_key_or_sig_bytes(raw_value):
-    if not raw_value or not isinstance(raw_value, str):
-        return b""
-    cleaned = raw_value.strip()
-    if re.fullmatch(r"[0-9a-fA-F]+", cleaned) and len(cleaned) % 2 == 0:
-        return bytes.fromhex(cleaned)
-    padded = cleaned + "=" * ((4 - len(cleaned) % 4) % 4)
-    try:
-        return base64.b64decode(padded, validate=True)
-    except Exception:
-        return base64.urlsafe_b64decode(padded)
-
-
-_ED25519_P = (1 << 255) - 19
-_ED25519_L = (1 << 252) + 27742317777372353535851937790883648493
-_ED25519_D = (-121665 * pow(121666, -1, _ED25519_P)) % _ED25519_P
-_ED25519_I = pow(2, (_ED25519_P - 1) // 4, _ED25519_P)
-
-
-def _ed_xrecover(y):
-    p = _ED25519_P
-    xx = ((y * y - 1) * pow((_ED25519_D * y * y + 1) % p, -1, p)) % p
-    x = pow(xx, (p + 3) // 8, p)
-    if (x * x - xx) % p != 0:
-        x = (x * _ED25519_I) % p
-    if (x * x - xx) % p != 0:
-        raise ValueError("Invalid Ed25519 point: not on curve")
-    if x % 2 != 0:
-        x = p - x
-    return x
-
-
-_ED25519_BY = (4 * pow(5, -1, _ED25519_P)) % _ED25519_P
-_ED25519_BX = _ed_xrecover(_ED25519_BY)
-_ED25519_B = (_ED25519_BX, _ED25519_BY, 1, (_ED25519_BX * _ED25519_BY) % _ED25519_P)
-_ED25519_ZERO = (0, 1, 1, 0)
-
-
-def _ed_add(pt1, pt2):
-    p = _ED25519_P
-    x1, y1, z1, t1 = pt1
-    x2, y2, z2, t2 = pt2
-    a = ((y1 - x1) * (y2 - x2)) % p
-    b = ((y1 + x1) * (y2 + x2)) % p
-    c = (t1 * 2 * _ED25519_D * t2) % p
-    d = (z1 * 2 * z2) % p
-    e = (b - a) % p
-    f = (d - c) % p
-    g = (d + c) % p
-    h = (b + a) % p
-    return ((e * f) % p, (g * h) % p, (f * g) % p, (e * h) % p)
-
-
-def _ed_scalarmult(pt, e):
-    res = _ED25519_ZERO
-    cur = pt
-    while e > 0:
-        if e & 1:
-            res = _ed_add(res, cur)
-        cur = _ed_add(cur, cur)
-        e >>= 1
-    return res
-
-
-def _ed_encode_point(pt):
-    p = _ED25519_P
-    x, y, z, _ = pt
-    inv_z = pow(z, -1, p)
-    xp = (x * inv_z) % p
-    yp = (y * inv_z) % p
-    bits = yp | ((xp & 1) << 255)
-    return bits.to_bytes(32, "little")
-
-
-def _ed_decode_point(raw_bytes):
-    if len(raw_bytes) != 32:
-        raise ValueError("Invalid Ed25519 point length")
-    p = _ED25519_P
-    bits = int.from_bytes(raw_bytes, "little")
-    y = bits & ((1 << 255) - 1)
-    if y >= p:
-        raise ValueError("Invalid Ed25519 y coordinate")
-    x_sign = (bits >> 255) & 1
-    x = _ed_xrecover(y)
-    if (x & 1) != x_sign:
-        if x == 0:
-            raise ValueError("Invalid Ed25519 negative zero x")
-        x = p - x
-    return (x, y, 1, (x * y) % p)
-
-
-def _ed25519_verify_pure(pub_bytes, sig_bytes, message_bytes):
-    if len(pub_bytes) != 32 or len(sig_bytes) != 64:
-        raise ValueError("Invalid Ed25519 key or signature length")
-    a_pt = _ed_decode_point(pub_bytes)
-    r_bytes = sig_bytes[:32]
-    r_pt = _ed_decode_point(r_bytes)
-    s = int.from_bytes(sig_bytes[32:], "little")
-    if s >= _ED25519_L:
-        raise ValueError("Ed25519 signature scalar out of range")
-    h = hashlib.sha512(r_bytes + pub_bytes + message_bytes).digest()
-    k = int.from_bytes(h, "little") % _ED25519_L
-    lhs = _ed_encode_point(_ed_scalarmult(_ED25519_B, s))
-    rhs = _ed_encode_point(_ed_add(r_pt, _ed_scalarmult(a_pt, k)))
-    if not hmac.compare_digest(lhs, rhs):
-        raise ValueError("Ed25519 signature mismatch")
-
-
-def _load_ed25519_public_bytes(public_key_str):
-    """Extract raw 32-byte Ed25519 public key from base64, hex, PEM, or DER."""
-    key_str = (public_key_str or "").strip()
-    if not key_str:
-        raise ValueError("Ed25519 public key is not configured")
-    try:
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-        if "BEGIN PUBLIC KEY" in key_str:
-            loaded = serialization.load_pem_public_key(key_str.encode("utf-8"))
-            if not isinstance(loaded, Ed25519PublicKey):
-                raise ValueError("Configured PEM public key is not Ed25519")
-            return loaded.public_bytes(
-                encoding=serialization.Encoding.Raw,
-                format=serialization.PublicFormat.Raw,
-            )
-    except ImportError:
-        if "BEGIN PUBLIC KEY" in key_str:
-            lines = [ln.strip() for ln in key_str.splitlines() if ln.strip() and "BEGIN PUBLIC KEY" not in ln and "END PUBLIC KEY" not in ln]
-            der = base64.b64decode("".join(lines), validate=True)
-            # X.509 SubjectPublicKeyInfo for Ed25519 is fixed 12-byte header + 32-byte raw key
-            if len(der) == 44 and der[:12] == bytes.fromhex("302a300506032b6570032100"):
-                return der[12:]
-            raise ValueError("Unsupported PEM Ed25519 key without cryptography package")
-
-    raw = _decode_key_or_sig_bytes(key_str)
-    if len(raw) == 32:
-        return raw
-    if len(raw) == 44 and raw[:12] == bytes.fromhex("302a300506032b6570032100"):
-        return raw[12:]
-    raise ValueError("Configured public key is not a valid 32-byte Ed25519 key")
 
 
 def verify_manifest_signature(manifest_dict, public_key_str):
@@ -443,7 +305,7 @@ class UpdateChecker:
             }
 
     def check_for_updates(self, force=False, timeout=DEFAULT_REQUEST_TIMEOUT_SECONDS, fetcher=None):
-        manifest_url, public_key, channel, policy = self._resolve_config()
+        manifest_url, public_key, channel, _policy = self._resolve_config()
         if not manifest_url or not public_key:
             with self._lock:
                 self._status = "unconfigured"
@@ -501,29 +363,27 @@ class UpdateChecker:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             return resp.read(512 * 1024)
 
+    def _set_up_to_date(self):
+        with self._lock:
+            self._status = "up_to_date"
+            self._last_checked_at = time.time()
+            self._available_update = None
+            self._error = None
+        return self.get_status()
+
     def _process_manifest(self, manifest, public_key, configured_channel):
         verify_manifest_signature(manifest, public_key)
 
         release_channel = str(manifest.get("channel", "stable") or "stable").strip().lower()
         if configured_channel == "stable" and release_channel != "stable":
-            with self._lock:
-                self._status = "up_to_date"
-                self._last_checked_at = time.time()
-                self._available_update = None
-                self._error = None
-            return self.get_status()
+            return self._set_up_to_date()
 
         candidate_version = str(manifest.get("version", "") or "").strip()
         if not candidate_version:
             raise ValueError("Update manifest missing 'version' field")
 
         if not is_newer_version(candidate_version, self._current_version):
-            with self._lock:
-                self._status = "up_to_date"
-                self._last_checked_at = time.time()
-                self._available_update = None
-                self._error = None
-            return self.get_status()
+            return self._set_up_to_date()
 
         plat_key = get_platform_artifact_key()
         artifacts = manifest.get("artifacts")
@@ -532,9 +392,7 @@ class UpdateChecker:
                 raise ValueError("Update manifest missing 'artifacts' object")
             artifacts = {}
 
-        artifact = artifacts.get(plat_key)
-        if artifact is None and plat_key == "win-x64":
-            artifact = artifacts.get("windows")
+        artifact = artifacts.get(plat_key) or (artifacts.get("windows") if plat_key == "win-x64" else None)
         artifact_url = ""
         artifact_sha256 = ""
         if isinstance(artifact, dict):

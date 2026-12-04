@@ -79,7 +79,7 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 enum class LazyAssNavTab(
-    @StringRes val titleRes: Int,
+    @param:StringRes val titleRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {

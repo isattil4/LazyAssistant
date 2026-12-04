@@ -1262,13 +1262,44 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(no_media_resp.status_code, 409)
             self.assertIn("no media playing", no_media_resp.get_json()["error"].lower())
 
-            # Loading a subtitle while VLC is playing invokes addsubtitle with file:// URI
+            # Simulate user having previously disabled subtitles (-1), then loading an external subtitle while playing
+            server_vlc._record_vlc_command(8080, {"command": "subtitle_track", "val": -1}, data={"state": "playing"})
+            initial_with_embedded_sub = {
+                "state": "playing",
+                "length": 120,
+                "information": {
+                    "category": {
+                        "Stream 3": {"Type": "Subtitle", "id": "3", "Language": "Spanish", "selected": "false"},
+                    }
+                },
+            }
+            poll_with_new_sub = {
+                "state": "playing",
+                "length": 120,
+                "information": {
+                    "category": {
+                        "Stream 3": {"Type": "Subtitle", "id": "3", "Language": "Spanish", "selected": "false"},
+                        "Stream 4": {"Type": "Subtitle", "id": "4", "Description": "Arrival.en.srt"},
+                    }
+                },
+            }
+            selected_sub_status = {
+                "state": "playing",
+                "length": 120,
+                "information": {
+                    "category": {
+                        "Stream 3": {"Type": "Subtitle", "id": "3", "Language": "Spanish", "selected": "false"},
+                        "Stream 4": {"Type": "Subtitle", "id": "4", "Description": "Arrival.en.srt"},
+                    }
+                },
+            }
             with patch(
                 "server.vlc._fetch_vlc_http",
                 side_effect=[
-                    ({"state": "playing", "length": 120}, 200),
+                    (initial_with_embedded_sub, 200),
                     ({"state": "playing"}, 200),
-                    ({"state": "playing", "length": 120}, 200),
+                    (poll_with_new_sub, 200),
+                    (selected_sub_status, 200),
                 ],
             ) as mock_sub_http, patch.object(server_vlc.vlc_event_broker, "notify_command") as mock_notify:
                 load_sub_resp = self.client.post(
@@ -1278,10 +1309,17 @@ class ServerIntegrationTests(unittest.TestCase):
                     environ_base={"REMOTE_ADDR": "192.168.1.40"},
                 )
             self.assertEqual(load_sub_resp.status_code, 200)
-            self.assertEqual(load_sub_resp.get_json()["loaded_subtitle"], "Arrival.en.srt")
+            load_json = load_sub_resp.get_json()
+            self.assertEqual(load_json["loaded_subtitle"], "Arrival.en.srt")
+            self.assertEqual(load_json["loaded_subtitle_track_id"], 4)
+            self.assertEqual(load_json["subtitle_track"], 4)
+            self.assertEqual(load_json["information"]["category"]["Stream 4"]["selected"], "true")
+            self.assertEqual(load_json["information"]["category"]["Stream 3"]["selected"], "false")
             addsub_call = mock_sub_http.call_args_list[1]
             self.assertEqual(addsub_call.kwargs["params"]["command"], "addsubtitle")
             self.assertTrue(addsub_call.kwargs["params"]["val"].startswith("file:///"))
+            select_call = mock_sub_http.call_args_list[3]
+            self.assertEqual(select_call.kwargs["params"], {"command": "subtitle_track", "val": "4"})
             mock_notify.assert_called_once()
 
             # Path traversal outside allowlist must be blocked with 403

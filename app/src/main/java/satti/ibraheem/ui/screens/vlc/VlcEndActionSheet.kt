@@ -71,7 +71,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private data class EndPowerChoice(
     val action: PowerAction,
-    @StringRes val labelRes: Int,
+    @param:StringRes val labelRes: Int,
     val icon: ImageVector
 )
 

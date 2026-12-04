@@ -4,20 +4,22 @@ import shutil
 import threading
 import time
 
-from flask import has_request_context, request
-
 from server.config import (
     OS_NAME,
     _check_output_quiet,
     _run_cmd_quiet,
-    broadcast_system_event,
     logger,
-    notify_web_subscribers,
 )
-
-# =============================================================================
-# System Hardware Controller (Audio, Brightness, Media Keys, Power)
-# =============================================================================
+from server.power_controls import (  # noqa: F401
+    _PENDING_POWER_TIMER,
+    _POWER_TIMER_GEN,
+    _POWER_TIMER_LOCK,
+    _SCHEDULED_POWER_STATE,
+    _cancel_pending_power_timer,
+    _dispatch_power_action,
+    _schedule_power_command,
+    get_scheduled_power_state,
+)
 
 HAS_PYCAW = False
 if "windows" in OS_NAME:
@@ -30,6 +32,17 @@ if "windows" in OS_NAME:
         logger.info("[Audio] Windows Core Audio (Pycaw) loaded.")
     except Exception:
         logger.info("[Audio Notice] Pycaw not detected. For native Windows volume control: pip install pycaw")
+
+
+def _run_first_command_ok(cmds, timeout=2.5):
+    for cmd in cmds:
+        try:
+            res = _run_cmd_quiet(cmd, timeout=timeout)
+            if res.returncode == 0:
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _get_pycaw_volume():
@@ -62,8 +75,7 @@ def set_windows_volume(vol_percent):
             logger.warning("[Audio Error] Pycaw set volume failed: %s", e)
     if shutil.which("nircmd"):
         try:
-            raw_vol = int((clamped / 100.0) * 65535)
-            _run_cmd_quiet(["nircmd", "setsysvolume", str(raw_vol)])
+            _run_cmd_quiet(["nircmd", "setsysvolume", str(int((clamped / 100.0) * 65535))])
             return True
         except Exception:
             pass
@@ -113,7 +125,6 @@ def get_system_audio():
             return max(0, min(100, int(out))), (muted_out == "true")
         except Exception:
             return 50, False
-    # Linux: amixer / pactl best-effort readout
     try:
         out = _check_output_quiet(["amixer", "sget", "Master"], timeout=2.0)
         vol_match = re.search(r"\[(\d{1,3})%\]", out)
@@ -135,17 +146,14 @@ def set_system_volume(vol_percent):
         except Exception as e:
             logger.warning("[Audio Error] macOS volume set failed: %s", e)
     else:
-        for cmd in (
-            ["amixer", "-D", "pulse", "sset", "Master", f"{clamped}%"],
-            ["amixer", "sset", "Master", f"{clamped}%"],
-            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{clamped}%"],
-        ):
-            try:
-                res = _run_cmd_quiet(cmd, timeout=2.5)
-                if res.returncode == 0:
-                    break
-            except Exception:
-                continue
+        _run_first_command_ok(
+            (
+                ["amixer", "-D", "pulse", "sset", "Master", f"{clamped}%"],
+                ["amixer", "sset", "Master", f"{clamped}%"],
+                ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{clamped}%"],
+            ),
+            timeout=2.5,
+        )
     return clamped
 
 
@@ -160,17 +168,14 @@ def set_system_mute(muted):
             logger.warning("[Audio Error] macOS mute set failed: %s", e)
     else:
         state_arg = "mute" if muted_bool else "unmute"
-        for cmd in (
-            ["amixer", "-D", "pulse", "sset", "Master", state_arg],
-            ["amixer", "sset", "Master", state_arg],
-            ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted_bool else "0"],
-        ):
-            try:
-                res = _run_cmd_quiet(cmd, timeout=2.5)
-                if res.returncode == 0:
-                    break
-            except Exception:
-                continue
+        _run_first_command_ok(
+            (
+                ["amixer", "-D", "pulse", "sset", "Master", state_arg],
+                ["amixer", "sset", "Master", state_arg],
+                ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted_bool else "0"],
+            ),
+            timeout=2.5,
+        )
     return muted_bool
 
 
@@ -215,8 +220,9 @@ def get_monitors_brightness():
                 )
             return _cache_monitors_result(monitors)
         if isinstance(b, (int, float)):
-            clamped = max(0, min(100, int(b)))
-            return _cache_monitors_result([{"id": "0", "name": "Primary Display", "brightness": clamped}])
+            return _cache_monitors_result(
+                [{"id": "0", "name": "Primary Display", "brightness": max(0, min(100, int(b)))}]
+            )
     except Exception:
         pass
 
@@ -260,11 +266,7 @@ def get_monitors_brightness():
                     val = float(val_str)
                     idx = len(monitors)
                     monitors.append(
-                        {
-                            "id": str(idx),
-                            "name": f"Display {idx + 1}",
-                            "brightness": max(0, min(100, int(val * 100))),
-                        }
+                        {"id": str(idx), "name": f"Display {idx + 1}", "brightness": max(0, min(100, int(val * 100)))}
                     )
                 except Exception:
                     pass
@@ -365,170 +367,4 @@ def send_system_media_key(key_code_win, mac_cmds, linux_cmds):
             logger.warning("[Media] Windows keybd_event error: %s", e)
             return False
 
-    cmd_list = mac_cmds if "darwin" in OS_NAME else linux_cmds
-    for cmd in cmd_list:
-        try:
-            res = _run_cmd_quiet(cmd, timeout=2.0)
-            if res.returncode == 0:
-                return True
-        except Exception:
-            continue
-    return False
-
-
-_POWER_TIMER_LOCK = threading.Lock()
-_PENDING_POWER_TIMER = None
-_POWER_TIMER_GEN = 0
-_SCHEDULED_POWER_STATE = None
-
-
-def get_scheduled_power_state():
-    with _POWER_TIMER_LOCK:
-        if not _SCHEDULED_POWER_STATE:
-            return None
-        remaining = int(round(_SCHEDULED_POWER_STATE["execute_at"] - time.monotonic()))
-        if remaining <= 0:
-            return None
-        return {
-            "action": _SCHEDULED_POWER_STATE["action"],
-            "seconds_remaining": remaining,
-        }
-
-
-def _cancel_pending_power_timer(abort_windows=False):
-    global _PENDING_POWER_TIMER, _POWER_TIMER_GEN, _SCHEDULED_POWER_STATE
-    with _POWER_TIMER_LOCK:
-        had_schedule = _SCHEDULED_POWER_STATE is not None
-        _POWER_TIMER_GEN += 1
-        timer = _PENDING_POWER_TIMER
-        _PENDING_POWER_TIMER = None
-        _SCHEDULED_POWER_STATE = None
-    if timer is not None:
-        timer.cancel()
-    if abort_windows and "windows" in OS_NAME:
-        _run_cmd_quiet(["shutdown", "/a"])
-    return had_schedule
-
-
-def _schedule_power_command(args=None, delay_sec=1.5, action_name=None, track_schedule=False):
-    global _PENDING_POWER_TIMER, _POWER_TIMER_GEN, _SCHEDULED_POWER_STATE
-    clamped_delay = max(0.0, min(86400.0, float(delay_sec)))
-
-    with _POWER_TIMER_LOCK:
-        old_timer = _PENDING_POWER_TIMER
-        _POWER_TIMER_GEN += 1
-        my_gen = _POWER_TIMER_GEN
-        _SCHEDULED_POWER_STATE = (
-            {"action": action_name, "execute_at": time.monotonic() + clamped_delay}
-            if (track_schedule and action_name and clamped_delay > 0)
-            else None
-        )
-
-        def worker():
-            global _PENDING_POWER_TIMER, _SCHEDULED_POWER_STATE
-            with _POWER_TIMER_LOCK:
-                if _POWER_TIMER_GEN != my_gen:
-                    return
-                _PENDING_POWER_TIMER = None
-                if track_schedule:
-                    _SCHEDULED_POWER_STATE = None
-            if args:
-                try:
-                    _run_cmd_quiet(args, timeout=5.0)
-                except Exception as e:
-                    logger.warning("[Power Error] Delayed command execution failed: %s", e)
-
-        new_timer = threading.Timer(clamped_delay, worker)
-        new_timer.daemon = True
-        _PENDING_POWER_TIMER = new_timer
-
-    if old_timer is not None:
-        old_timer.cancel()
-    new_timer.start()
-
-
-def _dispatch_power_action(action, delay=0, source_device_id=None):
-    clamped_delay = max(0, min(86400, int(delay)))
-    source_id = source_device_id if source_device_id is not None else (getattr(request, "_device_id", None) if has_request_context() else None)
-
-    if action in ("shutdown", "restart"):
-        had_pending = get_scheduled_power_state() is not None
-        _cancel_pending_power_timer(abort_windows=had_pending)
-        if "windows" in OS_NAME:
-            win_flag = "/s" if action == "shutdown" else "/r"
-            if clamped_delay > 0:
-                _run_cmd_quiet(["shutdown", win_flag, "/t", str(clamped_delay)])
-                _schedule_power_command(
-                    args=None,
-                    delay_sec=clamped_delay,
-                    action_name=action,
-                    track_schedule=True,
-                )
-            else:
-                _schedule_power_command(["shutdown", win_flag, "/t", "0"], 1.5)
-        elif "darwin" in OS_NAME:
-            darwin_flag = "-h" if action == "shutdown" else "-r"
-            _schedule_power_command(
-                ["sudo", "shutdown", darwin_flag, "now"],
-                1.5 if clamped_delay == 0 else clamped_delay,
-                action_name=action,
-                track_schedule=(clamped_delay > 0),
-            )
-        else:
-            linux_verb = "poweroff" if action == "shutdown" else "reboot"
-            _schedule_power_command(
-                ["systemctl", linux_verb],
-                1.5 if clamped_delay == 0 else clamped_delay,
-                action_name=action,
-                track_schedule=(clamped_delay > 0),
-            )
-        ver = broadcast_system_event(
-            "power_action",
-            {"action": action, "delay": clamped_delay},
-            source_device_id=source_id,
-        )
-        notify_web_subscribers("power_action", {"action": action, "delay": clamped_delay})
-        return {"result": f"{action} initiated", "delay": clamped_delay, "status": "scheduled", "state_version": ver}
-
-    delayed_commands = {
-        "hibernate": (
-            ["shutdown", "/h"],
-            ["pmset", "sleepnow"],
-            ["systemctl", "hibernate"],
-        ),
-        "sleep": (
-            [
-                "powershell.exe",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)",
-            ],
-            ["pmset", "sleepnow"],
-            ["systemctl", "suspend"],
-        ),
-    }
-    if action in delayed_commands:
-        win_cmd, mac_cmd, linux_cmd = delayed_commands[action]
-        target_cmd = win_cmd if "windows" in OS_NAME else (mac_cmd if "darwin" in OS_NAME else linux_cmd)
-        _schedule_power_command(target_cmd, 1.5)
-        ver = broadcast_system_event("power_action", {"action": action}, source_device_id=source_id)
-        return {"result": f"{action} initiated", "status": "scheduled", "state_version": ver}
-
-    if action == "lock":
-        if "windows" in OS_NAME:
-            _run_cmd_quiet(["rundll32.exe", "user32.dll,LockWorkStation"])
-        elif "darwin" in OS_NAME:
-            _run_cmd_quiet(["pmset", "displaysleepnow"])
-        else:
-            _run_cmd_quiet(["loginctl", "lock-session"])
-        ver = broadcast_system_event("power_action", {"action": "lock"}, source_device_id=source_id)
-        return {"result": "lock initiated", "state_version": ver}
-
-    if action == "cancel":
-        _cancel_pending_power_timer(abort_windows=True)
-        ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=source_id)
-        notify_web_subscribers("power_action", {"action": "cancel"})
-        return {"result": "cancelled", "state_version": ver}
-
-    raise ValueError(f"Unsupported power action: {action}")
+    return _run_first_command_ok(mac_cmds if "darwin" in OS_NAME else linux_cmds, timeout=2.0)

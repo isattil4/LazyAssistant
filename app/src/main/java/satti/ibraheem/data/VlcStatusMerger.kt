@@ -51,6 +51,15 @@ internal object VlcStatusMerger {
         val mergedScaleReported = incoming.isConnected &&
             (incoming.hasReportedSubtitleScale || (current.isConnected && current.hasReportedSubtitleScale))
 
+        val mergedExternalSubtitle = when {
+            !incoming.isConnected || !sameMedia || mergedSubtitleId == -1 -> ""
+            incoming.activeExternalSubtitle.isNotBlank() -> incoming.activeExternalSubtitle
+            current.activeExternalSubtitle.isNotBlank() &&
+                (current.currentSubtitleTrackId == -1 || mergedSubtitleId == current.currentSubtitleTrackId) ->
+                current.activeExternalSubtitle
+            else -> ""
+        }
+
         val applyPendingTools = keepPendingVideoTools && sameMedia
         val applyPendingModes = keepPendingPlaybackModes && incoming.isConnected
         val applyPendingVolume = keepPendingVolume && incoming.isConnected
@@ -68,8 +77,18 @@ internal object VlcStatusMerger {
             hasReportedAudioTrack = mergedAudioReported,
             hasReportedSubtitleTrack = mergedSubtitleReported,
             hasReportedSubtitleScale = mergedScaleReported,
+            activeExternalSubtitle = mergedExternalSubtitle,
             audioTracks = incoming.audioTracks.map { it.copy(isSelected = it.id == mergedAudioId) },
-            subtitleTracks = incoming.subtitleTracks.map { it.copy(isSelected = it.id == mergedSubtitleId) }
+            subtitleTracks = incoming.subtitleTracks.map { track ->
+                val isSelected = track.id == mergedSubtitleId
+                val shouldUseExternalName = isSelected &&
+                    mergedExternalSubtitle.isNotBlank() &&
+                    track.isGenericLabel
+                track.copy(
+                    name = if (shouldUseExternalName) mergedExternalSubtitle else track.name,
+                    isSelected = isSelected
+                )
+            }
         )
     }
 

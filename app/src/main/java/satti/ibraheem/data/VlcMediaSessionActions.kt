@@ -2,6 +2,7 @@ package satti.ibraheem.data
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -150,7 +151,7 @@ internal class VlcMediaSessionActions(
                     mediaRepo.browseMedia(profile, mediaBrowseResult.value.currentFolder, devId, devName)
                         .onSuccess { mediaBrowseResult.value = it.copy(recent = it.recent.take(4)) }
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
-                        ?: filenameLabel(path, fallback = url ?: "Media")
+                        ?: VlcStatus.filenameFromPath(path, fallback = url ?: "Media")
                     onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
                 }
                 .onFailure { err ->
@@ -166,7 +167,12 @@ internal class VlcMediaSessionActions(
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         if (!currentStatus().hasActiveMedia) {
-            onResult?.invoke(false, "There is no media playing in VLC.")
+            val msg = "There is no media playing in VLC."
+            if (onResult != null) {
+                onResult.invoke(false, msg)
+            } else {
+                emitCommandError(msg)
+            }
             return
         }
         if (isSimulatedMode()) {
@@ -175,12 +181,32 @@ internal class VlcMediaSessionActions(
         }
 
         withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            val label = VlcStatus.filenameFromPath(path, fallback = "Subtitle")
             mediaRepo.loadSubtitle(profile, path, devId, devName)
                 .onSuccess { returnedStatus ->
                     if (returnedStatus.errorMessage.isNullOrBlank()) {
-                        updateStatus(returnedStatus.copy(latencyMs = currentStatus().latencyMs))
+                        updateStatus(
+                            returnedStatus.copy(
+                                latencyMs = currentStatus().latencyMs,
+                                activeExternalSubtitle = returnedStatus.activeExternalSubtitle.ifBlank { label }
+                            )
+                        )
                     }
-                    onResult?.invoke(true, "Loaded subtitle: ${filenameLabel(path, fallback = "Subtitle")}")
+                    onResult?.invoke(true, "Loaded subtitle: $label")
+                    if (!returnedStatus.hasReportedSubtitleTrack ||
+                        returnedStatus.currentSubtitleTrackId == -1 ||
+                        returnedStatus.subtitleTracks.isEmpty()
+                    ) {
+                        delay(250L)
+                        val refreshed = mediaRepo.getStatus(profile, devId, devName)
+                        if (refreshed.isConnected && refreshed.errorMessage.isNullOrBlank()) {
+                            updateStatus(
+                                refreshed.copy(
+                                    activeExternalSubtitle = refreshed.activeExternalSubtitle.ifBlank { label }
+                                )
+                            )
+                        }
+                    }
                 }
                 .onFailure { err ->
                     val detail = err.message ?: "Failed to load subtitle in VLC"
@@ -286,10 +312,5 @@ internal class VlcMediaSessionActions(
                 onComplete?.invoke()
             }
         }
-    }
-
-    private fun filenameLabel(path: String?, fallback: String): String {
-        return path?.substringAfterLast('/')?.substringAfterLast('\\')
-            ?.takeIf { it.isNotBlank() } ?: fallback
     }
 }

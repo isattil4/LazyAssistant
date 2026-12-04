@@ -848,8 +848,10 @@ class VlcPlaybackSyncTest {
                     subtitleBodies.add(buf.readUtf8())
                 }
                 val body = when (path) {
-                    "/vlc/open", "/vlc/subtitle/load" ->
-                        """{"state":"playing","length":240,"information":{"category":{"meta":{"title":"Dune","filename":"Dune.mkv"}}}}"""
+                    "/vlc/open" ->
+                        """{"state":"playing","length":240,"subtitle_track":-1,"information":{"category":{"meta":{"title":"Dune","filename":"Dune.mkv"},"Stream 3":{"Type":"Subtitle","id":"3","Language":"English"}}}}"""
+                    "/vlc/subtitle/load" ->
+                        """{"state":"playing","length":240,"subtitle_track":4,"loaded_subtitle":"Dune.srt","loaded_subtitle_track_id":4,"information":{"category":{"meta":{"title":"Dune","filename":"Dune.mkv"},"Stream 3":{"Type":"Subtitle","id":"3","Language":"English","selected":"false"},"Stream 4":{"Type":"Subtitle","id":"4","Codec":"subt","selected":"true"}}}}"""
                     else -> "{}"
                 }
                 Response.Builder()
@@ -874,15 +876,40 @@ class VlcPlaybackSyncTest {
         assertTrue(stoppedResult?.second?.contains("no media playing", ignoreCase = true) == true)
         assertTrue(subtitleBodies.isEmpty())
 
-        // Start playback, then load subtitle -> hits /vlc/subtitle/load
+        // Start playback (initially subtitle disabled), then load subtitle -> hits /vlc/subtitle/load and selects track 4 immediately
         playbackRepo.openMedia(path = "D:/Movies/Dune.mkv")
         awaitCondition { playbackRepo.vlcStatus.value.hasActiveMedia }
+        assertEquals(-1, playbackRepo.vlcStatus.value.currentSubtitleTrackId)
 
         var loadedResult: Pair<Boolean, String>? = null
         playbackRepo.loadSubtitle("D:/Movies/Dune.srt") { ok, msg -> loadedResult = ok to msg }
-        awaitCondition { loadedResult != null && subtitleBodies.isNotEmpty() }
+        awaitCondition {
+            loadedResult != null &&
+                subtitleBodies.isNotEmpty() &&
+                playbackRepo.vlcStatus.value.currentSubtitleTrackId == 4
+        }
         assertEquals(true, loadedResult?.first)
         assertEquals("D:/Movies/Dune.srt", JSONObject(subtitleBodies.first()).getString("path"))
+        val updated = playbackRepo.vlcStatus.value
+        assertEquals("Dune.srt", updated.activeExternalSubtitle)
+        assertEquals("Dune.srt", updated.activeSubtitleTrack?.name)
+        assertTrue(updated.subtitleTracks.first { it.id == 4 }.isSelected)
+        assertFalse(updated.subtitleTracks.first { it.id == 3 }.isSelected)
+
+        // Subsequent SSE status with generic "subt" label keeps enriched "Dune.srt" track name while active
+        val sseFollowUp = VlcJsonParser.parseVlcStatusJson(
+            """{"state":"playing","length":240,"subtitle_track":4,"information":{"category":{"meta":{"title":"Dune","filename":"Dune.mkv"},"Stream 3":{"Type":"Subtitle","id":"3","Language":"English"},"Stream 4":{"Type":"Subtitle","id":"4","Codec":"subt"}}}}"""
+        )
+        playbackRepo.updateStatus(sseFollowUp)
+        val merged = playbackRepo.vlcStatus.value
+        assertEquals("Dune.srt", merged.activeExternalSubtitle)
+        assertEquals("Dune.srt", merged.activeSubtitleTrack?.name)
+        assertTrue(merged.matchesActiveSubtitle("Dune.srt"))
+
+        // Switching subtitle track to -1 clears activeExternalSubtitle
+        playbackRepo.setSubtitleTrack(-1)
+        assertEquals("", playbackRepo.vlcStatus.value.activeExternalSubtitle)
+        assertFalse(playbackRepo.vlcStatus.value.matchesActiveSubtitle("Dune.srt"))
     }
 
     @Test

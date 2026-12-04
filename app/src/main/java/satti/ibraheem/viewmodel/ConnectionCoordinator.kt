@@ -17,7 +17,6 @@ import kotlinx.coroutines.launch
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcDiscoveryRepository
 import satti.ibraheem.data.PcProfileDao
-import satti.ibraheem.data.PcProfileEntity
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
@@ -65,10 +64,7 @@ internal class ConnectionCoordinator(
         scope = scope,
         uiState = uiState,
         vlcPlaybackRepo = vlcPlaybackRepo,
-        nextStateVersion = {
-            lastKnownStateVersion += 1L
-            lastKnownStateVersion
-        },
+        nextStateVersion = { ++lastKnownStateVersion },
         resetStateVersionToOne = { lastKnownStateVersion = 1L },
         onTriggerClickHaptic = onTriggerClickHaptic,
         onTriggerSuccessHaptic = onTriggerSuccessHaptic,
@@ -126,19 +122,12 @@ internal class ConnectionCoordinator(
         uiState.update { it.copy(stateVersion = lastKnownStateVersion) }
     }
 
-    fun populateDemoTelemetry(forceDefaults: Boolean = false) =
-        demoCoordinator.populateDemoTelemetry(forceDefaults)
-
+    fun populateDemoTelemetry(forceDefaults: Boolean = false) = demoCoordinator.populateDemoTelemetry(forceDefaults)
     fun clearDemoTelemetryIfNoProfile() = demoCoordinator.clearDemoTelemetryIfNoProfile()
-
     fun toggleDemoRole() = demoCoordinator.toggleDemoRole()
-
     fun toggleDemoPcOnline() = demoCoordinator.toggleDemoPcOnline()
-
     fun cycleDemoVlcShowcase() = demoCoordinator.cycleDemoVlcShowcase()
-
     fun toggleDemoBrightnessSupported() = demoCoordinator.toggleDemoBrightnessSupported()
-
     fun resetDemoSession() = demoCoordinator.resetDemoSession()
 
     fun resetTrackingForProfileSwitch() {
@@ -174,9 +163,7 @@ internal class ConnectionCoordinator(
         wakeReconnectJob = scope.launch {
             repeat(10) {
                 delay(2500L)
-                if (!isAppInForeground.value || uiState.value.isCompanionOnline || uiState.value.isSimulatedMode) {
-                    return@launch
-                }
+                if (!isAppInForeground.value || uiState.value.isCompanionOnline || uiState.value.isSimulatedMode) return@launch
                 refreshConnectionStatus(isManual = false)
             }
         }
@@ -187,12 +174,8 @@ internal class ConnectionCoordinator(
         if (!isAppInForeground.value) return
         heartbeatJob = scope.launch {
             while (isActive) {
-                val interval = uiState.value.heartbeatIntervalSeconds.coerceAtLeast(1)
-                delay(interval * 1000L)
-                if (isAppInForeground.value &&
-                    uiState.value.autoHeartbeatEnabled &&
-                    !uiState.value.isSimulatedMode
-                ) {
+                delay(uiState.value.heartbeatIntervalSeconds.coerceAtLeast(1) * 1000L)
+                if (isAppInForeground.value && uiState.value.autoHeartbeatEnabled && !uiState.value.isSimulatedMode) {
                     refreshConnectionStatus(isManual = false)
                 }
             }
@@ -203,9 +186,7 @@ internal class ConnectionCoordinator(
         onTriggerClickHaptic()
         resetTrackingForProfileSwitch()
         uiState.update { it.copy(selectedProfile = profile, deviceRole = profile.role) }
-        scope.launch {
-            prefsRepo.setDeviceRole(profile.role)
-        }
+        scope.launch { prefsRepo.setDeviceRole(profile.role) }
         vlcPlaybackRepo.setActiveProfile(profile, uiState.value.isSimulatedMode)
         refreshConnectionStatus(isManual = true)
     }
@@ -225,9 +206,7 @@ internal class ConnectionCoordinator(
         val state = uiState.value
         onTriggerClickHaptic()
         if (state.isSimulatedMode) {
-            uiState.update {
-                it.copy(lastCompanionUpdateCheckStatus = "Demo companion is up to date")
-            }
+            uiState.update { it.copy(lastCompanionUpdateCheckStatus = "Demo companion is up to date") }
             onShowNotification("Demo companion is up to date", false)
             return
         }
@@ -246,27 +225,13 @@ internal class ConnectionCoordinator(
 
         updateCheckJob?.cancel()
         updateCheckJob = scope.launch {
-            uiState.update {
-                it.copy(
-                    isCheckingCompanionUpdate = true,
-                    lastCompanionUpdateCheckStatus = null
-                )
-            }
+            uiState.update { it.copy(isCheckingCompanionUpdate = true, lastCompanionUpdateCheckStatus = null) }
             try {
                 val devId = prefsRepo.getDeviceId()
                 val devName = prefsRepo.getDeviceName()
                 systemRepo.checkCompanionUpdates(profile, devId, devName)
                     .onSuccess { res ->
-                        val statusMsg = when (res.status) {
-                            "update_available" -> res.availableUpdate?.let { "Update ready: v${it.version}" }
-                                ?: "PC companion update available"
-                            "up_to_date" -> "PC companion is up to date"
-                            "unconfigured" -> res.error ?: "Update feed is not configured on PC"
-                            "offline" -> res.error ?: "PC cannot reach update feed right now"
-                            "error" -> res.error ?: "Update check failed on PC"
-                            else -> res.error ?: "Update check completed"
-                        }
-                        val isErr = res.status == "error" || res.status == "offline"
+                        val (statusMsg, isErr) = formatCompanionUpdateOutcome(res)
                         uiState.update {
                             it.copy(
                                 isCheckingCompanionUpdate = false,
@@ -280,46 +245,34 @@ internal class ConnectionCoordinator(
                     .onFailure { err ->
                         val msg = err.message ?: "Failed to check PC companion updates"
                         handleRejectionError(msg)
-                        uiState.update {
-                            it.copy(
-                                isCheckingCompanionUpdate = false,
-                                lastCompanionUpdateCheckStatus = msg
-                            )
-                        }
+                        uiState.update { it.copy(isCheckingCompanionUpdate = false, lastCompanionUpdateCheckStatus = msg) }
                         onTriggerErrorHaptic()
                         onShowNotification(msg, true)
                     }
             } finally {
-                uiState.update { it.copy(isCheckingCompanionUpdate = false) }
+                if (uiState.value.isCheckingCompanionUpdate) {
+                    uiState.update { it.copy(isCheckingCompanionUpdate = false) }
+                }
             }
         }
     }
 
     fun refreshConnectionStatus(isManual: Boolean = false) {
-        if (!isManual && pingJob?.isActive == true && uiState.value.isManualRefreshing) {
-            return
-        }
+        if (!isManual && pingJob?.isActive == true && uiState.value.isManualRefreshing) return
         val isSimulated = uiState.value.isSimulatedMode
         val profile = uiState.value.selectedProfile
         if (!isSimulated && profile == null) {
             uiState.update { it.copy(isCheckingConnection = false, isManualRefreshing = false) }
-            if (isManual) {
-                onShowNotification("No PC selected. Add or select a computer first.", false)
-            }
+            if (isManual) onShowNotification("No PC selected. Add or select a computer first.", false)
             return
         }
 
         pingJob?.cancel()
         val requestId = ++activePingRequestId
-
-        if (isManual) {
-            vlcPlaybackRepo.resetReconnection()
-        }
+        if (isManual) vlcPlaybackRepo.resetReconnection()
 
         pingJob = scope.launch {
-            uiState.update {
-                it.copy(isCheckingConnection = true, isManualRefreshing = isManual)
-            }
+            uiState.update { it.copy(isCheckingConnection = true, isManualRefreshing = isManual) }
             try {
                 if (uiState.value.isSimulatedMode) {
                     delay(250)
@@ -350,67 +303,26 @@ internal class ConnectionCoordinator(
 
                 val (statusResult, vlcRes) = coroutineScope {
                     val statusDeferred = async { systemRepo.checkStatus(targetProfile, devId, devName) }
-                    val vlcDeferred = if (vlcStreamAlreadyActive) {
-                        null
-                    } else {
-                        async { vlcMediaRepo.getStatus(targetProfile, devId, devName) }
+                    val vlcDeferred = if (vlcStreamAlreadyActive) null else async {
+                        vlcMediaRepo.getStatus(targetProfile, devId, devName)
                     }
-                    val status = statusDeferred.await()
-                    val vlc = vlcDeferred?.await() ?: uiState.value.vlcStatus
-                    status to vlc
+                    statusDeferred.await() to (vlcDeferred?.await() ?: uiState.value.vlcStatus)
                 }
 
                 val online = statusResult.isOnline
                 val latency = statusResult.latencyMs
                 val modeMismatch = statusResult.modeMismatchWarning
-
                 if (statusResult.stateVersion > lastKnownStateVersion) {
                     lastKnownStateVersion = statusResult.stateVersion
                 }
 
-                uiState.update {
-                    it.copy(
-                        isCompanionOnline = online,
-                        companionLatencyMs = latency,
-                        companionServerVersion = if (online) statusResult.serverVersion else null,
-                        companionApiVersion = if (online) statusResult.apiVersion else null,
-                        companionUpdateAvailable = if (online) statusResult.availableUpdate else null,
-                        lastCompanionUpdateCheckStatus = if (online) it.lastCompanionUpdateCheckStatus else null,
-                        isVlcOnline = vlcRes.isConnected,
-                        vlcLatencyMs = vlcRes.latencyMs ?: if (vlcStreamAlreadyActive) it.vlcLatencyMs else null,
-                        vlcStatus = if (vlcRes.isConnected) vlcRes else it.vlcStatus.copy(
-                            isConnected = false,
-                            subtitleScalePercent = 100,
-                            hasReportedSubtitleScale = false
-                        ),
-                        isCheckingConnection = false,
-                        isManualRefreshing = false,
-                        lastCheckedTimestamp = System.currentTimeMillis(),
-                        modeMismatchWarning = modeMismatch,
-                        deviceRole = when {
-                            online -> statusResult.deviceRole
-                            statusResult.isAuthRejected -> "guest"
-                            else -> it.deviceRole
-                        },
-                        connectedClients = if (statusResult.isAuthRejected) emptyList() else it.connectedClients,
-                        stateVersion = statusResult.stateVersion,
-                        isSseConnected = if (online) it.isSseConnected else false,
-                        connectionError = if (!online && !vlcRes.isConnected) {
-                            modeMismatch ?: "Target ${targetProfile.host} unreachable. Verify PC IP and server script."
-                        } else {
-                            modeMismatch
-                        }
-                    )
-                }
+                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, vlcRes, vlcStreamAlreadyActive) }
 
                 if (statusResult.isRevoked && targetProfile.authToken.isNotBlank()) {
                     pairingCoordinator.handleCurrentDeviceRevoked(targetProfile, modeMismatch)
                     return@launch
                 }
-
-                if (!vlcStreamAlreadyActive) {
-                    vlcPlaybackRepo.updateStatus(vlcRes)
-                }
+                if (!vlcStreamAlreadyActive) vlcPlaybackRepo.updateStatus(vlcRes)
 
                 val schedAction = statusResult.scheduledPowerAction
                 val schedSec = statusResult.scheduledPowerSecondsRemaining
@@ -418,96 +330,24 @@ internal class ConnectionCoordinator(
                     onPowerTimerScheduled(schedAction, schedSec)
                 }
 
-                val resolvedRole = if (online && statusResult.deviceRole.isNotBlank()) {
-                    statusResult.deviceRole
-                } else {
-                    targetProfile.role
-                }
-                val resolvedPrefix = if (online && statusResult.subnetPrefixLength != null) {
-                    statusResult.subnetPrefixLength
-                } else {
-                    targetProfile.subnetPrefixLength
-                }
-                val resolvedServerId = if (online && statusResult.serverId.isNotBlank()) {
-                    statusResult.serverId
-                } else {
-                    targetProfile.serverId
-                }
-                val resolvedDiscoveryKey = if (online && statusResult.discoveryKey.isNotBlank()) {
-                    statusResult.discoveryKey
-                } else {
-                    targetProfile.discoveryKey
-                }
-                if (online && resolvedServerId.isNotBlank()) {
-                    if (!statusResult.peerCertFingerprint.isNullOrBlank()) {
-                        TofuCertStore.recordServerFingerprint(resolvedServerId, statusResult.peerCertFingerprint)
-                    } else {
-                        TofuCertStore.recordServerPin(resolvedServerId, targetProfile.host)
-                    }
-                }
-                if (online && (
-                        resolvedRole != targetProfile.role ||
-                        resolvedPrefix != targetProfile.subnetPrefixLength ||
-                        resolvedServerId != targetProfile.serverId ||
-                        resolvedDiscoveryKey != targetProfile.discoveryKey
-                    )
-                ) {
-                    val updatedProfile = targetProfile.copy(
-                        role = resolvedRole,
-                        subnetPrefixLength = resolvedPrefix,
-                        serverId = resolvedServerId,
-                        discoveryKey = resolvedDiscoveryKey
-                    )
-                    dao.updateProfile(PcProfileEntity.fromDomainEncrypted(updatedProfile))
+                syncProfileMetadataAndCertPin(targetProfile, statusResult, dao)?.let { updatedProfile ->
                     uiState.update { it.copy(selectedProfile = updatedProfile) }
                     vlcPlaybackRepo.setActiveProfile(updatedProfile, uiState.value.isSimulatedMode)
-                }
-
-                if (modeMismatch != null) {
-                    onTriggerErrorHaptic()
-                    if (isManual) {
-                        onShowNotification("⚠️ Server Rejection: $modeMismatch", true)
-                    }
                 }
 
                 if (online) {
                     wakeReconnectJob?.cancel()
                     wakeReconnectJob = null
                     if (isManual || !sseAlreadyActive) {
-                        coroutineScope {
-                            val audioDeferred = async { systemRepo.getSystemAudio(targetProfile) }
-                            val brightnessDeferred = async { systemRepo.getDisplayBrightnessStatus(targetProfile) }
-                            val clientsDeferred = async { systemRepo.getClients(targetProfile, devId, devName) }
-
-                            audioDeferred.await().onSuccess { audio ->
-                                uiState.update { it.copy(systemAudio = audio) }
-                            }.onFailure { err -> handleRejectionError(err.message) }
-
-                            brightnessDeferred.await().onSuccess { brightnessState ->
-                                uiState.update {
-                                    it.copy(
-                                        displayBrightnessState = brightnessState,
-                                        displayBrightness = brightnessState.effectiveBrightness
-                                    )
-                                }
-                            }.onFailure { err -> handleRejectionError(err.message) }
-
-                            clientsDeferred.await().onSuccess { clients ->
-                                uiState.update { it.copy(connectedClients = clients) }
-                            }
-                        }
+                        fetchOnlineTelemetrySnapshot(targetProfile, devId, devName, systemRepo, uiState, ::handleRejectionError)
                     }
-
                     if (!sseAlreadyActive || isManual) {
                         startSystemEventStream(targetProfile, forceRestart = isManual)
                     }
                 } else {
                     stopSystemEventStream()
                     if (!statusResult.isAuthRejected && !statusResult.isRevoked) {
-                        hostRebindCoordinator?.onTargetUnreachable(
-                            profile = targetProfile,
-                            isManualRefresh = isManual
-                        )
+                        hostRebindCoordinator?.onTargetUnreachable(targetProfile, isManualRefresh = isManual)
                     }
                 }
 
@@ -519,21 +359,18 @@ internal class ConnectionCoordinator(
                     stopVlcEventStream()
                 }
 
-                if (isManual) {
-                    if (modeMismatch != null) {
-                        onTriggerErrorHaptic()
-                        onShowNotification("⚠️ Connection Mode Mismatch: $modeMismatch", true)
-                    } else if (online || vlcRes.isConnected) {
-                        onTriggerSuccessHaptic()
-                        onShowNotification(
-                            "Connected to ${targetProfile.name} (${latency ?: vlcRes.latencyMs ?: 0}ms)",
-                            false
-                        )
-                    } else {
-                        onTriggerErrorHaptic()
-                        onShowNotification("Connection failed: PC is unreachable at ${targetProfile.host}", true)
-                    }
-                }
+                emitRefreshFeedback(
+                    isManual = isManual,
+                    modeMismatch = modeMismatch,
+                    online = online,
+                    vlcConnected = vlcRes.isConnected,
+                    targetName = targetProfile.name,
+                    targetHost = targetProfile.host,
+                    latencyMs = latency ?: vlcRes.latencyMs,
+                    onTriggerSuccessHaptic = onTriggerSuccessHaptic,
+                    onTriggerErrorHaptic = onTriggerErrorHaptic,
+                    onShowNotification = onShowNotification
+                )
             } finally {
                 if (activePingRequestId == requestId) {
                     uiState.update { it.copy(isCheckingConnection = false, isManualRefreshing = false) }
@@ -548,13 +385,9 @@ internal class ConnectionCoordinator(
         activeVlcStreamProfileKey = key
         vlcPlaybackRepo.startStream(
             profile = profile,
-            onStatus = { status ->
-                uiState.update { it.copy(isVlcOnline = true, vlcStatus = status) }
-            },
+            onStatus = { status -> uiState.update { it.copy(isVlcOnline = true, vlcStatus = status) } },
             onError = { errMsg ->
-                if (activeVlcStreamProfileKey == key) {
-                    activeVlcStreamProfileKey = null
-                }
+                if (activeVlcStreamProfileKey == key) activeVlcStreamProfileKey = null
                 uiState.update {
                     it.copy(
                         isVlcOnline = false,
@@ -577,41 +410,22 @@ internal class ConnectionCoordinator(
 
     fun handleRejectionError(rawMessage: String?) {
         val msg = rawMessage ?: return
-        val isRevoked = msg.contains("revoked", ignoreCase = true)
-        val isAuthFail = isRevoked ||
-            msg.contains("Authentication required", ignoreCase = true) ||
-            msg.contains("Unauthorized", ignoreCase = true)
-        if (isAuthFail ||
-            msg.contains("Mismatch", ignoreCase = true) ||
-            msg.contains("Forbidden", ignoreCase = true) ||
-            msg.contains("TLS certificate changed", ignoreCase = true)
-        ) {
-            if (isRevoked) {
-                val profile = uiState.value.selectedProfile
-                if (profile != null) {
-                    scope.launch {
-                        pairingCoordinator.handleCurrentDeviceRevoked(profile, msg)
-                    }
-                    return
-                }
+        val kind = classifyRejectionMessage(msg)
+        if (kind == RejectionKind.NONE) return
+        if (kind == RejectionKind.REVOKED) {
+            uiState.value.selectedProfile?.let { profile ->
+                scope.launch { pairingCoordinator.handleCurrentDeviceRevoked(profile, msg) }
+                return
             }
-            if (isAuthFail) {
-                stopSystemEventStream()
-                stopVlcEventStream()
-            }
-            uiState.update {
-                it.copy(
-                    modeMismatchWarning = msg,
-                    isCompanionOnline = if (isAuthFail) false else it.isCompanionOnline,
-                    isSseConnected = if (isAuthFail) false else it.isSseConnected,
-                    isVlcOnline = if (isAuthFail) false else it.isVlcOnline,
-                    deviceRole = if (isAuthFail) "guest" else it.deviceRole,
-                    connectedClients = if (isAuthFail) emptyList() else it.connectedClients
-                )
-            }
-            onTriggerErrorHaptic()
-            onShowNotification("⚠️ Server Rejection: $msg", true)
         }
+        val isAuthFail = kind == RejectionKind.AUTH_FAIL || kind == RejectionKind.REVOKED
+        if (isAuthFail) {
+            stopSystemEventStream()
+            stopVlcEventStream()
+        }
+        uiState.update { applyRejectionState(it, msg, isAuthFail) }
+        onTriggerErrorHaptic()
+        onShowNotification("⚠️ Server Rejection: $msg", true)
     }
 
     fun stopSystemEventStream() {
@@ -626,9 +440,7 @@ internal class ConnectionCoordinator(
     fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) {
         if (profile == null || uiState.value.isSimulatedMode || !isAppInForeground.value) return
         val key = profileStreamKey(profile)
-        if (!forceRestart && sseEventsJob?.isActive == true && activeSseProfileKey == key) {
-            return
-        }
+        if (!forceRestart && sseEventsJob?.isActive == true && activeSseProfileKey == key) return
 
         sseEventsJob?.cancel()
         activeSseProfileKey = key
@@ -647,56 +459,18 @@ internal class ConnectionCoordinator(
                     }
                 }
                 .collect { event ->
-                    if (event.event == "auth_rejected") {
-                        pairingCoordinator.handleCurrentDeviceRevoked(profile, event.powerAction)
-                        return@collect
-                    }
-                    if (event.event == "client_revoked" && event.targetDeviceId == devId) {
-                        pairingCoordinator.handleCurrentDeviceRevoked(profile)
-                        return@collect
-                    }
-                    uiState.update { it.copy(isSseConnected = true) }
-                    if (event.version >= lastKnownStateVersion) {
-                        lastKnownStateVersion = event.version
-                        uiState.update { current ->
-                            var updatedAudio = current.systemAudio
-                            if (event.volume != null) {
-                                updatedAudio = updatedAudio.copy(volume = event.volume, isMuted = event.muted ?: false)
-                            } else if (event.muted != null) {
-                                updatedAudio = updatedAudio.copy(isMuted = event.muted)
-                            }
-                            var updatedBrightness = current.displayBrightness
-                            var updatedBrightnessState = current.displayBrightnessState
-                            if (event.brightness != null) {
-                                updatedBrightness = event.brightness
-                                updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
-                            }
-                            current.copy(
-                                systemAudio = updatedAudio,
-                                displayBrightness = updatedBrightness,
-                                displayBrightnessState = updatedBrightnessState,
-                                stateVersion = event.version,
-                                isSseConnected = true
-                            )
-                        }
-                        if (event.vlcEndAction != null) {
-                            vlcPlaybackRepo.updateEndActionFromSystemEvent(event.vlcEndAction)
-                        }
-                        if (event.event == "power_action" || event.event == "initial_state") {
-                            when (event.powerAction?.lowercase()) {
-                                "cancel" -> onPowerTimerCancelled()
-                                "shutdown" -> if ((event.powerDelaySeconds ?: 0) > 0) {
-                                    onPowerTimerScheduled(PowerAction.SHUTDOWN, event.powerDelaySeconds!!)
-                                }
-                                "restart" -> if ((event.powerDelaySeconds ?: 0) > 0) {
-                                    onPowerTimerScheduled(PowerAction.RESTART, event.powerDelaySeconds!!)
-                                }
-                            }
-                        }
-                        if (event.event == "client_paired" || event.event == "client_revoked") {
-                            refreshConnectedClients()
-                        }
-                    }
+                    lastKnownStateVersion = handleSystemEventItem(
+                        event = event,
+                        profile = profile,
+                        devId = devId,
+                        lastKnownStateVersion = lastKnownStateVersion,
+                        uiState = uiState,
+                        vlcPlaybackRepo = vlcPlaybackRepo,
+                        pairingCoordinator = pairingCoordinator,
+                        onPowerTimerScheduled = onPowerTimerScheduled,
+                        onPowerTimerCancelled = onPowerTimerCancelled,
+                        onRefreshConnectedClients = ::refreshConnectedClients
+                    )
                 }
         }
     }
@@ -704,8 +478,7 @@ internal class ConnectionCoordinator(
     fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) =
         pairingCoordinator.pairDevice(pin, requestedRole, sig, ts)
 
-    fun connectFromQrPayload(payload: QrConnectionPayload) =
-        pairingCoordinator.connectFromQrPayload(payload)
+    fun connectFromQrPayload(payload: QrConnectionPayload) = pairingCoordinator.connectFromQrPayload(payload)
 
     fun revokeClient(targetDeviceId: String) = pairingCoordinator.revokeClient(targetDeviceId)
 

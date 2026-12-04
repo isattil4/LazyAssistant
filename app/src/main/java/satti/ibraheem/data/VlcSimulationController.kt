@@ -213,10 +213,10 @@ internal class VlcSimulationController(
     ) {
         val targetUri = path?.takeIf { it.isNotBlank() } ?: url?.takeIf { it.isNotBlank() } ?: return
         val mediaType = if (!path.isNullOrBlank()) "file" else "stream"
-        val label = path?.substringAfterLast('/')?.substringAfterLast('\\')
-            ?.takeIf { it.isNotBlank() }
-            ?: url?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            ?: "Media Stream"
+        val label = VlcStatus.filenameFromPath(
+            path,
+            fallback = VlcStatus.filenameFromPath(url, fallback = "Media Stream")
+        )
 
         val newId = (nextPlaylistId++).toString()
         val duration = if (AUDIO_EXTS.any { targetUri.lowercase().endsWith(it) }) 245L else 360L
@@ -268,8 +268,7 @@ internal class VlcSimulationController(
             onResult?.invoke(false, "There is no media playing in VLC.")
             return
         }
-        val label = path.substringAfterLast('/').substringAfterLast('\\')
-            .takeIf { it.isNotBlank() } ?: "Subtitle"
+        val label = VlcStatus.filenameFromPath(path, fallback = "Subtitle")
         val existing = curr.subtitleTracks.firstOrNull { it.name.equals(label, ignoreCase = true) }
         val nextId = existing?.id ?: ((curr.subtitleTracks.maxOfOrNull { it.id } ?: 2) + 1)
         val updatedTracks = if (existing != null) {
@@ -282,7 +281,8 @@ internal class VlcSimulationController(
             curr.copy(
                 subtitleTracks = updatedTracks,
                 currentSubtitleTrackId = nextId,
-                hasReportedSubtitleTrack = true
+                hasReportedSubtitleTrack = true,
+                activeExternalSubtitle = label
             )
         )
         onResult?.invoke(true, "Loaded subtitle: $label [Simulated]")
@@ -396,7 +396,8 @@ internal class VlcSimulationController(
                 filename = "",
                 timeSeconds = 0,
                 lengthSeconds = 0,
-                positionPercent = 0f
+                positionPercent = 0f,
+                activeExternalSubtitle = ""
             )
         )
         refreshTicker()
@@ -468,6 +469,7 @@ internal class VlcSimulationController(
             currentSubtitleTrackId = if (isAudio) -1 else 3,
             hasReportedAudioTrack = true,
             hasReportedSubtitleTrack = !isAudio,
+            activeExternalSubtitle = "",
             vlcInstalled = true
         )
     }

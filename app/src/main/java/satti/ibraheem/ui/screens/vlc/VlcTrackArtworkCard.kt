@@ -239,6 +239,8 @@ internal fun VlcTrackArtworkCard(
                     icon = Icons.Default.Subtitles,
                     label = stringResource(R.string.vlc_chip_subtitles),
                     iconTint = PulseCyan,
+                    highlighted = vlc.hasActiveMedia && vlc.currentSubtitleTrackId != -1,
+                    highlightColor = PulseCyan,
                     onClick = onOpenTracks,
                     modifier = Modifier.testTag("vlc_subtitles_button")
                 )
@@ -308,7 +310,8 @@ private fun VlcQuickActionChip(
     iconTint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    highlightColor: Color = PulseAmber
 ) {
     FilledTonalButton(
         onClick = onClick,
@@ -316,8 +319,8 @@ private fun VlcQuickActionChip(
         shape = RoundedCornerShape(10.dp),
         colors = if (highlighted) {
             ButtonDefaults.filledTonalButtonColors(
-                containerColor = PulseAmber.copy(alpha = 0.22f),
-                contentColor = PulseAmber
+                containerColor = highlightColor.copy(alpha = 0.22f),
+                contentColor = highlightColor
             )
         } else {
             ButtonDefaults.filledTonalButtonColors()

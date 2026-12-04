@@ -8,8 +8,6 @@ import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcLaunchResult
 import satti.ibraheem.model.VlcMediaBrowseResult
-import satti.ibraheem.model.VlcMediaEntry
-import satti.ibraheem.model.VlcMediaFolder
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcStatus
@@ -18,7 +16,18 @@ import satti.ibraheem.model.VlcTrackInfo
 internal object VlcJsonParser {
 
     private val STREAM_KEY_REGEX = Regex("""^Stream\s*(\d+)$""", RegexOption.IGNORE_CASE)
-    private val DEFAULT_ASPECT_VALUES = setOf("", "default", "reset", "none", "0:0")
+
+    private data class ParsedStreamCategory(
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val filename: String = "",
+        val artworkUrl: String = "",
+        val audioTracks: List<VlcTrackInfo> = emptyList(),
+        val subtitleTracks: MutableList<VlcTrackInfo> = mutableListOf(),
+        val reportedAudioId: Int? = null,
+        val reportedSubtitleId: Int? = null
+    )
 
     fun parseEndActionState(obj: JSONObject?): VlcEndActionState {
         if (obj == null) return VlcEndActionState()
@@ -163,128 +172,48 @@ internal object VlcJsonParser {
                 "subtitle_scale"
             )
 
-            var title = ""
-            var artist = ""
-            var album = ""
-            var filename = ""
-            var artworkUrl = json.optString("artwork_url", "")
-            val audioTracks = mutableListOf<VlcTrackInfo>()
-            val subtitleTracks = mutableListOf<VlcTrackInfo>()
-
-            val categoryObj = json.optJSONObject("information")?.optJSONObject("category")
-            if (categoryObj != null) {
-                categoryObj.optJSONObject("meta")?.let { metaObj ->
-                    title = metaObj.optString("title", "")
-                    artist = metaObj.optString("artist", "")
-                    album = metaObj.optString("album", "")
-                    filename = metaObj.optString("filename", "")
-                    artworkUrl = metaObj.optString("artwork_url", artworkUrl)
-                }
-
-                val streamEntries = mutableListOf<Pair<Int, String>>()
-                val keys = categoryObj.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    val match = STREAM_KEY_REGEX.matchEntire(key.trim())
-                    if (match != null) {
-                        val streamNum = match.groupValues[1].toIntOrNull()
-                        if (streamNum != null) {
-                            streamEntries.add(streamNum to key)
-                        }
-                    }
-                }
-                streamEntries.sortBy { it.first }
-
-                var audioDecodedId: Int? = null
-                var subDecodedId: Int? = null
-
-                for ((streamNum, key) in streamEntries) {
-                    val streamObj = categoryObj.optJSONObject(key) ?: continue
-                    val streamId = optIntAnyKey(streamObj, "id", "track_id", "es_id") ?: streamNum
-                    val type = streamObj.optString("Type", "")
-                    val lang = streamObj.optString("Language", "")
-                    val codec = streamObj.optString("Codec", "")
-                    val desc = streamObj.optString("Description", "")
-                    val isExplicitSelected = isTruthyStreamFlag(streamObj, "selected", "active")
-                    val isDecoded = hasDecodedStreamMarker(streamObj)
-
-                    val label = buildString {
-                        if (lang.isNotBlank()) append(lang)
-                        if (desc.isNotBlank()) {
-                            if (isNotEmpty()) append(" - ")
-                            append(desc)
-                        } else if (codec.isNotBlank()) {
-                            if (isNotEmpty()) append(" (")
-                            append(codec.take(20))
-                            if (isNotEmpty()) append(")")
-                        }
-                        if (isEmpty()) append(key)
-                    }
-
-                    if (type.equals("Audio", ignoreCase = true)) {
-                        audioTracks.add(
-                            VlcTrackInfo(
-                                id = streamId,
-                                name = label,
-                                isSelected = isExplicitSelected,
-                                language = lang,
-                                codec = codec
-                            )
-                        )
-                        if (isExplicitSelected && reportedAudioId == null) {
-                            reportedAudioId = streamId
-                        }
-                        if (isDecoded && audioDecodedId == null) {
-                            audioDecodedId = streamId
-                        }
-                    } else if (type.equals("Subtitle", ignoreCase = true)) {
-                        subtitleTracks.add(
-                            VlcTrackInfo(
-                                id = streamId,
-                                name = label,
-                                isSelected = isExplicitSelected,
-                                language = lang,
-                                codec = codec
-                            )
-                        )
-                        if (isExplicitSelected && reportedSubtitleId == null) {
-                            reportedSubtitleId = streamId
-                        }
-                        if (isDecoded && subDecodedId == null) {
-                            subDecodedId = streamId
-                        }
-                    }
-                }
-
-                if (reportedAudioId == null && audioDecodedId != null) {
-                    reportedAudioId = audioDecodedId
-                }
-                if (reportedSubtitleId == null && subDecodedId != null) {
-                    reportedSubtitleId = subDecodedId
-                }
+            val loadedSubtitle = json.optString("loaded_subtitle", "").trim()
+            val loadedSubtitleTrackId = optIntAnyKey(json, "loaded_subtitle_track_id")
+            if (loadedSubtitleTrackId != null) {
+                reportedSubtitleId = loadedSubtitleTrackId
             }
 
-            val resolvedAudioId = reportedAudioId ?: -1
+            val parsedCategory = parseStreamCategory(
+                categoryObj = json.optJSONObject("information")?.optJSONObject("category"),
+                initialArtworkUrl = json.optString("artwork_url", ""),
+                initialAudioId = reportedAudioId,
+                initialSubtitleId = reportedSubtitleId
+            )
+
+            val resolvedAudioId = parsedCategory.reportedAudioId ?: -1
+            reportedSubtitleId = VlcBrowseJsonParser.reconcileLoadedSubtitle(
+                subtitleTracks = parsedCategory.subtitleTracks,
+                loadedSubtitle = loadedSubtitle,
+                loadedSubtitleTrackId = loadedSubtitleTrackId,
+                reportedSubtitleId = parsedCategory.reportedSubtitleId
+            )
+
             val resolvedSubtitleId = reportedSubtitleId ?: -1
-            val resolvedAudioTracks = audioTracks.map { it.copy(isSelected = it.id == resolvedAudioId) }
-            val resolvedSubtitleTracks = subtitleTracks.map { it.copy(isSelected = it.id == resolvedSubtitleId) }
+            val resolvedAudioTracks = parsedCategory.audioTracks.map { it.copy(isSelected = it.id == resolvedAudioId) }
+            val resolvedSubtitleTracks = parsedCategory.subtitleTracks.map { it.copy(isSelected = it.id == resolvedSubtitleId) }
 
             val displayTitle = when {
-                title.isNotBlank() -> title
-                filename.isNotBlank() -> filename
+                parsedCategory.title.isNotBlank() -> parsedCategory.title
+                parsedCategory.filename.isNotBlank() -> parsedCategory.filename
                 state == PlaybackState.PLAYING -> "Active Playback"
                 else -> "No Media Playing"
             }
 
             val rawAspect = json.optString("aspect_ratio", "")
                 .ifBlank { json.optString("aspectratio", "") }
-                .trim()
-            val aspectRatio = if (rawAspect.lowercase() in DEFAULT_ASPECT_VALUES) {
-                "default"
-            } else {
-                rawAspect
-            }
+            val aspectRatio = VlcStatus.normalizeAspectRatio(rawAspect)
             val cropRatio = json.optString("crop_ratio", "Default").ifBlank { "Default" }
+
+            val title = parsedCategory.title
+            val artist = parsedCategory.artist
+            val album = parsedCategory.album
+            val filename = parsedCategory.filename
+            val artworkUrl = parsedCategory.artworkUrl
 
             VlcStatus(
                 isConnected = true,
@@ -320,6 +249,7 @@ internal object VlcJsonParser {
                 vlcInstanceCount = vlcInstanceCount,
                 vlcInstanceWarning = vlcInstanceWarning,
                 vlcPort = reportedVlcPort,
+                activeExternalSubtitle = loadedSubtitle,
                 errorMessage = null
             )
         } catch (e: Exception) {
@@ -331,73 +261,99 @@ internal object VlcJsonParser {
         }
     }
 
-    fun parseMediaBrowseJson(jsonString: String): VlcMediaBrowseResult {
-        if (jsonString.isBlank()) return VlcMediaBrowseResult()
-        val json = JSONObject(jsonString)
-        val foldersArr = json.optJSONArray("folders")
-        val folders = buildList {
-            if (foldersArr != null) {
-                for (i in 0 until foldersArr.length()) {
-                    val obj = foldersArr.optJSONObject(i) ?: continue
-                    val path = obj.optString("path", "")
-                    if (path.isNotBlank()) {
-                        add(VlcMediaFolder(name = obj.optString("name", path), path = path))
-                    }
-                }
+    fun parseMediaBrowseJson(jsonString: String): VlcMediaBrowseResult =
+        VlcBrowseJsonParser.parseMediaBrowseJson(jsonString)
+
+    fun parseRecentMediaArray(recentArr: JSONArray?): List<VlcRecentMediaItem> =
+        VlcBrowseJsonParser.parseRecentMediaArray(recentArr)
+
+    private fun parseStreamCategory(
+        categoryObj: JSONObject?,
+        initialArtworkUrl: String,
+        initialAudioId: Int?,
+        initialSubtitleId: Int?
+    ): ParsedStreamCategory {
+        if (categoryObj == null) {
+            return ParsedStreamCategory(
+                artworkUrl = initialArtworkUrl,
+                reportedAudioId = initialAudioId,
+                reportedSubtitleId = initialSubtitleId
+            )
+        }
+        var title = ""
+        var artist = ""
+        var album = ""
+        var filename = ""
+        var artworkUrl = initialArtworkUrl
+        categoryObj.optJSONObject("meta")?.let { metaObj ->
+            title = metaObj.optString("title", "")
+            artist = metaObj.optString("artist", "")
+            album = metaObj.optString("album", "")
+            filename = metaObj.optString("filename", "")
+            artworkUrl = metaObj.optString("artwork_url", artworkUrl)
+        }
+
+        val streamEntries = buildList {
+            val keys = categoryObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val streamNum = STREAM_KEY_REGEX.matchEntire(key.trim())?.groupValues?.get(1)?.toIntOrNull()
+                if (streamNum != null) add(streamNum to key)
+            }
+        }.sortedBy { it.first }
+
+        val audioTracks = mutableListOf<VlcTrackInfo>()
+        val subtitleTracks = mutableListOf<VlcTrackInfo>()
+        var reportedAudioId = initialAudioId
+        var reportedSubtitleId = initialSubtitleId
+        var audioDecodedId: Int? = null
+        var subDecodedId: Int? = null
+
+        for ((streamNum, key) in streamEntries) {
+            val streamObj = categoryObj.optJSONObject(key) ?: continue
+            val streamId = optIntAnyKey(streamObj, "id", "track_id", "es_id") ?: streamNum
+            val type = streamObj.optString("Type", "")
+            val lang = streamObj.optString("Language", "")
+            val codec = streamObj.optString("Codec", "")
+            val desc = streamObj.optString("Description", "")
+            val isSelected = isTruthyStreamFlag(streamObj, "selected", "active")
+            val isDecoded = hasDecodedStreamMarker(streamObj)
+            val label = buildStreamLabel(key, lang, desc, codec)
+            val info = VlcTrackInfo(id = streamId, name = label, isSelected = isSelected, language = lang, codec = codec)
+
+            if (type.equals("Audio", ignoreCase = true)) {
+                audioTracks.add(info)
+                if (isSelected && reportedAudioId == null) reportedAudioId = streamId
+                if (isDecoded && audioDecodedId == null) audioDecodedId = streamId
+            } else if (type.equals("Subtitle", ignoreCase = true)) {
+                subtitleTracks.add(info)
+                if (isSelected && reportedSubtitleId == null) reportedSubtitleId = streamId
+                if (isDecoded && subDecodedId == null) subDecodedId = streamId
             }
         }
-        val entriesArr = json.optJSONArray("entries")
-        val entries = buildList {
-            if (entriesArr != null) {
-                for (i in 0 until entriesArr.length()) {
-                    val obj = entriesArr.optJSONObject(i) ?: continue
-                    val path = obj.optString("path", "")
-                    if (path.isNotBlank()) {
-                        add(
-                            VlcMediaEntry(
-                                name = obj.optString("name", path),
-                                path = path,
-                                isDirectory = obj.optString("entry_type", "file") == "dir",
-                                sizeBytes = obj.optLong("size_bytes", 0L),
-                                extension = obj.optString("extension", ""),
-                                mediaKind = obj.optString("media_kind", "")
-                            )
-                        )
-                    }
-                }
-            }
-        }
-        val recent = parseRecentMediaArray(json.optJSONArray("recent"))
-        return VlcMediaBrowseResult(
-            currentFolder = json.optString("current_folder", "").takeIf { it.isNotBlank() && !json.isNull("current_folder") },
-            rootFolder = json.optString("root_folder", "").takeIf { it.isNotBlank() && !json.isNull("root_folder") },
-            parentFolder = json.optString("parent_folder", "").takeIf { it.isNotBlank() && !json.isNull("parent_folder") },
-            folders = folders,
-            entries = entries,
-            recent = recent,
-            vlcInstalled = json.optBoolean("vlc_installed", true)
+
+        return ParsedStreamCategory(
+            title = title,
+            artist = artist,
+            album = album,
+            filename = filename,
+            artworkUrl = artworkUrl,
+            audioTracks = audioTracks,
+            subtitleTracks = subtitleTracks,
+            reportedAudioId = reportedAudioId ?: audioDecodedId,
+            reportedSubtitleId = reportedSubtitleId ?: subDecodedId
         )
     }
 
-    fun parseRecentMediaArray(recentArr: JSONArray?): List<VlcRecentMediaItem> {
-        if (recentArr == null) return emptyList()
-        return buildList {
-            for (i in 0 until recentArr.length()) {
-                val obj = recentArr.optJSONObject(i) ?: continue
-                val target = obj.optString("target", "")
-                if (target.isNotBlank()) {
-                    add(
-                        VlcRecentMediaItem(
-                            target = target,
-                            name = obj.optString("name", target),
-                            mediaType = obj.optString("media_type", "stream"),
-                            playedAtSeconds = obj.optDouble("played_at", 0.0)
-                        )
-                    )
-                    if (size >= 4) break
-                }
-            }
+    private fun buildStreamLabel(key: String, lang: String, desc: String, codec: String): String = buildString {
+        if (lang.isNotBlank()) append(lang)
+        if (desc.isNotBlank()) {
+            if (isNotEmpty()) append(" - ")
+            append(desc)
+        } else if (codec.isNotBlank()) {
+            if (isNotEmpty()) append(" (").append(codec.take(20)).append(")") else append(codec.take(20))
         }
+        if (isEmpty()) append(key)
     }
 
     private fun isTruthyStreamFlag(obj: JSONObject, vararg keys: String): Boolean {
