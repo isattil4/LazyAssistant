@@ -5,6 +5,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.DemoSimulationDefaults
@@ -43,7 +45,16 @@ internal class SystemControlCoordinator(
                 }
             }
         }
+        scope.launch {
+            uiState.map { it.deviceRole.equals("admin", ignoreCase = true) }
+                .distinctUntilChanged()
+                .collectLatest { isAdmin ->
+                    powerScheduleRepo.setCanCancel(isAdmin)
+                }
+        }
     }
+
+    private fun isAdminRole(): Boolean = uiState.value.deviceRole.equals("admin", ignoreCase = true)
 
     private fun resolveEffectiveProfile(): PcProfile? {
         return uiState.value.selectedProfile
@@ -90,12 +101,17 @@ internal class SystemControlCoordinator(
     }
 
     fun cancelScheduledShutdown() {
+        if (!isAdminRole()) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin permission required to cancel scheduled power actions", true)
+            return
+        }
         val profile = resolveEffectiveProfile() ?: return
         val isSimulated = uiState.value.isSimulatedMode
         onTriggerClickHaptic()
 
         scope.launch {
-            val res = powerScheduleRepo.cancelFromUi(profile, isSimulated)
+            val res = powerScheduleRepo.cancelFromUi(profile, isSimulated, canCancel = true)
             res.onSuccess { msg ->
                 onTriggerSuccessHaptic()
                 onShowNotification(msg, false)
@@ -119,15 +135,22 @@ internal class SystemControlCoordinator(
     private fun startShutdownTimer(action: PowerAction, initialSeconds: Int) {
         val profile = resolveEffectiveProfile()
         val isSimulated = uiState.value.isSimulatedMode
+        val canCancel = isAdminRole()
         powerScheduleRepo.startScheduledTimer(
             action = action,
             initialSeconds = initialSeconds,
             profile = profile,
             isSimulated = isSimulated,
+            canCancel = canCancel,
             onPreExpirationWarning = {
                 scope.launch {
                     onTriggerPowerHaptic()
-                    onShowNotification("${action.title} in 1 minute — tap Cancel to abort", true)
+                    val warningMsg = if (isAdminRole()) {
+                        "${action.title} in 1 minute — tap Cancel to abort"
+                    } else {
+                        "${action.title} in 1 minute"
+                    }
+                    onShowNotification(warningMsg, true)
                 }
             },
             onExpired = {

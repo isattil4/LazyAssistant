@@ -335,4 +335,60 @@ class PowerScheduleNotificationTest {
         assertEquals(0, shortWarningCount)
         assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING))
     }
+
+    @Test
+    fun scheduledPowerNotification_whenGuestCannotCancel_omitsCancelActionAndPreservesTimer() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+
+        PowerScheduleNotificationManager.showScheduledPowerNotification(
+            context = app,
+            action = PowerAction.RESTART,
+            secondsRemaining = 600,
+            pcName = "Living Room PC",
+            canCancel = false
+        )
+        PowerScheduleNotificationManager.showPreExpirationWarningNotification(
+            context = app,
+            action = PowerAction.RESTART,
+            secondsRemaining = 60,
+            pcName = "Living Room PC",
+            canCancel = false
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val timerNotif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER)
+        assertNotNull(timerNotif)
+        assertEquals("Restart Scheduled", timerNotif!!.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        val timerText = timerNotif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        assertFalse("Guest timer notification should not mention Cancel: $timerText", timerText.contains("Cancel"))
+        assertTrue("Guest timer notification should have no action buttons", timerNotif.actions.isNullOrEmpty())
+
+        val warnNotif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING)
+        assertNotNull(warnNotif)
+        val warnText = warnNotif!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        assertFalse("Guest warning notification should not mention Cancel: $warnText", warnText.contains("Cancel"))
+        assertTrue("Guest warning notification should have no action buttons", warnNotif.actions.isNullOrEmpty())
+
+        val guestProfile = PcProfile(
+            id = 2L,
+            name = "Media PC",
+            host = "192.168.1.40",
+            agentPort = 5000,
+            authToken = "guest_tok",
+            role = "guest",
+            useHttps = false
+        )
+        val repo = PowerScheduleRepository(app, PcSystemRepository())
+        repo.startScheduledTimer(PowerAction.SHUTDOWN, 300, guestProfile, isSimulated = false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(repo.scheduledState.value.canCancel)
+        var callbackInvoked = false
+        repo.cancelFromNotification { callbackInvoked = true }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(callbackInvoked)
+        assertNotNull("Guest cancel attempt must not clear local timer", repo.scheduledState.value.secondsRemaining)
+        repo.clearLocalTimer()
+    }
 }

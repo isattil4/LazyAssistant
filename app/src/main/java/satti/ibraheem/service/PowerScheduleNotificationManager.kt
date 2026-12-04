@@ -129,7 +129,8 @@ object PowerScheduleNotificationManager {
         context: Context,
         action: PowerAction,
         secondsRemaining: Int,
-        pcName: String? = null
+        pcName: String? = null,
+        canCancel: Boolean = true
     ) {
         if (secondsRemaining <= 0) {
             cancelScheduledPowerNotification(context)
@@ -146,7 +147,11 @@ object PowerScheduleNotificationManager {
                 val targetLabel = pcName?.takeIf { it.isNotBlank() } ?: "PC"
                 val formatted = formatRemainingDuration(secondsRemaining)
                 val title = "${action.title} Scheduled"
-                val body = "$targetLabel • in $formatted — tap Cancel to abort"
+                val body = if (canCancel) {
+                    "$targetLabel • in $formatted — tap Cancel to abort"
+                } else {
+                    "$targetLabel • in $formatted"
+                }
                 val triggerAtMs = System.currentTimeMillis() + (secondsRemaining * 1000L)
 
                 val notification = createNotificationBuilder(appContext, CHANNEL_ID).apply {
@@ -162,13 +167,15 @@ object PowerScheduleNotificationManager {
                     setCategory(Notification.CATEGORY_ALARM)
                     setVisibility(Notification.VISIBILITY_PUBLIC)
                     setContentIntent(buildContentIntent(appContext, 300, "navigate_to_dashboard"))
-                    addAction(
-                        buildCancelAction(
-                            appContext,
-                            PowerScheduleReceiver.ACTION_CANCEL_SHUTDOWN,
-                            301
+                    if (canCancel) {
+                        addAction(
+                            buildCancelAction(
+                                appContext,
+                                PowerScheduleReceiver.ACTION_CANCEL_SHUTDOWN,
+                                301
+                            )
                         )
-                    )
+                    }
                 }.build()
 
                 nm.notify(NOTIFICATION_ID_POWER_TIMER, notification)
@@ -181,7 +188,8 @@ object PowerScheduleNotificationManager {
         context: Context,
         action: PowerAction,
         secondsRemaining: Int = 60,
-        pcName: String? = null
+        pcName: String? = null,
+        canCancel: Boolean = true
     ) {
         if (secondsRemaining <= 0) return
         val appContext = context.applicationContext
@@ -195,7 +203,11 @@ object PowerScheduleNotificationManager {
                 val targetLabel = pcName?.takeIf { it.isNotBlank() } ?: "PC"
                 val timePhrase = if (secondsRemaining == 60) "1 minute" else formatRemainingDuration(secondsRemaining)
                 val title = "${action.title} in $timePhrase"
-                val body = "$targetLabel will ${action.title.lowercase()} soon — tap Cancel to abort"
+                val body = if (canCancel) {
+                    "$targetLabel will ${action.title.lowercase()} soon — tap Cancel to abort"
+                } else {
+                    "$targetLabel will ${action.title.lowercase()} soon"
+                }
                 val triggerAtMs = System.currentTimeMillis() + (secondsRemaining * 1000L)
 
                 @Suppress("DEPRECATION")
@@ -213,13 +225,15 @@ object PowerScheduleNotificationManager {
                     setCategory(Notification.CATEGORY_ALARM)
                     setVisibility(Notification.VISIBILITY_PUBLIC)
                     setContentIntent(buildContentIntent(appContext, 304, "navigate_to_dashboard"))
-                    addAction(
-                        buildCancelAction(
-                            appContext,
-                            PowerScheduleReceiver.ACTION_CANCEL_SHUTDOWN,
-                            305
+                    if (canCancel) {
+                        addAction(
+                            buildCancelAction(
+                                appContext,
+                                PowerScheduleReceiver.ACTION_CANCEL_SHUTDOWN,
+                                305
+                            )
                         )
-                    )
+                    }
                 }.build()
 
                 nm.notify(NOTIFICATION_ID_POWER_WARNING, notification)

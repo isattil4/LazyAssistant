@@ -162,6 +162,24 @@ class DemoModeTest {
         val beforeCount = viewModel.uiState.value.connectedClients.size
         viewModel.revokeClient("demo-ipad-living-room")
         awaitCondition { viewModel.uiState.value.connectedClients.size == beforeCount - 1 }
+
+        // 5. Guest role cannot cancel an active timer, while Admin can
+        viewModel.triggerDemoScheduledTimer()
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining != null }
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "guest" }
+        assertFalse(powerScheduleRepo.scheduledState.value.canCancel)
+
+        viewModel.cancelScheduledShutdown()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
+
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "admin" }
+        assertTrue(powerScheduleRepo.scheduledState.value.canCancel)
+
+        viewModel.cancelScheduledShutdown()
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining == null }
     }
 
     @Test

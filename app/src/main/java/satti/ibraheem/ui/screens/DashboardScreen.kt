@@ -191,20 +191,22 @@ fun DashboardScreen(
                     )
                 }
 
+                val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
+
                 // 2. Active Scheduled Shutdown Banner
                 if (state.scheduledShutdownSecondsRemaining != null) {
                     item(key = "shutdown_timer_banner") {
                         ShutdownTimerBanner(
                             secondsRemaining = state.scheduledShutdownSecondsRemaining,
                             action = state.scheduledPowerAction,
-                            onCancel = actions.onCancelShutdown
+                            onCancel = actions.onCancelShutdown,
+                            canCancel = !isGuest
                         )
                     }
                 }
 
                 // 3. Remote Power Management Section (Static & locked, collapsible for Guest)
                 item(key = "power_control_section") {
-                    val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
                     SectionHeader(
                         title = stringResource(R.string.dashboard_power_header),
                         subtitle = stringResource(

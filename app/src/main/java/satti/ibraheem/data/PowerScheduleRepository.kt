@@ -23,7 +23,8 @@ data class ScheduledPowerState(
     val action: PowerAction = PowerAction.SHUTDOWN,
     val secondsRemaining: Int? = null,
     val profile: PcProfile? = null,
-    val isSimulated: Boolean = false
+    val isSimulated: Boolean = false,
+    val canCancel: Boolean = true
 )
 
 /**
@@ -50,6 +51,7 @@ class PowerScheduleRepository internal constructor(
         initialSeconds: Int,
         profile: PcProfile?,
         isSimulated: Boolean,
+        canCancel: Boolean = profile?.isGuest != true,
         preWarningThresholdSeconds: Int = PRE_EXPIRATION_WARNING_SECONDS,
         tickIntervalMs: Long = 1000L,
         onPreExpirationWarning: (() -> Unit)? = null,
@@ -65,13 +67,15 @@ class PowerScheduleRepository internal constructor(
             action = action,
             secondsRemaining = initialSeconds,
             profile = profile,
-            isSimulated = isSimulated
+            isSimulated = isSimulated,
+            canCancel = canCancel
         )
         PowerScheduleNotificationManager.showScheduledPowerNotification(
             context = appContext,
             action = action,
             secondsRemaining = initialSeconds,
-            pcName = pcDisplayName
+            pcName = pcDisplayName,
+            canCancel = canCancel
         )
 
         val shouldWarnAtThreshold = preWarningThresholdSeconds > 0 && initialSeconds > preWarningThresholdSeconds
@@ -90,7 +94,8 @@ class PowerScheduleRepository internal constructor(
                             context = appContext,
                             action = action,
                             secondsRemaining = remaining,
-                            pcName = pcDisplayName
+                            pcName = pcDisplayName,
+                            canCancel = _scheduledState.value.canCancel
                         )
                         onPreExpirationWarning?.invoke()
                     }
@@ -106,6 +111,24 @@ class PowerScheduleRepository internal constructor(
         }
     }
 
+    fun setCanCancel(canCancel: Boolean) {
+        val current = _scheduledState.value
+        if (current.canCancel == canCancel) return
+        _scheduledState.update { it.copy(canCancel = canCancel) }
+        val remaining = current.secondsRemaining ?: return
+        if (remaining > 0) {
+            val pcDisplayName = current.profile?.name
+                ?: if (current.isSimulated) DemoSimulationDefaults.demoProfile.name else null
+            PowerScheduleNotificationManager.showScheduledPowerNotification(
+                context = appContext,
+                action = current.action,
+                secondsRemaining = remaining,
+                pcName = pcDisplayName,
+                canCancel = canCancel
+            )
+        }
+    }
+
     fun clearLocalTimer() {
         timerJob?.cancel()
         timerJob = null
@@ -113,7 +136,14 @@ class PowerScheduleRepository internal constructor(
         PowerScheduleNotificationManager.cancelScheduledPowerNotification(appContext)
     }
 
-    suspend fun cancelFromUi(profile: PcProfile?, isSimulated: Boolean): Result<String> {
+    suspend fun cancelFromUi(
+        profile: PcProfile?,
+        isSimulated: Boolean,
+        canCancel: Boolean = _scheduledState.value.canCancel
+    ): Result<String> {
+        if (!canCancel || (!isSimulated && profile?.isGuest == true)) {
+            return Result.failure(IllegalStateException("Admin permission required to cancel scheduled power actions"))
+        }
         val currentAction = _scheduledState.value.action
         clearLocalTimer()
         if (isSimulated) {
@@ -128,9 +158,15 @@ class PowerScheduleRepository internal constructor(
         val snapshot = _scheduledState.value
         val wasSimulated = snapshot.isSimulated
         val actionTitle = snapshot.action.title
-        clearLocalTimer()
+
+        if (!snapshot.canCancel) {
+            AppToast.show(appContext, "Admin permission required to cancel scheduled power actions", isError = true)
+            onComplete()
+            return
+        }
 
         if (wasSimulated) {
+            clearLocalTimer()
             AppToast.show(appContext, "Scheduled ${actionTitle.lowercase()} cancelled [Simulated]")
             onComplete()
             return
@@ -140,9 +176,15 @@ class PowerScheduleRepository internal constructor(
             try {
                 val target = snapshot.profile ?: resolveFallbackProfile()
                 if (target == null) {
+                    clearLocalTimer()
                     AppToast.show(appContext, "No PC profile configured", isError = true)
                     return@launch
                 }
+                if (target.isGuest) {
+                    AppToast.show(appContext, "Admin permission required to cancel scheduled power actions", isError = true)
+                    return@launch
+                }
+                clearLocalTimer()
                 ensureDeviceIdentity()
                 systemRepo.cancelScheduledShutdown(target, snapshot.action)
                     .onSuccess { msg ->

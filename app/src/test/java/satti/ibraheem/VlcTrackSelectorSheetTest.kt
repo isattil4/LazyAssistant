@@ -744,6 +744,78 @@ class VlcTrackSelectorSheetTest {
     }
 
     @Test
+    fun shutdownTimerBanner_whenCanCancelFalse_hidesCancelButton() {
+        composeRule.setContent {
+            LazyAssTheme {
+                ShutdownTimerBanner(
+                    secondsRemaining = 300,
+                    action = PowerAction.SHUTDOWN,
+                    onCancel = {},
+                    canCancel = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shutdown_timer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Shutdown Scheduled").assertIsDisplayed()
+        composeRule.onNodeWithText("Executing in 05:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_shutdown_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun dashboardScreen_guestModeShowsCountdownBannerWithoutCancelButton_forShutdownAndRestart() {
+        val profile = PcProfile(
+            id = 1L,
+            name = "Media PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            role = "guest"
+        )
+        val actions = DashboardActions(
+            onExecutePowerAction = { _, _ -> },
+            onCancelShutdown = {},
+            onSetVolume = {},
+            onStepVolume = {},
+            onToggleMute = {},
+            onSetBrightness = {},
+            onStepBrightness = {},
+            onVlcTogglePlayPause = {},
+            onVlcStop = {},
+            onVlcNext = {},
+            onVlcPrevious = {},
+            onVlcSeekDelta = {},
+            onSendWakeOnLan = {},
+            onRefreshConnection = {},
+            onOpenConnectionDetails = {},
+            onNavigateToVlc = {},
+            onNavigateToProfiles = {}
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                DashboardScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        deviceRole = "guest",
+                        isCompanionOnline = true,
+                        scheduledShutdownSecondsRemaining = 420,
+                        scheduledPowerAction = PowerAction.RESTART
+                    ),
+                    actions = actions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shutdown_timer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Restart Scheduled").assertIsDisplayed()
+        composeRule.onNodeWithText("Executing in 07:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_shutdown_button").assertDoesNotExist()
+    }
+
+    @Test
     fun powerConfirmationDialog_customTimer_acceptsCustomMinutesAndConfirms() {
         var confirmedDelay: Int? = null
         composeRule.setContent {
