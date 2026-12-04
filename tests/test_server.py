@@ -1317,10 +1317,45 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(load_json["information"]["category"]["Stream 3"]["selected"], "false")
             addsub_call = mock_sub_http.call_args_list[1]
             self.assertEqual(addsub_call.kwargs["params"]["command"], "addsubtitle")
-            self.assertTrue(addsub_call.kwargs["params"]["val"].startswith("file:///"))
+            self.assertEqual(addsub_call.kwargs["params"]["val"], os.path.realpath(sub_path))
             select_call = mock_sub_http.call_args_list[3]
             self.assertEqual(select_call.kwargs["params"], {"command": "subtitle_track", "val": "4"})
             mock_notify.assert_called_once()
+
+            # Fallback: if native path yields no new track (e.g. VLC 4.x URI-only), retry with file:/// URI
+            with patch("server.vlc_media.time.sleep"), patch(
+                "server.vlc._fetch_vlc_http",
+                side_effect=[
+                    (initial_with_embedded_sub, 200),
+                    (initial_with_embedded_sub, 200),
+                    *([(initial_with_embedded_sub, 200)] * 5),
+                    (poll_with_new_sub, 200),
+                    (selected_sub_status, 200),
+                ],
+            ) as mock_fb_http:
+                fb_sub_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(fb_sub_resp.status_code, 200)
+            self.assertEqual(mock_fb_http.call_args_list[1].kwargs["params"]["val"], os.path.realpath(sub_path))
+            self.assertTrue(mock_fb_http.call_args_list[7].kwargs["params"]["val"].startswith("file:///"))
+
+            # Fail closed with 422 if VLC never adds a new subtitle stream (never claim false success)
+            with patch("server.vlc_media.time.sleep"), patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(initial_with_embedded_sub, 200),
+            ):
+                failed_sub_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(failed_sub_resp.status_code, 422)
+            self.assertIn("did not add subtitle", failed_sub_resp.get_json()["error"].lower())
 
             # Path traversal outside allowlist must be blocked with 403
             traversal = os.path.join(media_root, "..", os.path.basename(forbidden_dir))

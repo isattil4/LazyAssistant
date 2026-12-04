@@ -184,14 +184,21 @@ internal class VlcMediaSessionActions(
             val label = VlcStatus.filenameFromPath(path, fallback = "Subtitle")
             mediaRepo.loadSubtitle(profile, path, devId, devName)
                 .onSuccess { returnedStatus ->
-                    if (returnedStatus.errorMessage.isNullOrBlank()) {
-                        updateStatus(
-                            returnedStatus.copy(
-                                latencyMs = currentStatus().latencyMs,
-                                activeExternalSubtitle = returnedStatus.activeExternalSubtitle.ifBlank { label }
-                            )
-                        )
+                    val statusErr = returnedStatus.errorMessage?.takeIf { it.isNotBlank() }
+                    if (statusErr != null) {
+                        if (onResult != null) {
+                            onResult.invoke(false, statusErr)
+                        } else {
+                            emitCommandError(statusErr)
+                        }
+                        return@onSuccess
                     }
+                    updateStatus(
+                        returnedStatus.copy(
+                            latencyMs = currentStatus().latencyMs,
+                            activeExternalSubtitle = returnedStatus.activeExternalSubtitle.ifBlank { label }
+                        )
+                    )
                     onResult?.invoke(true, "Loaded subtitle: $label")
                     if (!returnedStatus.hasReportedSubtitleTrack ||
                         returnedStatus.currentSubtitleTrackId == -1 ||

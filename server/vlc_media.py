@@ -193,27 +193,27 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
     return data, code
 
 
-def _find_newly_loaded_subtitle_id(after_subs, before_ids, before_keys, subtitle_name):
+def _find_newly_loaded_subtitle_id(after_subs, before_subs, subtitle_name):
     if not after_subs:
         return None
+    before_ids = {s["id"] for s in before_subs}
+    before_keys = {s["key"] for s in before_subs}
     new_streams = [
         s for s in after_subs
         if s["id"] not in before_ids or s["key"] not in before_keys
     ]
-    if new_streams:
-        return new_streams[-1]["id"]
+    if not new_streams:
+        return None
 
     stem = os.path.splitext(subtitle_name)[0].lower()
     name_lower = subtitle_name.lower()
-    for s in reversed(after_subs):
+    for s in reversed(new_streams):
         desc = (s.get("description") or "").lower()
         lang = (s.get("language") or "").lower()
         if name_lower in desc or (stem and stem in desc) or (stem and stem in lang):
             return s["id"]
 
-    if len(after_subs) == 1:
-        return after_subs[0]["id"]
-    return None
+    return new_streams[-1]["id"]
 
 
 def _mark_selected_subtitle_in_payload(data, target_sub_id, extract_fn):
@@ -239,25 +239,51 @@ def _detect_added_subtitle_track_id(
     extract_fn,
     fetch_fn,
 ):
-    before_ids = {s["id"] for s in before_subs}
-    before_keys = {s["key"] for s in before_subs}
-
     data = initial_data
-    target_sub_id = _find_newly_loaded_subtitle_id(extract_fn(data), before_ids, before_keys, subtitle_name)
+    target_sub_id = _find_newly_loaded_subtitle_id(extract_fn(data), before_subs, subtitle_name)
     if target_sub_id is not None:
         return target_sub_id, data
 
-    for _ in range(3):
-        time.sleep(0.05)
+    for _ in range(5):
+        time.sleep(0.08)
         refreshed, refreshed_code = fetch_fn("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass)
         if refreshed_code >= 400 or not isinstance(refreshed, dict):
             break
         data = refreshed
-        target_sub_id = _find_newly_loaded_subtitle_id(extract_fn(data), before_ids, before_keys, subtitle_name)
+        target_sub_id = _find_newly_loaded_subtitle_id(extract_fn(data), before_subs, subtitle_name)
         if target_sub_id is not None:
             break
 
     return target_sub_id, data
+
+
+def _attempt_add_subtitle(
+    val_arg,
+    before_subs,
+    subtitle_name,
+    vlc_port,
+    vlc_pass,
+    extract_fn,
+    fetch_fn,
+):
+    data, code = fetch_fn(
+        "status.json",
+        params={"command": "addsubtitle", "val": val_arg},
+        vlc_port=vlc_port,
+        vlc_pass=vlc_pass,
+    )
+    if code >= 400:
+        return None, data, code
+    target_sub_id, data = _detect_added_subtitle_track_id(
+        before_subs=before_subs,
+        initial_data=data,
+        subtitle_name=subtitle_name,
+        vlc_port=vlc_port,
+        vlc_pass=vlc_pass,
+        extract_fn=extract_fn,
+        fetch_fn=fetch_fn,
+    )
+    return target_sub_id, data, code
 
 
 def load_subtitle_file(path=None, vlc_port=None, vlc_pass=None):
@@ -298,44 +324,55 @@ def load_subtitle_file(path=None, vlc_port=None, vlc_pass=None):
     subtitle_name = os.path.basename(real_file)
     _clear_vlc_subtitle_override(resolved_port)
 
-    data, code = _fetch_vlc_http(
-        "status.json",
-        params={"command": "addsubtitle", "val": pathlib.Path(real_file).as_uri()},
+    # VLC 3.x Lua addsubtitle calls vlc.input.add_subtitle(val) -> vlc_path2uri(val), which expects a native path.
+    # Fall back to file:/// URI if no new stream is detected (for VLC 4.x vlc.player.add_subtitle).
+    target_sub_id, data, code = _attempt_add_subtitle(
+        val_arg=real_file,
+        before_subs=before_subs,
+        subtitle_name=subtitle_name,
         vlc_port=resolved_port,
         vlc_pass=resolved_pass,
+        extract_fn=_extract_vlc_subtitle_streams,
+        fetch_fn=_fetch_vlc_http,
     )
-
-    if code < 400:
-        target_sub_id, data = _detect_added_subtitle_track_id(
-            before_subs=before_subs,
-            initial_data=data,
-            subtitle_name=subtitle_name,
-            vlc_port=resolved_port,
-            vlc_pass=resolved_pass,
-            extract_fn=_extract_vlc_subtitle_streams,
-            fetch_fn=_fetch_vlc_http,
-        )
-
-        if target_sub_id is not None:
-            sel_data, sel_code = _fetch_vlc_http(
-                "status.json",
-                params={"command": "subtitle_track", "val": str(target_sub_id)},
+    if code < 400 and target_sub_id is None:
+        file_uri = pathlib.Path(real_file).as_uri()
+        if file_uri != real_file:
+            target_sub_id, data, code = _attempt_add_subtitle(
+                val_arg=file_uri,
+                before_subs=before_subs,
+                subtitle_name=subtitle_name,
                 vlc_port=resolved_port,
                 vlc_pass=resolved_pass,
+                extract_fn=_extract_vlc_subtitle_streams,
+                fetch_fn=_fetch_vlc_http,
             )
-            if sel_code < 400 and isinstance(sel_data, dict):
-                data = sel_data
-            if isinstance(data, dict):
-                _mark_selected_subtitle_in_payload(data, target_sub_id, _extract_vlc_subtitle_streams)
-                _record_vlc_command(resolved_port, {"command": "subtitle_track", "val": target_sub_id}, data=data)
 
+    if code < 400:
+        if target_sub_id is None:
+            err_payload = {
+                "error": f"VLC did not add subtitle track '{subtitle_name}'. Verify the subtitle file is valid and try again."
+            }
+            attach_vlc_instance_metadata(err_payload, vlc_port=resolved_port, http_reachable=True)
+            attach_vlc_end_action_metadata(err_payload)
+            return err_payload, 422
+
+        sel_data, sel_code = _fetch_vlc_http(
+            "status.json",
+            params={"command": "subtitle_track", "val": str(target_sub_id)},
+            vlc_port=resolved_port,
+            vlc_pass=resolved_pass,
+        )
+        if sel_code < 400 and isinstance(sel_data, dict):
+            data = sel_data
         if isinstance(data, dict):
+            _mark_selected_subtitle_in_payload(data, target_sub_id, _extract_vlc_subtitle_streams)
+            _record_vlc_command(resolved_port, {"command": "subtitle_track", "val": target_sub_id}, data=data)
             _apply_vlc_runtime_state(resolved_port, data)
             attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=True)
             attach_vlc_end_action_metadata(data)
             data["loaded_subtitle"] = subtitle_name
-            if target_sub_id is not None:
-                data["loaded_subtitle_track_id"] = target_sub_id
+            data["loaded_subtitle_track_id"] = target_sub_id
         vlc_event_broker.notify_command(resolved_port, resolved_pass)
     elif isinstance(data, dict):
         attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=False)
