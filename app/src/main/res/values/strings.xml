@@ -12,6 +12,7 @@
     <string name="notif_channel_power_schedule">Scheduled Power &amp; VLC Timers</string>
     <string name="notif_channel_power_warning">Power Timer Warnings</string>
     <string name="notif_action_cancel">Cancel</string>
+    <string name="notif_group_summary_text">%1$d active timers &amp; alerts</string>
 
     <!-- Common Actions & Labels -->
     <string name="common_cancel">Cancel</string>
@@ -412,6 +413,20 @@
     <string name="vlc_end_sheet_update_btn">Update Finish Timer (%1$s)</string>
     <string name="vlc_end_sheet_arm_btn">Arm %1$s Timer</string>
     <string name="vlc_end_sheet_cancel_btn">Cancel Active Finish Timer</string>
+
+    <!-- Action Conflict Confirmation Dialog -->
+    <string name="action_conflict_title">Replace Active Action?</string>
+    <string name="action_conflict_subtitle">Only one scheduled or armed power action can run at a time.</string>
+    <string name="action_conflict_active_header">CURRENTLY ACTIVE</string>
+    <string name="action_conflict_new_header">NEW ACTION</string>
+    <string name="action_conflict_body">Cancel the active action above and apply your new selection instead?</string>
+    <string name="action_conflict_confirm">Cancel &amp; Apply</string>
+    <string name="action_conflict_keep">Keep Existing</string>
+    <string name="action_conflict_sched_item">Scheduled %1$s (%2$s remaining)</string>
+    <string name="action_conflict_vlc_item">VLC On Finish: %1$s (%2$s)</string>
+    <string name="action_conflict_new_power_delayed">%1$s in %2$d min</string>
+    <string name="action_conflict_new_power_now">%1$s now</string>
+    <string name="action_conflict_new_vlc">VLC On Finish: %1$s (%2$s)</string>
 
     <!-- VLC Tools & Playlist Sheets -->
     <string name="vlc_tools_title">VLC Video Tools</string>

@@ -25,6 +25,9 @@ internal fun rememberLazyAssUiActionBundle(
             onExecutePowerAction = { action, delayMins ->
                 viewModel.executePowerAction(action, delayMins)
             },
+            onReplaceWithPowerAction = { action, delayMins ->
+                viewModel.replaceWithPowerAction(action, delayMins)
+            },
             onCancelShutdown = { viewModel.cancelScheduledShutdown() },
             onSetVolume = { viewModel.setSystemVolume(it) },
             onStepVolume = { viewModel.stepSystemVolume(it) },
@@ -98,6 +101,9 @@ internal fun rememberLazyAssUiActionBundle(
             onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
             onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
             onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
+            onReplaceWithVlcEndAction = { action, mode ->
+                viewModel.replaceWithVlcEndAction(action, mode)
+            },
             onCancelEndAction = { viewModel.cancelVlcEndAction() },
             onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
             onExitDemo = { viewModel.setDemoModeEnabled(false) },

@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import satti.ibraheem.data.DemoSimulationDefaults
+import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
@@ -15,6 +17,7 @@ internal class VlcControlCoordinator(
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<LazyAssUiState>,
     private val vlcPlaybackRepo: VlcPlaybackRepository,
+    private val powerScheduleRepo: PowerScheduleRepository,
     private val onTriggerClickHaptic: () -> Unit,
     private val onTriggerSliderTickHaptic: () -> Unit,
     private val onTriggerPowerHaptic: () -> Unit,
@@ -304,6 +307,38 @@ internal class VlcControlCoordinator(
         }
         onTriggerPowerHaptic()
         vlcPlaybackRepo.armEndAction(action, mode, onResult = ::notifyOperationResult)
+    }
+
+    fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to schedule PC power actions.", true)
+            return
+        }
+        if (powerScheduleRepo.scheduledState.value.secondsRemaining == null) {
+            armEndAction(action, mode)
+            return
+        }
+        val isSimulated = uiState.value.isSimulatedMode
+        val profile = uiState.value.selectedProfile
+            ?: if (isSimulated) DemoSimulationDefaults.demoProfile else null
+
+        scope.launch {
+            val cancelRes = powerScheduleRepo.cancelFromUi(
+                profile = profile,
+                isSimulated = isSimulated,
+                canCancel = true
+            )
+            if (cancelRes.isFailure) {
+                onTriggerErrorHaptic()
+                val msg = cancelRes.exceptionOrNull()?.message
+                    ?: "Failed to cancel scheduled power action"
+                onHandleRejectionError(msg)
+                onShowNotification(msg, true)
+                return@launch
+            }
+            armEndAction(action, mode)
+        }
     }
 
     fun cancelEndAction() {

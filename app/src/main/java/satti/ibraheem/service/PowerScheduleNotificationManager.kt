@@ -29,6 +29,8 @@ object PowerScheduleNotificationManager {
 
     const val CHANNEL_ID = "power_schedule_channel"
     const val CHANNEL_WARNING_ID = "power_schedule_warning_channel"
+    const val GROUP_KEY_POWER_SCHEDULE = "satti.ibraheem.GROUP_POWER_SCHEDULE"
+    const val NOTIFICATION_ID_GROUP_SUMMARY = 2000
     const val NOTIFICATION_ID_POWER_TIMER = 2002
     const val NOTIFICATION_ID_VLC_END_ACTION = 2003
     const val NOTIFICATION_ID_POWER_WARNING = 2004
@@ -179,6 +181,7 @@ object PowerScheduleNotificationManager {
                 }.build()
 
                 nm.notify(NOTIFICATION_ID_POWER_TIMER, notification)
+                syncGroupSummary(appContext, nm)
             } catch (_: Exception) {
             }
         }
@@ -237,6 +240,7 @@ object PowerScheduleNotificationManager {
                 }.build()
 
                 nm.notify(NOTIFICATION_ID_POWER_WARNING, notification)
+                syncGroupSummary(appContext, nm)
             } catch (_: Exception) {
             }
         }
@@ -247,8 +251,11 @@ object PowerScheduleNotificationManager {
         runOnMainThread {
             try {
                 val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.cancel(NOTIFICATION_ID_POWER_TIMER)
-                nm?.cancel(NOTIFICATION_ID_POWER_WARNING)
+                if (nm != null) {
+                    nm.cancel(NOTIFICATION_ID_POWER_TIMER)
+                    nm.cancel(NOTIFICATION_ID_POWER_WARNING)
+                    syncGroupSummary(appContext, nm)
+                }
             } catch (_: Exception) {
             }
         }
@@ -326,6 +333,7 @@ object PowerScheduleNotificationManager {
                 }.build()
 
                 nm.notify(NOTIFICATION_ID_VLC_END_ACTION, notification)
+                syncGroupSummary(appContext, nm)
             } catch (_: Exception) {
             }
         }
@@ -336,10 +344,46 @@ object PowerScheduleNotificationManager {
         runOnMainThread {
             try {
                 val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.cancel(NOTIFICATION_ID_VLC_END_ACTION)
+                if (nm != null) {
+                    nm.cancel(NOTIFICATION_ID_VLC_END_ACTION)
+                    syncGroupSummary(appContext, nm)
+                }
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun syncGroupSummary(context: Context, nm: NotificationManager) {
+        val children = nm.activeNotifications.filter {
+            it.id != NOTIFICATION_ID_GROUP_SUMMARY &&
+                it.notification.group == GROUP_KEY_POWER_SCHEDULE
+        }
+        if (children.size < 2) {
+            nm.cancel(NOTIFICATION_ID_GROUP_SUMMARY)
+            return
+        }
+        val inbox = Notification.InboxStyle()
+        children.sortedBy { it.id }.forEach { sbn ->
+            val extras = sbn.notification.extras
+            val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+            val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+            val line = listOf(title, text).filter { it.isNotEmpty() }.joinToString(" — ")
+            if (line.isNotEmpty()) inbox.addLine(line)
+        }
+        val hasOngoing = children.any { (it.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 }
+        val summary = createNotificationBuilder(context, CHANNEL_ID).apply {
+            setSmallIcon(R.drawable.ic_notif_lazyass)
+            setContentTitle(context.getString(R.string.app_name))
+            setContentText(context.getString(R.string.notif_group_summary_text, children.size))
+            setStyle(inbox)
+            setGroupSummary(true)
+            setOngoing(hasOngoing)
+            setOnlyAlertOnce(true)
+            setCategory(Notification.CATEGORY_STATUS)
+            setVisibility(Notification.VISIBILITY_PUBLIC)
+            setContentIntent(buildContentIntent(context, 299, "navigate_to_dashboard"))
+        }.build()
+        nm.notify(NOTIFICATION_ID_GROUP_SUMMARY, summary)
     }
 
     private fun smallIconForPowerAction(action: PowerAction): Int = when (action) {
@@ -354,12 +398,13 @@ object PowerScheduleNotificationManager {
         context: Context,
         channelId: String,
         legacyPriority: Int? = null
-    ): Notification.Builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    ): Notification.Builder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         Notification.Builder(context, channelId)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
     } else {
         @Suppress("DEPRECATION")
         Notification.Builder(context).apply {
             if (legacyPriority != null) setPriority(legacyPriority)
         }
-    }
+    }).setGroup(GROUP_KEY_POWER_SCHEDULE)
 }

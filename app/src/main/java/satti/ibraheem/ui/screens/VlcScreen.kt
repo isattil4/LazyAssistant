@@ -27,8 +27,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.VlcArtworkRepository
+import satti.ibraheem.service.PowerScheduleNotificationManager
 import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.components.ActionConflictDialog
 import satti.ibraheem.ui.screens.vlc.VLC_VIDEO_EXTENSIONS
 import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
 import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
@@ -58,10 +62,14 @@ fun VlcScreen(
     var showEndActionSheet by rememberSaveable { mutableStateOf(false) }
     var showMediaBrowserSheet by rememberSaveable { mutableStateOf(false) }
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingConflictEndAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
+    var pendingConflictEndMode by rememberSaveable { mutableStateOf<VlcEndActionMode?>(null) }
 
     LaunchedEffect(isAdmin) {
         if (!isAdmin) {
             showEndActionSheet = false
+            pendingConflictEndAction = null
+            pendingConflictEndMode = null
         }
     }
 
@@ -292,9 +300,49 @@ fun VlcScreen(
         isAdmin = isAdmin,
         isSimulatedMode = state.isSimulatedMode,
         onDismiss = { showEndActionSheet = false },
-        onArmEndAction = actions.onArmEndAction,
+        onArmEndAction = { selectedAction, selectedMode ->
+            if (state.scheduledShutdownSecondsRemaining != null) {
+                pendingConflictEndAction = selectedAction
+                pendingConflictEndMode = selectedMode
+            } else {
+                actions.onArmEndAction(selectedAction, selectedMode)
+            }
+        },
         onCancelEndAction = actions.onCancelEndAction
     )
+
+    val conflictAction = pendingConflictEndAction
+    val conflictMode = pendingConflictEndMode
+    if (conflictAction != null && conflictMode != null) {
+        val activeLines = buildList {
+            state.scheduledShutdownSecondsRemaining?.let { secs ->
+                add(
+                    stringResource(
+                        R.string.action_conflict_sched_item,
+                        state.scheduledPowerAction.title,
+                        PowerScheduleNotificationManager.formatRemainingDuration(secs)
+                    )
+                )
+            }
+        }
+        ActionConflictDialog(
+            activeActionDescriptions = activeLines,
+            newActionDescription = stringResource(
+                R.string.action_conflict_new_vlc,
+                conflictAction.title,
+                conflictMode.label
+            ),
+            onConfirm = {
+                actions.onReplaceWithVlcEndAction(conflictAction, conflictMode)
+                pendingConflictEndAction = null
+                pendingConflictEndMode = null
+            },
+            onDismiss = {
+                pendingConflictEndAction = null
+                pendingConflictEndMode = null
+            }
+        )
+    }
 
     // Media Folder, Recent & Stream Browser Bottom Sheet
     VlcMediaBrowserSheet(

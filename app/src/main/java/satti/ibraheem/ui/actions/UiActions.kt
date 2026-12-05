@@ -14,6 +14,7 @@ import satti.ibraheem.util.QrConnectionPayload
 @Immutable
 data class DashboardActions(
     val onExecutePowerAction: (PowerAction, Int) -> Unit,
+    val onReplaceWithPowerAction: (PowerAction, Int) -> Unit = onExecutePowerAction,
     val onCancelShutdown: () -> Unit,
     val onSetVolume: (Int) -> Unit,
     val onStepVolume: (Int) -> Unit,
@@ -86,6 +87,7 @@ data class VlcActions(
     val onRefreshConnection: () -> Unit,
     val onSetSeekSeconds: ((Int) -> Unit)? = null,
     val onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit = { _, _ -> },
+    val onReplaceWithVlcEndAction: (PowerAction, VlcEndActionMode) -> Unit = onArmEndAction,
     val onCancelEndAction: () -> Unit = {},
     val onCycleDemoVlc: () -> Unit = {},
     val onExitDemo: () -> Unit = {},

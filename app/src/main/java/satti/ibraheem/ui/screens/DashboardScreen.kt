@@ -59,7 +59,9 @@ import androidx.compose.ui.zIndex
 import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.model.PowerAction
+import satti.ibraheem.service.PowerScheduleNotificationManager
 import satti.ibraheem.ui.actions.DashboardActions
+import satti.ibraheem.ui.components.ActionConflictDialog
 import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.dashboard.ConnectionStatusCard
 import satti.ibraheem.ui.components.dashboard.DashboardControlCard
@@ -86,6 +88,8 @@ fun DashboardScreen(
     modifier: Modifier = Modifier
 ) {
     var pendingPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
+    var pendingConflictPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
+    var pendingConflictPowerDelay by rememberSaveable { mutableIntStateOf(0) }
     var isEditLayoutMode by rememberSaveable { mutableStateOf(false) }
     var draggedElement by remember { mutableStateOf<DashboardControlElement?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -96,7 +100,10 @@ fun DashboardScreen(
     val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
 
     LaunchedEffect(isGuest) {
-        if (isGuest) pendingPowerAction = null
+        if (isGuest) {
+            pendingPowerAction = null
+            pendingConflictPowerAction = null
+        }
     }
 
     val hasNoProfiles = state.profiles.isEmpty() && !state.isSimulatedMode
@@ -484,10 +491,53 @@ fun DashboardScreen(
             pcName = state.effectiveProfile?.name ?: stringResource(R.string.dashboard_target_pc_fallback),
             deviceRole = state.deviceRole,
             onConfirm = { delayMinutes ->
-                actions.onExecutePowerAction(action, delayMinutes)
+                val hasConflict = action != PowerAction.WAKE_ON_LAN &&
+                    action != PowerAction.LOCK &&
+                    (state.vlcStatus.endAction.armed || state.scheduledShutdownSecondsRemaining != null)
+                if (hasConflict) {
+                    pendingConflictPowerAction = action
+                    pendingConflictPowerDelay = delayMinutes
+                } else {
+                    actions.onExecutePowerAction(action, delayMinutes)
+                }
                 pendingPowerAction = null
             },
             onDismiss = { pendingPowerAction = null }
+        )
+    }
+
+    pendingConflictPowerAction?.let { newAction ->
+        val activeLines = buildList {
+            state.scheduledShutdownSecondsRemaining?.let { secs ->
+                add(
+                    stringResource(
+                        R.string.action_conflict_sched_item,
+                        state.scheduledPowerAction.title,
+                        PowerScheduleNotificationManager.formatRemainingDuration(secs)
+                    )
+                )
+            }
+            if (state.vlcStatus.endAction.armed) {
+                val endTitle = state.vlcStatus.endAction.action?.title
+                    ?: stringResource(R.string.vlc_end_action_fallback)
+                val endModeLabel = state.vlcStatus.endAction.mode?.label
+                    ?: stringResource(R.string.vlc_end_mode_fallback)
+                add(stringResource(R.string.action_conflict_vlc_item, endTitle, endModeLabel))
+            }
+        }
+        val newDesc = if (pendingConflictPowerDelay > 0) {
+            stringResource(R.string.action_conflict_new_power_delayed, newAction.title, pendingConflictPowerDelay)
+        } else {
+            stringResource(R.string.action_conflict_new_power_now, newAction.title)
+        }
+        ActionConflictDialog(
+            activeActionDescriptions = activeLines,
+            newActionDescription = newDesc,
+            onConfirm = {
+                actions.onReplaceWithPowerAction(newAction, pendingConflictPowerDelay)
+                pendingConflictPowerAction = null
+            },
+            onDismiss = { pendingConflictPowerAction = null }
         )
     }
 }

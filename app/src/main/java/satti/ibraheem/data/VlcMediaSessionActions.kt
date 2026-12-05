@@ -268,6 +268,36 @@ internal class VlcMediaSessionActions(
         performCancelEndAction { ok, msg -> onResult?.invoke(ok, msg) }
     }
 
+    suspend fun cancelEndActionAndAwait(): Result<String> {
+        val profileSnapshot = getActiveProfile()
+        if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
+            return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
+        }
+        if (isSimulatedMode()) {
+            var simResult: Result<String> = Result.success("VLC finish action cancelled [Simulated]")
+            simulationController.cancelEndAction(null) { ok, msg ->
+                simResult = if (ok) Result.success(msg) else Result.failure(IllegalStateException(msg))
+            }
+            return simResult
+        }
+        val profile = resolveDefaultProfile() ?: run {
+            val cleared = VlcEndActionState()
+            mutateStatus { it.copy(endAction = cleared) }
+            syncEndActionNotification(cleared)
+            return Result.failure(IllegalStateException("No PC profile selected."))
+        }
+        if (profile.isGuest) {
+            return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
+        }
+        val (devId, devName) = ensureDeviceIdentity()
+        return mediaRepo.cancelVlcEndAction(profile, devId, devName)
+            .onSuccess { cancelled ->
+                mutateStatus { it.copy(endAction = cancelled) }
+                syncEndActionNotification(cancelled)
+            }
+            .map { "VLC finish action cancelled" }
+    }
+
     fun cancelEndActionFromNotification(onComplete: () -> Unit) {
         performCancelEndAction(onComplete = onComplete) { ok, msg ->
             AppToast.show(appContext, msg, isError = !ok)

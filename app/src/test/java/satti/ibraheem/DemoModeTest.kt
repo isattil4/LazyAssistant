@@ -26,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.LazyAssPreferencesRepository
@@ -113,8 +114,8 @@ class DemoModeTest {
     private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + maxWaitMs
         while (!condition() && System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(25)
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(25, TimeUnit.MILLISECONDS)
+            Thread.sleep(10)
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
@@ -420,5 +421,35 @@ class DemoModeTest {
         viewModel.armVlcEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_PLAYLIST)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertFalse(viewModel.uiState.value.vlcStatus.endAction.armed)
+    }
+
+    @Test
+    fun replaceWithPowerAction_andReplaceWithVlcEndAction_enforceSingleActiveAction() {
+        awaitCondition { viewModel.uiState.value.deviceId.isNotBlank() }
+        viewModel.setDemoModeEnabled(true)
+        awaitCondition { viewModel.uiState.value.isCompanionOnline && viewModel.uiState.value.vlcStatus.isConnected }
+
+        // 1. Schedule a shutdown first, then replace it with a VLC On-Finish action
+        viewModel.executePowerAction(PowerAction.SHUTDOWN, delayMinutes = 15)
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining != null }
+
+        viewModel.replaceWithVlcEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_TRACK)
+        awaitCondition {
+            viewModel.uiState.value.scheduledShutdownSecondsRemaining == null &&
+                viewModel.uiState.value.vlcStatus.endAction.armed
+        }
+        assertNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
+        assertTrue(viewModel.uiState.value.vlcStatus.endAction.armed)
+        assertEquals(PowerAction.SLEEP, viewModel.uiState.value.vlcStatus.endAction.action)
+
+        // 2. Replace the armed VLC On-Finish action with a scheduled restart
+        viewModel.replaceWithPowerAction(PowerAction.RESTART, delayMinutes = 30)
+        awaitCondition {
+            !viewModel.uiState.value.vlcStatus.endAction.armed &&
+                viewModel.uiState.value.scheduledShutdownSecondsRemaining != null
+        }
+        assertFalse(viewModel.uiState.value.vlcStatus.endAction.armed)
+        assertEquals(PowerAction.RESTART, viewModel.uiState.value.scheduledPowerAction)
+        assertNotNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
     }
 }

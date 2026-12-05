@@ -28,6 +28,7 @@ import android.media.session.PlaybackState as AndroidPlaybackState
 object VlcMediaNotificationManager {
 
     private const val CHANNEL_ID = "vlc_media_playback_channel"
+    private const val GROUP_KEY_VLC_MEDIA = "satti.ibraheem.GROUP_VLC_MEDIA"
     private const val NOTIFICATION_ID = 2001
 
     @Volatile
@@ -252,12 +253,13 @@ object VlcMediaNotificationManager {
                     .setMediaSession(session.sessionToken)
                     .setShowActionsInCompactView(1, 2, 3) // Compact view: Prev, Play/Pause, Next
 
-                val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val notification = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     Notification.Builder(context, CHANNEL_ID)
+                        .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 } else {
                     @Suppress("DEPRECATION")
                     Notification.Builder(context)
-                }.apply {
+                }).apply {
                     setStyle(mediaStyle)
                     setSmallIcon(R.drawable.ic_vlc_notification)
                     if (validArtwork != null) {
@@ -266,6 +268,7 @@ object VlcMediaNotificationManager {
                     setContentTitle(title)
                     setContentText(artist)
                     setContentIntent(contentIntent)
+                    setGroup(GROUP_KEY_VLC_MEDIA)
                     setOngoing(isPlaying)
                     setVisibility(Notification.VISIBILITY_PUBLIC)
                     addAction(actionRewind)

@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.PowerScheduleRepository
+import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
@@ -21,6 +22,7 @@ internal class SystemControlCoordinator(
     private val uiState: MutableStateFlow<LazyAssUiState>,
     private val systemRepo: PcSystemRepository,
     private val powerScheduleRepo: PowerScheduleRepository,
+    private val vlcPlaybackRepo: VlcPlaybackRepository,
     private val onIncrementStateVersion: () -> Unit,
     private val onHandleRejectionError: (String?) -> Unit,
     private val onTriggerClickHaptic: () -> Unit,
@@ -102,6 +104,56 @@ internal class SystemControlCoordinator(
                     true
                 )
             }
+        }
+    }
+
+    fun replaceWithPowerAction(action: PowerAction, delayMinutes: Int = 0) {
+        if (!isAdminRole()) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin permission required to execute PC power actions", true)
+            return
+        }
+        val profile = resolveEffectiveProfile() ?: return
+        val isSimulated = uiState.value.isSimulatedMode
+        val shouldCancelVlcEnd = vlcPlaybackRepo.vlcStatus.value.endAction.armed
+        val shouldCancelScheduled = powerScheduleRepo.scheduledState.value.secondsRemaining != null
+
+        if (!shouldCancelVlcEnd && !shouldCancelScheduled) {
+            executePowerAction(action, delayMinutes)
+            return
+        }
+
+        scope.launch {
+            uiState.update { it.copy(isExecutingAction = true) }
+            if (shouldCancelVlcEnd) {
+                val vlcCancelRes = vlcPlaybackRepo.cancelEndActionAndAwait()
+                if (vlcCancelRes.isFailure) {
+                    uiState.update { it.copy(isExecutingAction = false) }
+                    onTriggerErrorHaptic()
+                    val msg = vlcCancelRes.exceptionOrNull()?.message
+                        ?: "Failed to cancel armed VLC finish action"
+                    onHandleRejectionError(msg)
+                    onShowNotification(msg, true)
+                    return@launch
+                }
+            }
+            if (shouldCancelScheduled) {
+                val schedCancelRes = powerScheduleRepo.cancelFromUi(
+                    profile = profile,
+                    isSimulated = isSimulated,
+                    canCancel = true
+                )
+                if (schedCancelRes.isFailure) {
+                    uiState.update { it.copy(isExecutingAction = false) }
+                    onTriggerErrorHaptic()
+                    val msg = schedCancelRes.exceptionOrNull()?.message
+                        ?: "Failed to cancel scheduled power action"
+                    onHandleRejectionError(msg)
+                    onShowNotification(msg, true)
+                    return@launch
+                }
+            }
+            executePowerAction(action, delayMinutes)
         }
     }
 

@@ -449,6 +449,7 @@ class VlcPlaybackRepository internal constructor(
     ) = mediaSessionActions.armEndAction(action, mode, graceSeconds, onResult)
 
     fun cancelEndAction(onResult: ((Boolean, String) -> Unit)? = null) = mediaSessionActions.cancelEndAction(onResult)
+    suspend fun cancelEndActionAndAwait(): Result<String> = mediaSessionActions.cancelEndActionAndAwait()
     fun cancelEndActionFromNotification(onComplete: () -> Unit) = mediaSessionActions.cancelEndActionFromNotification(onComplete)
 
     fun resetReconnection() = streamManager.resetReconnection()

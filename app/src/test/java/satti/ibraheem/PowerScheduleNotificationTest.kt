@@ -459,4 +459,41 @@ class PowerScheduleNotificationTest {
         assertTrue("Guest cancel attempt must not clear armed VLC end action", vlcRepo.vlcStatus.value.endAction.armed)
         assertFalse("Guest cancel attempt must not call /vlc/end-action/cancel", paths.contains("/vlc/end-action/cancel"))
     }
+
+    @Test
+    fun consolidatedNotifications_postGroupSummaryWithLazyAssIcon_andDismissSummaryWhenSingleRemains() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+
+        PowerScheduleNotificationManager.showScheduledPowerNotification(
+            context = app,
+            action = PowerAction.SHUTDOWN,
+            secondsRemaining = 900,
+            pcName = "IT09"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Single notification does not need a group summary
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY))
+
+        // Posting a second notification in the same group triggers explicit summary with ic_notif_lazyass
+        PowerScheduleNotificationManager.showPreExpirationWarningNotification(
+            context = app,
+            action = PowerAction.SHUTDOWN,
+            secondsRemaining = 60,
+            pcName = "IT09"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val summary = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY)
+        assertNotNull("Expected consolidated group summary notification", summary)
+        assertEquals(R.drawable.ic_notif_lazyass, summary!!.smallIcon.resId)
+        assertEquals(PowerScheduleNotificationManager.GROUP_KEY_POWER_SCHEDULE, summary.group)
+        assertTrue((summary.flags and Notification.FLAG_GROUP_SUMMARY) != 0)
+        assertEquals("2 active timers & alerts", summary.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+
+        // Cancelling scheduled notifications removes summary as well
+        PowerScheduleNotificationManager.cancelScheduledPowerNotification(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY))
+    }
 }

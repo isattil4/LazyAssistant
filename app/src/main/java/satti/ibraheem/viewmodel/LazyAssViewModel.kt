@@ -87,6 +87,7 @@ class LazyAssViewModel(
         scope = viewModelScope,
         uiState = _uiState,
         vlcPlaybackRepo = vlcPlaybackRepo,
+        powerScheduleRepo = powerScheduleRepo,
         onTriggerClickHaptic = ::triggerClickHaptic,
         onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
         onTriggerPowerHaptic = ::triggerPowerHaptic,
@@ -128,6 +129,7 @@ class LazyAssViewModel(
             uiState = _uiState,
             systemRepo = systemRepo,
             powerScheduleRepo = powerScheduleRepo,
+            vlcPlaybackRepo = vlcPlaybackRepo,
             onIncrementStateVersion = { connectionCoordinator.incrementStateVersion() },
             onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
             onTriggerClickHaptic = ::triggerClickHaptic,
@@ -375,6 +377,9 @@ class LazyAssViewModel(
 
     fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) =
         systemControlCoordinator.executePowerAction(action, delayMinutes)
+
+    fun replaceWithPowerAction(action: PowerAction, delayMinutes: Int = 0) =
+        systemControlCoordinator.replaceWithPowerAction(action, delayMinutes)
     fun cancelScheduledShutdown() = systemControlCoordinator.cancelScheduledShutdown()
     fun setSystemVolume(newVolume: Int) = systemControlCoordinator.setSystemVolume(newVolume)
     fun stepSystemVolume(delta: Int, triggerHaptic: Boolean = true) =
@@ -426,6 +431,8 @@ class LazyAssViewModel(
     fun openVlcStreamUrl(url: String, enqueue: Boolean = false) = vlcControlCoordinator.openStreamUrl(url, enqueue)
     fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) =
         vlcControlCoordinator.armEndAction(action, mode)
+    fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) =
+        vlcControlCoordinator.replaceWithVlcEndAction(action, mode)
     fun cancelVlcEndAction() = vlcControlCoordinator.cancelEndAction()
 
     // --- PROFILE CRUD & BACKUP DELEGATES ---
