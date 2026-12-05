@@ -10,6 +10,7 @@ import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.VlcArtworkRepository
 import satti.ibraheem.service.PowerScheduleNotificationManager
+import satti.ibraheem.service.PowerSyncForegroundService
 import satti.ibraheem.service.VlcMediaNotificationManager
 
 internal class VlcNotificationSync(
@@ -64,6 +65,9 @@ internal class VlcNotificationSync(
             pcName = pcName,
             canCancel = canCancel
         )
+        if (endAction.armed && !isSimulatedMode() && activeProfile() != null) {
+            PowerSyncForegroundService.syncServiceState(appContext)
+        }
     }
 
     fun syncNotification() {

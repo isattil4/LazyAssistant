@@ -496,4 +496,41 @@ class PowerScheduleNotificationTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY))
     }
+
+    @Test
+    fun adaptiveIcon_monochromeIsVectorDrawable_andReconcileRemoteTimerClearsStaleNotification() {
+        val launcherDrawable = app.getDrawable(R.mipmap.ic_launcher) as? android.graphics.drawable.AdaptiveIconDrawable
+        val roundDrawable = app.getDrawable(R.mipmap.ic_launcher_round) as? android.graphics.drawable.AdaptiveIconDrawable
+        assertNotNull("Expected AdaptiveIconDrawable for ic_launcher", launcherDrawable)
+        assertNotNull("Expected AdaptiveIconDrawable for ic_launcher_round", roundDrawable)
+        assertTrue(
+            "Monochrome layer must be a transparent VectorDrawable so consolidated status-bar icons are not opaque rectangles",
+            launcherDrawable!!.monochrome is android.graphics.drawable.VectorDrawable
+        )
+        assertTrue(
+            "Round monochrome layer must be a VectorDrawable",
+            roundDrawable!!.monochrome is android.graphics.drawable.VectorDrawable
+        )
+
+        val shadowNm = Shadows.shadowOf(notificationManager)
+        val profile = PcProfile(id = 4L, name = "Desk PC", host = "192.168.1.44", agentPort = 5000, useHttps = false)
+        val repo = PowerScheduleRepository(app, PcSystemRepository())
+
+        repo.reconcileRemoteTimer(PowerAction.SHUTDOWN, 900, profile, canCancel = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(900, repo.scheduledState.value.secondsRemaining)
+        assertNotNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER))
+
+        // Within +/-3s drift for the same action preserves timer cleanly
+        repo.reconcileRemoteTimer(PowerAction.SHUTDOWN, 898, profile, canCancel = false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(900, repo.scheduledState.value.secondsRemaining)
+        assertFalse(repo.scheduledState.value.canCancel)
+
+        // Null from server /status clears stale local timer & notification
+        repo.reconcileRemoteTimer(null, null, profile, canCancel = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(repo.scheduledState.value.secondsRemaining)
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER))
+    }
 }

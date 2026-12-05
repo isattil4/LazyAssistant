@@ -125,9 +125,16 @@ internal fun applySystemEventToState(
             "cancel" -> onPowerTimerCancelled()
             "shutdown" -> if ((event.powerDelaySeconds ?: 0) > 0) {
                 onPowerTimerScheduled(PowerAction.SHUTDOWN, event.powerDelaySeconds!!)
+            } else if (event.event == "initial_state") {
+                onPowerTimerCancelled()
             }
             "restart" -> if ((event.powerDelaySeconds ?: 0) > 0) {
                 onPowerTimerScheduled(PowerAction.RESTART, event.powerDelaySeconds!!)
+            } else if (event.event == "initial_state") {
+                onPowerTimerCancelled()
+            }
+            null -> if (event.event == "initial_state") {
+                onPowerTimerCancelled()
             }
         }
     }

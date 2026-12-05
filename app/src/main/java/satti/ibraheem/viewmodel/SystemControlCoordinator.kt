@@ -181,8 +181,26 @@ internal class SystemControlCoordinator(
     }
 
     fun syncScheduledTimerFromSse(action: PowerAction, delaySeconds: Int) {
-        if (delaySeconds <= 0) return
-        startShutdownTimer(action, delaySeconds)
+        if (delaySeconds <= 0) {
+            if (!uiState.value.isSimulatedMode) {
+                powerScheduleRepo.clearRemoteTimerIfActive()
+            }
+            return
+        }
+        if (uiState.value.isSimulatedMode) {
+            startShutdownTimer(action, delaySeconds)
+        } else {
+            powerScheduleRepo.reconcileRemoteTimer(
+                action = action,
+                secondsRemaining = delaySeconds,
+                profile = resolveEffectiveProfile(),
+                canCancel = isAdminRole()
+            )
+        }
+    }
+
+    fun clearRemoteTimer() {
+        powerScheduleRepo.clearRemoteTimerIfActive()
     }
 
     fun clearLocalTimer() {

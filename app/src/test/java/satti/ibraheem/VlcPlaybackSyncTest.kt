@@ -1323,4 +1323,68 @@ class VlcPlaybackSyncTest {
         assertEquals("Bug fixes", status.availableUpdate!!.releaseNotes)
         assertEquals(5, status.availableUpdate!!.minAndroidVersionCode)
     }
+
+    @Test
+    fun connectionCoordinator_refreshStatusWithoutScheduledPower_clearsStaleTimer() {
+        val profile = PcProfile(
+            id = 1L,
+            name = "Theater PC",
+            host = "192.168.1.99",
+            agentPort = 5000,
+            vlcPort = 8080,
+            isDefault = true,
+            useHttps = false
+        )
+        runBlocking { dao.insertProfile(satti.ibraheem.data.PcProfileEntity.fromDomainEncrypted(profile)) }
+
+        val remoteHasTimer = java.util.concurrent.atomic.AtomicBoolean(true)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                val body = when {
+                    path == "/status" -> if (remoteHasTimer.get()) {
+                        """{"status":"online","device_role":"admin","state_version":5,"scheduled_power":{"action":"shutdown","seconds_remaining":900}}"""
+                    } else {
+                        """{"status":"online","device_role":"admin","state_version":6}"""
+                    }
+                    path == "/clients" -> """{"clients":[]}"""
+                    path == "/audio/status" -> """{"volume":50,"muted":false}"""
+                    path == "/display/brightness" -> """{"supported":true,"brightness":80,"monitors":[]}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val vlcMediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, vlcMediaRepo)
+        val systemRepo = PcSystemRepository(PcCompanionClient(client = client, sseClient = client))
+        val scheduleRepo = satti.ibraheem.data.PowerScheduleRepository(app, systemRepo)
+
+        val viewModel = LazyAssViewModel(
+            application = app,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = playbackRepo,
+            vlcMediaRepo = vlcMediaRepo,
+            hapticManager = HapticFeedbackManager(app),
+            dao = dao,
+            powerScheduleRepo = scheduleRepo
+        )
+
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining != null }
+        assertEquals(PowerAction.SHUTDOWN, viewModel.uiState.value.scheduledPowerAction)
+
+        remoteHasTimer.set(false)
+        viewModel.refreshConnectionStatus(isManual = true)
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining == null }
+        assertNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
+    }
 }

@@ -25,6 +25,7 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.NetworkClientProvider
+import satti.ibraheem.service.PowerSyncForegroundService
 import satti.ibraheem.service.VlcMediaNotificationManager
 import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.HapticFeedbackManager
@@ -78,7 +79,7 @@ class LazyAssViewModel(
         onPowerTimerScheduled = { action, delaySec ->
             systemControlCoordinator.syncScheduledTimerFromSse(action, delaySec)
         },
-        onPowerTimerCancelled = { systemControlCoordinator.clearLocalTimer() },
+        onPowerTimerCancelled = { systemControlCoordinator.clearRemoteTimer() },
         onSyncDemoOverride = { demoSessionOverride = it },
         appContext = application
     )
@@ -141,6 +142,7 @@ class LazyAssViewModel(
             onWakeOnLanSent = { connectionCoordinator.startWakeReconnectPolling() }
         )
         NetworkClientProvider.init(application)
+        powerScheduleRepo.setForegroundUiActive(_isAppInForeground.value)
         vlcControlCoordinator.startObserving()
         observeSettings()
         profileCoordinator.observeProfiles()
@@ -152,6 +154,7 @@ class LazyAssViewModel(
     fun setForegroundState(inForeground: Boolean) {
         if (_isAppInForeground.value == inForeground) return
         _isAppInForeground.value = inForeground
+        powerScheduleRepo.setForegroundUiActive(inForeground)
         if (inForeground) {
             AppLogger.d("Lifecycle", "App entered foreground - resuming monitoring")
             connectionCoordinator.startHeartbeat()
@@ -163,6 +166,7 @@ class LazyAssViewModel(
             AppLogger.d("Lifecycle", "App entered background - pausing heartbeat and SSE listeners")
             connectionCoordinator.pauseMonitoring()
             updateCoordinator.pausePeriodicChecks()
+            PowerSyncForegroundService.syncServiceState(getApplication())
         }
     }
 
@@ -483,6 +487,8 @@ class LazyAssViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        powerScheduleRepo.setForegroundUiActive(false)
+        PowerSyncForegroundService.syncServiceState(getApplication())
         VlcMediaNotificationManager.cancelNotification(getApplication())
         vlcPlaybackRepo.stopStream()
         connectionCoordinator.onCleared()

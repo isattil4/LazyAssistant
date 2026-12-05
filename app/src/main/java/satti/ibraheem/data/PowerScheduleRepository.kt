@@ -17,6 +17,7 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.service.PowerScheduleNotificationManager
+import satti.ibraheem.service.PowerSyncForegroundService
 import satti.ibraheem.util.AppToast
 
 data class ScheduledPowerState(
@@ -24,7 +25,8 @@ data class ScheduledPowerState(
     val secondsRemaining: Int? = null,
     val profile: PcProfile? = null,
     val isSimulated: Boolean = false,
-    val canCancel: Boolean = true
+    val canCancel: Boolean = true,
+    val targetTriggerAtMs: Long? = null
 )
 
 /**
@@ -40,10 +42,17 @@ class PowerScheduleRepository internal constructor(
     private val _scheduledState = MutableStateFlow(ScheduledPowerState())
     val scheduledState: StateFlow<ScheduledPowerState> = _scheduledState.asStateFlow()
 
+    private val _isForegroundUiActive = MutableStateFlow(false)
+    val isForegroundUiActive: StateFlow<Boolean> = _isForegroundUiActive.asStateFlow()
+
     private var timerJob: Job? = null
 
     init {
         NetworkClientProvider.init(appContext)
+    }
+
+    fun setForegroundUiActive(active: Boolean) {
+        _isForegroundUiActive.value = active
     }
 
     fun startScheduledTimer(
@@ -63,12 +72,14 @@ class PowerScheduleRepository internal constructor(
         }
         timerJob?.cancel()
         val pcDisplayName = profile?.name ?: if (isSimulated) DemoSimulationDefaults.demoProfile.name else null
+        val triggerAtMs = System.currentTimeMillis() + (initialSeconds * 1000L)
         _scheduledState.value = ScheduledPowerState(
             action = action,
             secondsRemaining = initialSeconds,
             profile = profile,
             isSimulated = isSimulated,
-            canCancel = canCancel
+            canCancel = canCancel,
+            targetTriggerAtMs = triggerAtMs
         )
         PowerScheduleNotificationManager.showScheduledPowerNotification(
             context = appContext,
@@ -77,6 +88,9 @@ class PowerScheduleRepository internal constructor(
             pcName = pcDisplayName,
             canCancel = canCancel
         )
+        if (!isSimulated && profile != null && tickIntervalMs >= 1000L && this === INSTANCE) {
+            PowerSyncForegroundService.syncServiceState(appContext)
+        }
 
         val shouldWarnAtThreshold = preWarningThresholdSeconds > 0 && initialSeconds > preWarningThresholdSeconds
         var preWarningSent = false
@@ -108,6 +122,41 @@ class PowerScheduleRepository internal constructor(
                 PowerScheduleNotificationManager.cancelScheduledPowerNotification(appContext)
                 onExpired?.invoke()
             }
+        }
+    }
+
+    fun reconcileRemoteTimer(
+        action: PowerAction?,
+        secondsRemaining: Int?,
+        profile: PcProfile?,
+        canCancel: Boolean = profile?.isGuest != true
+    ) {
+        val current = _scheduledState.value
+        if (current.isSimulated) return
+        if (action != null && secondsRemaining != null && secondsRemaining > 0) {
+            val sameAction = current.action == action && current.secondsRemaining != null
+            val sameProfile = current.profile?.id == profile?.id && current.profile?.host == profile?.host
+            val drift = kotlin.math.abs((current.secondsRemaining ?: 0) - secondsRemaining)
+            if (sameAction && sameProfile && drift <= 3) {
+                setCanCancel(canCancel)
+                return
+            }
+            startScheduledTimer(
+                action = action,
+                initialSeconds = secondsRemaining,
+                profile = profile,
+                isSimulated = false,
+                canCancel = canCancel
+            )
+        } else if (current.secondsRemaining != null) {
+            clearLocalTimer()
+        }
+    }
+
+    fun clearRemoteTimerIfActive() {
+        val current = _scheduledState.value
+        if (!current.isSimulated && current.secondsRemaining != null) {
+            clearLocalTimer()
         }
     }
 
@@ -203,7 +252,7 @@ class PowerScheduleRepository internal constructor(
         }
     }
 
-    private suspend fun resolveFallbackProfile(): PcProfile? {
+    internal suspend fun resolveFallbackProfile(): PcProfile? {
         return try {
             val dao = AppDatabase.getInstance(appContext).pcProfileDao()
             (dao.getDefaultProfile() ?: dao.getFirstProfile())?.toDomain()

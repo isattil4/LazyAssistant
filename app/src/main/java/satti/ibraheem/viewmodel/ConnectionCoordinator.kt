@@ -328,6 +328,8 @@ internal class ConnectionCoordinator(
                 val schedSec = statusResult.scheduledPowerSecondsRemaining
                 if (online && schedAction != null && schedSec != null && schedSec > 0) {
                     onPowerTimerScheduled(schedAction, schedSec)
+                } else if (online && !uiState.value.isSimulatedMode) {
+                    onPowerTimerCancelled()
                 }
 
                 syncProfileMetadataAndCertPin(targetProfile, statusResult, dao)?.let { updatedProfile ->
