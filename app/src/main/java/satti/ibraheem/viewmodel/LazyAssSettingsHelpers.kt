@@ -20,9 +20,12 @@ internal fun applyObservedSettings(
     AppLogger.setMinLogLevel(settings.logLevel, pruneBuffered = true)
     val targetSimulated = demoSessionOverride ?: settings.demoModeUserExplicitlyEnabled
     val cachedAppUpdate = settings.cachedAppUpdate?.takeIf {
-        it.versionCode > BuildConfig.VERSION_CODE ||
-            (it.versionCode == BuildConfig.VERSION_CODE &&
-                AppUpdateRepository.isNewerSemver(it.versionName, BuildConfig.VERSION_NAME))
+        AppUpdateRepository.isUpdateAvailable(
+            candidateVersionCode = it.versionCode,
+            candidateVersionName = it.versionName,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = BuildConfig.VERSION_NAME
+        )
     }
     uiState.update { current ->
         current.copy(

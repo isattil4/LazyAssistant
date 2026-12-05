@@ -1,5 +1,6 @@
 package satti.ibraheem
 
+import android.service.quicksettings.Tile
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
@@ -20,6 +21,12 @@ import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.VlcArtworkRepository
+import satti.ibraheem.service.LazyAssHibernateTileService
+import satti.ibraheem.service.LazyAssLockTileService
+import satti.ibraheem.service.LazyAssMuteTileService
+import satti.ibraheem.service.LazyAssRestartTileService
+import satti.ibraheem.service.LazyAssShutdownTileService
+import satti.ibraheem.service.LazyAssTileService
 import satti.ibraheem.util.CryptoUtil
 import satti.ibraheem.util.LocalSecretBox
 import satti.ibraheem.util.ProfileBackupUtil
@@ -219,5 +226,37 @@ class SecurityHardeningTest {
         val bmp = repo.loadArtwork(profile = null, vlcStatus = status, isSimulatedMode = false)
         assertNull(bmp)
         assertEquals(0, hits.get())
+    }
+
+    @Test
+    fun quickSettingsTiles_blockGuestForPowerTiles_whileAllowingMute() {
+        val guestProfile = PcProfile(
+            id = 1L,
+            name = "Living Room PC",
+            host = "192.168.1.10",
+            role = "guest"
+        )
+        val adminProfile = guestProfile.copy(role = "admin")
+
+        val powerTiles = listOf(
+            LazyAssTileService(),
+            LazyAssHibernateTileService(),
+            LazyAssLockTileService(),
+            LazyAssShutdownTileService(),
+            LazyAssRestartTileService()
+        )
+        powerTiles.forEach { tileService ->
+            assertTrue(tileService.isGuestBlocked(guestProfile))
+            assertEquals(Tile.STATE_UNAVAILABLE, tileService.resolveTileState(guestProfile))
+            assertEquals("Living Room PC • Admin only", tileService.resolveTileSubtitle(guestProfile))
+
+            assertFalse(tileService.isGuestBlocked(adminProfile))
+            assertEquals(Tile.STATE_INACTIVE, tileService.resolveTileState(adminProfile))
+        }
+
+        val muteTile = LazyAssMuteTileService()
+        assertFalse(muteTile.isGuestBlocked(guestProfile))
+        assertEquals(Tile.STATE_INACTIVE, muteTile.resolveTileState(guestProfile))
+        assertEquals("Living Room PC", muteTile.resolveTileSubtitle(guestProfile))
     }
 }

@@ -47,6 +47,7 @@ abstract class BasePcTileService : TileService() {
 
     protected abstract val tileIconRes: Int
     protected abstract val tileLabel: String
+    protected open val requiresAdmin: Boolean = true
 
     override fun onCreate() {
         super.onCreate()
@@ -85,15 +86,28 @@ abstract class BasePcTileService : TileService() {
         return profile?.name ?: "No PC configured"
     }
 
+    internal fun isGuestBlocked(profile: PcProfile?): Boolean =
+        profile != null && requiresAdmin && profile.isGuest
+
+    internal fun resolveTileState(profile: PcProfile?): Int = when {
+        profile == null || isGuestBlocked(profile) -> Tile.STATE_UNAVAILABLE
+        else -> Tile.STATE_INACTIVE
+    }
+
+    internal fun resolveTileSubtitle(profile: PcProfile?): String = when {
+        profile != null && isGuestBlocked(profile) -> "${profile.name} • Admin only"
+        else -> formatSubtitle(profile)
+    }
+
     protected suspend fun refreshTileUi() {
         val tile = qsTile ?: return
         val profile = AppDatabase.getInstance(applicationContext).pcProfileDao().getDefaultProfile()?.toDomain()
         withContext(Dispatchers.Main) {
             tile.icon = Icon.createWithResource(this@BasePcTileService, tileIconRes)
             tile.label = tileLabel
-            tile.state = if (profile != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
+            tile.state = resolveTileState(profile)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                tile.subtitle = formatSubtitle(profile)
+                tile.subtitle = resolveTileSubtitle(profile)
             }
             tile.updateTile()
         }
@@ -125,6 +139,22 @@ abstract class BasePcTileService : TileService() {
                             applicationContext,
                             "No default PC profile configured in Lazy Assistant"
                         )
+                    }
+                    return@launch
+                }
+
+                if (requiresAdmin && profile.isGuest) {
+                    withContext(Dispatchers.Main) {
+                        AppToast.show(
+                            applicationContext,
+                            "Admin role required for $tileLabel",
+                            isError = true
+                        )
+                        tile.state = Tile.STATE_UNAVAILABLE
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            tile.subtitle = "${profile.name} • Admin only"
+                        }
+                        tile.updateTile()
                     }
                     return@launch
                 }
@@ -203,6 +233,7 @@ class LazyAssTileService : BasePcTileService() {
 class LazyAssMuteTileService : BasePcTileService() {
     override val tileIconRes = R.drawable.ic_qs_mute
     override val tileLabel = "Mute / Unmute"
+    override val requiresAdmin = false
 
     override fun onClick() {
         super.onClick()

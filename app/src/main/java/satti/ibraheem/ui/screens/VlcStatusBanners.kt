@@ -377,7 +377,8 @@ fun VlcInstanceWarningBanner(
 fun VlcEndActionBanner(
     endAction: VlcEndActionState,
     onOpenSheet: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    canCancel: Boolean = true
 ) {
     val actionTitle = endAction.action?.title ?: stringResource(R.string.vlc_end_action_fallback)
     val modeLabel = endAction.mode?.label ?: stringResource(R.string.vlc_end_mode_fallback)
@@ -390,7 +391,10 @@ fun VlcEndActionBanner(
         stringResource(R.string.vlc_end_action_armed, actionTitle)
     }
     val subtitle = when {
-        countdown != null -> stringResource(R.string.vlc_end_action_finished, modeLabel)
+        countdown != null -> stringResource(
+            if (canCancel) R.string.vlc_end_action_finished else R.string.vlc_end_action_finished_guest,
+            modeLabel
+        )
         !endAction.warning.isNullOrBlank() -> "${endAction.warning}"
         else -> stringResource(R.string.vlc_end_action_grace, modeLabel, endAction.graceSeconds)
     }
@@ -401,7 +405,7 @@ fun VlcEndActionBanner(
             .clip(RoundedCornerShape(12.dp))
             .background(accent.copy(alpha = 0.14f))
             .border(1.dp, accent.copy(alpha = 0.44f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpenSheet)
+            .then(if (canCancel) Modifier.clickable(onClick = onOpenSheet) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("vlc_end_action_banner")
     ) {
@@ -430,14 +434,16 @@ fun VlcEndActionBanner(
                     style = MaterialTheme.typography.labelSmall.copy(color = TextSecondaryDark)
                 )
             }
-            TextButton(
-                onClick = onCancel,
-                colors = ButtonDefaults.textButtonColors(contentColor = accent),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("vlc_end_action_cancel_button")
-            ) {
-                Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Bold)
+            if (canCancel) {
+                TextButton(
+                    onClick = onCancel,
+                    colors = ButtonDefaults.textButtonColors(contentColor = accent),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vlc_end_action_cancel_button")
+                ) {
+                    Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

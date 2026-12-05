@@ -72,6 +72,10 @@ class VlcPlaybackRepository internal constructor(
     var deviceName: String = ""
         private set
 
+    @Volatile
+    var canCancelEndAction: Boolean = true
+        private set
+
     private lateinit var streamManager: VlcStreamManager
 
     private val notificationSync: VlcNotificationSync = VlcNotificationSync(
@@ -82,7 +86,8 @@ class VlcPlaybackRepository internal constructor(
         resolveDefaultProfile = { commandDispatcher.resolveDefaultProfile() },
         ensureDeviceIdentity = { commandDispatcher.ensureDeviceIdentity() },
         currentStatus = { _vlcStatus.value },
-        currentSeekSeconds = { seekSeconds }
+        currentSeekSeconds = { seekSeconds },
+        canCancelEndAction = { canCancelEndAction }
     )
 
     private val simulationController: VlcSimulationController = VlcSimulationController(
@@ -182,6 +187,8 @@ class VlcPlaybackRepository internal constructor(
         mediaRepo = mediaRepo,
         simulationController = simulationController,
         isSimulatedMode = { isSimulatedMode },
+        getActiveProfile = { activeProfile },
+        canCancelEndAction = { canCancelEndAction },
         resolveDefaultProfile = { commandDispatcher.resolveDefaultProfile() },
         ensureDeviceIdentity = { commandDispatcher.ensureDeviceIdentity() },
         currentStatus = { _vlcStatus.value },
@@ -236,6 +243,7 @@ class VlcPlaybackRepository internal constructor(
             if (!wasSimulated) simulationController.onEnterSimulation()
             return
         }
+        canCancelEndAction = profile?.isGuest != true
         if (wasSimulated) {
             volumeSynchronizer.reset()
             simulationController.onExitSimulation()
@@ -249,8 +257,20 @@ class VlcPlaybackRepository internal constructor(
             _isBrowsingMedia.value = false
             _isLaunchingVlc.value = false
         }
-        if (profile == null) notificationSync.syncEndActionNotification(VlcEndActionState())
+        if (profile == null) {
+            notificationSync.syncEndActionNotification(VlcEndActionState())
+        } else if (_vlcStatus.value.endAction.armed) {
+            notificationSync.syncEndActionNotification(_vlcStatus.value.endAction)
+        }
         ensureTickerState()
+    }
+
+    fun setCanCancelEndAction(canCancel: Boolean) {
+        if (canCancelEndAction == canCancel) return
+        canCancelEndAction = canCancel
+        if (_vlcStatus.value.endAction.armed) {
+            notificationSync.syncEndActionNotification(_vlcStatus.value.endAction)
+        }
     }
 
     fun cycleDemoShowcase(): DemoVlcSampleMode = simulationController.cycleShowcaseSample()

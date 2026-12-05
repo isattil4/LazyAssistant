@@ -34,6 +34,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,6 +93,11 @@ fun DashboardScreen(
     val itemHeights = remember { mutableStateMapOf<DashboardControlElement, Int>() }
     val density = LocalDensity.current
     val isDark = LocalLazyAssColors.current.isDark
+    val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
+
+    LaunchedEffect(isGuest) {
+        if (isGuest) pendingPowerAction = null
+    }
 
     val hasNoProfiles = state.profiles.isEmpty() && !state.isSimulatedMode
 
@@ -190,8 +196,6 @@ fun DashboardScreen(
                         onFindMovedPc = actions.onFindMovedPc
                     )
                 }
-
-                val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
 
                 // 2. Active Scheduled Shutdown Banner
                 if (state.scheduledShutdownSecondsRemaining != null) {

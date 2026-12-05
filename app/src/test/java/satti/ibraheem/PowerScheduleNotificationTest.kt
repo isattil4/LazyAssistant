@@ -391,4 +391,72 @@ class PowerScheduleNotificationTest {
         assertNotNull("Guest cancel attempt must not clear local timer", repo.scheduledState.value.secondsRemaining)
         repo.clearLocalTimer()
     }
+
+    @Test
+    fun vlcEndActionNotification_whenGuestCannotCancel_omitsCancelActionAndPreservesArmedState() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+
+        PowerScheduleNotificationManager.syncVlcEndActionNotification(
+            context = app,
+            endAction = VlcEndActionState(
+                armed = true,
+                action = PowerAction.SHUTDOWN,
+                mode = VlcEndActionMode.AFTER_TRACK,
+                countdownSecondsRemaining = 19
+            ),
+            pcName = "Living Room PC",
+            canCancel = false
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val notif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_VLC_END_ACTION)
+        assertNotNull(notif)
+        val bodyText = notif!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        assertFalse("Guest VLC notification must not mention Cancel: $bodyText", bodyText.contains("Cancel"))
+        assertTrue("Guest VLC notification must omit action buttons", notif.actions.isNullOrEmpty())
+
+        val paths = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                paths.add(req.url.encodedPath)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val guestProfile = PcProfile(
+            id = 9L,
+            name = "Media PC",
+            host = "192.168.1.40",
+            agentPort = 5000,
+            authToken = "guest_tok",
+            role = "guest",
+            useHttps = false
+        )
+        val vlcRepo = VlcPlaybackRepository(app, VlcMediaRepository(VlcClient(client, client)))
+        vlcRepo.setActiveProfile(guestProfile, simulated = false)
+        vlcRepo.updateEndActionFromSystemEvent(
+            VlcEndActionState(
+                armed = true,
+                action = PowerAction.SHUTDOWN,
+                mode = VlcEndActionMode.AFTER_TRACK,
+                graceSeconds = 30
+            )
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(vlcRepo.canCancelEndAction)
+        var callbackInvoked = false
+        vlcRepo.cancelEndActionFromNotification { callbackInvoked = true }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(callbackInvoked)
+        assertTrue("Guest cancel attempt must not clear armed VLC end action", vlcRepo.vlcStatus.value.endAction.armed)
+        assertFalse("Guest cancel attempt must not call /vlc/end-action/cancel", paths.contains("/vlc/end-action/cancel"))
+    }
 }

@@ -87,13 +87,24 @@ internal class ProfileCoordinator(
 
                     val repoOutOfSync = vlcPlaybackRepo.activeProfile != selected ||
                         vlcPlaybackRepo.isSimulatedMode != isSimulated
+                    val roleSyncTarget = if (!isSimulated && selected != null &&
+                        (profileChanged || selected.role != currentSelected?.role)
+                    ) {
+                        selected.role
+                    } else {
+                        null
+                    }
 
                     uiState.update {
                         it.copy(
                             profiles = domainProfiles,
                             selectedProfile = selected,
-                            isSimulatedMode = isSimulated
+                            isSimulatedMode = isSimulated,
+                            deviceRole = roleSyncTarget ?: it.deviceRole
                         )
+                    }
+                    if (roleSyncTarget != null) {
+                        prefsRepo.setDeviceRole(roleSyncTarget)
                     }
 
                     if (profileChanged || repoOutOfSync) {

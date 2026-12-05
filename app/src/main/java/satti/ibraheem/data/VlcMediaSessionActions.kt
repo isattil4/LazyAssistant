@@ -20,6 +20,8 @@ internal class VlcMediaSessionActions(
     private val mediaRepo: VlcMediaRepository,
     private val simulationController: VlcSimulationController,
     private val isSimulatedMode: () -> Boolean,
+    private val getActiveProfile: () -> PcProfile? = { null },
+    private val canCancelEndAction: () -> Boolean = { true },
     private val resolveDefaultProfile: suspend () -> PcProfile?,
     private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
     private val currentStatus: () -> VlcStatus,
@@ -232,6 +234,16 @@ internal class VlcMediaSessionActions(
         graceSeconds: Int = 30,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
+        val profileSnapshot = getActiveProfile()
+        if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
+            val msg = "Admin role required to schedule PC power actions."
+            if (onResult != null) {
+                onResult.invoke(false, msg)
+            } else {
+                emitCommandError(msg)
+            }
+            return
+        }
         if (isSimulatedMode()) {
             simulationController.armEndAction(action, mode, graceSeconds, onResult)
             return
@@ -288,6 +300,12 @@ internal class VlcMediaSessionActions(
         onComplete: (() -> Unit)? = null,
         onResult: (Boolean, String) -> Unit
     ) {
+        val profileSnapshot = getActiveProfile()
+        if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
+            onResult(false, "Admin role required to cancel VLC finish actions.")
+            onComplete?.invoke()
+            return
+        }
         if (isSimulatedMode()) {
             simulationController.cancelEndAction(onComplete, onResult)
             return
@@ -301,6 +319,10 @@ internal class VlcMediaSessionActions(
                     mutateStatus { it.copy(endAction = cleared) }
                     syncEndActionNotification(cleared)
                     onResult(false, "No PC profile selected.")
+                    return@launch
+                }
+                if (profile.isGuest) {
+                    onResult(false, "Admin role required to cancel VLC finish actions.")
                     return@launch
                 }
                 val (devId, devName) = ensureDeviceIdentity()

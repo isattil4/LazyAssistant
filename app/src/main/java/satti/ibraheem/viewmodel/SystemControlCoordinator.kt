@@ -62,6 +62,11 @@ internal class SystemControlCoordinator(
     }
 
     fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) {
+        if (!isAdminRole()) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin permission required to execute PC power actions", true)
+            return
+        }
         val profile = resolveEffectiveProfile() ?: return
         val delaySec = delayMinutes * 60
         onTriggerPowerHaptic()

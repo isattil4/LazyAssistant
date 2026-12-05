@@ -205,6 +205,11 @@ internal class ConnectionCoordinator(
     fun checkForCompanionUpdate() {
         val state = uiState.value
         onTriggerClickHaptic()
+        if (!state.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to trigger a PC companion update check.", true)
+            return
+        }
         if (state.isSimulatedMode) {
             uiState.update { it.copy(lastCompanionUpdateCheckStatus = "Demo companion is up to date") }
             onShowNotification("Demo companion is up to date", false)
@@ -214,11 +219,6 @@ internal class ConnectionCoordinator(
         if (profile == null || !state.isCompanionOnline) {
             onTriggerErrorHaptic()
             onShowNotification("Connect to your PC companion first to check for updates.", true)
-            return
-        }
-        if (!state.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to trigger a PC companion update check.", true)
             return
         }
         if (state.isCheckingCompanionUpdate) return

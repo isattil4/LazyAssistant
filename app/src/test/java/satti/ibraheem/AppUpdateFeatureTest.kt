@@ -224,9 +224,37 @@ class AppUpdateFeatureTest {
         val sameCodeNewerSemver = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 99, currentVersionName = "1.0.8")
         assertTrue(sameCodeNewerSemver is AppUpdateCheckResult.UpdateAvailable)
 
-        // Higher local versionCode -> strictly UpToDate (no downgrade)
-        val higherLocalCode = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 100, currentVersionName = "1.0.8")
-        assertTrue(higherLocalCode is AppUpdateCheckResult.UpToDate)
+        // Unbumped lower manifest versionCode with genuinely newer semver -> UpdateAvailable
+        val unbumpedCodeNewerSemver = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 100, currentVersionName = "1.0.8")
+        assertTrue(unbumpedCodeNewerSemver is AppUpdateCheckResult.UpdateAvailable)
+
+        // Higher local versionCode and equal/newer local versionName -> strictly UpToDate (no downgrade)
+        val higherLocalBuild = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 100, currentVersionName = "1.0.9")
+        assertTrue(higherLocalBuild is AppUpdateCheckResult.UpToDate)
+        val newerLocalSemver = repo.verifyAndEvaluateManifest(signedJson, currentVersionCode = 4, currentVersionName = "1.0.10")
+        assertTrue(newerLocalSemver is AppUpdateCheckResult.UpToDate)
+
+        // Manifest without top-level android object -> still resolves top-level version and APK download URL
+        val noAndroidUnsigned = """{
+            "version": "1.1",
+            "channel": "stable",
+            "release_notes": "Top-level release without android object"
+        }"""
+        val noAndroidSig = signer.signB64(CanonicalManifestJson.canonicalPayloadBytesExcludingSignature(noAndroidUnsigned))
+        val noAndroidSigned = noAndroidUnsigned.dropLast(1) + ""","signature":"$noAndroidSig"}"""
+        val noAndroidRes = repo.verifyAndEvaluateManifest(noAndroidSigned, currentVersionCode = 4, currentVersionName = "1.0.4")
+        assertTrue(noAndroidRes is AppUpdateCheckResult.UpdateAvailable)
+        val noAndroidUpd = (noAndroidRes as AppUpdateCheckResult.UpdateAvailable).update
+        assertEquals("1.1", noAndroidUpd.versionName)
+        assertTrue(noAndroidUpd.url.endsWith("LazyAssistant-v1.1.apk"))
+
+        // Cache-busting query param applied only to raw.githubusercontent.com
+        val bustedUrl = AppUpdateRepository.buildFetchUrl(AppUpdateRepository.DEFAULT_MANIFEST_URL, cacheBustToken = 12345L)
+        assertEquals("${AppUpdateRepository.DEFAULT_MANIFEST_URL}?_cb=12345", bustedUrl)
+        assertEquals(
+            "https://example.com/latest.json",
+            AppUpdateRepository.buildFetchUrl("https://example.com/latest.json", cacheBustToken = 12345L)
+        )
 
         // Tampered manifest -> signature failure Error
         val tamperedJson = signedJson.replace("1.0.9", "9.9.9")

@@ -110,6 +110,12 @@ fun SettingsDialog(
         scrollState.scrollTo(0)
     }
 
+    LaunchedEffect(state.deviceRole, state.effectiveProfile?.isGuest) {
+        if (!state.deviceRole.equals("admin", ignoreCase = true) || state.effectiveProfile?.isGuest == true) {
+            showQrShareDialog = false
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
@@ -432,7 +438,11 @@ fun SettingsDialog(
     }
 
     val shareProfile = state.effectiveProfile
-    if (showQrShareDialog && shareProfile != null && !state.deviceRole.equals("guest", ignoreCase = true)) {
+    if (showQrShareDialog &&
+        shareProfile != null &&
+        !shareProfile.isGuest &&
+        state.deviceRole.equals("admin", ignoreCase = true)
+    ) {
         QrShareDialog(
             profile = shareProfile,
             onDismiss = { showQrShareDialog = false }

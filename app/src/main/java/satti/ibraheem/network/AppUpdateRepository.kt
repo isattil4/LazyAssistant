@@ -2,6 +2,8 @@ package satti.ibraheem.network
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -41,53 +43,88 @@ class AppUpdateRepository(
         private const val MAX_MANIFEST_BYTES = 512 * 1024
 
         private val SEMVER_REGEX = Regex(
-            """^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"""
+            """^\s*[vV]?(\d+(?:\.\d+)+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"""
         )
 
-        fun isNewerSemver(candidate: String, current: String): Boolean {
-            val cand = parseSemver(candidate) ?: return false
-            val curr = parseSemver(current) ?: return false
-            for (i in 0..2) {
-                if (cand.core[i] != curr.core[i]) {
-                    return cand.core[i] > curr.core[i]
+        fun isNewerSemver(candidate: String, current: String): Boolean =
+            (compareSemver(candidate, current) ?: 0) > 0
+
+        fun compareSemver(candidate: String, current: String): Int? {
+            val cand = parseSemver(candidate) ?: return null
+            val curr = parseSemver(current) ?: return null
+            val maxCore = maxOf(cand.core.size, curr.core.size)
+            for (i in 0 until maxCore) {
+                val cVal = cand.core.getOrElse(i) { 0 }
+                val curVal = curr.core.getOrElse(i) { 0 }
+                if (cVal != curVal) {
+                    return cVal.compareTo(curVal)
                 }
             }
             val candPre = cand.prerelease
             val currPre = curr.prerelease
-            if (candPre == null && currPre == null) return false
-            if (candPre == null) return true
-            if (currPre == null) return false
+            if (candPre == null && currPre == null) return 0
+            if (candPre == null) return 1
+            if (currPre == null) return -1
 
             val count = maxOf(candPre.size, currPre.size)
             for (i in 0 until count) {
-                if (i >= candPre.size) return false
-                if (i >= currPre.size) return true
+                if (i >= candPre.size) return -1
+                if (i >= currPre.size) return 1
                 val a = candPre[i]
                 val b = currPre[i]
                 if (a.isNumeric != b.isNumeric) {
-                    return !a.isNumeric
+                    return if (a.isNumeric) -1 else 1
                 }
                 if (a.isNumeric) {
-                    if (a.num != b.num) return a.num > b.num
+                    if (a.num != b.num) return a.num.compareTo(b.num)
                 } else {
                     val cmp = a.text.compareTo(b.text)
-                    if (cmp != 0) return cmp > 0
+                    if (cmp != 0) return cmp
                 }
             }
-            return false
+            return 0
+        }
+
+        fun isUpdateAvailable(
+            candidateVersionCode: Int,
+            candidateVersionName: String,
+            currentVersionCode: Int,
+            currentVersionName: String
+        ): Boolean {
+            val semverCmp = compareSemver(candidateVersionName, currentVersionName)
+            if (semverCmp != null) {
+                return when {
+                    semverCmp > 0 -> true
+                    semverCmp < 0 -> false
+                    else -> candidateVersionCode > currentVersionCode
+                }
+            }
+            return candidateVersionCode > currentVersionCode
+        }
+
+        internal fun buildFetchUrl(
+            manifestUrl: String,
+            cacheBustToken: Long = System.currentTimeMillis()
+        ): String {
+            val parsed = manifestUrl.toHttpUrlOrNull() ?: return manifestUrl
+            if (!parsed.host.equals("raw.githubusercontent.com", ignoreCase = true)) {
+                return manifestUrl
+            }
+            return parsed.newBuilder()
+                .setQueryParameter("_cb", cacheBustToken.toString())
+                .build()
+                .toString()
         }
 
         private data class PrePart(val isNumeric: Boolean, val num: Long, val text: String)
-        private data class SemverParts(val core: IntArray, val prerelease: List<PrePart>?)
+        private data class SemverParts(val core: List<Int>, val prerelease: List<PrePart>?)
 
         private fun parseSemver(raw: String): SemverParts? {
             val m = SEMVER_REGEX.matchEntire(raw) ?: return null
-            val core = intArrayOf(
-                m.groupValues[1].toIntOrNull() ?: return null,
-                m.groupValues[2].toIntOrNull() ?: return null,
-                m.groupValues[3].toIntOrNull() ?: return null
-            )
-            val preRaw = m.groupValues[4].trim()
+            val core = m.groupValues[1].split('.').map { segment ->
+                segment.toIntOrNull() ?: return null
+            }
+            val preRaw = m.groupValues[2].trim()
             if (preRaw.isEmpty()) return SemverParts(core, null)
             val parts = preRaw.split('.').map { token ->
                 val asNum = token.toLongOrNull()
@@ -113,9 +150,11 @@ class AppUpdateRepository(
         }
         val rawBody = try {
             val req = Request.Builder()
-                .url(manifestUrl)
+                .url(buildFetchUrl(manifestUrl))
+                .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("Accept", "application/json")
-                .header("Cache-Control", "no-cache")
+                .header("Cache-Control", "no-cache, no-store, max-age=0")
+                .header("Pragma", "no-cache")
                 .header("User-Agent", "LazyAssistantAndroid/${BuildConfig.VERSION_NAME}")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -195,20 +234,43 @@ class AppUpdateRepository(
             return AppUpdateCheckResult.UpToDate(currentVersionName)
         }
 
+        val artifactsObj = json.optJSONObject("artifacts")
         val androidObj = json.optJSONObject("android")
-            ?: return AppUpdateCheckResult.UpToDate(currentVersionName)
+            ?: artifactsObj?.optJSONObject("android")
 
-        val candidateVerName = androidObj.optString("versionName", "")
-            .ifBlank { json.optString("version", "") }
-            .trim()
-        val candidateVerCode = androidObj.optInt("versionCode", -1)
-        val releaseNotes = androidObj.optString("release_notes", "")
-            .ifBlank { androidObj.optString("releaseNotes", "") }
-            .ifBlank { json.optString("releaseNotes", "") }
-            .ifBlank { json.optString("release_notes", "") }
-            .trim()
+        val candidateVerName = listOfNotNull(
+            androidObj?.optString("versionName", ""),
+            androidObj?.optString("version_name", ""),
+            androidObj?.optString("version", ""),
+            json.optString("version", ""),
+            json.optString("versionName", "")
+        ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+
+        val candidateVerCode = listOfNotNull(
+            androidObj?.optInt("versionCode", -1),
+            androidObj?.optInt("version_code", -1),
+            json.optInt("versionCode", -1),
+            json.optInt("version_code", -1)
+        ).firstOrNull { it > 0 } ?: -1
+
+        if (candidateVerName.isBlank() && candidateVerCode <= 0) {
+            return AppUpdateCheckResult.UpToDate(currentVersionName)
+        }
+
+        val releaseNotes = listOfNotNull(
+            androidObj?.optString("release_notes", ""),
+            androidObj?.optString("releaseNotes", ""),
+            json.optString("releaseNotes", ""),
+            json.optString("release_notes", "")
+        ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+
         val publishedAt = json.optString("published_at", "").trim()
-        val rawUrl = androidObj.optString("url", "").trim()
+        val rawUrl = listOfNotNull(
+            androidObj?.optString("url", ""),
+            json.optString("android_url", ""),
+            json.optString("url", "")
+        ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+
         val resolvedVersion = candidateVerName.ifBlank { json.optString("version", "").trim() }
         val safeUrl = ReleaseUrlResolver.resolveApkDownloadUrl(
             rawUrl = rawUrl,
@@ -220,16 +282,9 @@ class AppUpdateRepository(
         } else {
             RELEASES_FALLBACK_URL
         }
-        val sha256 = androidObj.optString("sha256", "").trim().lowercase()
+        val sha256 = androidObj?.optString("sha256", "")?.trim()?.lowercase().orEmpty()
 
-        val hasNewerSemver = candidateVerName.isNotEmpty() && isNewerSemver(candidateVerName, currentVersionName)
-        val isUpdateAvailable = when {
-            candidateVerCode > currentVersionCode -> true
-            candidateVerCode == currentVersionCode -> hasNewerSemver
-            candidateVerCode <= 0 -> hasNewerSemver
-            else -> false
-        }
-        if (!isUpdateAvailable) {
+        if (!isUpdateAvailable(candidateVerCode, candidateVerName, currentVersionCode, currentVersionName)) {
             return AppUpdateCheckResult.UpToDate(currentVersionName)
         }
 

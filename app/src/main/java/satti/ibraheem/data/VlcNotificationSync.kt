@@ -20,11 +20,13 @@ internal class VlcNotificationSync(
     private val resolveDefaultProfile: suspend () -> PcProfile?,
     private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
     private val currentStatus: () -> VlcStatus,
-    private val currentSeekSeconds: () -> Int
+    private val currentSeekSeconds: () -> Int,
+    private val canCancelEndAction: () -> Boolean = { true }
 ) {
     private var lastNotifiedStatus: VlcStatus? = null
     private var lastNotifiedSeekSeconds: Int = -1
     private var lastNotifiedEndAction: VlcEndActionState? = null
+    private var lastNotifiedEndActionCanCancel: Boolean? = null
 
     fun syncIfNeeded(mergedStatus: VlcStatus) {
         val previous = lastNotifiedStatus
@@ -51,10 +53,17 @@ internal class VlcNotificationSync(
     }
 
     fun syncEndActionNotification(endAction: VlcEndActionState) {
-        if (lastNotifiedEndAction == endAction) return
+        val canCancel = canCancelEndAction()
+        if (lastNotifiedEndAction == endAction && lastNotifiedEndActionCanCancel == canCancel) return
         lastNotifiedEndAction = endAction
+        lastNotifiedEndActionCanCancel = canCancel
         val pcName = activeProfile()?.name ?: if (isSimulatedMode()) DemoSimulationDefaults.demoProfile.name else null
-        PowerScheduleNotificationManager.syncVlcEndActionNotification(appContext, endAction, pcName)
+        PowerScheduleNotificationManager.syncVlcEndActionNotification(
+            context = appContext,
+            endAction = endAction,
+            pcName = pcName,
+            canCancel = canCancel
+        )
     }
 
     fun syncNotification() {

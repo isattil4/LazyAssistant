@@ -257,7 +257,8 @@ object PowerScheduleNotificationManager {
     fun syncVlcEndActionNotification(
         context: Context,
         endAction: VlcEndActionState,
-        pcName: String? = null
+        pcName: String? = null,
+        canCancel: Boolean = true
     ) {
         if (!endAction.armed) {
             cancelVlcEndActionNotification(context)
@@ -284,7 +285,11 @@ object PowerScheduleNotificationManager {
                 val body: String
                 if (countdown != null && countdown > 0) {
                     title = "VLC Finished: $powerTitle in ${countdown}s"
-                    body = "$targetLabel will ${powerTitle.lowercase()} soon — tap Cancel to abort"
+                    body = if (canCancel) {
+                        "$targetLabel will ${powerTitle.lowercase()} soon — tap Cancel to abort"
+                    } else {
+                        "$targetLabel will ${powerTitle.lowercase()} soon"
+                    }
                 } else {
                     title = "VLC Finish Timer: $powerTitle"
                     val repeatTag = if (!endAction.warning.isNullOrBlank()) " • Repeat/Loop active" else ""
@@ -309,13 +314,15 @@ object PowerScheduleNotificationManager {
                     setCategory(Notification.CATEGORY_STATUS)
                     setVisibility(Notification.VISIBILITY_PUBLIC)
                     setContentIntent(buildContentIntent(appContext, 302, "navigate_to_vlc"))
-                    addAction(
-                        buildCancelAction(
-                            appContext,
-                            PowerScheduleReceiver.ACTION_CANCEL_VLC_END_ACTION,
-                            303
+                    if (canCancel) {
+                        addAction(
+                            buildCancelAction(
+                                appContext,
+                                PowerScheduleReceiver.ACTION_CANCEL_VLC_END_ACTION,
+                                303
+                            )
                         )
-                    )
+                    }
                 }.build()
 
                 nm.notify(NOTIFICATION_ID_VLC_END_ACTION, notification)

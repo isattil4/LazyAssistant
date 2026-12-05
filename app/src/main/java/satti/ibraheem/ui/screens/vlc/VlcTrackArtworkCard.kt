@@ -89,7 +89,8 @@ internal fun VlcTrackArtworkCard(
     onOpenPlaylist: () -> Unit,
     onOpenEndAction: () -> Unit,
     onOpenMediaBrowser: () -> Unit,
-    onOpenTools: () -> Unit
+    onOpenTools: () -> Unit,
+    showEndAction: Boolean = true
 ) {
     // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
     val shouldSpinVinyl = isPlaying && !isVideoMedia
@@ -250,19 +251,21 @@ internal fun VlcTrackArtworkCard(
                     onClick = onOpenPlaylist
                 )
 
-                VlcQuickActionChip(
-                    icon = Icons.Default.Timer,
-                    label = if (vlc.endAction.armed) {
-                        val timerName = vlc.endAction.action?.title ?: stringResource(R.string.vlc_timer_fallback)
-                        stringResource(R.string.vlc_chip_timer_on, timerName)
-                    } else {
-                        stringResource(R.string.vlc_chip_on_finish)
-                    },
-                    iconTint = PulseAmber,
-                    highlighted = vlc.endAction.armed,
-                    onClick = onOpenEndAction,
-                    modifier = Modifier.testTag("vlc_end_action_button")
-                )
+                if (showEndAction) {
+                    VlcQuickActionChip(
+                        icon = Icons.Default.Timer,
+                        label = if (vlc.endAction.armed) {
+                            val timerName = vlc.endAction.action?.title ?: stringResource(R.string.vlc_timer_fallback)
+                            stringResource(R.string.vlc_chip_timer_on, timerName)
+                        } else {
+                            stringResource(R.string.vlc_chip_on_finish)
+                        },
+                        iconTint = PulseAmber,
+                        highlighted = vlc.endAction.armed,
+                        onClick = onOpenEndAction,
+                        modifier = Modifier.testTag("vlc_end_action_button")
+                    )
+                }
 
                 VlcQuickActionChip(
                     icon = Icons.Default.FolderOpen,

@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +86,22 @@ fun ProfilesScreen(
     }
     val qrShareProfile = remember(qrShareProfileId, state.profiles) {
         qrShareProfileId?.let { id -> state.profiles.find { it.id == id } }
+    }
+    val selectedIsNonAdmin = !state.deviceRole.equals("admin", ignoreCase = true)
+    val canEditCurrentProfile = editingProfile == null ||
+        (!editingProfile.isGuest && !(editingProfile.id == state.selectedProfile?.id && selectedIsNonAdmin))
+    val canShareQrProfile = qrShareProfile != null &&
+        !qrShareProfile.isGuest &&
+        !(qrShareProfile.id == state.selectedProfile?.id && selectedIsNonAdmin)
+
+    LaunchedEffect(canEditCurrentProfile, canShareQrProfile) {
+        if (!canEditCurrentProfile) {
+            editingProfileId = null
+            showEditDialog = false
+        }
+        if (!canShareQrProfile) {
+            qrShareProfileId = null
+        }
     }
 
     val isDark = LocalLazyAssColors.current.isDark
@@ -242,7 +259,7 @@ fun ProfilesScreen(
                 ) {
                     items(state.profiles, key = { it.id }) { profile ->
                         val isSelected = state.selectedProfile?.id == profile.id
-                        val isGuestProfile = profile.isGuest || (isSelected && state.deviceRole.equals("guest", ignoreCase = true))
+                        val isGuestProfile = profile.isGuest || (isSelected && selectedIsNonAdmin)
 
                         PcProfileItemCard(
                             profile = profile,
@@ -269,7 +286,7 @@ fun ProfilesScreen(
         }
     }
 
-    if (showEditDialog) {
+    if (showEditDialog && canEditCurrentProfile) {
         ProfileEditDialog(
             initialProfile = editingProfile,
             onSave = { savedProfile ->
@@ -300,7 +317,7 @@ fun ProfilesScreen(
         )
     }
 
-    if (qrShareProfile != null) {
+    if (qrShareProfile != null && canShareQrProfile) {
         QrShareDialog(
             profile = qrShareProfile,
             onDismiss = { qrShareProfileId = null }

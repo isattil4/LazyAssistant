@@ -39,6 +39,14 @@ internal class VlcControlCoordinator(
                 }
         }
         scope.launch {
+            uiState
+                .map { it.deviceRole.equals("admin", ignoreCase = true) }
+                .distinctUntilChanged()
+                .collect { isAdmin ->
+                    vlcPlaybackRepo.setCanCancelEndAction(isAdmin)
+                }
+        }
+        scope.launch {
             vlcPlaybackRepo.commandErrors.collect { errMsg ->
                 onTriggerErrorHaptic()
                 onHandleRejectionError(errMsg)
@@ -289,8 +297,7 @@ internal class VlcControlCoordinator(
     }
 
     fun armEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        val state = uiState.value
-        if (!state.isSimulatedMode && !state.deviceRole.equals("admin", ignoreCase = true)) {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
             onTriggerErrorHaptic()
             onShowNotification("Admin role required to schedule PC power actions.", true)
             return
@@ -300,6 +307,11 @@ internal class VlcControlCoordinator(
     }
 
     fun cancelEndAction() {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to cancel VLC finish actions.", true)
+            return
+        }
         onTriggerClickHaptic()
         vlcPlaybackRepo.cancelEndAction(::notifyOperationResult)
     }

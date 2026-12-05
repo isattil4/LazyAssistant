@@ -12,6 +12,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,12 +51,19 @@ fun VlcScreen(
 ) {
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
+    val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
 
     var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showTracksSheet by rememberSaveable { mutableStateOf(false) }
     var showEndActionSheet by rememberSaveable { mutableStateOf(false) }
     var showMediaBrowserSheet by rememberSaveable { mutableStateOf(false) }
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(isAdmin) {
+        if (!isAdmin) {
+            showEndActionSheet = false
+        }
+    }
 
     val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
         val lower = vlc.filename.lowercase()
@@ -173,7 +181,8 @@ fun VlcScreen(
                 VlcEndActionBanner(
                     endAction = vlc.endAction,
                     onOpenSheet = { showEndActionSheet = true },
-                    onCancel = actions.onCancelEndAction
+                    onCancel = actions.onCancelEndAction,
+                    canCancel = isAdmin
                 )
             }
         }
@@ -216,7 +225,8 @@ fun VlcScreen(
                     actions.onBrowseMedia(null)
                     showMediaBrowserSheet = true
                 },
-                onOpenTools = { showToolsSheet = true }
+                onOpenTools = { showToolsSheet = true },
+                showEndAction = isAdmin
             )
         }
 
@@ -279,7 +289,7 @@ fun VlcScreen(
     VlcEndActionSheet(
         show = showEndActionSheet,
         vlc = vlc,
-        isAdmin = state.deviceRole.equals("admin", ignoreCase = true),
+        isAdmin = isAdmin,
         isSimulatedMode = state.isSimulatedMode,
         onDismiss = { showEndActionSheet = false },
         onArmEndAction = actions.onArmEndAction,

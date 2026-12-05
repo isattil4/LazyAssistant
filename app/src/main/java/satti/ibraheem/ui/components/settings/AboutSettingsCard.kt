@@ -331,7 +331,8 @@ internal fun AboutSettingsSection(
 
         val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
         val canCheckUpdate = !state.isCheckingCompanionUpdate &&
-            (state.isSimulatedMode || (state.isCompanionOnline && isAdmin))
+            isAdmin &&
+            (state.isSimulatedMode || state.isCompanionOnline)
 
         OutlinedButton(
             onClick = onCheckCompanionUpdate,
@@ -381,9 +382,9 @@ internal fun AboutSettingsSection(
                 ),
                 modifier = Modifier.testTag("about_check_update_status")
             )
-        } else if (!state.isSimulatedMode && (!state.isCompanionOnline || !isAdmin)) {
+        } else if (!isAdmin || (!state.isSimulatedMode && !state.isCompanionOnline)) {
             Text(
-                text = if (!state.isCompanionOnline) {
+                text = if (!state.isSimulatedMode && !state.isCompanionOnline) {
                     stringResource(R.string.about_check_update_connect_hint)
                 } else {
                     stringResource(R.string.about_check_update_admin_hint)

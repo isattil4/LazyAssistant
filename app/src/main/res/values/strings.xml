@@ -351,6 +351,7 @@
     <string name="vlc_end_action_countdown">%1$s in %2$ds</string>
     <string name="vlc_end_action_armed">On Finish: %1$s Armed</string>
     <string name="vlc_end_action_finished">Playback finished (%1$s). Tap Cancel to abort.</string>
+    <string name="vlc_end_action_finished_guest">Playback finished (%1$s).</string>
     <string name="vlc_end_action_grace">%1$s • %2$ds grace countdown</string>
     <string name="vlc_offline_title_installed">VLC is offline on your PC</string>
     <string name="vlc_offline_title_missing">VLC not detected on PC</string>

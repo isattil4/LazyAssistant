@@ -230,6 +230,11 @@ internal class DevicePairingCoordinator(
     }
 
     fun revokeClient(targetDeviceId: String) {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to revoke devices.", true)
+            return
+        }
         if (uiState.value.isSimulatedMode) {
             demoCoordinator.revokeDemoClient(targetDeviceId)
             return
