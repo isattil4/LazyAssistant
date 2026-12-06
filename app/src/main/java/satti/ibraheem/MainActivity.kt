@@ -15,8 +15,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -194,6 +196,32 @@ class MainActivity : ComponentActivity() {
             ) {
                 val currentTab = LazyAssNavTab.entries.find { it.name == state.currentTabName }
                     ?: LazyAssNavTab.DASHBOARD
+                val tabs = LazyAssNavTab.entries
+                val currentPageIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+                val pagerState = rememberPagerState(
+                    initialPage = currentPageIndex,
+                    pageCount = { tabs.size }
+                )
+
+// 1. Sync external tab changes (BottomNav, NavRail, BackHandler, notifications) -> Pager
+                LaunchedEffect(currentPageIndex) {
+                    if (pagerState.currentPage != currentPageIndex) {
+                        pagerState.animateScrollToPage(currentPageIndex)
+                    }
+                }
+
+// 2. Sync user swipes -> ViewModel state (use settledPage to avoid mid-swipe loops)
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.settledPage }
+                        .distinctUntilChanged()
+                        .collect { page ->
+                            val settledTab = tabs[page]
+                            if (state.currentTabName != settledTab.name) {
+                                viewModel.triggerClickHaptic()
+                                viewModel.setCurrentTabName(settledTab.name)
+                            }
+                        }
+                }
 
                 var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
                 var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
@@ -333,32 +361,38 @@ class MainActivity : ComponentActivity() {
                                     .widthIn(max = 840.dp)
                                     .fillMaxSize()
 
-                                Crossfade(
-                                    targetState = currentTab,
-                                    animationSpec = tween(durationMillis = 180),
-                                    label = "nav_tab_crossfade"
-                                ) { tab ->
-                                    tabStateHolder.SaveableStateProvider(key = tab.name) {
-                                        when (tab) {
-                                            LazyAssNavTab.DASHBOARD -> DashboardScreen(
-                                                state = state,
-                                                actions = uiActions.dashboard,
-                                                modifier = contentModifier
-                                            )
+                                HorizontalPager(
+                                    state = pagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    beyondViewportPageCount = 0
+                                ) { page ->
+                                    val tab = tabs[page]
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.TopCenter
+                                    ) {
+                                        tabStateHolder.SaveableStateProvider(key = tab.name) {
+                                            when (tab) {
+                                                LazyAssNavTab.DASHBOARD -> DashboardScreen(
+                                                    state = state,
+                                                    actions = uiActions.dashboard,
+                                                    modifier = contentModifier
+                                                )
 
-                                            LazyAssNavTab.VLC -> VlcScreen(
-                                                state = state,
-                                                actions = uiActions.vlc,
-                                                modifier = contentModifier
-                                            )
+                                                LazyAssNavTab.VLC -> VlcScreen(
+                                                    state = state,
+                                                    actions = uiActions.vlc,
+                                                    modifier = contentModifier
+                                                )
 
-                                            LazyAssNavTab.PROFILES -> ProfilesScreen(
-                                                state = state,
-                                                actions = uiActions.profiles,
-                                                modifier = contentModifier
-                                            )
+                                                LazyAssNavTab.PROFILES -> ProfilesScreen(
+                                                    state = state,
+                                                    actions = uiActions.profiles,
+                                                    modifier = contentModifier
+                                                )
 
-                                            LazyAssNavTab.GUIDE -> GuideScreen(modifier = contentModifier)
+                                                LazyAssNavTab.GUIDE -> GuideScreen(modifier = contentModifier)
+                                            }
                                         }
                                     }
                                 }

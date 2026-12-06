@@ -12,7 +12,7 @@
 
 #define MyAppName "Lazy Assistant Companion"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.4"
+  #define MyAppVersion "1.1.6"
 #endif
 #define MyAppPublisher "Lazy Assistant"
 #define MyAppExeName "LazyAssistantServer.exe"

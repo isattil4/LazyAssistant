@@ -99,17 +99,48 @@ fun LazyAssTheme(
 ) {
     val isAmoled = darkTheme && amoledDark
     val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+//    val colorScheme = when {
+//        useDynamic -> {
+//            val context = LocalContext.current
+//            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+//        }
+//
+//        isAmoled -> AmoledDarkColorScheme
+//        darkTheme -> DarkColorScheme
+//        else -> LightColorScheme
+//    }
     val colorScheme = when {
         useDynamic -> {
             val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val dynamicScheme = if (darkTheme) {
+                dynamicDarkColorScheme(context)
+            } else {
+                dynamicLightColorScheme(context)
+            }
+            if (isAmoled) {
+                dynamicScheme.copy(
+                    background = Color(0xFF000000),
+                    onBackground = Color(0xFFFFFFFF),
+                    surface = Color(0xFF000000),
+                    onSurface = Color(0xFFFFFFFF),
+                    surfaceVariant = Color(0xFF0E1116),
+                    onSurfaceVariant = Color(0xFFA1A1AA),
+                    outline = Color(0xFF202632),
+                    surfaceContainerLowest = Color(0xFF000000),
+                    surfaceContainerLow = Color(0xFF000000),
+                    surfaceContainer = Color(0xFF0A0C10),
+                    surfaceContainerHigh = Color(0xFF0E1116),
+                    surfaceContainerHighest = Color(0xFF141820)
+                )
+            } else {
+                dynamicScheme
+            }
         }
 
         isAmoled -> AmoledDarkColorScheme
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
-
     val baseCustomColors = when {
         isAmoled -> AmoledLazyAssColors
         darkTheme -> DarkLazyAssColors
