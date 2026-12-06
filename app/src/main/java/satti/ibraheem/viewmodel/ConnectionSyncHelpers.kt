@@ -90,7 +90,8 @@ internal fun applySystemEventToState(
     vlcPlaybackRepo: VlcPlaybackRepository,
     onPowerTimerScheduled: (PowerAction, Int) -> Unit,
     onPowerTimerCancelled: () -> Unit,
-    onRefreshConnectedClients: () -> Unit
+    onRefreshConnectedClients: () -> Unit,
+    devId: String = ""
 ): Long {
     uiState.update { it.copy(isSseConnected = true) }
     if (event.version < lastKnownStateVersion) return lastKnownStateVersion
@@ -108,10 +109,22 @@ internal fun applySystemEventToState(
             updatedBrightness = event.brightness
             updatedBrightnessState = updatedBrightnessState.copy(currentBrightness = event.brightness)
         }
+        val nextRole = if (
+            event.event == "client_role_changed" &&
+            !event.targetDeviceId.isNullOrBlank() &&
+            event.targetDeviceId == devId &&
+            !event.targetRole.isNullOrBlank()
+        ) {
+            event.targetRole
+        } else {
+            current.deviceRole
+        }
         current.copy(
             systemAudio = updatedAudio,
             displayBrightness = updatedBrightness,
             displayBrightnessState = updatedBrightnessState,
+            guestVlcOnly = event.guestVlcOnly ?: current.guestVlcOnly,
+            deviceRole = nextRole,
             stateVersion = event.version,
             isSseConnected = true
         )
@@ -138,7 +151,7 @@ internal fun applySystemEventToState(
             }
         }
     }
-    if (event.event == "client_paired" || event.event == "client_revoked") {
+    if (event.event == "client_paired" || event.event == "client_revoked" || event.event == "client_role_changed") {
         onRefreshConnectedClients()
     }
     return event.version
@@ -239,6 +252,11 @@ internal fun applyConnectionStatusResult(
             statusResult.isAuthRejected -> "guest"
             else -> current.deviceRole
         },
+        guestVlcOnly = when {
+            online -> statusResult.guestVlcOnly
+            statusResult.isAuthRejected -> false
+            else -> current.guestVlcOnly
+        },
         connectedClients = if (statusResult.isAuthRejected) emptyList() else current.connectedClients,
         stateVersion = statusResult.stateVersion,
         isSseConnected = if (online) current.isSseConnected else false,
@@ -277,7 +295,8 @@ internal suspend fun handleSystemEventItem(
         vlcPlaybackRepo = vlcPlaybackRepo,
         onPowerTimerScheduled = onPowerTimerScheduled,
         onPowerTimerCancelled = onPowerTimerCancelled,
-        onRefreshConnectedClients = onRefreshConnectedClients
+        onRefreshConnectedClients = onRefreshConnectedClients,
+        devId = devId
     )
 }
 
@@ -288,5 +307,6 @@ internal fun applyRejectionState(current: LazyAssUiState, msg: String, isAuthFai
         isSseConnected = if (isAuthFail) false else current.isSseConnected,
         isVlcOnline = if (isAuthFail) false else current.isVlcOnline,
         deviceRole = if (isAuthFail) "guest" else current.deviceRole,
+        guestVlcOnly = if (isAuthFail) false else current.guestVlcOnly,
         connectedClients = if (isAuthFail) emptyList() else current.connectedClients
     )

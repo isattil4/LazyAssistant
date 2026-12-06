@@ -66,6 +66,7 @@ internal class DevicePairingCoordinator(
                 isVlcOnline = false,
                 isSseConnected = false,
                 deviceRole = "guest",
+                guestVlcOnly = false,
                 connectedClients = emptyList(),
                 modeMismatchWarning = msg,
                 connectionError = msg

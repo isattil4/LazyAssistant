@@ -37,7 +37,8 @@ data class CompanionStatusResult(
     val availableUpdate: CompanionUpdateInfo? = null,
     val serverId: String = "",
     val peerCertFingerprint: String? = null,
-    val discoveryKey: String = ""
+    val discoveryKey: String = "",
+    val guestVlcOnly: Boolean = false
 )
 
 data class CompanionUpdateInfo(

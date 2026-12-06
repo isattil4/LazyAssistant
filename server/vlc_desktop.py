@@ -14,6 +14,7 @@ from server.config import (
     _check_output_quiet,
     load_settings,
     logger,
+    notify_web_subscribers,
     runtime_state,
     save_settings,
 )
@@ -262,6 +263,95 @@ def attach_vlc_instance_metadata(payload, vlc_port=8080, http_reachable=True, fo
 def is_vlc_process_running():
     count, _ = _count_vlc_processes_and_owner(8080)
     return count > 0
+
+
+def _iter_vlc_processes():
+    """Yield active psutil Process objects matching VLC executable names."""
+    try:
+        import psutil  # type: ignore
+    except ImportError:
+        return []
+
+    procs = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            pname = (proc.info.get("name") or "").lower()
+            if pname in ("vlc.exe", "vlc"):
+                procs.append(proc)
+        except Exception:
+            continue
+    return procs
+
+
+def focus_http_vlc_window(vlc_port=None):
+    """Bring the primary HTTP-listening VLC window to the foreground."""
+    port = int(vlc_port) if vlc_port is not None else runtime_state.get_vlc_config()[0]
+    info = get_vlc_instance_info(vlc_port=port, force=True)
+    owner_pid = info.get("http_owner_pid")
+    focused = bring_vlc_window_to_front(preferred_pid=owner_pid, wait_timeout=1.0)
+    return {
+        "focused": bool(focused),
+        "http_owner_pid": owner_pid,
+        "vlc_port": info["vlc_port"],
+        "vlc_instance_count": info["vlc_instance_count"],
+        "vlc_http_reachable": info["vlc_http_reachable"],
+    }
+
+
+def close_extra_vlc_windows(vlc_port=None):
+    """Safely terminate duplicate VLC processes while preserving the HTTP-listening owner PID."""
+    port = int(vlc_port) if vlc_port is not None else runtime_state.get_vlc_config()[0]
+    info = get_vlc_instance_info(vlc_port=port, force=True)
+    owner_pid = info.get("http_owner_pid")
+    if not info.get("vlc_http_reachable") or owner_pid is None:
+        raise ValueError(
+            f"Cannot safely identify the primary VLC window on HTTP port {port}. Close extra VLC windows manually and restart VLC."
+        )
+
+    closed_pids = []
+    procs_to_wait = []
+    for proc in _iter_vlc_processes():
+        pid = getattr(proc, "pid", None)
+        if pid is None or pid == owner_pid:
+            continue
+        try:
+            proc.terminate()
+            closed_pids.append(pid)
+            procs_to_wait.append(proc)
+        except Exception:
+            continue
+
+    if procs_to_wait:
+        try:
+            import psutil  # type: ignore
+
+            _gone, alive = psutil.wait_procs(procs_to_wait, timeout=1.5)
+            for proc in alive:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    invalidate_vlc_caches()
+    updated = get_vlc_instance_info(vlc_port=port, force=True)
+    try:
+        from server.vlc import vlc_event_broker
+
+        vlc_event_broker.notify_command(port)
+    except Exception:
+        pass
+    notify_web_subscribers("vlc_changed", {"port": port, "closed_extra_pids": closed_pids})
+    if closed_pids:
+        logger.info("[VLC] Closed extra VLC process(es) %s; preserved HTTP owner PID %s.", closed_pids, owner_pid)
+    return {
+        "closed_pids": closed_pids,
+        "kept_pid": owner_pid,
+        "vlc_port": port,
+        "vlc_instance_count": updated["vlc_instance_count"],
+        "vlc_instance_warning": updated["vlc_instance_warning"],
+    }
 
 
 def autoconfig_vlc_lua_http(custom_password=None, port=8080, one_instance=True):

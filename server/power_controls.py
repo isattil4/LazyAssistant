@@ -92,7 +92,7 @@ def _schedule_power_command(args=None, delay_sec=1.5, action_name=None, track_sc
     new_timer.start()
 
 
-def _dispatch_power_action(action, delay=0, source_device_id=None):
+def _dispatch_power_action(action, delay=0, source_device_id=None, cancel_vlc_end_action_flag=True):
     clamped_delay = max(0, min(86400, int(delay)))
     source_id = (
         source_device_id
@@ -100,6 +100,17 @@ def _dispatch_power_action(action, delay=0, source_device_id=None):
         else (getattr(request, "_device_id", None) if has_request_context() else None)
     )
     os_name = _sc_os_name()
+
+    if action not in ("shutdown", "restart", "hibernate", "sleep", "lock", "cancel"):
+        raise ValueError(f"Unsupported power action: {action}")
+
+    if cancel_vlc_end_action_flag:
+        try:
+            from server.vlc_end_action import cancel_vlc_end_action
+
+            cancel_vlc_end_action(source_device_id=source_id, quiet_if_idle=True)
+        except Exception:
+            pass
 
     if action in ("shutdown", "restart"):
         had_pending = get_scheduled_power_state() is not None
@@ -166,10 +177,7 @@ def _dispatch_power_action(action, delay=0, source_device_id=None):
         ver = broadcast_system_event("power_action", {"action": "lock"}, source_device_id=source_id)
         return {"result": "lock initiated", "state_version": ver}
 
-    if action == "cancel":
-        _cancel_pending_power_timer(abort_windows=True)
-        ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=source_id)
-        notify_web_subscribers("power_action", {"action": "cancel"})
-        return {"result": "cancelled", "state_version": ver}
-
-    raise ValueError(f"Unsupported power action: {action}")
+    _cancel_pending_power_timer(abort_windows=True)
+    ver = broadcast_system_event("power_action", {"action": "cancel"}, source_device_id=source_id)
+    notify_web_subscribers("power_action", {"action": "cancel"})
+    return {"result": "cancelled", "state_version": ver}

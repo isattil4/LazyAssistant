@@ -19,6 +19,25 @@ function toggleSecretVisibility(inputId, btnId, key) {
   secretRevealed[key] = !secretRevealed[key];
   if (inp) inp.type = secretRevealed[key] ? 'text' : 'password';
   if (btn) btn.textContent = secretRevealed[key] ? 'Hide' : 'Reveal';
+  if (key === 'pin') {
+    const manualPin = document.getElementById('manualPinVal');
+    const manualBtn = document.getElementById('btnRevealManualPin');
+    if (manualPin) {
+      manualPin.textContent = secretRevealed.pin ? ((currentState && currentState.admin_pin) || (inp && inp.value) || '----') : '\u2022\u2022\u2022\u2022';
+    }
+    if (manualBtn) manualBtn.textContent = secretRevealed.pin ? 'Hide' : 'Show';
+  }
+}
+
+function renderManualPairingDetails(data) {
+  const hostEl = document.getElementById('manualHostVal');
+  const portEl = document.getElementById('manualPortVal');
+  const pinEl = document.getElementById('manualPinVal');
+  if (hostEl) hostEl.textContent = (data && data.active_ip) || '-';
+  if (portEl) portEl.textContent = (data && data.port) ? String(data.port) : '-';
+  if (pinEl) {
+    pinEl.textContent = secretRevealed.pin ? ((data && data.admin_pin) || '----') : '\u2022\u2022\u2022\u2022';
+  }
 }
 
 function renderQrCode() {
@@ -44,11 +63,17 @@ function renderVlcSection(vlc) {
   const vlcBanner = document.getElementById('vlcAlertBanner');
   const vlcSubtitle = document.getElementById('vlcStatusSubtitle');
   const metricVlc = document.getElementById('metricVlc');
+  const warnBox = document.getElementById('vlcInstanceWarningBox');
+  const warnText = document.getElementById('vlcInstanceWarningText');
+  const focusBtn = document.getElementById('btnFocusHttpVlc');
+  const closeBtn = document.getElementById('btnCloseExtraVlc');
+
   if (!vlc.installed && !vlc.skipped) {
     vlcBanner.style.display = 'flex';
     vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
     vlcSubtitle.style.color = 'var(--rose)';
     if (metricVlc) metricVlc.textContent = 'Not Installed';
+    if (warnBox) warnBox.style.display = 'none';
     return;
   }
   vlcBanner.style.display = 'none';
@@ -60,18 +85,30 @@ function renderVlcSection(vlc) {
         ? `${vlc.instance_count || 1} Windows :${vlc.port}`
         : `No HTTP (${vlc.instance_count || 1} open)`;
     }
-  } else if (vlc.running) {
-    vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${vlc.port}`;
-    vlcSubtitle.style.color = 'var(--emerald)';
-    if (metricVlc) metricVlc.textContent = `Active :${vlc.port}`;
-  } else if (vlc.installed) {
-    vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${vlc.port}`;
-    vlcSubtitle.style.color = 'var(--amber)';
-    if (metricVlc) metricVlc.textContent = `Idle :${vlc.port}`;
+    if (warnBox && warnText) {
+      warnText.textContent = vlc.instance_warning;
+      warnBox.style.display = 'flex';
+      if (focusBtn) focusBtn.style.display = vlc.running ? 'inline-flex' : 'none';
+      if (closeBtn) {
+        const canCloseExtra = Boolean(vlc.running && Number(vlc.instance_count || 0) > 1 && vlc.http_owner_pid);
+        closeBtn.style.display = canCloseExtra ? 'inline-flex' : 'none';
+      }
+    }
   } else {
-    vlcSubtitle.textContent = 'VLC Setup Skipped';
-    vlcSubtitle.style.color = 'var(--text-muted)';
-    if (metricVlc) metricVlc.textContent = 'Skipped';
+    if (warnBox) warnBox.style.display = 'none';
+    if (vlc.running) {
+      vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${vlc.port}`;
+      vlcSubtitle.style.color = 'var(--emerald)';
+      if (metricVlc) metricVlc.textContent = `Active :${vlc.port}`;
+    } else if (vlc.installed) {
+      vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${vlc.port}`;
+      vlcSubtitle.style.color = 'var(--amber)';
+      if (metricVlc) metricVlc.textContent = `Idle :${vlc.port}`;
+    } else {
+      vlcSubtitle.textContent = 'VLC Setup Skipped';
+      vlcSubtitle.style.color = 'var(--text-muted)';
+      if (metricVlc) metricVlc.textContent = 'Skipped';
+    }
   }
 }
 
@@ -121,6 +158,21 @@ function renderAutostartSection(autostart) {
     : 'Start Lazy Assistant automatically when you sign in.');
 }
 
+function renderGuestPolicySection(guestVlcOnly) {
+  const btn = document.getElementById('btnToggleGuestPolicy');
+  const sub = document.getElementById('guestPolicySubtitle');
+  const restricted = Boolean(guestVlcOnly);
+  if (btn) {
+    btn.textContent = restricted ? 'Restricted (VLC Only)' : 'Off (Full Media & Audio)';
+    btn.className = restricted ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+  }
+  if (sub) {
+    sub.textContent = restricted
+      ? 'Guest devices are strictly limited to VLC playback controls.'
+      : 'Guests can adjust PC volume, brightness, media keys & VLC.';
+  }
+}
+
 function renderAdapterOptions(adapters, activeIp) {
   const select = document.getElementById('adapterSelect');
   const adapterList = adapters || [];
@@ -154,6 +206,7 @@ function renderUpdateSection(updates) {
   const availBox = document.getElementById('updateAvailableBox');
   const availTitle = document.getElementById('updateAvailableTitle');
   const dlLink = document.getElementById('updateDownloadLink');
+  const installBtn = document.getElementById('btnInstallUpdate');
   const notesEl = document.getElementById('updateReleaseNotes');
   const shaEl = document.getElementById('updateArtifactSha');
   const chSel = document.getElementById('updateChannelSelect');
@@ -201,10 +254,31 @@ function renderUpdateSection(updates) {
     if (availTitle) availTitle.textContent = `Update v${avail.version} available (${avail.channel || 'stable'})`;
     if (notesEl) notesEl.textContent = avail.release_notes || 'Signed release ready.';
     if (shaEl) shaEl.textContent = avail.artifact_sha256 ? `SHA-256: ${avail.artifact_sha256}` : 'Manifest signature verified';
+    const canOneClick = Boolean(
+      avail.platform_key === 'win-x64' && avail.artifact_url && avail.artifact_sha256
+    );
+    if (installBtn) {
+      installBtn.style.display = canOneClick ? 'inline-flex' : 'none';
+      const instSt = updates.install_status || 'idle';
+      if (instSt === 'downloading') {
+        installBtn.disabled = true;
+        installBtn.textContent = 'Downloading...';
+      } else if (instSt === 'verifying') {
+        installBtn.disabled = true;
+        installBtn.textContent = 'Verifying SHA-256...';
+      } else if (instSt === 'launching') {
+        installBtn.disabled = true;
+        installBtn.textContent = 'Launching Installer...';
+      } else {
+        installBtn.disabled = false;
+        installBtn.textContent = '1-Click Install';
+      }
+    }
     if (dlLink) {
       if (avail.artifact_url) {
         dlLink.href = avail.artifact_url;
-        dlLink.textContent = avail.platform_key === 'win-x64' ? 'Download Installer (.exe)' : 'Download Update';
+        dlLink.textContent = avail.platform_key === 'win-x64' ? 'Download (.exe)' : 'Download Update';
+        dlLink.className = canOneClick ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
         dlLink.style.display = 'inline-flex';
       } else {
         dlLink.style.display = 'none';
@@ -234,15 +308,34 @@ function renderClients(clients) {
     const tr = document.createElement('tr');
 
     const tdName = document.createElement('td');
+    const nameWrap = document.createElement('div');
+    nameWrap.className = 'device-name-wrap';
     const strong = document.createElement('strong');
     strong.textContent = c.name || c.device_id || 'Device';
-    tdName.appendChild(strong);
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'btn-ghost-xs';
+    renameBtn.textContent = 'Rename';
+    renameBtn.title = 'Rename device';
+    renameBtn.addEventListener('click', () => renameClientPrompt(c.device_id, c.name || c.device_id));
+    nameWrap.append(strong, renameBtn);
+    tdName.appendChild(nameWrap);
 
     const tdRole = document.createElement('td');
-    const roleBadge = document.createElement('span');
-    roleBadge.className = c.role === 'admin' ? 'badge badge-admin' : 'badge badge-guest';
-    roleBadge.textContent = c.role === 'admin' ? 'Admin' : 'Guest';
-    tdRole.appendChild(roleBadge);
+    const roleSelect = document.createElement('select');
+    const normalizedRole = c.role === 'admin' ? 'admin' : 'guest';
+    roleSelect.className = 'role-select ' + (normalizedRole === 'admin' ? 'role-admin' : 'role-guest');
+    roleSelect.setAttribute('aria-label', `Role for ${c.name || c.device_id}`);
+    const optAdmin = document.createElement('option');
+    optAdmin.value = 'admin';
+    optAdmin.textContent = 'Admin';
+    const optGuest = document.createElement('option');
+    optGuest.value = 'guest';
+    optGuest.textContent = 'Guest';
+    roleSelect.append(optAdmin, optGuest);
+    roleSelect.value = normalizedRole;
+    roleSelect.addEventListener('change', () => changeClientRole(c.device_id, roleSelect.value, normalizedRole, roleSelect));
+    tdRole.appendChild(roleSelect);
 
     const tdIp = document.createElement('td');
     const ipSpan = document.createElement('span');
@@ -261,12 +354,23 @@ function renderClients(clients) {
     btn.type = 'button';
     btn.className = 'btn btn-danger btn-sm';
     btn.textContent = 'Revoke';
-    btn.addEventListener('click', () => revokeClient(c.device_id));
+    btn.addEventListener('click', () => revokeClient(c.device_id, c.name));
     tdAction.appendChild(btn);
 
     tr.append(tdName, tdRole, tdIp, tdStatus, tdAction);
     tbody.appendChild(tr);
   });
+}
+
+function renderLogsOutput(lines) {
+  const pre = document.getElementById('serverLogsPre');
+  if (!pre) return;
+  if (!lines || lines.length === 0) {
+    pre.textContent = 'No log entries recorded yet.';
+    return;
+  }
+  pre.textContent = lines.join('\n');
+  pre.scrollTop = pre.scrollHeight;
 }
 
 function renderAllowedMediaFolders(folders) {

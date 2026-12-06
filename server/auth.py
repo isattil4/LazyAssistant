@@ -11,7 +11,10 @@ from server.auth_clients import (  # noqa: F401
     _resolve_device_token_and_id,
     _serialize_clients,
     ensure_device_discovery_key,
+    flush_client_persist_executor,
+    rename_client_by_id,
     revoke_client_by_id,
+    set_client_role_by_id,
 )
 from server.auth_guards import (  # noqa: F401
     PairRateLimiter,
@@ -31,6 +34,7 @@ from server.config import (
     get_clients_snapshot,
     get_device_role,
     load_clients_data,
+    load_settings,
     logger,
     record_client_activity,
     runtime_state,
@@ -87,6 +91,34 @@ def require_admin(action_label="This action"):
                     jsonify(
                         {
                             "error": f"Forbidden: {action_label} is restricted to Admin devices. Your device is connected as Guest."
+                        }
+                    ),
+                    403,
+                )
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def is_guest_vlc_only():
+    try:
+        return bool(load_settings().get("guest_vlc_only", False))
+    except Exception:
+        return False
+
+
+def require_guest_system_control_allowed(action_label="System controls"):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            if getattr(request, "_client_role", "guest") != "admin" and is_guest_vlc_only():
+                return (
+                    jsonify(
+                        {
+                            "error": f"Forbidden: {action_label} is disabled for Guest devices by the PC host (VLC Playback Only mode).",
+                            "guest_vlc_only": True,
                         }
                     ),
                     403,
@@ -339,32 +371,38 @@ def register_auth_hooks(app):
         if runtime_state.record_connection():
             logger.info("[Connection] Client connected from %s (%s %s).", request.remote_addr, request.method, request.path)
 
-        record_client_activity(device_id, device_name, request.remote_addr)
+        known_entry = known_devices.get(device_id) if isinstance(known_devices.get(device_id), dict) else None
+        effective_display_name = (
+            known_entry.get("name") or device_name
+            if known_entry and known_entry.get("custom_name") and known_entry.get("name")
+            else device_name
+        )
+
+        record_client_activity(device_id, effective_display_name, request.remote_addr)
         request._device_id = device_id
-        request._device_name = device_name
+        request._device_name = effective_display_name
         request._is_authenticated = is_authenticated
         request._is_master_match = is_master_match
         request._client_role = get_device_role(device_id, provided_token=token, cdata=cdata)
         request._paired_clients_count = len(known_devices)
 
         need_persist = auto_register_alias
-        if not need_persist and device_id in known_devices:
+        if not need_persist and known_entry is not None:
             now = time.time()
-            dinfo = known_devices[device_id]
-            prev_seen = float(dinfo.get("last_seen", 0) or 0)
-            new_name = raw_device_name or dinfo.get("name", "") or device_name
-            if (now - prev_seen) >= 20.0 or dinfo.get("last_ip", "") != request.remote_addr or new_name != dinfo.get("name", ""):
+            prev_seen = float(known_entry.get("last_seen", 0) or 0)
+            has_custom = bool(known_entry.get("custom_name"))
+            new_name = (known_entry.get("name", "") if has_custom else raw_device_name) or known_entry.get("name", "") or device_name
+            if (now - prev_seen) >= 20.0 or known_entry.get("last_ip", "") != request.remote_addr or new_name != known_entry.get("name", ""):
                 need_persist = True
 
         if need_persist:
             now = time.time()
             remote_ip = request.remote_addr
-            if device_id in known_devices:
-                dinfo_mem = known_devices[device_id]
-                dinfo_mem["last_seen"] = now
-                dinfo_mem["last_ip"] = remote_ip
-                if raw_device_name:
-                    dinfo_mem["name"] = raw_device_name
+            if known_entry is not None:
+                known_entry["last_seen"] = now
+                known_entry["last_ip"] = remote_ip
+                if raw_device_name and not known_entry.get("custom_name"):
+                    known_entry["name"] = raw_device_name
 
             def _persist_client_seen(live_cdata):
                 live_devices = live_cdata.setdefault("devices", {})
@@ -376,11 +414,12 @@ def register_auth_hooks(app):
                     live_devices[device_id] = alias_copy
                 if device_id in live_devices:
                     target = live_devices[device_id]
-                    new_name = raw_device_name or target.get("name", "") or device_name
                     target["last_seen"] = now
                     target["last_ip"] = remote_ip
-                    if new_name:
-                        target["name"] = new_name
+                    if not target.get("custom_name"):
+                        new_name = raw_device_name or target.get("name", "") or device_name
+                        if new_name:
+                            target["name"] = new_name
                     return True
                 return False
 

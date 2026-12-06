@@ -105,7 +105,7 @@ def _execute_vlc_end_power_action(action):
 
     logger.info("[VLC End-Action] Playback finish timer expired; executing OS action '%s'.", action)
     try:
-        return _dispatch_power_action(action, delay=0)
+        return _dispatch_power_action(action, delay=0, cancel_vlc_end_action_flag=False)
     except Exception as exc:
         logger.warning("[VLC End-Action] Failed to execute '%s': %s", action, exc)
         return None
@@ -182,6 +182,11 @@ def arm_vlc_end_action(
     target_key = _vlc_media_key(current_data)
     warning = _compute_repeat_loop_warning(norm_mode, current_data)
 
+    from server.system_controls import _dispatch_power_action, get_scheduled_power_state
+
+    if get_scheduled_power_state() is not None:
+        _dispatch_power_action("cancel", source_device_id=armed_by, cancel_vlc_end_action_flag=False)
+
     with _vlc_end_action_lock:
         _vlc_end_countdown_gen += 1
         _vlc_end_action_state.update(
@@ -207,13 +212,15 @@ def arm_vlc_end_action(
     return snapshot
 
 
-def cancel_vlc_end_action(source_device_id=None):
+def cancel_vlc_end_action(source_device_id=None, quiet_if_idle=False):
     from server.vlc import vlc_event_broker
 
     global _vlc_end_countdown_gen
     with _vlc_end_action_lock:
         prev_port = _vlc_end_action_state.get("vlc_port")
         was_armed = bool(_vlc_end_action_state["armed"])
+        if quiet_if_idle and not was_armed:
+            return get_vlc_end_action_state()
         _vlc_end_countdown_gen += 1
         _reset_end_action_fields_unlocked()
     snapshot = _emit_vlc_end_action_update("cancelled", source_device_id=source_device_id, vlc_port=prev_port)

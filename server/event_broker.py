@@ -80,6 +80,13 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
         for sq in stale:
             if sq in _system_event_subscribers:
                 _system_event_subscribers.remove(sq)
-    if event_type in ("client_paired", "client_revoked", "token_rotated"):
+    if event_type in (
+        "client_paired",
+        "client_revoked",
+        "client_role_changed",
+        "client_renamed",
+        "guest_policy_changed",
+        "token_rotated",
+    ):
         notify_web_subscribers(event_type, payload)
     return version

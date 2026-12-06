@@ -276,6 +276,14 @@ class RuntimeState:
                         self.active_sse_clients.pop("default_device", None)
             return popped
 
+    def update_active_client_name(self, device_id, new_name):
+        if not device_id or not new_name:
+            return
+        with self._lock:
+            entry = self.active_clients.get(device_id)
+            if isinstance(entry, dict):
+                entry["name"] = new_name
+
     def get_device_generation(self, device_id):
         if not device_id:
             return 0

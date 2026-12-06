@@ -1,6 +1,8 @@
 # Localhost-only web dashboard HTML serving, CSRF-protected management API endpoints, and web SSE stream.
+from collections import deque
 import html
 import json
+import logging
 import os
 import platform
 import queue
@@ -10,9 +12,18 @@ import time
 
 from flask import Response, jsonify, request, stream_with_context
 
-from server.auth import _serialize_clients, compute_qr_hmac, revoke_client_by_id
+from server.auth import (
+    _serialize_clients,
+    compute_qr_hmac,
+    flush_client_persist_executor,
+    is_guest_vlc_only,
+    rename_client_by_id,
+    revoke_client_by_id,
+    set_client_role_by_id,
+)
 from server.config import (
     API_VERSION,
+    LOG_FILE,
     OS_NAME,
     SERVER_VERSION,
     _web_event_subscribers,
@@ -32,6 +43,7 @@ from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
 from server.network import detect_adapters, get_cert_sha256_fingerprint
 from server.system_controls import _dispatch_power_action, get_scheduled_power_state
+from server.tray import stop_active_tray
 from server.updates import update_checker
 from server.vlc import (
     add_allowed_media_folder,
@@ -39,12 +51,76 @@ from server.vlc import (
     cancel_vlc_end_action,
     check_vlc_http_running,
     check_vlc_installed,
+    close_extra_vlc_windows,
+    focus_http_vlc_window,
     get_allowed_media_folders,
     get_vlc_end_action_state,
     get_vlc_instance_info,
     pick_media_folder_dialog,
     remove_allowed_media_folder,
 )
+
+
+def _read_sanitized_log_tail(tail_lines=150):
+    """Read the last N lines of the server log file with current secrets redacted."""
+    clamped = max(10, min(500, int(tail_lines or 150)))
+    if not LOG_FILE or not os.path.isfile(LOG_FILE):
+        return []
+    try:
+        with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as fh:
+            lines = [ln.rstrip("\r\n") for ln in deque(fh, maxlen=clamped)]
+    except OSError:
+        return []
+
+    with runtime_state._lock:
+        secrets_to_redact = [
+            s
+            for s in (runtime_state.auth_token, runtime_state.vlc_password, runtime_state.admin_pin)
+            if isinstance(s, str) and len(s) >= 4
+        ]
+    if not secrets_to_redact:
+        return lines
+
+    sanitized = []
+    for line in lines:
+        cleaned = line
+        for sec in secrets_to_redact:
+            if sec in cleaned:
+                cleaned = cleaned.replace(sec, "[REDACTED]")
+        sanitized.append(cleaned)
+    return sanitized
+
+
+def perform_graceful_shutdown(reason="Web Management Dashboard", allow_hard_exit=True):
+    """Flush pending config writes, close tray & WSGI sockets, flush logs, and exit cleanly."""
+    logger.info("[Server] Shutdown initiated (%s). Flushing pending writes...", reason)
+    flush_client_persist_executor(timeout=2.0)
+    try:
+        stop_active_tray()
+    except Exception:
+        pass
+    runtime_state.request_server_shutdown()
+    for handler in list(getattr(logger, "handlers", [])):
+        try:
+            handler.flush()
+        except Exception:
+            pass
+    if allow_hard_exit:
+        try:
+            logging.shutdown()
+        except Exception:
+            pass
+        time.sleep(0.15)
+        os._exit(0)
+
+
+def schedule_graceful_shutdown(reason="Web Management Dashboard", delay_sec=0.35, allow_hard_exit=True):
+    def _worker():
+        if delay_sec > 0:
+            time.sleep(delay_sec)
+        perform_graceful_shutdown(reason=reason, allow_hard_exit=allow_hard_exit)
+
+    threading.Thread(target=_worker, daemon=True, name="GracefulShutdown").start()
 
 
 def register_web_routes(app):
@@ -213,6 +289,7 @@ def register_web_routes(app):
                 },
                 "admin_pin": admin_pin,
                 "auth_token": auth_token,
+                "guest_vlc_only": is_guest_vlc_only(),
                 "admin_qr": json.dumps(admin_payload, separators=(",", ":")),
                 "guest_qr": json.dumps(guest_payload, separators=(",", ":")),
                 "clients": _serialize_clients(cdata.get("devices", {})),
@@ -272,6 +349,57 @@ def register_web_routes(app):
         if found_key:
             return jsonify({"status": "revoked", "device_id": found_key})
         return jsonify({"error": "Device not found"}), 404
+
+    @app.route("/api/web/clients/role", methods=["POST"])
+    def api_web_client_role():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "Invalid JSON object"}), 400
+        try:
+            updated = set_client_role_by_id(
+                data.get("device_id", ""),
+                data.get("role", ""),
+                source_device_id="web_dashboard",
+            )
+            if not updated:
+                return jsonify({"error": "Device not found"}), 404
+            return jsonify({"status": "ok", "client": updated})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+
+    @app.route("/api/web/clients/rename", methods=["POST"])
+    def api_web_client_rename():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "Invalid JSON object"}), 400
+        try:
+            updated = rename_client_by_id(
+                data.get("device_id", ""),
+                data.get("name", ""),
+                source_device_id="web_dashboard",
+            )
+            if not updated:
+                return jsonify({"error": "Device not found"}), 404
+            return jsonify({"status": "ok", "client": updated})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+
+    @app.route("/api/web/security/guest-policy", methods=["POST"])
+    def api_web_guest_policy():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or "guest_vlc_only" not in data:
+            return jsonify({"error": "Missing 'guest_vlc_only' boolean field"}), 400
+        enabled = bool(data.get("guest_vlc_only"))
+        st = load_settings()
+        st["guest_vlc_only"] = enabled
+        save_settings(st)
+        ver = broadcast_system_event(
+            "guest_policy_changed",
+            {"guest_vlc_only": enabled},
+            source_device_id="web_dashboard",
+        )
+        logger.info("[Security] Guest VLC-Only policy set to %s via Web Dashboard.", enabled)
+        return jsonify({"status": "ok", "guest_vlc_only": enabled, "state_version": ver})
 
     @app.route("/api/web/vlc/skip", methods=["POST"])
     def api_web_vlc_skip():
@@ -403,6 +531,49 @@ def register_web_routes(app):
     def api_web_vlc_folders_remove():
         return _handle_vlc_folder_mutation(remove_allowed_media_folder)
 
+    @app.route("/api/web/vlc/focus-http", methods=["POST"])
+    def api_web_vlc_focus_http():
+        res = focus_http_vlc_window()
+        if not res.get("focused") and res.get("vlc_instance_count", 0) == 0:
+            return jsonify({"error": "No running VLC window found.", **res}), 404
+        return jsonify({"status": "ok", **res})
+
+    @app.route("/api/web/vlc/close-extra", methods=["POST"])
+    def api_web_vlc_close_extra():
+        try:
+            res = close_extra_vlc_windows()
+            return jsonify({"status": "ok", **res})
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 409
+
+    @app.route("/api/web/logs", methods=["GET"])
+    def api_web_logs():
+        raw_tail = request.args.get("tail", "150")
+        try:
+            tail = int(raw_tail)
+        except (TypeError, ValueError):
+            tail = 150
+        lines = _read_sanitized_log_tail(tail_lines=tail)
+        if request.args.get("download") == "1":
+            body = "\n".join(lines) + ("\n" if lines else "")
+            return Response(
+                body,
+                status=200,
+                mimetype="text/plain; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="lazy_assistant_server.log"',
+                    "Cache-Control": "no-store",
+                },
+            )
+        return jsonify(
+            {
+                "lines": lines,
+                "total_returned": len(lines),
+                "log_file": os.path.basename(LOG_FILE) if LOG_FILE else "",
+                "log_dir": os.path.dirname(LOG_FILE) if LOG_FILE else "",
+            }
+        )
+
     @app.route("/api/web/updates/check", methods=["POST"])
     def api_web_updates_check():
         snap = update_checker.check_for_updates(force=True)
@@ -424,14 +595,24 @@ def register_web_routes(app):
         except ValueError as ve:
             return jsonify({"error": str(ve)}), 400
 
+    @app.route("/api/web/updates/install", methods=["POST"])
+    def api_web_updates_install():
+        try:
+            res = update_checker.download_and_install_update(
+                shutdown_cb=lambda: schedule_graceful_shutdown(
+                    reason="Applying Verified Update",
+                    delay_sec=0.45,
+                )
+            )
+            return jsonify(res)
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        except RuntimeError as re_err:
+            return jsonify({"error": str(re_err)}), 409
+        except Exception as exc:
+            return jsonify({"error": f"Update installation failed: {exc}"}), 500
+
     @app.route("/api/web/shutdown", methods=["POST"])
     def api_web_shutdown():
-        def do_exit():
-            time.sleep(0.35)
-            logger.info("[Server] Shutdown initiated via Web Management Dashboard. Goodbye!")
-            runtime_state.request_server_shutdown()
-            time.sleep(0.15)
-            os._exit(0)
-
-        threading.Thread(target=do_exit, daemon=True).start()
+        schedule_graceful_shutdown(reason="Web Management Dashboard", delay_sec=0.35)
         return jsonify({"status": "shutting_down", "message": "Server is shutting down safely."})

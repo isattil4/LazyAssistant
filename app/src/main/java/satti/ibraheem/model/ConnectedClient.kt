@@ -32,5 +32,7 @@ data class SystemBroadcastEvent(
     val powerDelaySeconds: Int? = null,
     val vlcEndAction: VlcEndActionState? = null,
     val sourceDeviceId: String? = null,
-    val targetDeviceId: String? = null
+    val targetDeviceId: String? = null,
+    val guestVlcOnly: Boolean? = null,
+    val targetRole: String? = null
 )

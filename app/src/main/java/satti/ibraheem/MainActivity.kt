@@ -109,7 +109,8 @@ class MainActivity : ComponentActivity() {
             isEnabled = state.volumeKeysControlRemote,
             currentTabName = state.currentTabName,
             hasBlockingOverlay = isModalOverlayOpen,
-            hasActiveTarget = state.effectiveProfile != null || state.isSimulatedMode
+            hasActiveTarget = state.effectiveProfile != null || state.isSimulatedMode,
+            allowSystemVolume = !state.isGuestSystemControlsLocked
         )
         return when (decision.action) {
             RemoteVolumeKeyAction.STEP_SYSTEM_UP,

@@ -43,6 +43,7 @@ internal object CompanionJsonParser {
         val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
         val serverId = json.optString("server_id", "").trim()
         val discoveryKey = json.optString("discovery_key", "").trim()
+        val guestVlcOnly = json.optBoolean("guest_vlc_only", false)
 
         val mismatch = if (isAuth && profile.authToken.isBlank()) {
             "Server requires an Auth Token, but none is configured in your app profile."
@@ -67,7 +68,8 @@ internal object CompanionJsonParser {
             availableUpdate = availableUpdate,
             serverId = serverId,
             peerCertFingerprint = peerFp,
-            discoveryKey = discoveryKey
+            discoveryKey = discoveryKey,
+            guestVlcOnly = guestVlcOnly
         )
     }
 
@@ -164,7 +166,9 @@ internal object CompanionJsonParser {
             powerDelaySeconds = parsedPowerDelay,
             vlcEndAction = endActionObj?.let { VlcJsonParser.parseEndActionState(it) },
             sourceDeviceId = json.optString("source_device_id", ""),
-            targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() }
+            targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() },
+            guestVlcOnly = if (dataObj?.has("guest_vlc_only") == true) dataObj.optBoolean("guest_vlc_only") else null,
+            targetRole = dataObj?.optString("role")?.takeIf { it.isNotBlank() }
         )
     }
 

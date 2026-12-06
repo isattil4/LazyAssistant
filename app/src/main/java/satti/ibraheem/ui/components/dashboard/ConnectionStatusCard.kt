@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import satti.ibraheem.ui.components.FindMovedPcButton
-import satti.ibraheem.ui.components.horizontalScrollWithPagerGuard
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +64,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConnectionStatusCard(
     state: LazyAssUiState,
@@ -207,13 +208,11 @@ fun ConnectionStatusCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Badges row (horizontal scrollable to avoid crushing)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScrollWithPagerGuard(rememberScrollState()),
+            // Badges row (wraps cleanly to avoid clipping or horizontal pager conflict)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Overall Status Pill
                 val (statusColor, statusText) = when (state.overallStatus) {
@@ -331,15 +330,19 @@ fun ConnectionStatusCard(
                 // Role badge when connected as Guest
                 if (profile != null && ((!state.isSimulatedMode && profile.isGuest) || state.deviceRole.equals("guest", ignoreCase = true))) {
                     val isDark = LocalLazyAssColors.current.isDark
+                    val isVlcOnly = state.isGuestSystemControlsLocked
                     Box(
                         modifier = Modifier
+                            .testTag(if (isVlcOnly) "guest_vlc_only_pill" else "guest_role_pill")
                             .clip(RoundedCornerShape(20.dp))
                             .background(PulseAmber.copy(alpha = 0.16f))
                             .border(1.dp, PulseAmber.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.common_guest_badge),
+                            text = stringResource(
+                                if (isVlcOnly) R.string.common_guest_vlc_only_badge else R.string.common_guest_badge
+                            ),
                             color = if (isDark) Color(0xFFFDE68A) else PulseAmber,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,

@@ -11,8 +11,10 @@ from server.auth import (
     _serialize_clients,
     check_remote_tls_requirement,
     ensure_device_discovery_key,
+    is_guest_vlc_only,
     pair_rate_limiter,
     require_admin,
+    require_guest_system_control_allowed,
     revoke_client_by_id,
     verify_qr_signature,
 )
@@ -118,6 +120,7 @@ def register_mobile_routes(app):
             "state_version": runtime_state.get_state_version(),
             "device_role": dev_role,
             "device_id": dev_id,
+            "guest_vlc_only": is_guest_vlc_only(),
             "active_clients": len(get_active_clients()),
             "paired_clients": paired_count,
             "scheduled_power": get_scheduled_power_state(),
@@ -173,6 +176,7 @@ def register_mobile_routes(app):
                         "monitors": b_info.get("monitors", []),
                         "active_clients": len(get_active_clients()),
                         "role": client_role,
+                        "guest_vlc_only": is_guest_vlc_only(),
                         "vlc_end_action": get_vlc_end_action_state(),
                         "scheduled_power": get_scheduled_power_state(),
                     },
@@ -361,6 +365,7 @@ def register_mobile_routes(app):
         return jsonify({"volume": vol, "muted": muted, "state_version": runtime_state.get_state_version()})
 
     @app.route("/audio/volume", methods=["POST"])
+    @require_guest_system_control_allowed("System volume control")
     def set_volume():
         data = request.get_json(silent=True) or {}
         vol = set_system_volume(int(data.get("volume", 50)))
@@ -372,6 +377,7 @@ def register_mobile_routes(app):
         return jsonify({"volume": vol, "muted": False, "state_version": ver})
 
     @app.route("/audio/mute", methods=["POST"])
+    @require_guest_system_control_allowed("System mute control")
     def set_mute():
         data = request.get_json(silent=True) or {}
         muted = set_system_mute(bool(data.get("muted", False)))
@@ -389,6 +395,7 @@ def register_mobile_routes(app):
         return jsonify(result)
 
     @app.route("/display/brightness", methods=["POST"])
+    @require_guest_system_control_allowed("Display brightness control")
     def set_brightness_route():
         data = request.get_json(silent=True) or {}
         b = max(0, min(100, int(data.get("brightness", 80))))
@@ -410,6 +417,7 @@ def register_mobile_routes(app):
         return jsonify({"action": action_name, "status": "ok", "state_version": ver})
 
     @app.route("/media/play_pause", methods=["POST"])
+    @require_guest_system_control_allowed("System media keys")
     def media_play_pause():
         return _handle_media_action(
             "play_pause",
@@ -419,6 +427,7 @@ def register_mobile_routes(app):
         )
 
     @app.route("/media/next", methods=["POST"])
+    @require_guest_system_control_allowed("System media keys")
     def media_next():
         return _handle_media_action(
             "next",
@@ -431,6 +440,7 @@ def register_mobile_routes(app):
         )
 
     @app.route("/media/previous", methods=["POST"])
+    @require_guest_system_control_allowed("System media keys")
     def media_previous():
         return _handle_media_action(
             "previous",
@@ -443,6 +453,7 @@ def register_mobile_routes(app):
         )
 
     @app.route("/media/stop", methods=["POST"])
+    @require_guest_system_control_allowed("System media keys")
     def media_stop():
         return _handle_media_action(
             "stop",

@@ -284,7 +284,7 @@ class LazyAssViewModel(
             prefsRepo.setDemoModeExplicit(enabled)
             if (!enabled) {
                 val realRole = _uiState.value.selectedProfile?.role ?: prefsRepo.getSettings().deviceRole
-                _uiState.update { it.copy(deviceRole = realRole) }
+                _uiState.update { it.copy(deviceRole = realRole, guestVlcOnly = false) }
             }
         }
         triggerClickHaptic()
@@ -366,6 +366,7 @@ class LazyAssViewModel(
     // --- INTERACTIVE DEMO SHOWCASE DELEGATES ---
 
     fun toggleDemoRole() = connectionCoordinator.toggleDemoRole()
+    fun toggleDemoGuestPolicy() = connectionCoordinator.toggleDemoGuestPolicy()
     fun toggleDemoPcOnline() = connectionCoordinator.toggleDemoPcOnline()
     fun cycleDemoVlcShowcase() = connectionCoordinator.cycleDemoVlcShowcase()
     fun toggleDemoBrightnessSupported() = connectionCoordinator.toggleDemoBrightnessSupported()

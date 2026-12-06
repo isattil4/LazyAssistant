@@ -32,6 +32,7 @@ def _serialize_clients(devices_dict):
             {
                 "device_id": did,
                 "name": dinfo.get("name", did),
+                "custom_name": bool(dinfo.get("custom_name", False)),
                 "role": dinfo.get("role", "guest"),
                 "paired_at": dinfo.get("paired_at", 0),
                 "last_seen": effective_last_seen,
@@ -40,6 +41,36 @@ def _serialize_clients(devices_dict):
             }
         )
     return result
+
+
+def _find_device_key(devices, target_id):
+    if target_id in devices:
+        return target_id
+    target_lower = target_id.lower()
+    return next(
+        (
+            did
+            for did, dinfo in devices.items()
+            if did.lower() == target_lower or dinfo.get("name", "").lower() == target_lower
+        ),
+        None,
+    )
+
+
+def _serialize_single_client(did, dinfo):
+    if not isinstance(dinfo, dict):
+        return None
+    serialized = _serialize_clients({did: dinfo})
+    return serialized[0] if serialized else None
+
+
+def flush_client_persist_executor(timeout=2.0):
+    """Wait for any queued client last_seen persistence writes to finish before shutdown."""
+    try:
+        fut = _CLIENT_PERSIST_EXECUTOR.submit(lambda: None)
+        fut.result(timeout=max(0.1, float(timeout)))
+    except Exception:
+        pass
 
 
 def ensure_device_discovery_key(dev_id, dev_name, dev_role, is_master_match, remote_ip):
@@ -87,6 +118,68 @@ def ensure_device_discovery_key(dev_id, dev_name, dev_role, is_master_match, rem
     return update_clients_data(_ensure_key) or ""
 
 
+def set_client_role_by_id(target_id, new_role, source_device_id="web_dashboard"):
+    target_id = str(target_id or "").strip()
+    norm_role = str(new_role or "").strip().lower()
+    if not target_id:
+        raise ValueError("Missing device_id")
+    if norm_role not in ("admin", "guest"):
+        raise ValueError("Invalid role; expected 'admin' or 'guest'.")
+
+    def _role_mutator(cdata):
+        devices = cdata.setdefault("devices", {})
+        found = _find_device_key(devices, target_id)
+        if not found:
+            return None, None, None
+        old_role = devices[found].get("role", "guest")
+        devices[found]["role"] = norm_role
+        return found, old_role, dict(devices[found])
+
+    found_key, old_role, updated_entry = update_clients_data(_role_mutator)
+    if not found_key:
+        return None
+
+    if old_role != norm_role:
+        broadcast_system_event(
+            "client_role_changed",
+            {"device_id": found_key, "role": norm_role, "name": updated_entry.get("name", found_key)},
+            source_device_id=source_device_id,
+        )
+        runtime_state.bump_device_generation(found_key)
+        vlc_event_broker.wake_all_subscribers()
+        logger.info("[Pairing] Role changed for '%s' (%s): %s -> %s.", updated_entry.get("name", found_key), found_key, old_role, norm_role)
+    return _serialize_single_client(found_key, updated_entry)
+
+
+def rename_client_by_id(target_id, new_name, source_device_id="web_dashboard"):
+    target_id = str(target_id or "").strip()
+    clean_name = " ".join(str(new_name or "").replace("\r", " ").replace("\n", " ").split()).strip()
+    if not target_id:
+        raise ValueError("Missing device_id")
+    if not clean_name:
+        raise ValueError("Device name cannot be empty.")
+    if len(clean_name) > 64:
+        clean_name = clean_name[:64].strip()
+
+    def _rename_mutator(cdata):
+        devices = cdata.setdefault("devices", {})
+        found = _find_device_key(devices, target_id)
+        if not found:
+            return None, None
+        devices[found]["name"] = clean_name
+        devices[found]["custom_name"] = True
+        return found, dict(devices[found])
+
+    found_key, updated_entry = update_clients_data(_rename_mutator)
+    if not found_key:
+        return None
+
+    runtime_state.update_active_client_name(found_key, clean_name)
+    notify_web_subscribers("client_renamed", {"device_id": found_key, "name": clean_name})
+    logger.info("[Pairing] Renamed device %s to '%s'.", found_key, clean_name)
+    return _serialize_single_client(found_key, updated_entry)
+
+
 def revoke_client_by_id(target_id, source_device_id=None):
     target_id = str(target_id or "").strip()
     if not target_id:
@@ -95,14 +188,7 @@ def revoke_client_by_id(target_id, source_device_id=None):
     def _revoke_mutator(cdata):
         devices = cdata.setdefault("devices", {})
         revoked_devices = cdata.setdefault("revoked_devices", {})
-        found = target_id if target_id in devices else next(
-            (
-                did
-                for did, dinfo in devices.items()
-                if did.lower() == target_id.lower() or dinfo.get("name", "").lower() == target_id.lower()
-            ),
-            None,
-        )
+        found = _find_device_key(devices, target_id)
         if found:
             removed = devices.pop(found)
             revoked_devices[found] = time.time()

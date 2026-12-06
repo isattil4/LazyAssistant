@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
@@ -73,7 +74,9 @@ fun DemoShowcaseBanner(
     onToggleDemoBrightnessSupported: () -> Unit,
     onTriggerDemoTimer: () -> Unit,
     onResetDemoSession: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    guestVlcOnly: Boolean = false,
+    onToggleDemoGuestPolicy: () -> Unit = {}
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
 
@@ -249,6 +252,21 @@ fun DemoShowcaseBanner(
                             testTag = "demo_reset_chip",
                             onClick = onResetDemoSession,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = !isAdmin) {
+                        val policyAccent = if (guestVlcOnly) PulseRose else PulseEmerald
+                        DemoControlChip(
+                            icon = Icons.Default.Lock,
+                            label = stringResource(
+                                if (guestVlcOnly) R.string.demo_guest_vlc_only_on else R.string.demo_guest_vlc_only_off
+                            ),
+                            containerColor = policyAccent.copy(alpha = 0.16f),
+                            contentColor = policyAccent,
+                            testTag = "demo_toggle_guest_policy_chip",
+                            onClick = onToggleDemoGuestPolicy,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }

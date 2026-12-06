@@ -58,6 +58,13 @@ internal class SystemControlCoordinator(
 
     private fun isAdminRole(): Boolean = uiState.value.deviceRole.equals("admin", ignoreCase = true)
 
+    private fun rejectIfGuestVlcOnly(): Boolean {
+        if (!uiState.value.isGuestSystemControlsLocked) return false
+        onTriggerErrorHaptic()
+        onShowNotification("Restricted: Guest access is limited to VLC controls by the PC admin", true)
+        return true
+    }
+
     private fun resolveEffectiveProfile(): PcProfile? {
         return uiState.value.selectedProfile
             ?: if (uiState.value.isSimulatedMode) DemoSimulationDefaults.demoProfile else null
@@ -243,6 +250,7 @@ internal class SystemControlCoordinator(
     }
 
     fun setSystemVolume(newVolume: Int, triggerHaptic: Boolean = true) {
+        if (rejectIfGuestVlcOnly()) return
         val clamped = newVolume.coerceIn(0, 100)
         onIncrementStateVersion()
         if (triggerHaptic) {
@@ -269,6 +277,7 @@ internal class SystemControlCoordinator(
     }
 
     fun toggleSystemMute() {
+        if (rejectIfGuestVlcOnly()) return
         onTriggerClickHaptic()
         onIncrementStateVersion()
         val newMute = !uiState.value.systemAudio.isMuted
@@ -298,6 +307,7 @@ internal class SystemControlCoordinator(
     }
 
     fun setDisplayBrightness(newBrightness: Int) {
+        if (rejectIfGuestVlcOnly()) return
         val clamped = newBrightness.coerceIn(0, 100)
         onIncrementStateVersion()
         onTriggerSliderTickHaptic()
@@ -336,6 +346,7 @@ internal class SystemControlCoordinator(
     }
 
     fun stepDisplayBrightness(delta: Int) {
+        if (rejectIfGuestVlcOnly()) return
         onTriggerClickHaptic()
         val currentVal = uiState.value.displayBrightnessState.effectiveBrightness
         setDisplayBrightness(currentVal + delta)
@@ -386,6 +397,7 @@ internal class SystemControlCoordinator(
     }
 
     fun executeSystemMediaAction(action: SystemMediaAction) {
+        if (rejectIfGuestVlcOnly()) return
         val profile = uiState.value.selectedProfile
         onTriggerClickHaptic()
 

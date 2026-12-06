@@ -53,6 +53,7 @@ internal fun rememberLazyAssUiActionBundle(
             onTryDemo = { viewModel.setDemoModeEnabled(true) },
             onExitDemo = { viewModel.setDemoModeEnabled(false) },
             onToggleDemoRole = { viewModel.toggleDemoRole() },
+            onToggleDemoGuestPolicy = { viewModel.toggleDemoGuestPolicy() },
             onToggleDemoPcOnline = { viewModel.toggleDemoPcOnline() },
             onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
             onToggleDemoBrightnessSupported = { viewModel.toggleDemoBrightnessSupported() },

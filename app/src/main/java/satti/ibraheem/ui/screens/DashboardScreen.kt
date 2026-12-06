@@ -68,6 +68,7 @@ import satti.ibraheem.ui.components.dashboard.DashboardControlCard
 import satti.ibraheem.ui.components.dashboard.DashboardEmptyOnboardingCard
 import satti.ibraheem.ui.components.dashboard.DemoShowcaseBanner
 import satti.ibraheem.ui.components.dashboard.DropIndicatorLine
+import satti.ibraheem.ui.components.dashboard.GuestVlcOnlyBannerCard
 import satti.ibraheem.ui.components.dashboard.PowerControlGrid
 import satti.ibraheem.ui.components.dashboard.ReorderDragHandle
 import satti.ibraheem.ui.components.dashboard.SectionHeader
@@ -100,6 +101,7 @@ fun DashboardScreen(
     val density = LocalDensity.current
     val isDark = LocalLazyAssColors.current.isDark
     val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
+    val isGuestSystemControlsLocked = state.isGuestSystemControlsLocked
 
     LaunchedEffect(isGuest) {
         if (isGuest) {
@@ -107,18 +109,26 @@ fun DashboardScreen(
             pendingConflictPowerAction = null
         }
     }
+    LaunchedEffect(isGuestSystemControlsLocked) {
+        if (isGuestSystemControlsLocked) {
+            isEditLayoutMode = false
+            draggedElement = null
+            dragOffsetY = 0f
+            targetDropIndex = -1
+        }
+    }
 
     val hasNoProfiles = state.profiles.isEmpty() && !state.isSimulatedMode
 
-    LaunchedEffect(isEditLayoutMode, hasNoProfiles) {
-        onEditLayoutModeChange(isEditLayoutMode && !hasNoProfiles)
+    LaunchedEffect(isEditLayoutMode, hasNoProfiles, isGuestSystemControlsLocked) {
+        onEditLayoutModeChange(isEditLayoutMode && !hasNoProfiles && !isGuestSystemControlsLocked)
     }
     DisposableEffect(Unit) {
         onDispose { onEditLayoutModeChange(false) }
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val useTwoColumns = maxWidth >= 680.dp && !isEditLayoutMode
+        val useTwoColumns = maxWidth >= 680.dp && !isEditLayoutMode && !isGuestSystemControlsLocked
         val pullToRefreshState = rememberPullToRefreshState()
 
         PullToRefreshBox(
@@ -138,7 +148,13 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .testTag("dashboard_pull_to_refresh")
         ) {
-            val controlList = state.controlOrder
+            val controlList = remember(state.controlOrder, isGuestSystemControlsLocked) {
+                if (isGuestSystemControlsLocked) {
+                    state.controlOrder.filter { it == DashboardControlElement.VLC_PLAYER }
+                } else {
+                    state.controlOrder
+                }
+            }
             val controlRows = remember(controlList) { controlList.chunked(2) }
             val dragIndex = remember(draggedElement, controlList) {
                 if (draggedElement != null) controlList.indexOf(draggedElement) else -1
@@ -147,7 +163,8 @@ fun DashboardScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp)
+                    .testTag("dashboard_lazy_column"),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -196,7 +213,9 @@ fun DashboardScreen(
                             onCycleDemoVlc = actions.onCycleDemoVlc,
                             onToggleDemoBrightnessSupported = actions.onToggleDemoBrightnessSupported,
                             onTriggerDemoTimer = actions.onTriggerDemoTimer,
-                            onResetDemoSession = actions.onResetDemoSession
+                            onResetDemoSession = actions.onResetDemoSession,
+                            guestVlcOnly = state.guestVlcOnly,
+                            onToggleDemoGuestPolicy = actions.onToggleDemoGuestPolicy
                         )
                     }
                 }
@@ -264,66 +283,77 @@ fun DashboardScreen(
                                 letterSpacing = 1.2.sp
                             )
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (isEditLayoutMode) {
-                                TextButton(
-                                    onClick = actions.onResetControlOrder,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                        if (!isGuestSystemControlsLocked && controlList.size > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isEditLayoutMode) {
+                                    TextButton(
+                                        onClick = actions.onResetControlOrder,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.RestartAlt,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = TextSecondaryDark
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.common_reset),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = TextSecondaryDark,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        )
+                                    }
+                                }
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        isEditLayoutMode = !isEditLayoutMode
+                                        draggedElement = null
+                                        dragOffsetY = 0f
+                                        targetDropIndex = -1
+                                    },
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = if (isEditLayoutMode) PulseCyan else PulseCyan.copy(alpha = 0.14f),
+                                        contentColor = if (isEditLayoutMode) PulseOnCyan else PulseCyan
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("toggle_edit_layout_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.RestartAlt,
+                                        imageVector = if (isEditLayoutMode) Icons.Default.Check else Icons.Default.Tune,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = TextSecondaryDark
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = stringResource(R.string.common_reset),
+                                        text = stringResource(
+                                            if (isEditLayoutMode) R.string.common_done else R.string.dashboard_edit_layout
+                                        ),
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            color = TextSecondaryDark,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.Bold
                                         )
                                     )
                                 }
                             }
-
-                            FilledTonalButton(
-                                onClick = {
-                                    isEditLayoutMode = !isEditLayoutMode
-                                    draggedElement = null
-                                    dragOffsetY = 0f
-                                    targetDropIndex = -1
-                                },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = if (isEditLayoutMode) PulseCyan else PulseCyan.copy(alpha = 0.14f),
-                                    contentColor = if (isEditLayoutMode) PulseOnCyan else PulseCyan
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("toggle_edit_layout_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isEditLayoutMode) Icons.Default.Check else Icons.Default.Tune,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(
-                                        if (isEditLayoutMode) R.string.common_done else R.string.dashboard_edit_layout
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                )
-                            }
                         }
+                    }
+                }
+
+                if (isGuestSystemControlsLocked) {
+                    item(key = "guest_vlc_only_banner") {
+                        GuestVlcOnlyBannerCard(
+                            onOpenVlc = actions.onNavigateToVlc,
+                            modifier = Modifier.animateItem()
+                        )
                     }
                 }
 

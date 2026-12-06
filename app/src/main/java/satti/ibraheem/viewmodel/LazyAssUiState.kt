@@ -98,6 +98,7 @@ data class LazyAssUiState(
     val deviceId: String = "",
     val deviceName: String = "",
     val deviceRole: String = "admin", // "admin" or "guest"
+    val guestVlcOnly: Boolean = false,
     val connectedClients: List<ConnectedClient> = emptyList(),
     val stateVersion: Long = 0L,
     val isSseConnected: Boolean = false,
@@ -138,4 +139,7 @@ data class LazyAssUiState(
 
     val showDashboardUpdateBanner: Boolean
         get() = isAppUpdateBannerVisible || isCompanionUpdateBannerVisible
+
+    val isGuestSystemControlsLocked: Boolean
+        get() = !deviceRole.equals("admin", ignoreCase = true) && guestVlcOnly
 }

@@ -22,7 +22,7 @@
       </div>
     </div>
     <div class="header-badges">
-      <div class="pill status-pill"><span class="status-dot"></span> Active &amp; Listening</div>
+      <div class="pill status-pill" id="sseStatusPill"><span class="status-dot" id="sseStatusDot"></span> <span id="sseStatusText">Connecting…</span></div>
       <div class="pill localhost-badge">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         Localhost Admin
@@ -170,6 +170,36 @@
           <div class="chip">Auth: <strong>HMAC-SHA256</strong></div>
         </div>
 
+        <div class="pairing-manual-box" id="manualPairingBox">
+          <div class="pairing-manual-title">Manual Pairing Details</div>
+          <div class="pairing-manual-grid">
+            <div class="pairing-manual-item">
+              <div style="min-width:0;">
+                <span class="pairing-manual-label">Host IP</span>
+                <code id="manualHostVal">-</code>
+              </div>
+              <button type="button" class="btn-ghost-xs" onclick="copyManualPairingField('host')">Copy</button>
+            </div>
+            <div class="pairing-manual-item">
+              <div style="min-width:0;">
+                <span class="pairing-manual-label">Port</span>
+                <code id="manualPortVal">-</code>
+              </div>
+              <button type="button" class="btn-ghost-xs" onclick="copyManualPairingField('port')">Copy</button>
+            </div>
+            <div class="pairing-manual-item">
+              <div style="min-width:0;">
+                <span class="pairing-manual-label">Admin PIN</span>
+                <code id="manualPinVal">&bull;&bull;&bull;&bull;</code>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button type="button" class="btn-ghost-xs" id="btnRevealManualPin" onclick="togglePinVisibility()">Show</button>
+                <button type="button" class="btn-ghost-xs" onclick="copyFieldValue('pinInput', 'Admin PIN')">Copy</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="helper-note">
           Open the Lazy Assistant mobile app and tap <strong>Scan QR</strong> to import this profile instantly.
         </div>
@@ -227,7 +257,10 @@
         <div id="updateAvailableBox" class="update-callout" style="display:none;">
           <div class="update-callout-header">
             <strong id="updateAvailableTitle" style="color:#6ee7b7;font-size:13px;">Update Available</strong>
-            <a id="updateDownloadLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Download Update</a>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" id="btnInstallUpdate" class="btn btn-primary btn-sm" style="display:none;" onclick="installUpdateNow()">1-Click Install</button>
+              <a id="updateDownloadLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Download Update</a>
+            </div>
           </div>
           <div id="updateReleaseNotes" class="update-notes"></div>
           <div class="chip" id="updateArtifactSha" style="font-size:11px;word-break:break-all;"></div>
@@ -320,6 +353,14 @@
           <button class="btn btn-secondary btn-sm" id="btnToggleAutostart" onclick="toggleWebAutostart()">Checking...</button>
         </div>
 
+        <div class="autostart-row" style="margin-top:8px;">
+          <div>
+            <div class="autostart-title">Restrict Guests to VLC Playback Only</div>
+            <div class="autostart-sub" id="guestPolicySubtitle">Guests can adjust PC volume, brightness, media keys &amp; VLC</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnToggleGuestPolicy" onclick="toggleGuestVlcOnly()">Off</button>
+        </div>
+
         <div style="font-size: 12px; color: var(--text-muted);">
           All mobile client requests require valid bearer tokens and timestamped HMAC-SHA256 signatures over TLS 1.2+.
         </div>
@@ -349,6 +390,14 @@
             <button class="btn btn-primary btn-sm" onclick="autoconfigVlc()" id="btnAutoconfigVlc">Auto-Configure VLC</button>
           </div>
           <div id="vlcAutoconfigAlert" style="display: none; margin-top: 10px; font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--emerald-soft); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7;"></div>
+        </div>
+
+        <div id="vlcInstanceWarningBox" class="vlc-instance-alert" style="display:none;">
+          <div id="vlcInstanceWarningText"></div>
+          <div class="vlc-instance-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFocusHttpVlc" onclick="focusHttpVlc()" style="display:none;">Focus HTTP VLC</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btnCloseExtraVlc" onclick="closeExtraVlcWindows()" style="display:none;">Close Extra Windows</button>
+          </div>
         </div>
 
         <div class="vlc-grid">
@@ -432,6 +481,55 @@
           </table>
         </div>
       </div>
+      <div class="card" id="logsCard">
+        <details class="logs-details" id="logsCardDetails" ontoggle="onLogsToggle(this.open)">
+          <summary>
+            <div class="card-title-row">
+              <div class="card-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </div>
+              <div>
+                <div class="card-title">Diagnostics &amp; Server Logs</div>
+                <div class="card-subtitle">Inspect sanitized server logs or export diagnostics</div>
+              </div>
+            </div>
+            <svg class="logs-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </summary>
+          <div class="logs-body">
+            <div class="logs-toolbar">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label for="logsTailSelect" style="margin:0;">Lines</label>
+                <select id="logsTailSelect" style="width:auto;padding:5px 9px;font-size:12px;" onchange="loadServerLogs()">
+                  <option value="100">Last 100</option>
+                  <option value="150" selected>Last 150</option>
+                  <option value="300">Last 300</option>
+                  <option value="500">Last 500</option>
+                </select>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="loadServerLogs()">Refresh</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="copyServerLogs()">Copy Logs</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="downloadServerLogs()">Download</button>
+              </div>
+            </div>
+            <pre id="serverLogsPre" class="log-viewer">Open this panel to load recent server logs.</pre>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-dialog">
+    <div class="modal-title" id="modalTitle">Confirm Action</div>
+    <div class="modal-message" id="modalMessage">Are you sure?</div>
+    <div class="modal-input-wrap" id="modalInputWrap" style="display:none;">
+      <input type="text" id="modalInput" maxlength="64" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="modalCancelBtn">Cancel</button>
+      <button type="button" class="btn btn-primary btn-sm" id="modalConfirmBtn">Confirm</button>
     </div>
   </div>
 </div>

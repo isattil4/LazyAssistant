@@ -40,6 +40,7 @@ data class DashboardActions(
     val onTryDemo: () -> Unit = {},
     val onExitDemo: () -> Unit = {},
     val onToggleDemoRole: () -> Unit = {},
+    val onToggleDemoGuestPolicy: () -> Unit = {},
     val onToggleDemoPcOnline: () -> Unit = {},
     val onCycleDemoVlc: () -> Unit = {},
     val onToggleDemoBrightnessSupported: () -> Unit = {},

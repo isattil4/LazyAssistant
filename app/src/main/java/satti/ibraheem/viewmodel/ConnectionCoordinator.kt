@@ -125,6 +125,7 @@ internal class ConnectionCoordinator(
     fun populateDemoTelemetry(forceDefaults: Boolean = false) = demoCoordinator.populateDemoTelemetry(forceDefaults)
     fun clearDemoTelemetryIfNoProfile() = demoCoordinator.clearDemoTelemetryIfNoProfile()
     fun toggleDemoRole() = demoCoordinator.toggleDemoRole()
+    fun toggleDemoGuestPolicy() = demoCoordinator.toggleDemoGuestPolicy()
     fun toggleDemoPcOnline() = demoCoordinator.toggleDemoPcOnline()
     fun cycleDemoVlcShowcase() = demoCoordinator.cycleDemoVlcShowcase()
     fun toggleDemoBrightnessSupported() = demoCoordinator.toggleDemoBrightnessSupported()
@@ -144,7 +145,8 @@ internal class ConnectionCoordinator(
                 companionApiVersion = null,
                 companionUpdateAvailable = null,
                 isCheckingCompanionUpdate = false,
-                lastCompanionUpdateCheckStatus = null
+                lastCompanionUpdateCheckStatus = null,
+                guestVlcOnly = false
             )
         }
     }

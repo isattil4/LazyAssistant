@@ -6,7 +6,9 @@ import os
 import platform
 import re
 import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -201,11 +203,14 @@ class UpdateChecker:
 
     def __init__(self, current_version=SERVER_VERSION):
         self._lock = threading.RLock()
+        self._install_lock = threading.Lock()
         self._current_version = current_version
         self._status = "unconfigured"
         self._last_checked_at = None
         self._available_update = None
         self._error = None
+        self._install_status = "idle"
+        self._install_error = None
         self._monitor_started = False
 
     def _resolve_config(self):
@@ -285,6 +290,8 @@ class UpdateChecker:
                 "update_available": self._available_update is not None,
                 "available_update": dict(self._available_update) if self._available_update else None,
                 "error": self._error,
+                "install_status": self._install_status,
+                "install_error": self._install_error,
             }
 
     def get_mobile_update_summary(self):
@@ -449,6 +456,118 @@ class UpdateChecker:
                     break
 
         threading.Thread(target=_worker, daemon=True, name="UpdateCheckerMonitor").start()
+
+    @staticmethod
+    def _download_artifact_to_file(artifact_url, dest_path, timeout=30.0, max_bytes=268435456):
+        if not artifact_url.lower().startswith("https://"):
+            raise ValueError("Artifact download URL must use HTTPS")
+        req = urllib.request.Request(
+            artifact_url,
+            headers={"Accept": "application/octet-stream", "User-Agent": f"LazyAssistantServer/{SERVER_VERSION}"},
+        )
+        ctx = ssl.create_default_context()
+        total = 0
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp, open(dest_path, "wb") as out_f:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("Downloaded update artifact exceeds maximum allowed size")
+                out_f.write(chunk)
+        return dest_path
+
+    @staticmethod
+    def _launch_windows_installer(installer_path):
+        popen_kwargs = {
+            "shell": False,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+            )
+        else:
+            popen_kwargs["close_fds"] = True
+            popen_kwargs["start_new_session"] = True
+        return subprocess.Popen(
+            [installer_path, "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
+            **popen_kwargs,
+        )
+
+    def download_and_install_update(self, downloader=None, launcher=None, shutdown_cb=None, timeout=30.0):
+        """Download verified HTTPS release installer, validate SHA-256, launch installer, and trigger shutdown."""
+        if not self._install_lock.acquire(blocking=False):
+            raise RuntimeError("An update installation is already in progress.")
+
+        dest_path = ""
+        try:
+            with self._lock:
+                avail = dict(self._available_update) if self._available_update else None
+            if not avail:
+                raise ValueError("No verified update is currently available. Check for updates first.")
+
+            artifact_url = str(avail.get("artifact_url", "") or "").strip()
+            expected_sha = str(avail.get("artifact_sha256", "") or "").strip().lower()
+            ver = str(avail.get("version", "") or "").strip()
+            if not artifact_url or not artifact_url.lower().startswith("https://"):
+                raise ValueError("Update artifact download URL must use HTTPS.")
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+                raise ValueError("Update artifact cannot be auto-installed without a signed 64-char SHA-256 digest.")
+            if launcher is None and not sys.platform.startswith("win"):
+                raise RuntimeError("1-click installer is only supported on Windows; download the release artifact manually.")
+
+            safe_ver = re.sub(r"[^0-9A-Za-z._-]", "_", ver or "latest")
+            ext = ".exe" if artifact_url.split("?", 1)[0].lower().endswith(".exe") else ".bin"
+            fd, dest_path = tempfile.mkstemp(prefix=f"LazyAssistantSetup-{safe_ver}-", suffix=ext)
+            os.close(fd)
+
+            with self._lock:
+                self._install_status = "downloading"
+                self._install_error = None
+            notify_web_subscribers("update_status_changed", self.get_status())
+
+            dl_fn = downloader or self._download_artifact_to_file
+            dl_fn(artifact_url, dest_path, timeout=timeout)
+
+            with self._lock:
+                self._install_status = "verifying"
+            notify_web_subscribers("update_status_changed", self.get_status())
+            verify_artifact_sha256(dest_path, expected_sha)
+
+            with self._lock:
+                self._install_status = "launching"
+            notify_web_subscribers("update_status_changed", self.get_status())
+
+            launch_fn = launcher or self._launch_windows_installer
+            launch_fn(dest_path)
+            logger.info("[Updates] Verified installer launched for v%s (%s).", ver, dest_path)
+
+            if shutdown_cb is not None:
+                shutdown_cb()
+
+            return {
+                "status": "installing",
+                "version": ver,
+                "sha256": expected_sha,
+                "installer_path": dest_path,
+            }
+        except Exception as exc:
+            if dest_path and os.path.exists(dest_path):
+                try:
+                    os.unlink(dest_path)
+                except OSError:
+                    pass
+            with self._lock:
+                self._install_status = "error"
+                self._install_error = str(exc)
+            notify_web_subscribers("update_status_changed", self.get_status())
+            raise
+        finally:
+            self._install_lock.release()
 
 
 update_checker = UpdateChecker(current_version=SERVER_VERSION)

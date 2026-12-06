@@ -27,6 +27,7 @@
     <string name="common_demo">Demo</string>
     <string name="common_partial">Partial</string>
     <string name="common_guest_badge">GUEST</string>
+    <string name="common_guest_vlc_only_badge">GUEST • VLC ONLY</string>
     <string name="common_admin_badge">ADMIN</string>
     <string name="common_seconds_short">%1$ds</string>
     <string name="common_percent">%1$d%%</string>
@@ -258,6 +259,8 @@
     <string name="demo_banner_expand_cd">Expand Demo Controls</string>
     <string name="demo_role_admin">Role: Admin</string>
     <string name="demo_role_guest">Role: Guest</string>
+    <string name="demo_guest_vlc_only_on">Guest: VLC-Only</string>
+    <string name="demo_guest_vlc_only_off">Guest: Standard</string>
     <string name="demo_pc_online">PC: Online</string>
     <string name="demo_pc_standby">PC: Standby</string>
     <string name="demo_vlc_label">VLC: %1$s</string>
@@ -268,6 +271,9 @@
 
     <!-- Power Grid & Confirmation Dialog -->
     <string name="power_guest_banner">Power Controls Disabled (Admin access required)</string>
+    <string name="dashboard_guest_vlc_only_title">Host Controls Locked — Guest VLC-Only Mode</string>
+    <string name="dashboard_guest_vlc_only_body">The PC admin has restricted Guest remotes to VLC playback. Host audio, media keys, and display brightness are hidden.</string>
+    <string name="dashboard_guest_vlc_only_open_vlc">Open VLC</string>
     <string name="power_hide_controls_cd">Hide locked controls</string>
     <string name="power_show_controls_cd">Show locked controls</string>
     <string name="power_shutdown">Shutdown</string>

@@ -5,10 +5,118 @@ let currentState = null;
 let qrInstance = null;
 const secretRevealed = { pin: false, token: false, vlc: false };
 let pollTimer = null;
+let pollIntervalMs = 10000;
 let webEventSource = null;
+let sseConnectionState = 'connecting';
 let syncScheduled = false;
 let activePowerTimer = null;
 let powerCountdownInterval = null;
+let lastLogsLines = [];
+
+function showConfirmModal({
+  title = 'Confirm Action',
+  message = '',
+  confirmText = 'Confirm',
+  danger = false,
+  inputMode = false,
+  inputValue = '',
+  inputPlaceholder = ''
+} = {}) {
+  return new Promise(resolve => {
+    const backdrop = document.getElementById('confirmModal');
+    const titleEl = document.getElementById('modalTitle');
+    const msgEl = document.getElementById('modalMessage');
+    const inputWrap = document.getElementById('modalInputWrap');
+    const inputEl = document.getElementById('modalInput');
+    const cancelBtn = document.getElementById('modalCancelBtn');
+    const confirmBtn = document.getElementById('modalConfirmBtn');
+    if (!backdrop || !cancelBtn || !confirmBtn) {
+      resolve(inputMode ? null : false);
+      return;
+    }
+
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) {
+      msgEl.textContent = message;
+      msgEl.style.display = message ? 'block' : 'none';
+    }
+    if (inputWrap && inputEl) {
+      inputWrap.style.display = inputMode ? 'block' : 'none';
+      inputEl.value = inputValue || '';
+      inputEl.placeholder = inputPlaceholder || '';
+    }
+    confirmBtn.textContent = confirmText;
+    confirmBtn.className = 'btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary');
+
+    const cleanup = result => {
+      backdrop.classList.remove('open');
+      cancelBtn.removeEventListener('click', onCancel);
+      confirmBtn.removeEventListener('click', onConfirm);
+      backdrop.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKeyDown);
+      if (inputEl) inputEl.removeEventListener('keydown', onInputKey);
+      resolve(result);
+    };
+
+    const onCancel = () => cleanup(inputMode ? null : false);
+    const onConfirm = () => {
+      if (inputMode && inputEl) {
+        cleanup(inputEl.value.trim());
+      } else {
+        cleanup(true);
+      }
+    };
+    const onBackdrop = ev => {
+      if (ev.target === backdrop) onCancel();
+    };
+    const onKeyDown = ev => {
+      if (ev.key === 'Escape') onCancel();
+    };
+    const onInputKey = ev => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        onConfirm();
+      }
+    };
+
+    cancelBtn.addEventListener('click', onCancel);
+    confirmBtn.addEventListener('click', onConfirm);
+    backdrop.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKeyDown);
+    if (inputEl) inputEl.addEventListener('keydown', onInputKey);
+
+    backdrop.classList.add('open');
+    setTimeout(() => {
+      if (inputMode && inputEl) {
+        inputEl.focus();
+        inputEl.select();
+      } else {
+        confirmBtn.focus();
+      }
+    }, 20);
+  });
+}
+
+function setSseStatus(state) {
+  sseConnectionState = state;
+  const pill = document.getElementById('sseStatusPill');
+  const text = document.getElementById('sseStatusText');
+  if (pill) {
+    pill.className = 'pill status-pill' + (
+      state === 'reconnecting' ? ' is-reconnecting' : (state === 'offline' ? ' is-offline' : '')
+    );
+  }
+  if (text) {
+    text.textContent = state === 'live'
+      ? 'Live • Listening'
+      : (state === 'reconnecting' ? 'Reconnecting…' : (state === 'offline' ? 'Offline' : 'Connecting…'));
+  }
+  const desiredPollMs = state === 'live' ? 60000 : 10000;
+  if (pollIntervalMs !== desiredPollMs) {
+    pollIntervalMs = desiredPollMs;
+    startPolling();
+  }
+}
 
 function copyTextWithFallback(text, label) {
   if (!text) {
@@ -44,6 +152,15 @@ function legacyCopyText(text, label) {
 function copyFieldValue(inputId, label) {
   const inp = document.getElementById(inputId);
   copyTextWithFallback(inp ? inp.value : '', label);
+}
+
+function copyManualPairingField(kind) {
+  if (!currentState) {
+    showToast('Connection details not loaded yet.', true);
+    return;
+  }
+  if (kind === 'host') copyTextWithFallback(currentState.active_ip || '', 'Host IP');
+  if (kind === 'port') copyTextWithFallback(String(currentState.port || ''), 'Server Port');
 }
 
 function csrfHeaders(extra = {}) {
@@ -132,8 +249,11 @@ async function fetchState(forceQr = false) {
 
     document.getElementById('pinInput').value = data.admin_pin || '';
     document.getElementById('tokenInput').value = data.auth_token || '';
-    if (!secretRevealed.vlc && data.vlc && data.vlc.password !== undefined) {
-      document.getElementById('vlcPasswordInput').value = data.vlc.password;
+    renderManualPairingDetails(data);
+
+    const vlcPwdEl = document.getElementById('vlcPasswordInput');
+    if (!secretRevealed.vlc && vlcPwdEl && document.activeElement !== vlcPwdEl && data.vlc && data.vlc.password !== undefined) {
+      vlcPwdEl.value = data.vlc.password;
     }
 
     const ipBanner = document.getElementById('ipAlertBanner');
@@ -149,7 +269,11 @@ async function fetchState(forceQr = false) {
     updatePowerTimerBanner(data.scheduled_power);
     renderUpdateSection(data.updates);
     renderAutostartSection(data.autostart);
-    document.getElementById('vlcPortInput').value = data.vlc.port;
+    renderGuestPolicySection(data.guest_vlc_only);
+    const vlcPortEl = document.getElementById('vlcPortInput');
+    if (vlcPortEl && document.activeElement !== vlcPortEl) {
+      vlcPortEl.value = data.vlc.port;
+    }
     renderAdapterOptions(data.adapters, data.active_ip);
 
     if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevToken !== data.auth_token || prevAdminQr !== data.admin_qr || prevVlcPort !== currentVlcPort) {
@@ -234,7 +358,13 @@ function copyVlcPassword() {
 }
 
 async function rotateToken() {
-  if (!confirm('Rotate Master Auth Token? Mobile clients will need to scan the new QR code.')) return;
+  const ok = await showConfirmModal({
+    title: 'Rotate Master Auth Token',
+    message: 'Rotating the master token invalidates old QR codes. Paired devices keep working, while new setups must scan the updated QR code.',
+    confirmText: 'Rotate Token',
+    danger: true
+  });
+  if (!ok) return;
   const result = await postJsonAction('/api/web/token/rotate', null, 'Failed to rotate auth token.');
   if (result) {
     fetchState(true);
@@ -314,23 +444,200 @@ async function dismissIpAlert() {
   if (result) document.getElementById('ipAlertBanner').style.display = 'none';
 }
 
+function showShutdownCompletedScreen() {
+  document.body.textContent = '';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;background:#060b14;color:#f8fafc;font-family:sans-serif;text-align:center;padding:24px;';
+  const box = document.createElement('div');
+  const h2 = document.createElement('h2');
+  h2.style.marginBottom = '8px';
+  h2.textContent = 'Server shut down safely';
+  const p = document.createElement('p');
+  p.style.cssText = 'color:#94a3b8;font-size:14px;';
+  p.textContent = 'You may close this browser tab.';
+  box.append(h2, p);
+  wrap.appendChild(box);
+  document.body.appendChild(wrap);
+}
+
 async function shutdownServer() {
-  if (!confirm('Are you sure you want to shut down the Lazy Assistant PC server?')) return;
+  const ok = await showConfirmModal({
+    title: 'Shut Down PC Companion Server',
+    message: 'Mobile devices will disconnect until the Lazy Assistant PC server is started again.',
+    confirmText: 'Shut Down',
+    danger: true
+  });
+  if (!ok) return;
   await fetchWithCsrfRetry('/api/web/shutdown', { method: 'POST' });
+  setSseStatus('offline');
   if (webEventSource) {
     try { webEventSource.close(); } catch (_) {}
     webEventSource = null;
   }
-  document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#060b14;color:#f8fafc;font-family:sans-serif;text-align:center;padding:24px;"><div><h2 style="margin-bottom:8px;">Server shut down safely</h2><p style="color:#94a3b8;font-size:14px;">You may close this browser tab.</p></div></div>';
+  showShutdownCompletedScreen();
 }
 
-async function revokeClient(devId) {
-  if (!confirm('Revoke access for this device?')) return;
+async function revokeClient(devId, devName) {
+  const label = devName || devId;
+  const ok = await showConfirmModal({
+    title: 'Revoke Device Access',
+    message: `Revoke access for "${label}"? It will need to re-pair using PIN or QR code.`,
+    confirmText: 'Revoke Access',
+    danger: true
+  });
+  if (!ok) return;
   const result = await postJsonAction('/api/web/clients/revoke', { device_id: devId }, 'Failed to revoke device.', true);
   if (result) {
     await fetchState();
     showToast('Device access revoked.');
   }
+}
+
+async function changeClientRole(devId, newRole, prevRole, selectEl) {
+  if (newRole === prevRole) return;
+  if (newRole === 'admin') {
+    const ok = await showConfirmModal({
+      title: 'Grant Admin Privileges',
+      message: 'Promote this device to Admin? Admin devices can control PC power timers, revoke clients, and check updates.',
+      confirmText: 'Make Admin',
+      danger: false
+    });
+    if (!ok) {
+      if (selectEl) selectEl.value = prevRole;
+      return;
+    }
+  }
+  if (selectEl) selectEl.disabled = true;
+  try {
+    const result = await postJsonAction('/api/web/clients/role', { device_id: devId, role: newRole }, 'Failed to update device role.', true);
+    if (result) {
+      showToast(`Device role updated to ${newRole === 'admin' ? 'Admin' : 'Guest'}.`);
+      await fetchState();
+    } else if (selectEl) {
+      selectEl.value = prevRole;
+    }
+  } finally {
+    if (selectEl) selectEl.disabled = false;
+  }
+}
+
+async function renameClientPrompt(devId, currentName) {
+  const nextName = await showConfirmModal({
+    title: 'Rename Paired Device',
+    message: 'Set a custom display label for this device on the dashboard:',
+    confirmText: 'Save Name',
+    inputMode: true,
+    inputValue: currentName || '',
+    inputPlaceholder: 'e.g. Living Room Phone'
+  });
+  if (!nextName || nextName === currentName) return;
+  const result = await postJsonAction('/api/web/clients/rename', { device_id: devId, name: nextName }, 'Failed to rename device.', true);
+  if (result) {
+    showToast('Device renamed.');
+    await fetchState();
+  }
+}
+
+async function toggleGuestVlcOnly() {
+  const btn = document.getElementById('btnToggleGuestPolicy');
+  const nextVal = !(currentState && currentState.guest_vlc_only);
+  if (btn) btn.disabled = true;
+  try {
+    const result = await postJsonAction('/api/web/security/guest-policy', { guest_vlc_only: nextVal }, 'Failed to update guest permissions.', true);
+    if (result) {
+      showToast(nextVal ? 'Guests restricted to VLC playback only.' : 'Guests can now use audio, brightness & media keys.');
+      await fetchState();
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function installUpdateNow() {
+  const avail = currentState && currentState.updates && currentState.updates.available_update;
+  const ver = (avail && avail.version) ? `v${avail.version}` : 'this update';
+  const ok = await showConfirmModal({
+    title: `Install Companion ${ver}`,
+    message: `Download, verify SHA-256 signature, and launch the Windows installer for ${ver}? The companion server will close briefly during installation.`,
+    confirmText: 'Download & Install',
+    danger: false
+  });
+  if (!ok) return;
+  const btn = document.getElementById('btnInstallUpdate');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Installing...';
+  }
+  const result = await postJsonAction('/api/web/updates/install', {}, 'Failed to install update.');
+  if (result && result.status === 'installing') {
+    showToast(`Verified installer launched for v${result.version}.`);
+    setSseStatus('offline');
+    if (webEventSource) {
+      try { webEventSource.close(); } catch (_) {}
+      webEventSource = null;
+    }
+  } else if (btn) {
+    btn.disabled = false;
+    btn.textContent = '1-Click Install';
+  }
+}
+
+async function focusHttpVlc() {
+  const result = await postJsonAction('/api/web/vlc/focus-http', {}, 'Could not focus HTTP VLC window.');
+  if (result) {
+    showToast(result.focused ? 'Brought HTTP VLC window to front.' : 'VLC window focus requested.');
+  }
+}
+
+async function closeExtraVlcWindows() {
+  const ok = await showConfirmModal({
+    title: 'Close Extra VLC Windows',
+    message: 'Close duplicate VLC windows while keeping the active HTTP-controlled VLC window open?',
+    confirmText: 'Close Extra Windows',
+    danger: true
+  });
+  if (!ok) return;
+  const result = await postJsonAction('/api/web/vlc/close-extra', {}, 'Could not close extra VLC windows.');
+  if (result) {
+    const count = (result.closed_pids || []).length;
+    showToast(count > 0 ? `Closed ${count} extra VLC window(s).` : 'No extra VLC windows found.');
+    await fetchState();
+  }
+}
+
+function onLogsToggle(isOpen) {
+  if (isOpen) loadServerLogs();
+}
+
+async function loadServerLogs() {
+  const tailSel = document.getElementById('logsTailSelect');
+  const tail = tailSel ? tailSel.value : '150';
+  try {
+    const res = await fetch(`/api/web/logs?tail=${encodeURIComponent(tail)}`, { cache: 'no-store' });
+    if (!res.ok) {
+      showToast('Failed to load server logs.', true);
+      return;
+    }
+    const data = await res.json();
+    lastLogsLines = Array.isArray(data.lines) ? data.lines : [];
+    renderLogsOutput(lastLogsLines);
+  } catch (e) {
+    showToast('Error loading logs: ' + e, true);
+  }
+}
+
+function copyServerLogs() {
+  if (!lastLogsLines.length) {
+    showToast('Load logs first before copying.', true);
+    return;
+  }
+  copyTextWithFallback(lastLogsLines.join('\n'), 'Server logs');
+}
+
+function downloadServerLogs() {
+  const tailSel = document.getElementById('logsTailSelect');
+  const tail = tailSel ? tailSel.value : '300';
+  window.location.href = `/api/web/logs?tail=${encodeURIComponent(tail)}&download=1`;
 }
 
 async function toggleWebAutostart() {
@@ -443,19 +750,36 @@ function highlightPairingCardFromHash() {
 }
 
 function startWebEventStream() {
-  if (typeof EventSource === 'undefined') return;
+  if (typeof EventSource === 'undefined') {
+    setSseStatus('reconnecting');
+    return;
+  }
   if (webEventSource) {
     try { webEventSource.close(); } catch (_) {}
   }
+  setSseStatus('connecting');
   webEventSource = new EventSource('/api/web/events');
-  webEventSource.onmessage = () => scheduleStateSync();
+  webEventSource.onopen = () => {
+    setSseStatus('live');
+  };
+  webEventSource.onmessage = () => {
+    if (sseConnectionState !== 'live') setSseStatus('live');
+    scheduleStateSync();
+  };
+  webEventSource.onerror = () => {
+    if (webEventSource && webEventSource.readyState === EventSource.CLOSED) {
+      setSseStatus('offline');
+    } else {
+      setSseStatus('reconnecting');
+    }
+  };
 }
 
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     if (!document.hidden) fetchState();
-  }, 10000);
+  }, pollIntervalMs);
 }
 
 document.addEventListener('visibilitychange', () => {

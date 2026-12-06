@@ -21,6 +21,8 @@ from server.vlc_desktop import (  # noqa: F401
     bring_vlc_window_to_front,
     check_vlc_http_running,
     check_vlc_installed,
+    close_extra_vlc_windows,
+    focus_http_vlc_window,
     get_vlc_instance_info,
     get_vlcrc_path,
     invalidate_vlc_caches,
