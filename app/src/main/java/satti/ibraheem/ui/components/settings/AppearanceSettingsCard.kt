@@ -75,7 +75,7 @@ internal fun AppearanceSettingsSection(
                     text = stringResource(R.string.appearance_amoled_title),
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimaryDark
+                        color = if (isDarkTheme) TextPrimaryDark else TextMutedDark
                     )
                 )
                 Text(
@@ -90,6 +90,7 @@ internal fun AppearanceSettingsSection(
             Switch(
                 checked = state.isAmoledDark,
                 onCheckedChange = onSetAmoledDark,
+                enabled = isDarkTheme,
                 colors = settingsSwitchColors(),
                 modifier = Modifier.testTag("amoled_dark_mode_switch")
             )

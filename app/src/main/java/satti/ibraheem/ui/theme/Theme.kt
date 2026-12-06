@@ -2,6 +2,7 @@ package satti.ibraheem.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -38,31 +39,22 @@ private val DarkColorScheme = darkColorScheme(
     outline = RawDarkBorder
 )
 
-private val AmoledDarkColorScheme = darkColorScheme(
-    primary = RawPulseCyanDark,
-    onPrimary = Color(0xFF00363F),
-    primaryContainer = Color(0xFF083344),
-    onPrimaryContainer = Color(0xFFCFFAFE),
-    secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF003548),
-    secondaryContainer = Color(0xFF0C4A6E),
-    onSecondaryContainer = Color(0xFFE0F2FE),
-    tertiary = RawPulseEmeraldDark,
-    onTertiary = Color(0xFF003822),
-    tertiaryContainer = Color(0xFF064E3B),
-    onTertiaryContainer = Color(0xFFD1FAE5),
-    error = RawPulseRoseDark,
-    onError = Color(0xFF4C0519),
-    errorContainer = Color(0xFF881337),
-    onErrorContainer = Color(0xFFFFE4E6),
+private fun ColorScheme.withAmoledSurfaces(): ColorScheme = copy(
     background = Color(0xFF000000),
     onBackground = Color(0xFFFFFFFF),
     surface = Color(0xFF000000),
     onSurface = Color(0xFFFFFFFF),
     surfaceVariant = Color(0xFF0E1116),
     onSurfaceVariant = Color(0xFFA1A1AA),
-    outline = Color(0xFF202632)
+    outline = Color(0xFF202632),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF000000),
+    surfaceContainer = Color(0xFF0A0C10),
+    surfaceContainerHigh = Color(0xFF0E1116),
+    surfaceContainerHighest = Color(0xFF141820)
 )
+
+private val AmoledDarkColorScheme = DarkColorScheme.withAmoledSurfaces()
 
 private val LightColorScheme = lightColorScheme(
     primary = RawPulseCyanLight,
@@ -99,16 +91,6 @@ fun LazyAssTheme(
 ) {
     val isAmoled = darkTheme && amoledDark
     val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-//    val colorScheme = when {
-//        useDynamic -> {
-//            val context = LocalContext.current
-//            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-//        }
-//
-//        isAmoled -> AmoledDarkColorScheme
-//        darkTheme -> DarkColorScheme
-//        else -> LightColorScheme
-//    }
     val colorScheme = when {
         useDynamic -> {
             val context = LocalContext.current
@@ -117,30 +99,14 @@ fun LazyAssTheme(
             } else {
                 dynamicLightColorScheme(context)
             }
-            if (isAmoled) {
-                dynamicScheme.copy(
-                    background = Color(0xFF000000),
-                    onBackground = Color(0xFFFFFFFF),
-                    surface = Color(0xFF000000),
-                    onSurface = Color(0xFFFFFFFF),
-                    surfaceVariant = Color(0xFF0E1116),
-                    onSurfaceVariant = Color(0xFFA1A1AA),
-                    outline = Color(0xFF202632),
-                    surfaceContainerLowest = Color(0xFF000000),
-                    surfaceContainerLow = Color(0xFF000000),
-                    surfaceContainer = Color(0xFF0A0C10),
-                    surfaceContainerHigh = Color(0xFF0E1116),
-                    surfaceContainerHighest = Color(0xFF141820)
-                )
-            } else {
-                dynamicScheme
-            }
+            if (isAmoled) dynamicScheme.withAmoledSurfaces() else dynamicScheme
         }
 
         isAmoled -> AmoledDarkColorScheme
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+
     val baseCustomColors = when {
         isAmoled -> AmoledLazyAssColors
         darkTheme -> DarkLazyAssColors
@@ -149,6 +115,7 @@ fun LazyAssTheme(
     val customColors = if (useDynamic) {
         baseCustomColors.copy(
             cyan = colorScheme.primary,
+            onCyan = colorScheme.onPrimary,
             cyanGlow = colorScheme.secondary
         )
     } else {

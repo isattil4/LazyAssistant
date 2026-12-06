@@ -47,6 +47,7 @@ data class LazyAssColors(
     val textSecondary: Color,
     val textMuted: Color,
     val cyan: Color,
+    val onCyan: Color,
     val cyanGlow: Color,
     val amber: Color,
     val emerald: Color,
@@ -63,6 +64,7 @@ val DarkLazyAssColors = LazyAssColors(
     textSecondary = RawDarkTextSecondary,
     textMuted = RawDarkTextMuted,
     cyan = RawPulseCyanDark,
+    onCyan = Color.Black,
     cyanGlow = Color(0xFF22D3EE),
     amber = RawPulseAmberDark,
     emerald = RawPulseEmeraldDark,
@@ -80,6 +82,7 @@ val AmoledLazyAssColors = LazyAssColors(
     textSecondary = Color(0xFFA1A1AA),
     textMuted = Color(0xFF71717A),
     cyan = RawPulseCyanDark,
+    onCyan = Color.Black,
     cyanGlow = Color(0xFF22D3EE),
     amber = RawPulseAmberDark,
     emerald = RawPulseEmeraldDark,
@@ -96,6 +99,7 @@ val LightLazyAssColors = LazyAssColors(
     textSecondary = RawLightTextSecondary,
     textMuted = RawLightTextMuted,
     cyan = RawPulseCyanLight,
+    onCyan = Color.White,
     cyanGlow = Color(0xFF0369A1),
     amber = RawPulseAmberLight,
     emerald = RawPulseEmeraldLight,
@@ -149,7 +153,7 @@ val PulseCyan: Color
 val PulseOnCyan: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (LocalLazyAssColors.current.isDark) Color.Black else Color.White
+    get() = LocalLazyAssColors.current.onCyan
 
 val PulseCyanGlow: Color
     @Composable

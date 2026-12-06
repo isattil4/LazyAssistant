@@ -63,6 +63,7 @@ import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.util.AppToast
 import satti.ibraheem.util.RemoteVolumeKeyAction
 import satti.ibraheem.util.RemoteVolumeKeySession
+import kotlin.math.abs
 import satti.ibraheem.viewmodel.LazyAssViewModel
 
 class MainActivity : ComponentActivity() {
@@ -203,26 +204,31 @@ class MainActivity : ComponentActivity() {
                     pageCount = { tabs.size }
                 )
 
-// 1. Sync external tab changes (BottomNav, NavRail, BackHandler, notifications) -> Pager
+                // 1. Sync external tab changes -> Pager (jump directly across distant tabs, animate adjacent)
                 LaunchedEffect(currentPageIndex) {
                     if (pagerState.currentPage != currentPageIndex) {
-                        pagerState.animateScrollToPage(currentPageIndex)
+                        if (abs(pagerState.currentPage - currentPageIndex) > 1) {
+                            pagerState.scrollToPage(currentPageIndex)
+                        } else {
+                            pagerState.animateScrollToPage(currentPageIndex)
+                        }
                     }
                 }
 
-// 2. Sync user swipes -> ViewModel state (use settledPage to avoid mid-swipe loops)
+                // 2. Sync user swipes -> ViewModel state (use settledPage + live UI state to avoid mid-swipe loops)
                 LaunchedEffect(pagerState) {
                     snapshotFlow { pagerState.settledPage }
                         .distinctUntilChanged()
                         .collect { page ->
                             val settledTab = tabs[page]
-                            if (state.currentTabName != settledTab.name) {
+                            if (viewModel.uiState.value.currentTabName != settledTab.name) {
                                 viewModel.triggerClickHaptic()
                                 viewModel.setCurrentTabName(settledTab.name)
                             }
                         }
                 }
 
+                var isDashboardReorderActive by rememberSaveable { mutableStateOf(false) }
                 var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
                 var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
                 var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
@@ -364,7 +370,8 @@ class MainActivity : ComponentActivity() {
                                 HorizontalPager(
                                     state = pagerState,
                                     modifier = Modifier.fillMaxSize(),
-                                    beyondViewportPageCount = 0
+                                    beyondViewportPageCount = 1,
+                                    userScrollEnabled = !(isDashboardReorderActive && currentTab == LazyAssNavTab.DASHBOARD)
                                 ) { page ->
                                     val tab = tabs[page]
                                     Box(
@@ -376,7 +383,8 @@ class MainActivity : ComponentActivity() {
                                                 LazyAssNavTab.DASHBOARD -> DashboardScreen(
                                                     state = state,
                                                     actions = uiActions.dashboard,
-                                                    modifier = contentModifier
+                                                    modifier = contentModifier,
+                                                    onEditLayoutModeChange = { isDashboardReorderActive = it }
                                                 )
 
                                                 LazyAssNavTab.VLC -> VlcScreen(
@@ -391,7 +399,21 @@ class MainActivity : ComponentActivity() {
                                                     modifier = contentModifier
                                                 )
 
-                                                LazyAssNavTab.GUIDE -> GuideScreen(modifier = contentModifier)
+                                                LazyAssNavTab.GUIDE -> GuideScreen(
+                                                    modifier = contentModifier,
+                                                    onOpenQrScan = {
+                                                        viewModel.triggerClickHaptic()
+                                                        showDashboardQrScan = true
+                                                    },
+                                                    onOpenDevices = {
+                                                        viewModel.triggerClickHaptic()
+                                                        viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
+                                                    },
+                                                    onOpenSettings = {
+                                                        viewModel.triggerClickHaptic()
+                                                        showSettingsDialog = true
+                                                    }
+                                                )
                                             }
                                         }
                                     }

@@ -583,6 +583,9 @@
     <string name="guide_start_step3_desc">Once paired, head back to the Control tab to control volume, screen brightness, VLC movies, or PC sleep/shutdown.</string>
     <string name="guide_start_tip_title">Prefer Typing Instead of Camera?</string>
     <string name="guide_start_tip_body">Open Devices &gt; Add Manually, enter your PC\'s Wi-Fi IP address, and type the 4-digit PIN shown at the top of the PC setup page in App Settings.</string>
+    <string name="guide_quick_scan_qr">Scan QR</string>
+    <string name="guide_quick_open_devices">Devices</string>
+    <string name="guide_quick_open_settings">Settings</string>
     <string name="guide_tray_title">Using the PC Setup Page &amp; Tray Icon</string>
     <string name="guide_tray_subtitle">Always tucked quietly near your Windows clock</string>
     <string name="guide_tray_intro">After installation, Lazy Assistant runs quietly in the background with no messy terminal windows:</string>

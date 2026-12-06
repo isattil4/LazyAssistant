@@ -34,6 +34,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +77,7 @@ import satti.ibraheem.ui.components.dashboard.computeDropIndex
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 
@@ -85,7 +86,8 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 fun DashboardScreen(
     state: LazyAssUiState,
     actions: DashboardActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditLayoutModeChange: (Boolean) -> Unit = {}
 ) {
     var pendingPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
     var pendingConflictPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
@@ -107,6 +109,13 @@ fun DashboardScreen(
     }
 
     val hasNoProfiles = state.profiles.isEmpty() && !state.isSimulatedMode
+
+    LaunchedEffect(isEditLayoutMode, hasNoProfiles) {
+        onEditLayoutModeChange(isEditLayoutMode && !hasNoProfiles)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onEditLayoutModeChange(false) }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val useTwoColumns = maxWidth >= 680.dp && !isEditLayoutMode
@@ -291,11 +300,7 @@ fun DashboardScreen(
                                 },
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = if (isEditLayoutMode) PulseCyan else PulseCyan.copy(alpha = 0.14f),
-                                    contentColor = if (isEditLayoutMode) {
-                                        if (isDark) Color.Black else Color.White
-                                    } else {
-                                        PulseCyan
-                                    }
+                                    contentColor = if (isEditLayoutMode) PulseOnCyan else PulseCyan
                                 ),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),

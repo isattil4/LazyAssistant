@@ -104,7 +104,8 @@ fun LazyAssTopBar(
 ) {
     var expandedDropdown by rememberSaveable { mutableStateOf(false) }
 
-    TopAppBar(
+    Column {
+        TopAppBar(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -300,6 +301,8 @@ fun LazyAssTopBar(
             titleContentColor = TextPrimaryDark
         )
     )
+        HorizontalDivider(color = PulseBorder, thickness = 1.dp)
+    }
 }
 
 @Composable
