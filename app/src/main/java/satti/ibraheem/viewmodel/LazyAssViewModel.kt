@@ -216,11 +216,13 @@ class LazyAssViewModel(
     fun triggerVolumeKeyHoldEndHaptic() = triggerSliderTickHaptic()
 
     fun triggerSuccessHaptic() {
-        if (_uiState.value.hapticEnabled) hapticManager.performSuccess(true)
+        val state = _uiState.value
+        if (state.hapticEnabled) hapticManager.performSuccess(true, state.hapticIntensity)
     }
 
     fun triggerErrorHaptic() {
-        if (_uiState.value.hapticEnabled) hapticManager.performError(true)
+        val state = _uiState.value
+        if (state.hapticEnabled) hapticManager.performError(true, state.hapticIntensity)
     }
 
     // --- SETTINGS DISPATCHERS ---
@@ -241,7 +243,6 @@ class LazyAssViewModel(
 
     fun setHapticIntensity(intensity: HapticIntensity) {
         viewModelScope.launch { prefsRepo.setHapticIntensity(intensity) }
-        hapticManager.performPowerAction(true, intensity)
     }
 
     fun setHapticOnButtons(enabled: Boolean) = updatePrefWithClick({ prefsRepo.setHapticOnButtons(enabled) })
