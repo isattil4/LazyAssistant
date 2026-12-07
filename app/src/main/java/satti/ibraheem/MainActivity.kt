@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
                         .collect { page ->
                             val settledTab = tabs[page]
                             if (viewModel.uiState.value.currentTabName != settledTab.name) {
-                                viewModel.triggerClickHaptic()
+                                //viewModel.triggerClickHaptic()
                                 viewModel.setCurrentTabName(settledTab.name)
                             }
                         }
@@ -316,7 +316,7 @@ class MainActivity : ComponentActivity() {
                                 currentTab = currentTab,
                                 showDevicesBadge = showDevicesBadge,
                                 onSelectTab = {
-                                    viewModel.triggerClickHaptic()
+                                    //viewModel.triggerClickHaptic()
                                     viewModel.setCurrentTabName(it.name)
                                 }
                             )
@@ -331,15 +331,15 @@ class MainActivity : ComponentActivity() {
                                     state = state,
                                     onSelectProfile = { viewModel.selectProfile(it) },
                                     onOpenConnectionStatus = {
-                                        viewModel.triggerClickHaptic()
+                                        //viewModel.triggerClickHaptic()
                                         showConnectionDialog = true
                                     },
                                     onOpenSettings = {
-                                        viewModel.triggerClickHaptic()
+                                        //viewModel.triggerClickHaptic()
                                         showSettingsDialog = true
                                     },
                                     onOpenProfiles = {
-                                        viewModel.triggerClickHaptic()
+                                        //viewModel.triggerClickHaptic()
                                         viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
                                     }
                                 )
@@ -350,7 +350,7 @@ class MainActivity : ComponentActivity() {
                                         currentTab = currentTab,
                                         showDevicesBadge = showDevicesBadge,
                                         onSelectTab = {
-                                            viewModel.triggerClickHaptic()
+                                            //viewModel.triggerClickHaptic()
                                             viewModel.setCurrentTabName(it.name)
                                         }
                                     )
@@ -407,11 +407,11 @@ class MainActivity : ComponentActivity() {
                                                         showDashboardQrScan = true
                                                     },
                                                     onOpenDevices = {
-                                                        viewModel.triggerClickHaptic()
+                                                        //viewModel.triggerClickHaptic()
                                                         viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
                                                     },
                                                     onOpenSettings = {
-                                                        viewModel.triggerClickHaptic()
+                                                        //viewModel.triggerClickHaptic()
                                                         showSettingsDialog = true
                                                     }
                                                 )
