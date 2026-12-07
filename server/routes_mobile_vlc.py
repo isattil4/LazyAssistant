@@ -65,10 +65,10 @@ _ALLOWED_VLC_HOTKEYS = frozenset({
 
 
 def _fetch_via_routes_mobile(subpath, params=None, vlc_port=8080, vlc_pass=""):
-    # Resolve through server.routes_mobile so unittest.mock.patch('server.routes_mobile._fetch_vlc_http') intercepts cleanly.
-    import server.routes_mobile as routes_mobile_mod
+    from server.vlc_pool import _resolve_active_fetch_vlc_http
 
-    return routes_mobile_mod._fetch_vlc_http(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+    fetch_fn = _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    return fetch_fn(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 
 def _run_vlc_media_action(fn):

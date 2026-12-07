@@ -43,5 +43,11 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Ensure debug keystore for CI build
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Run JVM & Robolectric tests and assemble debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug

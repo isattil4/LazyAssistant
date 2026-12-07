@@ -2375,9 +2375,13 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(bad_url_resp.status_code, 400)
 
-        # 1. Valid signed 1.0.5 stable manifest succeeds
+        srv_parts = [int(p) for p in SERVER_VERSION.split("-")[0].split(".")]
+        next_ver = f"{srv_parts[0]}.{srv_parts[1]}.{srv_parts[2] + 1}"
+        split_ver = f"{srv_parts[0]}.{srv_parts[1]}.{srv_parts[2] + 2}"
+
+        # 1. Valid signed newer stable manifest succeeds
         signed_105 = _sign({
-            "version": "1.0.5",
+            "version": next_ver,
             "api_version": 1,
             "min_android_version_code": 4,
             "channel": "stable",
@@ -2404,7 +2408,7 @@ class ServerIntegrationTests(unittest.TestCase):
         up_state = chk_resp.get_json()["updates"]
         self.assertEqual(up_state["status"], "update_available")
         self.assertTrue(up_state["update_available"])
-        self.assertEqual(up_state["available_update"]["version"], "1.0.5")
+        self.assertEqual(up_state["available_update"]["version"], next_ver)
 
         # Paired mobile device sees update_available summary in /status
         cdata = config_store.load_clients()
@@ -2428,7 +2432,7 @@ class ServerIntegrationTests(unittest.TestCase):
             headers={"Authorization": "Bearer tok_upd_1", "X-LazyAssistant-Device-Id": "upd-dev-1"},
             environ_base={"REMOTE_ADDR": "192.168.1.40"},
         ).get_json()
-        self.assertEqual(mob_status["update_available"]["version"], "1.0.5")
+        self.assertEqual(mob_status["update_available"]["version"], next_ver)
 
         # Guest device cannot trigger POST /updates/check (403); admin device gets 200 summary
         guest_upd_resp = self.client.post(
@@ -2451,7 +2455,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(admin_upd_resp.status_code, 200)
         admin_upd_json = admin_upd_resp.get_json()
         self.assertEqual(admin_upd_json["status"], "update_available")
-        self.assertEqual(admin_upd_json["update_available"]["version"], "1.0.5")
+        self.assertEqual(admin_upd_json["update_available"]["version"], next_ver)
 
         # 2. Tampered manifest fails Ed25519 signature verification
         tampered = dict(signed_105)
@@ -2470,9 +2474,9 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertFalse(tamper_resp["update_available"])
         self.assertIn("signature verification failed", tamper_resp["error"])
 
-        # 3. Signed downgrade 1.0.3 is ignored (status=up_to_date)
+        # 3. Signed downgrade is ignored (status=up_to_date)
         signed_downgrade = _sign({
-            "version": "1.0.3",
+            "version": "0.0.1",
             "channel": "stable",
             "artifacts": {plat_key: {"url": "https://downloads.example.invalid/old.exe", "sha256": good_sha}},
         })
@@ -2504,21 +2508,21 @@ class ServerIntegrationTests(unittest.TestCase):
 
         # 5. Windows server artifact_url resolves to .exe while mobile summary URL resolves to .apk
         signed_split = _sign({
-            "version": "1.0.9",
+            "version": split_ver,
             "api_version": 1,
             "min_android_version_code": 9,
             "channel": "stable",
             "release_notes": "Split platform binaries.",
             "artifacts": {
                 "win-x64": {
-                    "url": "https://github.com/isattil4/LazyAssistant_Updates/releases/tag/v1.0.9",
+                    "url": f"https://github.com/isattil4/LazyAssistant_Updates/releases/tag/v{split_ver}",
                     "sha256": good_sha,
                 }
             },
             "android": {
-                "versionName": "1.0.9",
+                "versionName": split_ver,
                 "versionCode": 9,
-                "url": "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+                "url": f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistant-v{split_ver}.apk",
                 "sha256": good_sha,
             },
         })
@@ -2535,16 +2539,16 @@ class ServerIntegrationTests(unittest.TestCase):
                 ).get_json()["updates"]
         self.assertEqual(
             win_resp["available_update"]["artifact_url"],
-            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistantSetup.exe",
+            f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistantSetup.exe",
         )
         mobile_summary = server_updates.update_checker.get_mobile_update_summary()
         self.assertEqual(
             mobile_summary["url"],
-            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistant-v1.0.9.apk",
+            f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistant-v{split_ver}.apk",
         )
         self.assertEqual(
             mobile_summary["exe_url"],
-            "https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.9/LazyAssistantSetup.exe",
+            f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistantSetup.exe",
         )
 
     def test_version_files_consistency_and_bump_script(self):
@@ -3802,6 +3806,19 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertIn(q_sys, event_broker._system_event_subscribers)
         event_broker.unsubscribe_system(q_sys)
         self.assertNotIn(q_sys, event_broker._system_event_subscribers)
+
+    def test_vlc_fetch_resolver_respects_all_module_patches(self):
+        from server.routes_mobile_vlc import _fetch_via_routes_mobile
+
+        for target in (
+            "server.routes_mobile._fetch_vlc_http",
+            "server.vlc._fetch_vlc_http",
+            "server.vlc_state._fetch_vlc_http",
+        ):
+            with patch(target, return_value=({"patched_target": target}, 200)):
+                data, code = _fetch_via_routes_mobile("status.json", vlc_port=19999)
+                self.assertEqual(code, 200)
+                self.assertEqual(data["patched_target"], target)
 
 
 if __name__ == "__main__":
