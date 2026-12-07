@@ -7,7 +7,10 @@ import sys
 STATIC_ASSET_MIME_TYPES = {
     "dashboard.css": "text/css; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
+    "dashboard_clients.js": "application/javascript; charset=utf-8",
+    "dashboard_modal_api.js": "application/javascript; charset=utf-8",
     "dashboard_render.js": "application/javascript; charset=utf-8",
+    "dashboard_vlc.js": "application/javascript; charset=utf-8",
     "qrcode.min.js": "application/javascript; charset=utf-8",
     "app_icon.ico": "image/x-icon",
 }

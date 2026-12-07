@@ -26,6 +26,17 @@ data class AppLogEntry(
     val message: String,
     val details: String? = null
 ) {
-    val formattedTime: String
-        get() = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(timestamp))
+    val formattedTime: String = formatTimestamp(timestamp)
+
+    companion object {
+        private val timeFormatter = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
+        }
+
+        private fun formatTimestamp(timestamp: Long): String {
+            return (timeFormatter.get() ?: SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()))
+                .format(Date(timestamp))
+        }
+    }
 }

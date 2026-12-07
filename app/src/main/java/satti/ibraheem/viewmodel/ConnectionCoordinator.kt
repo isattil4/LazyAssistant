@@ -1,7 +1,6 @@
 package satti.ibraheem.viewmodel
 
 import android.content.Context
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -9,8 +8,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -24,7 +21,6 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.TofuCertStore
-import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.QrConnectionPayload
 
 internal class ConnectionCoordinator(
@@ -48,12 +44,7 @@ internal class ConnectionCoordinator(
 ) {
     private var pingJob: Job? = null
     private var heartbeatJob: Job? = null
-    private var sseEventsJob: Job? = null
     private var wakeReconnectJob: Job? = null
-    private var updateCheckJob: Job? = null
-
-    private var activeSseProfileKey: String? = null
-    private var activeVlcStreamProfileKey: String? = null
 
     @Volatile
     private var lastKnownStateVersion: Long = 0L
@@ -73,6 +64,8 @@ internal class ConnectionCoordinator(
         onPowerTimerCancelled = onPowerTimerCancelled
     )
 
+    private lateinit var streamController: SystemStreamController
+
     private val pairingCoordinator = DevicePairingCoordinator(
         scope = scope,
         uiState = uiState,
@@ -82,10 +75,7 @@ internal class ConnectionCoordinator(
         dao = dao,
         demoCoordinator = demoCoordinator,
         onResetTrackingForProfileSwitch = ::resetTrackingForProfileSwitch,
-        onStopStreams = {
-            stopSystemEventStream()
-            stopVlcEventStream()
-        },
+        onStopStreams = { streamController.stopAllStreams() },
         onRefreshConnectionStatus = ::refreshConnectionStatus,
         onHandleRejectionError = ::handleRejectionError,
         onSyncDemoOverride = onSyncDemoOverride,
@@ -94,6 +84,29 @@ internal class ConnectionCoordinator(
         onTriggerErrorHaptic = onTriggerErrorHaptic,
         onShowNotification = onShowNotification
     )
+
+    init {
+        streamController = SystemStreamController(
+            scope = scope,
+            uiState = uiState,
+            isAppInForeground = isAppInForeground,
+            prefsRepo = prefsRepo,
+            systemRepo = systemRepo,
+            vlcPlaybackRepo = vlcPlaybackRepo,
+            pairingCoordinator = pairingCoordinator,
+            profileStreamKey = ::profileStreamKey,
+            getLastKnownStateVersion = { lastKnownStateVersion },
+            updateLastKnownStateVersion = { lastKnownStateVersion = it },
+            onHandleRejectionError = ::handleRejectionError,
+            onPowerTimerScheduled = onPowerTimerScheduled,
+            onPowerTimerCancelled = onPowerTimerCancelled,
+            onRefreshConnectedClients = ::refreshConnectedClients,
+            onTriggerClickHaptic = onTriggerClickHaptic,
+            onTriggerSuccessHaptic = onTriggerSuccessHaptic,
+            onTriggerErrorHaptic = onTriggerErrorHaptic,
+            onShowNotification = onShowNotification
+        )
+    }
 
     private val hostRebindCoordinator: HostRebindCoordinator? = discoveryRepo?.let { repo ->
         HostRebindCoordinator(
@@ -135,10 +148,7 @@ internal class ConnectionCoordinator(
         lastKnownStateVersion = 0L
         wakeReconnectJob?.cancel()
         wakeReconnectJob = null
-        updateCheckJob?.cancel()
-        updateCheckJob = null
-        stopSystemEventStream()
-        stopVlcEventStream()
+        streamController.resetForProfileSwitch()
         uiState.update {
             it.copy(
                 companionServerVersion = null,
@@ -156,8 +166,7 @@ internal class ConnectionCoordinator(
         heartbeatJob = null
         wakeReconnectJob?.cancel()
         wakeReconnectJob = null
-        stopSystemEventStream()
-        stopVlcEventStream()
+        streamController.stopAllStreams()
     }
 
     fun startWakeReconnectPolling() {
@@ -204,60 +213,7 @@ internal class ConnectionCoordinator(
         hostRebindCoordinator?.findMovedPc()
     }
 
-    fun checkForCompanionUpdate() {
-        val state = uiState.value
-        onTriggerClickHaptic()
-        if (!state.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to trigger a PC companion update check.", true)
-            return
-        }
-        if (state.isSimulatedMode) {
-            uiState.update { it.copy(lastCompanionUpdateCheckStatus = "Demo companion is up to date") }
-            onShowNotification("Demo companion is up to date", false)
-            return
-        }
-        val profile = state.selectedProfile
-        if (profile == null || !state.isCompanionOnline) {
-            onTriggerErrorHaptic()
-            onShowNotification("Connect to your PC companion first to check for updates.", true)
-            return
-        }
-        if (state.isCheckingCompanionUpdate) return
-
-        updateCheckJob?.cancel()
-        updateCheckJob = scope.launch {
-            uiState.update { it.copy(isCheckingCompanionUpdate = true, lastCompanionUpdateCheckStatus = null) }
-            try {
-                val devId = prefsRepo.getDeviceId()
-                val devName = prefsRepo.getDeviceName()
-                systemRepo.checkCompanionUpdates(profile, devId, devName)
-                    .onSuccess { res ->
-                        val (statusMsg, isErr) = formatCompanionUpdateOutcome(res)
-                        uiState.update {
-                            it.copy(
-                                isCheckingCompanionUpdate = false,
-                                companionUpdateAvailable = res.availableUpdate,
-                                lastCompanionUpdateCheckStatus = statusMsg
-                            )
-                        }
-                        if (isErr) onTriggerErrorHaptic() else onTriggerSuccessHaptic()
-                        onShowNotification(statusMsg, isErr)
-                    }
-                    .onFailure { err ->
-                        val msg = err.message ?: "Failed to check PC companion updates"
-                        handleRejectionError(msg)
-                        uiState.update { it.copy(isCheckingCompanionUpdate = false, lastCompanionUpdateCheckStatus = msg) }
-                        onTriggerErrorHaptic()
-                        onShowNotification(msg, true)
-                    }
-            } finally {
-                if (uiState.value.isCheckingCompanionUpdate) {
-                    uiState.update { it.copy(isCheckingCompanionUpdate = false) }
-                }
-            }
-        }
-    }
+    fun checkForCompanionUpdate() = streamController.checkForCompanionUpdate()
 
     fun refreshConnectionStatus(isManual: Boolean = false) {
         if (!isManual && pingJob?.isActive == true && uiState.value.isManualRefreshing) return
@@ -296,12 +252,8 @@ internal class ConnectionCoordinator(
                 CompanionHttpHelper.setDefaultDeviceIdentity(devId, devName)
 
                 val profileKey = profileStreamKey(targetProfile)
-                val sseAlreadyActive = uiState.value.isSseConnected &&
-                    sseEventsJob?.isActive == true &&
-                    activeSseProfileKey == profileKey
-                val vlcStreamAlreadyActive = !isManual &&
-                    activeVlcStreamProfileKey == profileKey &&
-                    vlcPlaybackRepo.isEventStreamActive()
+                val sseAlreadyActive = streamController.isSystemStreamActiveFor(profileKey)
+                val vlcStreamAlreadyActive = !isManual && streamController.isVlcStreamActiveFor(profileKey)
 
                 val (statusResult, vlcRes) = coroutineScope {
                     val statusDeferred = async { systemRepo.checkStatus(targetProfile, devId, devName) }
@@ -346,21 +298,21 @@ internal class ConnectionCoordinator(
                         fetchOnlineTelemetrySnapshot(targetProfile, devId, devName, systemRepo, uiState, ::handleRejectionError)
                     }
                     if (!sseAlreadyActive || isManual) {
-                        startSystemEventStream(targetProfile, forceRestart = isManual)
+                        streamController.startSystemEventStream(targetProfile, forceRestart = isManual)
                     }
                 } else {
-                    stopSystemEventStream()
+                    streamController.stopSystemEventStream()
                     if (!statusResult.isAuthRejected && !statusResult.isRevoked) {
                         hostRebindCoordinator?.onTargetUnreachable(targetProfile, isManualRefresh = isManual)
                     }
                 }
 
                 if (vlcRes.isConnected) {
-                    if (activeVlcStreamProfileKey != profileKey || isManual || !vlcPlaybackRepo.isEventStreamActive()) {
-                        startVlcEventStream(targetProfile)
+                    if (!streamController.isVlcStreamActiveFor(profileKey) || isManual) {
+                        streamController.startVlcEventStream(targetProfile)
                     }
                 } else {
-                    stopVlcEventStream()
+                    streamController.stopVlcEventStream()
                 }
 
                 emitRefreshFeedback(
@@ -383,35 +335,6 @@ internal class ConnectionCoordinator(
         }
     }
 
-    fun startVlcEventStream(profile: PcProfile?) {
-        if (profile == null) return
-        val key = profileStreamKey(profile)
-        activeVlcStreamProfileKey = key
-        vlcPlaybackRepo.startStream(
-            profile = profile,
-            onStatus = { status -> uiState.update { it.copy(isVlcOnline = true, vlcStatus = status) } },
-            onError = { errMsg ->
-                if (activeVlcStreamProfileKey == key) activeVlcStreamProfileKey = null
-                uiState.update {
-                    it.copy(
-                        isVlcOnline = false,
-                        vlcStatus = it.vlcStatus.copy(
-                            isConnected = false,
-                            subtitleScalePercent = 100,
-                            hasReportedSubtitleScale = false
-                        )
-                    )
-                }
-                AppLogger.w("VlcStream", errMsg)
-            }
-        )
-    }
-
-    fun stopVlcEventStream() {
-        activeVlcStreamProfileKey = null
-        vlcPlaybackRepo.stopStream()
-    }
-
     fun handleRejectionError(rawMessage: String?) {
         val msg = rawMessage ?: return
         val kind = classifyRejectionMessage(msg)
@@ -424,60 +347,21 @@ internal class ConnectionCoordinator(
         }
         val isAuthFail = kind == RejectionKind.AUTH_FAIL || kind == RejectionKind.REVOKED
         if (isAuthFail) {
-            stopSystemEventStream()
-            stopVlcEventStream()
+            streamController.stopAllStreams()
         }
         uiState.update { applyRejectionState(it, msg, isAuthFail) }
         onTriggerErrorHaptic()
         onShowNotification("⚠️ Server Rejection: $msg", true)
     }
 
-    fun stopSystemEventStream() {
-        sseEventsJob?.cancel()
-        sseEventsJob = null
-        activeSseProfileKey = null
-        if (uiState.value.isSseConnected && !uiState.value.isSimulatedMode) {
-            uiState.update { it.copy(isSseConnected = false) }
-        }
-    }
+    fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) =
+        streamController.startSystemEventStream(profile, forceRestart)
 
-    fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) {
-        if (profile == null || uiState.value.isSimulatedMode || !isAppInForeground.value) return
-        val key = profileStreamKey(profile)
-        if (!forceRestart && sseEventsJob?.isActive == true && activeSseProfileKey == key) return
+    fun stopSystemEventStream() = streamController.stopSystemEventStream()
 
-        sseEventsJob?.cancel()
-        activeSseProfileKey = key
-        sseEventsJob = scope.launch {
-            val devId = prefsRepo.getDeviceId()
-            val devName = prefsRepo.getDeviceName()
-            systemRepo.streamSystemEvents(profile, devId, devName)
-                .catch { e ->
-                    if (e is CancellationException) throw e
-                    AppLogger.w("SSE", "System event stream error: ${e.message}")
-                }
-                .onCompletion {
-                    if (activeSseProfileKey == key) {
-                        activeSseProfileKey = null
-                        uiState.update { it.copy(isSseConnected = false) }
-                    }
-                }
-                .collect { event ->
-                    lastKnownStateVersion = handleSystemEventItem(
-                        event = event,
-                        profile = profile,
-                        devId = devId,
-                        lastKnownStateVersion = lastKnownStateVersion,
-                        uiState = uiState,
-                        vlcPlaybackRepo = vlcPlaybackRepo,
-                        pairingCoordinator = pairingCoordinator,
-                        onPowerTimerScheduled = onPowerTimerScheduled,
-                        onPowerTimerCancelled = onPowerTimerCancelled,
-                        onRefreshConnectedClients = ::refreshConnectedClients
-                    )
-                }
-        }
-    }
+    fun startVlcEventStream(profile: PcProfile?) = streamController.startVlcEventStream(profile)
+
+    fun stopVlcEventStream() = streamController.stopVlcEventStream()
 
     fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) =
         pairingCoordinator.pairDevice(pin, requestedRole, sig, ts)
@@ -491,10 +375,10 @@ internal class ConnectionCoordinator(
     fun refreshConnectedClients() = pairingCoordinator.refreshConnectedClients()
 
     fun onCleared() {
-        sseEventsJob?.cancel()
+        streamController.onCleared()
         pingJob?.cancel()
         heartbeatJob?.cancel()
-        updateCheckJob?.cancel()
+        wakeReconnectJob?.cancel()
         hostRebindCoordinator?.onCleared()
         pairingCoordinator.onCleared()
     }

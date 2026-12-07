@@ -24,16 +24,15 @@ from server.config import (
     OS_NAME,
     OS_PLATFORM,
     SERVER_VERSION,
-    _subscribers_lock,
-    _system_event_subscribers,
     broadcast_system_event,
     cli_args,
     get_active_clients,
     get_clients_snapshot,
-    load_clients_data,
     logger,
     record_client_activity,
     runtime_state,
+    subscribe_system,
+    unsubscribe_system,
     update_clients_data,
 )
 from server.discovery_crypto import generate_discovery_key
@@ -150,9 +149,7 @@ def register_mobile_routes(app):
 
     @app.route("/events", methods=["GET"])
     def system_events_stream():
-        client_queue = queue.Queue(maxsize=50)
-        with _subscribers_lock:
-            _system_event_subscribers.append(client_queue)
+        client_queue = subscribe_system(maxsize=50)
 
         client_role = getattr(request, "_client_role", "guest")
         sse_dev_id = getattr(request, "_device_id", "default_device")
@@ -204,9 +201,7 @@ def register_mobile_routes(app):
                         yield ": keep-alive\n\n"
             finally:
                 runtime_state.decrement_sse_client(sse_dev_id)
-                with _subscribers_lock:
-                    if client_queue in _system_event_subscribers:
-                        _system_event_subscribers.remove(client_queue)
+                unsubscribe_system(client_queue)
 
         return Response(
             stream_with_context(event_stream()),
@@ -334,7 +329,7 @@ def register_mobile_routes(app):
 
     @app.route("/clients", methods=["GET"])
     def list_clients():
-        cdata = load_clients_data()
+        cdata = get_clients_snapshot()
         client_role = getattr(request, "_client_role", "guest")
         with runtime_state._lock:
             admin_pin = runtime_state.admin_pin

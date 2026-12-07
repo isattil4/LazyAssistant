@@ -1,8 +1,5 @@
 # Localhost-only web dashboard HTML serving, CSRF-protected management API endpoints, and web SSE stream.
-from collections import deque
-import html
 import json
-import logging
 import os
 import platform
 import queue
@@ -26,8 +23,6 @@ from server.config import (
     LOG_FILE,
     OS_NAME,
     SERVER_VERSION,
-    _web_event_subscribers,
-    _web_subscribers_lock,
     broadcast_system_event,
     cli_args,
     get_active_clients,
@@ -38,6 +33,8 @@ from server.config import (
     runtime_state,
     save_clients_data,
     save_settings,
+    subscribe_web,
+    unsubscribe_web,
 )
 from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
@@ -59,59 +56,40 @@ from server.vlc import (
     pick_media_folder_dialog,
     remove_allowed_media_folder,
 )
+from server.web_helpers import (
+    build_pairing_qr_payload,
+    compute_etag,
+    etag_matches,
+    perform_graceful_shutdown_impl,
+    read_sanitized_log_tail,
+)
 
 
 def _read_sanitized_log_tail(tail_lines=150):
     """Read the last N lines of the server log file with current secrets redacted."""
-    clamped = max(10, min(500, int(tail_lines or 150)))
-    if not LOG_FILE or not os.path.isfile(LOG_FILE):
-        return []
-    try:
-        with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as fh:
-            lines = [ln.rstrip("\r\n") for ln in deque(fh, maxlen=clamped)]
-    except OSError:
-        return []
-
     with runtime_state._lock:
-        secrets_to_redact = [
-            s
-            for s in (runtime_state.auth_token, runtime_state.vlc_password, runtime_state.admin_pin)
-            if isinstance(s, str) and len(s) >= 4
-        ]
-    if not secrets_to_redact:
-        return lines
-
-    sanitized = []
-    for line in lines:
-        cleaned = line
-        for sec in secrets_to_redact:
-            if sec in cleaned:
-                cleaned = cleaned.replace(sec, "[REDACTED]")
-        sanitized.append(cleaned)
-    return sanitized
+        secrets_to_redact = (
+            runtime_state.auth_token,
+            runtime_state.vlc_password,
+            runtime_state.admin_pin,
+        )
+    return read_sanitized_log_tail(
+        LOG_FILE,
+        tail_lines=tail_lines,
+        secrets_to_redact=secrets_to_redact,
+    )
 
 
 def perform_graceful_shutdown(reason="Web Management Dashboard", allow_hard_exit=True):
     """Flush pending config writes, close tray & WSGI sockets, flush logs, and exit cleanly."""
-    logger.info("[Server] Shutdown initiated (%s). Flushing pending writes...", reason)
-    flush_client_persist_executor(timeout=2.0)
-    try:
-        stop_active_tray()
-    except Exception:
-        pass
-    runtime_state.request_server_shutdown()
-    for handler in list(getattr(logger, "handlers", [])):
-        try:
-            handler.flush()
-        except Exception:
-            pass
-    if allow_hard_exit:
-        try:
-            logging.shutdown()
-        except Exception:
-            pass
-        time.sleep(0.15)
-        os._exit(0)
+    perform_graceful_shutdown_impl(
+        reason=reason,
+        allow_hard_exit=allow_hard_exit,
+        flush_cb=flush_client_persist_executor,
+        stop_tray_cb=stop_active_tray,
+        runtime_state_obj=runtime_state,
+        logger_obj=logger,
+    )
 
 
 def schedule_graceful_shutdown(reason="Web Management Dashboard", delay_sec=0.35, allow_hard_exit=True):
@@ -141,11 +119,14 @@ def register_web_routes(app):
         content, mimetype = load_static_asset(asset_name)
         if content is None:
             return Response("Not found", status=404, mimetype="text/plain")
+        etag = compute_etag(content)
+        if etag_matches(request.headers.get("If-None-Match", ""), etag):
+            return Response(status=304, headers={"Cache-Control": "no-cache", "ETag": etag})
         return Response(
             content,
             status=200,
             mimetype=mimetype,
-            headers={"Cache-Control": "no-cache"},
+            headers={"Cache-Control": "no-cache", "ETag": etag},
         )
 
     @app.route("/", methods=["GET"])
@@ -166,9 +147,7 @@ def register_web_routes(app):
 
     @app.route("/api/web/events", methods=["GET"])
     def api_web_events():
-        sub_queue = queue.Queue(maxsize=32)
-        with _web_subscribers_lock:
-            _web_event_subscribers.append(sub_queue)
+        sub_queue = subscribe_web(maxsize=32)
 
         def event_stream():
             try:
@@ -181,9 +160,7 @@ def register_web_routes(app):
                     except queue.Empty:
                         yield ": keep-alive\n\n"
             finally:
-                with _web_subscribers_lock:
-                    if sub_queue in _web_event_subscribers:
-                        _web_event_subscribers.remove(sub_queue)
+                unsubscribe_web(sub_queue)
 
         return Response(
             stream_with_context(event_stream()),
@@ -226,41 +203,33 @@ def register_web_routes(app):
 
         admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, auth_token, cert_fp=cert_fp)
         guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, auth_token, cert_fp=cert_fp)
-        qr_version = 2 if cert_fp else 1
-
-        admin_payload = {
-            "type": "lazyass_connection",
-            "v": qr_version,
-            "server_id": server_id,
-            "name": platform.node() or "PC",
-            "host": active_ip,
-            "subnet_prefix": subnet_prefix,
-            "port": server_port,
-            "vlc_port": vlc_port,
-            "https": True,
-            "role": "admin",
-            "os": OS_NAME.upper(),
-            "ts": ts_now,
-            "sig": admin_sig,
-        }
-        if cert_fp:
-            admin_payload["cert_fp"] = cert_fp
-        guest_payload = {
-            "type": "lazyass_connection",
-            "v": qr_version,
-            "server_id": server_id,
-            "name": platform.node() or "PC",
-            "host": active_ip,
-            "subnet_prefix": subnet_prefix,
-            "port": server_port,
-            "https": True,
-            "role": "guest",
-            "os": OS_NAME.upper(),
-            "ts": ts_now,
-            "sig": guest_sig,
-        }
-        if cert_fp:
-            guest_payload["cert_fp"] = cert_fp
+        hostname_val = platform.node() or "PC"
+        admin_payload = build_pairing_qr_payload(
+            server_id=server_id,
+            hostname=hostname_val,
+            active_ip=active_ip,
+            subnet_prefix=subnet_prefix,
+            server_port=server_port,
+            vlc_port=vlc_port,
+            role="admin",
+            os_name=OS_NAME,
+            ts_now=ts_now,
+            sig=admin_sig,
+            cert_fp=cert_fp,
+        )
+        guest_payload = build_pairing_qr_payload(
+            server_id=server_id,
+            hostname=hostname_val,
+            active_ip=active_ip,
+            subnet_prefix=subnet_prefix,
+            server_port=server_port,
+            vlc_port=vlc_port,
+            role="guest",
+            os_name=OS_NAME,
+            ts_now=ts_now,
+            sig=guest_sig,
+            cert_fp=cert_fp,
+        )
 
         resp = jsonify(
             {

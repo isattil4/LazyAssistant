@@ -3694,6 +3694,115 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertNotIn("= confirm(", js_txt)
         self.assertNotIn("document.body.innerHTML", js_txt)
 
+    def test_static_asset_etag_and_split_js_security(self):
+        from server.dashboard_ui import load_static_asset
+
+        for asset_name in (
+            "dashboard_modal_api.js",
+            "dashboard_clients.js",
+            "dashboard_vlc.js",
+            "dashboard.js",
+        ):
+            raw, _ = load_static_asset(asset_name)
+            self.assertIsNotNone(raw, f"Missing static asset {asset_name}")
+            txt = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            self.assertNotIn("window.confirm(", txt)
+            self.assertNotIn("= confirm(", txt)
+            self.assertNotIn("document.body.innerHTML", txt)
+
+        resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 200)
+        etag = resp.headers.get("ETag")
+        self.assertTrue(etag)
+
+        resp_304 = self.client.get(
+            "/static/dashboard.js",
+            headers={"If-None-Match": etag},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(resp_304.status_code, 304)
+
+    def test_read_sanitized_log_tail_eof_seek_and_redaction(self):
+        from server.web_helpers import read_sanitized_log_tail
+
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
+            tmp_path = tf.name
+            for i in range(400):
+                tf.write(f"line-{i:04d} padding={'x' * 40}\n")
+            tf.write("secret-line token=tok123 pass=vlcpass999 pin=987654\n")
+            tf.write("final-line ok\n")
+
+        try:
+            lines = read_sanitized_log_tail(
+                tmp_path,
+                tail_lines=10,
+                secrets_to_redact=("tok123", "vlcpass999", "987654"),
+            )
+            self.assertEqual(len(lines), 10)
+            self.assertEqual(lines[-1], "final-line ok")
+            joined = "\n".join(lines)
+            self.assertNotIn("tok123", joined)
+            self.assertNotIn("vlcpass999", joined)
+            self.assertNotIn("987654", joined)
+            self.assertEqual(joined.count("[REDACTED]"), 3)
+        finally:
+            os.unlink(tmp_path)
+
+    def test_brightness_cache_invalidation_and_tls_fp_cache(self):
+        from server import system_controls, tls_cert
+
+        system_controls.invalidate_brightness_cache()
+        fake_sbc = types.SimpleNamespace(
+            get_brightness=MagicMock(return_value=[{"name": "Monitor 1", "brightness": 72}])
+        )
+        with patch.dict(sys.modules, {"screen_brightness_control": fake_sbc}):
+            first = system_controls.get_monitors_brightness()
+            second = system_controls.get_monitors_brightness()
+            self.assertTrue(first["supported"])
+            self.assertEqual(first["brightness"], 72)
+            self.assertEqual(second["brightness"], 72)
+            self.assertEqual(fake_sbc.get_brightness.call_count, 1)
+
+            system_controls.invalidate_brightness_cache()
+            third = system_controls.get_monitors_brightness()
+            self.assertEqual(third["brightness"], 72)
+            self.assertEqual(fake_sbc.get_brightness.call_count, 2)
+
+        with tempfile.NamedTemporaryFile("wb", delete=False) as cf:
+            cert_path = cf.name
+            cf.write(b"first-cert-bytes")
+        try:
+            fake_ssl = types.SimpleNamespace(PEM_cert_to_DER_cert=lambda pem: pem.encode("utf-8"))
+            with patch.dict(sys.modules, {"ssl": fake_ssl}):
+                # Write PEM-like header/footer so extractor returns consistent payload
+                with open(cert_path, "wb") as fh:
+                    fh.write(b"-----BEGIN CERTIFICATE-----\nQUJDRA==\n-----END CERTIFICATE-----\n")
+                fp1 = tls_cert.get_cert_sha256_fingerprint(cert_path)
+                fp2 = tls_cert.get_cert_sha256_fingerprint(cert_path)
+                self.assertTrue(fp1)
+                self.assertEqual(fp1, fp2)
+
+                with open(cert_path, "wb") as fh:
+                    fh.write(b"-----BEGIN CERTIFICATE-----\nRVhUUlpa\n-----END CERTIFICATE-----\n")
+                fp3 = tls_cert.get_cert_sha256_fingerprint(cert_path)
+                self.assertTrue(fp3)
+                self.assertNotEqual(fp1, fp3)
+        finally:
+            os.unlink(cert_path)
+
+    def test_event_broker_subscribe_unsubscribe_helpers(self):
+        from server import event_broker
+
+        q_web = event_broker.subscribe_web(maxsize=4)
+        self.assertIn(q_web, event_broker._web_event_subscribers)
+        event_broker.unsubscribe_web(q_web)
+        self.assertNotIn(q_web, event_broker._web_event_subscribers)
+
+        q_sys = event_broker.subscribe_system(maxsize=4)
+        self.assertIn(q_sys, event_broker._system_event_subscribers)
+        event_broker.unsubscribe_system(q_sys)
+        self.assertNotIn(q_sys, event_broker._system_event_subscribers)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -102,6 +102,32 @@ fun LazyAssTopBar(
     onOpenSettings: () -> Unit,
     onOpenProfiles: () -> Unit
 ) {
+    LazyAssTopBarContent(
+        effectiveProfileName = state.effectiveProfile?.name,
+        profiles = state.profiles,
+        overallStatus = state.overallStatus,
+        primaryLatencyMs = state.primaryLatencyMs,
+        hasAvailableUpdateBadge = state.hasAvailableUpdateBadge,
+        onSelectProfile = onSelectProfile,
+        onOpenConnectionStatus = onOpenConnectionStatus,
+        onOpenSettings = onOpenSettings,
+        onOpenProfiles = onOpenProfiles
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LazyAssTopBarContent(
+    effectiveProfileName: String?,
+    profiles: List<PcProfile>,
+    overallStatus: OverallConnectionStatus,
+    primaryLatencyMs: Long?,
+    hasAvailableUpdateBadge: Boolean,
+    onSelectProfile: (PcProfile) -> Unit,
+    onOpenConnectionStatus: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenProfiles: () -> Unit
+) {
     var expandedDropdown by rememberSaveable { mutableStateOf(false) }
 
     Column {
@@ -146,7 +172,7 @@ fun LazyAssTopBar(
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.effectiveProfile?.name ?: stringResource(R.string.topbar_select_pc),
+                                text = effectiveProfileName ?: stringResource(R.string.topbar_select_pc),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold
@@ -166,7 +192,7 @@ fun LazyAssTopBar(
                             onDismissRequest = { expandedDropdown = false },
                             modifier = Modifier.background(PulseCardBgElevated)
                         ) {
-                            state.profiles.forEach { profile ->
+                            profiles.forEach { profile ->
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -207,11 +233,11 @@ fun LazyAssTopBar(
             }
         },
         actions = {
-            val (statusColor, statusText) = when (state.overallStatus) {
+            val (statusColor, statusText) = when (overallStatus) {
                 OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, stringResource(R.string.common_demo))
                 OverallConnectionStatus.ONLINE -> Pair(
                     PulseEmerald,
-                    stringResource(R.string.topbar_latency_ms, state.primaryLatencyMs ?: 8)
+                    stringResource(R.string.topbar_latency_ms, primaryLatencyMs ?: 8)
                 )
                 OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, stringResource(R.string.common_partial))
                 OverallConnectionStatus.OFFLINE -> Pair(PulseRose, stringResource(R.string.common_offline))
@@ -262,13 +288,13 @@ fun LazyAssTopBar(
                 modifier = Modifier.testTag("top_bar_settings_button")
             ) {
                 val settingsCd = stringResource(
-                    if (state.hasAvailableUpdateBadge) {
+                    if (hasAvailableUpdateBadge) {
                         R.string.topbar_settings_update_cd
                     } else {
                         R.string.topbar_settings_cd
                     }
                 )
-                if (state.hasAvailableUpdateBadge) {
+                if (hasAvailableUpdateBadge) {
                     BadgedBox(
                         badge = {
                             Badge(

@@ -21,6 +21,10 @@ from server.event_broker import (  # noqa: F401
     broadcast_system_event,
     notify_web_subscribers,
     register_state_version_provider,
+    subscribe_system,
+    subscribe_web,
+    unsubscribe_system,
+    unsubscribe_web,
 )
 from server.runtime_state import (  # noqa: F401
     CLIENT_ACTIVE_TTL_SECONDS,

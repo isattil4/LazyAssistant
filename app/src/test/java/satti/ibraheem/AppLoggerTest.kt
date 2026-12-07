@@ -91,4 +91,19 @@ class AppLoggerTest {
         AppLogger.e("Tag", "ignored error when debug mode off")
         assertEquals(listOf("kept error"), AppLogger.logs.value.map { it.message })
     }
+
+    @Test
+    fun formattedTime_cachesCleanTimestampAcrossReads() {
+        val entry = satti.ibraheem.model.AppLogEntry(
+            id = 42L,
+            timestamp = 1_700_000_000_123L,
+            level = LogLevel.INFO,
+            tag = "Cache",
+            message = "Test entry"
+        )
+        val first = entry.formattedTime
+        val second = entry.formattedTime
+        assertEquals(first, second)
+        assertTrue("Expected HH:mm:ss.SSS format, got $first", Regex("""\d{2}:\d{2}:\d{2}\.\d{3}""").matches(first))
+    }
 }

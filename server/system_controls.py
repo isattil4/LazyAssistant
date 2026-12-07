@@ -22,16 +22,21 @@ from server.power_controls import (  # noqa: F401
 )
 
 HAS_PYCAW = False
+_COINITIALIZE = None
 if "windows" in OS_NAME:
     try:
+        import comtypes
         from comtypes import CLSCTX_ALL
         from ctypes import POINTER, cast
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
 
+        _COINITIALIZE = getattr(comtypes, "CoInitialize", None)
         HAS_PYCAW = True
         logger.info("[Audio] Windows Core Audio (Pycaw) loaded.")
     except Exception:
         logger.info("[Audio Notice] Pycaw not detected. For native Windows volume control: pip install pycaw")
+
+_PYCAW_THREAD_LOCAL = threading.local()
 
 
 def _run_first_command_ok(cmds, timeout=2.5):
@@ -45,34 +50,65 @@ def _run_first_command_ok(cmds, timeout=2.5):
     return False
 
 
+def _clear_pycaw_cache():
+    _PYCAW_THREAD_LOCAL.volume = None
+
+
 def _get_pycaw_volume():
     if not HAS_PYCAW:
         return None
+    cached = getattr(_PYCAW_THREAD_LOCAL, "volume", None)
+    if cached is not None:
+        return cached
     try:
+        if _COINITIALIZE is not None and not getattr(_PYCAW_THREAD_LOCAL, "com_initialized", False):
+            try:
+                _COINITIALIZE()
+            except Exception:
+                pass
+            _PYCAW_THREAD_LOCAL.com_initialized = True
         devices = AudioUtilities.GetSpeakers()
+        endpoint = None
         if hasattr(devices, "EndpointVolume"):
-            return devices.EndpointVolume
-        if hasattr(devices, "Activate"):
+            endpoint = devices.EndpointVolume
+        elif hasattr(devices, "Activate"):
             interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            return cast(interface, POINTER(IAudioEndpointVolume))
-        if hasattr(devices, "_dev") and hasattr(devices._dev, "Activate"):
+            endpoint = cast(interface, POINTER(IAudioEndpointVolume))
+        elif hasattr(devices, "_dev") and hasattr(devices._dev, "Activate"):
             interface = devices._dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            return cast(interface, POINTER(IAudioEndpointVolume))
+            endpoint = cast(interface, POINTER(IAudioEndpointVolume))
+        if endpoint is not None:
+            _PYCAW_THREAD_LOCAL.volume = endpoint
+        return endpoint
     except Exception as e:
+        _clear_pycaw_cache()
         logger.warning("[Audio Error] Pycaw get endpoint failed: %s", e)
+    return None
+
+
+def _with_pycaw_retry(action_label, fn):
+    for attempt in range(2):
+        vol = _get_pycaw_volume()
+        if not vol:
+            return None
+        try:
+            return fn(vol)
+        except Exception as e:
+            _clear_pycaw_cache()
+            if attempt == 1:
+                logger.warning("[Audio Error] Pycaw %s failed: %s", action_label, e)
     return None
 
 
 def set_windows_volume(vol_percent):
     clamped = max(0, min(100, int(vol_percent)))
     if HAS_PYCAW:
-        try:
-            vol = _get_pycaw_volume()
-            if vol:
-                vol.SetMasterVolumeLevelScalar(clamped / 100.0, None)
-                return True
-        except Exception as e:
-            logger.warning("[Audio Error] Pycaw set volume failed: %s", e)
+        ok = _with_pycaw_retry(
+            "set volume",
+            lambda vol: (vol.SetMasterVolumeLevelScalar(clamped / 100.0, None), True)[1],
+        )
+        if ok:
+            return True
     if shutil.which("nircmd"):
         try:
             _run_cmd_quiet(["nircmd", "setsysvolume", str(int((clamped / 100.0) * 65535))])
@@ -84,13 +120,12 @@ def set_windows_volume(vol_percent):
 
 def set_windows_mute(mute_bool):
     if HAS_PYCAW:
-        try:
-            vol = _get_pycaw_volume()
-            if vol:
-                vol.SetMute(1 if mute_bool else 0, None)
-                return True
-        except Exception as e:
-            logger.warning("[Audio Error] Pycaw mute failed: %s", e)
+        ok = _with_pycaw_retry(
+            "mute",
+            lambda vol: (vol.SetMute(1 if mute_bool else 0, None), True)[1],
+        )
+        if ok:
+            return True
     if shutil.which("nircmd"):
         try:
             _run_cmd_quiet(["nircmd", "mutesysvolume", "1" if mute_bool else "0"])
@@ -102,14 +137,12 @@ def set_windows_mute(mute_bool):
 
 def get_windows_audio():
     if HAS_PYCAW:
-        try:
-            vol = _get_pycaw_volume()
-            if vol:
-                v = max(0, min(100, int(round(vol.GetMasterVolumeLevelScalar() * 100))))
-                m = bool(vol.GetMute())
-                return v, m
-        except Exception as e:
-            logger.warning("[Audio Error] Pycaw get audio failed: %s", e)
+        res = _with_pycaw_retry(
+            "get audio",
+            lambda vol: (max(0, min(100, int(round(vol.GetMasterVolumeLevelScalar() * 100)))), bool(vol.GetMute())),
+        )
+        if res is not None:
+            return res
     return 50, False
 
 
@@ -118,11 +151,18 @@ def get_system_audio():
         return get_windows_audio()
     if "darwin" in OS_NAME:
         try:
-            out = _check_output_quiet(["osascript", "-e", "output volume of (get volume settings)"], timeout=2.0).strip()
-            muted_out = _check_output_quiet(
-                ["osascript", "-e", "output muted of (get volume settings)"], timeout=2.0
+            out = _check_output_quiet(
+                [
+                    "osascript",
+                    "-e",
+                    "set v to get volume settings",
+                    "-e",
+                    'return (output volume of v as string) & "," & (output muted of v as string)',
+                ],
+                timeout=2.0,
             ).strip()
-            return max(0, min(100, int(out))), (muted_out == "true")
+            vol_str, _, muted_str = out.partition(",")
+            return max(0, min(100, int(vol_str.strip()))), (muted_str.strip().lower() == "true")
         except Exception:
             return 50, False
     try:
@@ -182,17 +222,47 @@ def set_system_mute(muted):
 CURRENT_BRIGHTNESS = 80
 MONITORS_CACHE = []
 _BRIGHTNESS_LOCK = threading.Lock()
+_BRIGHTNESS_CACHE_TTL_SECONDS = 5.0
+_BRIGHTNESS_CACHE_TS = 0.0
+_BRIGHTNESS_RESULT_CACHE = None
+
+
+def invalidate_brightness_cache():
+    global _BRIGHTNESS_CACHE_TS, _BRIGHTNESS_RESULT_CACHE
+    with _BRIGHTNESS_LOCK:
+        _BRIGHTNESS_CACHE_TS = 0.0
+        _BRIGHTNESS_RESULT_CACHE = None
+
+
+def _copy_brightness_payload(payload):
+    return {
+        **payload,
+        "monitors": [dict(m) for m in payload.get("monitors", [])],
+    }
 
 
 def _cache_monitors_result(monitors):
-    global CURRENT_BRIGHTNESS, MONITORS_CACHE
+    global CURRENT_BRIGHTNESS, MONITORS_CACHE, _BRIGHTNESS_CACHE_TS, _BRIGHTNESS_RESULT_CACHE
+    payload = {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
     with _BRIGHTNESS_LOCK:
         CURRENT_BRIGHTNESS = monitors[0]["brightness"]
-        MONITORS_CACHE = monitors
-    return {"supported": True, "brightness": monitors[0]["brightness"], "monitors": monitors}
+        MONITORS_CACHE = [dict(m) for m in monitors]
+        _BRIGHTNESS_RESULT_CACHE = payload
+        _BRIGHTNESS_CACHE_TS = time.monotonic()
+    return _copy_brightness_payload(payload)
 
 
-def get_monitors_brightness():
+def get_monitors_brightness(force=False):
+    global _BRIGHTNESS_CACHE_TS, _BRIGHTNESS_RESULT_CACHE
+    now = time.monotonic()
+    with _BRIGHTNESS_LOCK:
+        if (
+            not force
+            and _BRIGHTNESS_RESULT_CACHE is not None
+            and (now - _BRIGHTNESS_CACHE_TS) < _BRIGHTNESS_CACHE_TTL_SECONDS
+        ):
+            return _copy_brightness_payload(_BRIGHTNESS_RESULT_CACHE)
+
     monitors = []
 
     try:
@@ -285,12 +355,16 @@ def get_monitors_brightness():
         except Exception:
             pass
 
-    return {
+    unsupported = {
         "supported": False,
         "brightness": 0,
         "monitors": [],
         "error": "Display brightness is not supported by this PC's hardware or display drivers.",
     }
+    with _BRIGHTNESS_LOCK:
+        _BRIGHTNESS_RESULT_CACHE = unsupported
+        _BRIGHTNESS_CACHE_TS = time.monotonic()
+    return _copy_brightness_payload(unsupported)
 
 
 def get_system_brightness():
@@ -302,6 +376,7 @@ def set_system_brightness(percent, display_id=None):
     clamped = max(0, min(100, int(percent)))
     with _BRIGHTNESS_LOCK:
         CURRENT_BRIGHTNESS = clamped
+    invalidate_brightness_cache()
 
     try:
         import screen_brightness_control as sbc

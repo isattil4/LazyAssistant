@@ -5,6 +5,7 @@ import ipaddress
 import os
 import socket
 import ssl
+import threading
 
 from server.config import (
     CERT_FILE,
@@ -18,6 +19,9 @@ from server.network_adapters import detect_adapters
 
 class TlsCertManager:
     """Manages self-signed TLS SAN certificate generation and expiration renewal."""
+
+    _fp_lock = threading.Lock()
+    _fp_cache = {"key": None, "fp": ""}
 
     @staticmethod
     def _resolve_paths(cert_path=None, key_path=None):
@@ -47,16 +51,34 @@ class TlsCertManager:
             return False
 
     @classmethod
+    def invalidate_fingerprint_cache(cls):
+        with cls._fp_lock:
+            cls._fp_cache = {"key": None, "fp": ""}
+
+    @classmethod
     def get_cert_sha256_fingerprint(cls, cert_path=None):
         """Return lowercase SHA-256 hex digest of the DER-encoded server certificate, or empty string."""
         resolved_cert, _ = cls._resolve_paths(cert_path, None)
-        if not resolved_cert or not os.path.isfile(resolved_cert):
+        if not resolved_cert:
             return ""
+        try:
+            st = os.stat(resolved_cert)
+            if not os.path.isfile(resolved_cert):
+                return ""
+            cache_key = (os.path.abspath(resolved_cert), getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)), st.st_size)
+        except OSError:
+            return ""
+
+        with cls._fp_lock:
+            if cls._fp_cache["key"] == cache_key:
+                return cls._fp_cache["fp"]
+
+        fp = ""
         try:
             with open(resolved_cert, "r", encoding="utf-8") as f:
                 pem_text = f.read()
             der_bytes = ssl.PEM_cert_to_DER_cert(pem_text)
-            return hashlib.sha256(der_bytes).hexdigest().lower()
+            fp = hashlib.sha256(der_bytes).hexdigest().lower()
         except Exception:
             try:
                 from cryptography import x509
@@ -64,9 +86,14 @@ class TlsCertManager:
 
                 with open(resolved_cert, "rb") as f:
                     cert = x509.load_pem_x509_certificate(f.read())
-                return cert.fingerprint(hashes.SHA256()).hex().lower()
+                fp = cert.fingerprint(hashes.SHA256()).hex().lower()
             except Exception:
-                return ""
+                fp = ""
+
+        if fp:
+            with cls._fp_lock:
+                cls._fp_cache = {"key": cache_key, "fp": fp}
+        return fp
 
     @classmethod
     def ensure_self_signed_cert(cls, cert_path=None, key_path=None):
@@ -174,6 +201,7 @@ class TlsCertManager:
             with open(cert_path, "wb") as f:
                 f.write(cert.public_bytes(serialization.Encoding.PEM))
             logger.info("[HTTPS] Self-signed certificate created successfully: %s", cert_path)
+            cls.invalidate_fingerprint_cache()
             return cert_path, key_path
         except Exception as e:
             try:
@@ -203,6 +231,7 @@ class TlsCertManager:
                     except Exception:
                         pass
                 logger.info("[HTTPS] OpenSSL CLI generated certificate successfully: %s", cert_path)
+                cls.invalidate_fingerprint_cache()
                 return cert_path, key_path
             except Exception as sub_err:
                 logger.warning("[HTTPS Warning] Could not auto-generate certificate (%s / %s).", e, sub_err)

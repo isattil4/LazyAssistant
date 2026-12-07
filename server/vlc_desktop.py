@@ -11,7 +11,6 @@ import time
 
 from server.config import (
     OS_NAME,
-    _check_output_quiet,
     load_settings,
     logger,
     notify_web_subscribers,
@@ -21,6 +20,9 @@ from server.config import (
 from server.vlc_window import (  # noqa: F401
     _bring_vlc_window_to_front_windows_impl,
     _collect_vlc_pids,
+    _count_vlc_processes_and_owner,
+    _iter_vlc_processes,
+    bring_vlc_window_to_front as _bring_vlc_window_to_front_impl,
 )
 
 _VLC_INSTALLED_CACHE = {"value": None, "ts": 0.0}
@@ -78,68 +80,11 @@ def _bring_vlc_window_to_front_windows(preferred_pid=None):
 
 
 def bring_vlc_window_to_front(preferred_pid=None, wait_timeout=1.5):
-    """Best-effort promote VLC's desktop window above other windows after launch."""
-    deadline = time.monotonic() + max(0.0, float(wait_timeout or 0.0))
-    if sys.platform.startswith("win") or os.name == "nt":
-        while True:
-            try:
-                if _bring_vlc_window_to_front_windows(preferred_pid=preferred_pid):
-                    return True
-            except Exception as exc:
-                logger.debug("[VLC] Could not raise VLC window: %s", exc)
-                return False
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.15)
-    elif sys.platform == "darwin":
-        try:
-            mac_script = (
-                'tell application "VLC" to activate\n'
-                'try\n'
-                'tell application "System Events" to tell process "VLC"\n'
-                'set frontmost to true\n'
-                'if (count of windows) > 0 then set value of attribute "AXZoomed" of window 1 to true\n'
-                'end tell\n'
-                'end try'
-            )
-            proc = subprocess.run(
-                ["osascript", "-e", mac_script],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=2.5,
-            )
-            return proc.returncode == 0
-        except Exception:
-            return False
-    else:
-        for cmd in (
-            ["wmctrl", "-a", "VLC"],
-            ["xdotool", "search", "--onlyvisible", "--class", "vlc", "windowactivate", "windowsize", "100%", "100%"],
-        ):
-            try:
-                proc = subprocess.run(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    timeout=2.0,
-                )
-                if proc.returncode == 0:
-                    if cmd[0] == "wmctrl":
-                        try:
-                            subprocess.run(
-                                ["wmctrl", "-r", "VLC", "-b", "add,maximized_vert,maximized_horz"],
-                                stdin=subprocess.DEVNULL,
-                                capture_output=True,
-                                timeout=1.5,
-                            )
-                        except Exception:
-                            pass
-                    return True
-            except FileNotFoundError:
-                continue
-            except Exception:
-                continue
-        return False
+    return _bring_vlc_window_to_front_impl(
+        preferred_pid=preferred_pid,
+        wait_timeout=wait_timeout,
+        win_raise_fn=_bring_vlc_window_to_front_windows,
+    )
 
 
 def check_vlc_http_running(port=8080):
@@ -161,48 +106,6 @@ def get_vlcrc_path():
         return os.path.expanduser("~/Library/Preferences/org.videolan.vlc/vlcrc")
     return os.path.expanduser("~/.config/vlc/vlcrc")
 
-
-def _count_vlc_processes_and_owner(vlc_port):
-    """Return (instance_count, http_owner_pid) using psutil when available, else OS CLI tools."""
-    target_port = int(vlc_port)
-    try:
-        import psutil  # type: ignore
-
-        pids = []
-        owner_pid = None
-        for proc in psutil.process_iter(["pid", "name"]):
-            try:
-                pname = (proc.info.get("name") or "").lower()
-                if pname in ("vlc.exe", "vlc"):
-                    pid = proc.info.get("pid")
-                    if pid is not None:
-                        pids.append(pid)
-                    if owner_pid is None:
-                        conn_fn = getattr(proc, "net_connections", None) or getattr(proc, "connections", None)
-                        if conn_fn is not None:
-                            for conn in conn_fn(kind="inet"):
-                                laddr = getattr(conn, "laddr", None)
-                                status = str(getattr(conn, "status", "")).upper()
-                                if laddr and getattr(laddr, "port", None) == target_port and status == "LISTEN":
-                                    owner_pid = pid
-                                    break
-            except Exception:
-                continue
-        return len(pids), owner_pid
-    except ImportError:
-        pass
-    except Exception:
-        pass
-
-    try:
-        if "windows" in OS_NAME:
-            out = _check_output_quiet(["tasklist", "/FI", "IMAGENAME eq vlc.exe", "/FO", "CSV", "/NH"], timeout=2.5)
-            return sum(1 for line in out.splitlines() if "vlc.exe" in line.lower()), None
-        out = _check_output_quiet(["pgrep", "-x", "vlc"], timeout=2.5)
-        pids = [line.strip() for line in out.splitlines() if line.strip()]
-        return len(pids), None
-    except Exception:
-        return 0, None
 
 
 def get_vlc_instance_info(vlc_port=8080, http_reachable=None, force=False):
@@ -263,24 +166,6 @@ def attach_vlc_instance_metadata(payload, vlc_port=8080, http_reachable=True, fo
 def is_vlc_process_running():
     count, _ = _count_vlc_processes_and_owner(8080)
     return count > 0
-
-
-def _iter_vlc_processes():
-    """Yield active psutil Process objects matching VLC executable names."""
-    try:
-        import psutil  # type: ignore
-    except ImportError:
-        return []
-
-    procs = []
-    for proc in psutil.process_iter(["pid", "name"]):
-        try:
-            pname = (proc.info.get("name") or "").lower()
-            if pname in ("vlc.exe", "vlc"):
-                procs.append(proc)
-        except Exception:
-            continue
-    return procs
 
 
 def focus_http_vlc_window(vlc_port=None):

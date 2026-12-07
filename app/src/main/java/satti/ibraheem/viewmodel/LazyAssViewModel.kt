@@ -76,9 +76,7 @@ class LazyAssViewModel(
         onTriggerSuccessHaptic = ::triggerSuccessHaptic,
         onTriggerErrorHaptic = ::triggerErrorHaptic,
         onShowNotification = ::showNotification,
-        onPowerTimerScheduled = { action, delaySec ->
-            systemControlCoordinator.syncScheduledTimerFromSse(action, delaySec)
-        },
+        onPowerTimerScheduled = { action, delaySec -> systemControlCoordinator.syncScheduledTimerFromSse(action, delaySec) },
         onPowerTimerCancelled = { systemControlCoordinator.clearRemoteTimer() },
         onSyncDemoOverride = { demoSessionOverride = it },
         appContext = application
@@ -171,21 +169,13 @@ class LazyAssViewModel(
     }
 
     private fun initDeviceIdentity() {
-        viewModelScope.launch {
-            initializeDeviceIdentity(prefsRepo, vlcPlaybackRepo, _uiState, connectionCoordinator)
-        }
+        viewModelScope.launch { initializeDeviceIdentity(prefsRepo, vlcPlaybackRepo, _uiState, connectionCoordinator) }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
             prefsRepo.settingsFlow.distinctUntilChanged().collectLatest { settings ->
-                applyObservedSettings(
-                    settings = settings,
-                    demoSessionOverride = demoSessionOverride,
-                    uiState = _uiState,
-                    vlcPlaybackRepo = vlcPlaybackRepo,
-                    connectionCoordinator = connectionCoordinator
-                )
+                applyObservedSettings(settings, demoSessionOverride, _uiState, vlcPlaybackRepo, connectionCoordinator)
             }
         }
     }
@@ -194,23 +184,17 @@ class LazyAssViewModel(
 
     fun triggerClickHaptic() {
         val state = _uiState.value
-        if (state.hapticEnabled && state.hapticOnButtons) {
-            hapticManager.performClick(true, state.hapticIntensity)
-        }
+        if (state.hapticEnabled && state.hapticOnButtons) hapticManager.performClick(true, state.hapticIntensity)
     }
 
     fun triggerPowerHaptic() {
         val state = _uiState.value
-        if (state.hapticEnabled && state.hapticOnPowerActions) {
-            hapticManager.performPowerAction(true, state.hapticIntensity)
-        }
+        if (state.hapticEnabled && state.hapticOnPowerActions) hapticManager.performPowerAction(true, state.hapticIntensity)
     }
 
     fun triggerSliderTickHaptic() {
         val state = _uiState.value
-        if (state.hapticEnabled && state.hapticOnSliders) {
-            hapticManager.performSliderTick(true, state.hapticIntensity)
-        }
+        if (state.hapticEnabled && state.hapticOnSliders) hapticManager.performSliderTick(true, state.hapticIntensity)
     }
 
     fun triggerVolumeKeyHoldEndHaptic() = triggerSliderTickHaptic()
@@ -227,10 +211,7 @@ class LazyAssViewModel(
 
     // --- SETTINGS DISPATCHERS ---
 
-    private inline fun updatePrefWithClick(
-        crossinline save: suspend () -> Unit,
-        crossinline after: () -> Unit = {}
-    ) {
+    private inline fun updatePrefWithClick(crossinline save: suspend () -> Unit, crossinline after: () -> Unit = {}) {
         viewModelScope.launch { save() }
         triggerClickHaptic()
         after()
@@ -270,17 +251,12 @@ class LazyAssViewModel(
         }
     }
 
-    fun setVlcSeekSeconds(seconds: Int) =
-        updatePrefWithClick({ prefsRepo.setVlcSeekSeconds(seconds.coerceIn(1, 300)) })
-
-    fun setVolumeKeysControlRemote(enabled: Boolean) =
-        updatePrefWithClick({ prefsRepo.setVolumeKeysControlRemote(enabled) })
+    fun setVlcSeekSeconds(seconds: Int) = updatePrefWithClick({ prefsRepo.setVlcSeekSeconds(seconds.coerceIn(1, 300)) })
+    fun setVolumeKeysControlRemote(enabled: Boolean) = updatePrefWithClick({ prefsRepo.setVolumeKeysControlRemote(enabled) })
 
     fun setDemoModeEnabled(enabled: Boolean) {
         demoSessionOverride = enabled
-        _uiState.update {
-            it.copy(isSimulatedMode = enabled, demoModeUserExplicitlyEnabled = enabled)
-        }
+        _uiState.update { it.copy(isSimulatedMode = enabled, demoModeUserExplicitlyEnabled = enabled) }
         viewModelScope.launch {
             prefsRepo.setDemoModeExplicit(enabled)
             if (!enabled) {
@@ -306,21 +282,12 @@ class LazyAssViewModel(
     }
 
     fun setThemeMode(mode: AppThemeMode) = updatePrefWithClick({ prefsRepo.setThemeMode(mode) })
-
     fun setAmoledDark(enabled: Boolean) = updatePrefWithClick({ prefsRepo.setAmoledDark(enabled) })
-
     fun setDynamicColor(enabled: Boolean) = updatePrefWithClick({ prefsRepo.setDynamicColor(enabled) })
-
     fun setPortraitLocked(locked: Boolean) = updatePrefWithClick({ prefsRepo.setPortraitLocked(locked) })
-
-    fun setQuickTilesRequireUnlock(require: Boolean) =
-        updatePrefWithClick({ prefsRepo.setQuickTilesRequireUnlock(require) })
-
-    fun setQuickTilesShutdownDelaySeconds(seconds: Int) =
-        updatePrefWithClick({ prefsRepo.setQuickTilesShutdownDelaySeconds(seconds.coerceIn(0, 300)) })
-
-    fun setQuickTilesRestartDelaySeconds(seconds: Int) =
-        updatePrefWithClick({ prefsRepo.setQuickTilesRestartDelaySeconds(seconds.coerceIn(0, 300)) })
+    fun setQuickTilesRequireUnlock(require: Boolean) = updatePrefWithClick({ prefsRepo.setQuickTilesRequireUnlock(require) })
+    fun setQuickTilesShutdownDelaySeconds(seconds: Int) = updatePrefWithClick({ prefsRepo.setQuickTilesShutdownDelaySeconds(seconds.coerceIn(0, 300)) })
+    fun setQuickTilesRestartDelaySeconds(seconds: Int) = updatePrefWithClick({ prefsRepo.setQuickTilesRestartDelaySeconds(seconds.coerceIn(0, 300)) })
 
     // --- DASHBOARD REORDERING ---
 
@@ -336,8 +303,7 @@ class LazyAssViewModel(
         }
     }
 
-    fun resetControlOrder() =
-        updatePrefWithClick({ prefsRepo.setControlOrder(DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS) })
+    fun resetControlOrder() = updatePrefWithClick({ prefsRepo.setControlOrder(DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS) })
 
     // --- CONNECTION MONITORING, UPDATES & PAIRING DELEGATES ---
 
@@ -355,10 +321,8 @@ class LazyAssViewModel(
     fun checkForAppUpdate() = updateCoordinator.checkForAppUpdate(isManual = true)
     fun dismissUpdateBanner() = updateCoordinator.dismissUpdateBanner()
     fun dismissModeMismatchWarning() = _uiState.update { it.copy(modeMismatchWarning = null) }
-    fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) =
-        connectionCoordinator.startSystemEventStream(profile, forceRestart)
-    fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) =
-        connectionCoordinator.pairDevice(pin, requestedRole, sig, ts)
+    fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) = connectionCoordinator.startSystemEventStream(profile, forceRestart)
+    fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) = connectionCoordinator.pairDevice(pin, requestedRole, sig, ts)
     fun connectFromQrPayload(payload: QrConnectionPayload) = connectionCoordinator.connectFromQrPayload(payload)
     fun revokeClient(targetDeviceId: String) = connectionCoordinator.revokeClient(targetDeviceId)
     fun updateDeviceName(newName: String) = connectionCoordinator.updateDeviceName(newName)
@@ -381,15 +345,11 @@ class LazyAssViewModel(
 
     // --- SYSTEM CONTROLS DELEGATES ---
 
-    fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) =
-        systemControlCoordinator.executePowerAction(action, delayMinutes)
-
-    fun replaceWithPowerAction(action: PowerAction, delayMinutes: Int = 0) =
-        systemControlCoordinator.replaceWithPowerAction(action, delayMinutes)
+    fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) = systemControlCoordinator.executePowerAction(action, delayMinutes)
+    fun replaceWithPowerAction(action: PowerAction, delayMinutes: Int = 0) = systemControlCoordinator.replaceWithPowerAction(action, delayMinutes)
     fun cancelScheduledShutdown() = systemControlCoordinator.cancelScheduledShutdown()
     fun setSystemVolume(newVolume: Int) = systemControlCoordinator.setSystemVolume(newVolume)
-    fun stepSystemVolume(delta: Int, triggerHaptic: Boolean = true) =
-        systemControlCoordinator.stepSystemVolume(delta, triggerHaptic)
+    fun stepSystemVolume(delta: Int, triggerHaptic: Boolean = true) = systemControlCoordinator.stepSystemVolume(delta, triggerHaptic)
     fun toggleSystemMute() = systemControlCoordinator.toggleSystemMute()
     fun selectBrightnessMonitor(monitorId: String?) = systemControlCoordinator.selectBrightnessMonitor(monitorId)
     fun setDisplayBrightness(newBrightness: Int) = systemControlCoordinator.setDisplayBrightness(newBrightness)
@@ -407,8 +367,7 @@ class LazyAssViewModel(
     fun vlcSeekDelta(deltaSeconds: Int) = vlcControlCoordinator.seekDelta(deltaSeconds)
     fun vlcSeekPosition(fraction: Float) = vlcControlCoordinator.seekPosition(fraction)
     fun vlcSetVolume(percent: Int) = vlcControlCoordinator.setVolume(percent)
-    fun vlcStepVolume(deltaPercent: Int, triggerHaptic: Boolean = true) =
-        vlcControlCoordinator.stepVolume(deltaPercent, triggerHaptic)
+    fun vlcStepVolume(deltaPercent: Int, triggerHaptic: Boolean = true) = vlcControlCoordinator.stepVolume(deltaPercent, triggerHaptic)
     fun vlcToggleShuffle() = vlcControlCoordinator.toggleShuffle()
     fun vlcCycleRepeatMode() = vlcControlCoordinator.cycleRepeatMode()
     fun vlcToggleFullscreen() = vlcControlCoordinator.toggleFullscreen()
@@ -428,24 +387,19 @@ class LazyAssViewModel(
     fun resetVlcCrop() = vlcControlCoordinator.resetCrop()
     fun launchVlcOnPc() = vlcControlCoordinator.launchVlcOnPc()
     fun browseVlcMedia(folder: String? = null) = vlcControlCoordinator.browseMedia(folder)
-    fun removeVlcRecentMedia(target: String, mediaType: String) =
-        vlcControlCoordinator.removeRecentMedia(target, mediaType)
+    fun removeVlcRecentMedia(target: String, mediaType: String) = vlcControlCoordinator.removeRecentMedia(target, mediaType)
     fun clearVlcRecentMedia() = vlcControlCoordinator.clearRecentMedia()
-    fun openVlcMediaPath(path: String, enqueue: Boolean = false) =
-        vlcControlCoordinator.openMediaPath(path, enqueue)
+    fun openVlcMediaPath(path: String, enqueue: Boolean = false) = vlcControlCoordinator.openMediaPath(path, enqueue)
     fun loadVlcSubtitlePath(path: String) = vlcControlCoordinator.loadSubtitlePath(path)
     fun openVlcStreamUrl(url: String, enqueue: Boolean = false) = vlcControlCoordinator.openStreamUrl(url, enqueue)
-    fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) =
-        vlcControlCoordinator.armEndAction(action, mode)
-    fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) =
-        vlcControlCoordinator.replaceWithVlcEndAction(action, mode)
+    fun armVlcEndAction(action: PowerAction, mode: VlcEndActionMode) = vlcControlCoordinator.armEndAction(action, mode)
+    fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) = vlcControlCoordinator.replaceWithVlcEndAction(action, mode)
     fun cancelVlcEndAction() = vlcControlCoordinator.cancelEndAction()
 
     // --- PROFILE CRUD & BACKUP DELEGATES ---
 
     fun exportProfilesJson(): String = profileCoordinator.exportProfilesJson()
-    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) =
-        profileCoordinator.importProfiles(imported, replaceExisting)
+    fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) = profileCoordinator.importProfiles(imported, replaceExisting)
     fun saveProfile(profile: PcProfile) = profileCoordinator.saveProfile(profile)
     fun deleteProfile(profile: PcProfile) = profileCoordinator.deleteProfile(profile)
     fun setDefaultProfile(profile: PcProfile) = profileCoordinator.setDefaultProfile(profile)
@@ -456,9 +410,7 @@ class LazyAssViewModel(
 
     private fun showNotification(message: String, isError: Boolean = false) {
         if (isError) AppLogger.e("Notification", message) else AppLogger.i("Notification", message)
-        _uiState.update {
-            it.copy(lastNotification = UiNotification(message = message, isError = isError))
-        }
+        _uiState.update { it.copy(lastNotification = UiNotification(message = message, isError = isError)) }
     }
 
     fun setDebugMode(enabled: Boolean) {
