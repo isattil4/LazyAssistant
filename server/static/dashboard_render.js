@@ -291,20 +291,25 @@ function renderUpdateSection(updates) {
 
 function renderClients(clients) {
   const tbody = document.getElementById('devicesTableBody');
+  const clientList = clients || [];
+  const clientsSig = clientList.length === 0
+    ? 'empty'
+    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}`).join(';');
+  if (tbody.dataset.clientsSig === clientsSig) return;
+  tbody.dataset.clientsSig = clientsSig;
   tbody.innerHTML = '';
-  if (!clients || clients.length === 0) {
+  if (clientList.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
     td.colSpan = 5;
-    td.style.textAlign = 'center';
-    td.style.color = 'var(--text-muted)';
+    td.className = 'table-empty-cell';
     td.textContent = 'No devices paired yet.';
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
   }
 
-  clients.forEach(c => {
+  clientList.forEach(c => {
     const tr = document.createElement('tr');
 
     const tdName = document.createElement('td');
@@ -339,7 +344,7 @@ function renderClients(clients) {
 
     const tdIp = document.createElement('td');
     const ipSpan = document.createElement('span');
-    ipSpan.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ipSpan.className = 'mono';
     ipSpan.textContent = c.last_ip || '-';
     tdIp.appendChild(ipSpan);
 
@@ -376,21 +381,24 @@ function renderLogsOutput(lines) {
 function renderAllowedMediaFolders(folders) {
   const container = document.getElementById('vlcMediaFoldersList');
   if (!container) return;
+  const folderList = folders || [];
+  const foldersSig = folderList.length === 0 ? 'empty' : folderList.join('\n');
+  if (container.dataset.foldersSig === foldersSig) return;
+  container.dataset.foldersSig = foldersSig;
   container.innerHTML = '';
-  if (!folders || folders.length === 0) {
+  if (folderList.length === 0) {
     const empty = document.createElement('div');
-    empty.style.fontSize = '12px';
-    empty.style.color = 'var(--text-muted)';
+    empty.className = 'media-folder-empty';
     empty.textContent = 'No media folders pinned yet.';
     container.appendChild(empty);
     return;
   }
-  folders.forEach(folderPath => {
+  folderList.forEach(folderPath => {
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-input, rgba(255,255,255,0.03));';
+    row.className = 'media-folder-row';
 
     const label = document.createElement('span');
-    label.style.cssText = 'font-size:12.5px;font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;word-break:break-all;';
+    label.className = 'media-folder-path';
     label.textContent = folderPath;
 
     const btn = document.createElement('button');

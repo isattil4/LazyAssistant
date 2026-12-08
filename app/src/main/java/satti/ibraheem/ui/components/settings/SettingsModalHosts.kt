@@ -1,0 +1,132 @@
+package satti.ibraheem.ui.components.settings
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import satti.ibraheem.R
+import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.components.LoggingDialog
+import satti.ibraheem.ui.components.QrScanDialog
+import satti.ibraheem.ui.components.QrShareDialog
+import satti.ibraheem.ui.theme.PulseBorder
+import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.util.AppLogger
+import satti.ibraheem.viewmodel.LazyAssUiState
+
+@Composable
+internal fun SettingsModalHosts(
+    state: LazyAssUiState,
+    isDarkTheme: Boolean,
+    actions: SettingsActions,
+    showEditNameDialog: Boolean,
+    editedDeviceName: String,
+    onEditedDeviceNameChange: (String) -> Unit,
+    onDismissEditNameDialog: () -> Unit,
+    showQrShareDialog: Boolean,
+    onDismissQrShareDialog: () -> Unit,
+    showQrScanDialog: Boolean,
+    onDismissQrScanDialog: () -> Unit,
+    showLoggingDialog: Boolean,
+    onDismissLoggingDialog: () -> Unit
+) {
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissEditNameDialog,
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_edit_device_name_title),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    )
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editedDeviceName,
+                    onValueChange = onEditedDeviceNameChange,
+                    label = { Text(stringResource(R.string.settings_device_friendly_name_label)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_device_name_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PulseCyan,
+                        unfocusedBorderColor = PulseBorder,
+                        focusedTextColor = TextPrimaryDark,
+                        unfocusedTextColor = TextPrimaryDark
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editedDeviceName.isNotBlank()) {
+                            actions.onUpdateDeviceName(editedDeviceName.trim())
+                        }
+                        onDismissEditNameDialog()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCyan,
+                        contentColor = if (isDarkTheme) Color.Black else Color.White
+                    )
+                ) {
+                    Text(stringResource(R.string.common_save), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = onDismissEditNameDialog) {
+                    Text(stringResource(R.string.common_cancel), color = TextSecondaryDark)
+                }
+            }
+        )
+    }
+
+    val shareProfile = state.effectiveProfile
+    if (showQrShareDialog &&
+        shareProfile != null &&
+        !shareProfile.isGuest &&
+        state.deviceRole.equals("admin", ignoreCase = true)
+    ) {
+        QrShareDialog(
+            profile = shareProfile,
+            onDismiss = onDismissQrShareDialog
+        )
+    }
+
+    if (showQrScanDialog) {
+        QrScanDialog(
+            onQrScanned = { payload ->
+                onDismissQrScanDialog()
+                actions.onScanQr(payload)
+            },
+            onDismiss = onDismissQrScanDialog
+        )
+    }
+
+    if (showLoggingDialog) {
+        val appLogs by AppLogger.logs.collectAsStateWithLifecycle()
+        LoggingDialog(
+            logs = appLogs,
+            currentLogLevel = state.logLevel,
+            onClearLogs = actions.onClearLogs,
+            onDismiss = onDismissLoggingDialog
+        )
+    }
+}

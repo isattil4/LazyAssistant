@@ -274,6 +274,37 @@ def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
     return data, code
 
 
+def _with_pooled_vlc_conn(vlc_port, vlc_pass, fn):
+    """Borrow one pooled VLC HTTP connection across multiple sequential commands, recovering once on 502."""
+    port_int = int(vlc_port)
+    conn = _borrow_vlc_conn(port_int)
+    failed = False
+
+    def send_with_reconnect(params=None):
+        nonlocal conn
+        data_res, status_code = _fetch_vlc_http(
+            "status.json", params=params, vlc_port=port_int, vlc_pass=vlc_pass, conn=conn
+        )
+        if status_code == 502:
+            _close_quiet(conn)
+            conn = http.client.HTTPConnection("127.0.0.1", port_int, timeout=3.5)
+            data_res, status_code = _fetch_vlc_http(
+                "status.json", params=params, vlc_port=port_int, vlc_pass=vlc_pass, conn=conn
+            )
+        return data_res, status_code
+
+    try:
+        return fn(send_with_reconnect)
+    except Exception:
+        failed = True
+        raise
+    finally:
+        if failed:
+            _close_quiet(conn)
+        else:
+            _return_vlc_conn(port_int, conn)
+
+
 def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
     try:
         target = _clamp_sub_scale(target_percent)
@@ -325,29 +356,24 @@ def _execute_vlc_aspect_ratio(raw_val, vlc_port, vlc_pass):
     is_default = _normalize_aspect_ratio(val_str) == "default"
     wire_val = "" if is_default else val_str
 
-    data, code = _fetch_vlc_http(
-        "status.json",
-        params={"command": "aspectratio", "val": wire_val},
-        vlc_port=vlc_port,
-        vlc_pass=vlc_pass,
-    )
-    if code < 400 and isinstance(data, dict):
-        if is_default:
+    def _run(send_req):
+        data, code = send_req({"command": "aspectratio", "val": wire_val})
+        if code < 400 and isinstance(data, dict) and is_default:
             reported = str(data.get("aspectratio") or "").strip().lower()
             if reported not in ("", "default", "0:0"):
                 for _ in range(12):
                     time.sleep(0.025)
-                    step_data, step_code = _fetch_vlc_http(
-                        "status.json",
-                        params={"command": "key", "val": "aspect-ratio"},
-                        vlc_port=vlc_port,
-                        vlc_pass=vlc_pass,
-                    )
+                    step_data, step_code = send_req({"command": "key", "val": "aspect-ratio"})
                     if step_code >= 400 or not isinstance(step_data, dict):
                         break
                     data, code = step_data, step_code
                     if str(data.get("aspectratio") or "").strip().lower() in ("", "default", "0:0"):
                         break
+        return data, code
+
+    data, code = _with_pooled_vlc_conn(vlc_port, vlc_pass, _run)
+    if code < 400 and isinstance(data, dict):
+        if is_default:
             with _vlc_runtime_lock:
                 _get_vlc_runtime_entry(vlc_port)["aspect_ratio"] = "default"
             _apply_vlc_runtime_state(vlc_port, data)
@@ -365,21 +391,19 @@ def _execute_vlc_crop_reset(vlc_port, vlc_pass):
         curr_step = int(_get_vlc_runtime_entry(vlc_port).get("crop_step", 0)) % total_steps
         steps_needed = (total_steps - curr_step) % total_steps
 
-    if steps_needed == 0:
-        data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass)
-    else:
-        data, code = {}, 200
+    def _run(send_req):
+        if steps_needed == 0:
+            return send_req(None)
+        res_data, res_code = {}, 200
         for idx in range(steps_needed):
             if idx > 0:
                 time.sleep(0.025)
-            data, code = _fetch_vlc_http(
-                "status.json",
-                params={"command": "key", "val": "crop"},
-                vlc_port=vlc_port,
-                vlc_pass=vlc_pass,
-            )
-            if code >= 400:
+            res_data, res_code = send_req({"command": "key", "val": "crop"})
+            if res_code >= 400:
                 break
+        return res_data, res_code
+
+    data, code = _with_pooled_vlc_conn(vlc_port, vlc_pass, _run)
 
     if code < 400:
         with _vlc_runtime_lock:

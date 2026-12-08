@@ -8,7 +8,7 @@ let pollTimer = null;
 let pollIntervalMs = 10000;
 let webEventSource = null;
 let sseConnectionState = 'connecting';
-let syncScheduled = false;
+let syncDebounceTimer = null;
 let activePowerTimer = null;
 let powerCountdownInterval = null;
 let lastLogsLines = [];
@@ -276,12 +276,12 @@ async function fetchState(forceQr = false) {
 }
 
 function scheduleStateSync() {
-  if (syncScheduled || document.hidden) return;
-  syncScheduled = true;
-  requestAnimationFrame(() => {
-    syncScheduled = false;
-    fetchState();
-  });
+  if (document.hidden) return;
+  if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+  syncDebounceTimer = setTimeout(() => {
+    syncDebounceTimer = null;
+    if (!document.hidden) fetchState();
+  }, 80);
 }
 
 function startWebEventStream() {

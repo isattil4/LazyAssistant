@@ -1,22 +1,17 @@
-# REST and SSE API routes consumed by the Lazy Assistant Android app (status, pairing, audio, brightness, power, VLC).
-import hmac
+# REST and SSE API routes consumed by the Lazy Assistant Android app (status, events, audio, brightness, power, VLC).
 import json
 import queue
-import secrets
+import sys
 import time
 
 from flask import Response, jsonify, request, stream_with_context
 
 from server.auth import (
-    _serialize_clients,
     check_remote_tls_requirement,
     ensure_device_discovery_key,
     is_guest_vlc_only,
-    pair_rate_limiter,
     require_admin,
     require_guest_system_control_allowed,
-    revoke_client_by_id,
-    verify_qr_signature,
 )
 from server.config import (
     API_VERSION,
@@ -25,18 +20,14 @@ from server.config import (
     OS_PLATFORM,
     SERVER_VERSION,
     broadcast_system_event,
-    cli_args,
     get_active_clients,
     get_clients_snapshot,
-    logger,
-    record_client_activity,
     runtime_state,
     subscribe_system,
     unsubscribe_system,
-    update_clients_data,
 )
-from server.discovery_crypto import generate_discovery_key
-from server.network import detect_adapters, get_cert_sha256_fingerprint
+from server.network import detect_adapters
+from server.routes_mobile_clients import register_mobile_client_routes
 from server.routes_mobile_vlc import register_mobile_vlc_routes
 from server.system_controls import (
     _dispatch_power_action,
@@ -52,9 +43,15 @@ from server.updates import update_checker
 from server.vlc import _fetch_vlc_http, cancel_vlc_end_action, get_vlc_end_action_state  # noqa: F401
 
 
+def _resolve_mobile_dep(attr_name, fallback):
+    mod = sys.modules.get(__name__)
+    return getattr(mod, attr_name, fallback) if mod is not None else fallback
+
+
 def register_mobile_routes(app):
     """Register all mobile API routes on the Flask application."""
     register_mobile_vlc_routes(app)
+    register_mobile_client_routes(app)
 
     @app.route("/health", methods=["GET"])
     def health():
@@ -83,7 +80,7 @@ def register_mobile_routes(app):
         subnet_prefix = selected_ad.get("subnet_prefix") if selected_ad else None
         if subnet_prefix is None:
             req_ip = (request.host or "").split(":")[0]
-            adapters = detect_adapters()
+            adapters = _resolve_mobile_dep("detect_adapters", detect_adapters)()
             matched_ad = next((ad for ad in adapters if ad.get("ip") == req_ip), None)
             if not matched_ad and net_snap.get("active_ip"):
                 matched_ad = next((ad for ad in adapters if ad.get("ip") == net_snap.get("active_ip")), None)
@@ -131,22 +128,6 @@ def register_mobile_routes(app):
             status_payload["update_available"] = update_summary
         return jsonify(status_payload)
 
-    @app.route("/updates/check", methods=["POST"])
-    @require_admin("Checking for PC Companion updates")
-    def check_mobile_updates():
-        snap = update_checker.check_for_updates(force=True)
-        update_summary = update_checker.get_mobile_update_summary()
-        payload = {
-            "status": snap.get("status", "idle"),
-            "current_version": snap.get("current_version", SERVER_VERSION),
-            "api_version": snap.get("api_version", API_VERSION),
-            "last_checked_at": snap.get("last_checked_at"),
-            "error": snap.get("error"),
-        }
-        if update_summary is not None:
-            payload["update_available"] = update_summary
-        return jsonify(payload), 200
-
     @app.route("/events", methods=["GET"])
     def system_events_stream():
         client_queue = subscribe_system(maxsize=50)
@@ -160,8 +141,8 @@ def register_mobile_routes(app):
         def event_stream():
             runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
             try:
-                init_vol, init_mute = get_system_audio()
-                b_info = get_monitors_brightness()
+                init_vol, init_mute = _resolve_mobile_dep("get_system_audio", get_system_audio)()
+                b_info = _resolve_mobile_dep("get_monitors_brightness", get_monitors_brightness)()
                 snapshot = {
                     "version": runtime_state.get_state_version(),
                     "event": "initial_state",
@@ -213,157 +194,16 @@ def register_mobile_routes(app):
             },
         )
 
-    @app.route("/pair", methods=["POST"])
-    def pair_device():
-        tls_err = check_remote_tls_requirement()
-        if tls_err is not None:
-            return tls_err
-
-        remote_ip = request.remote_addr
-        blocked, retry_after = pair_rate_limiter.is_blocked(remote_ip)
-        if blocked:
-            body_json = json.dumps({
-                "error": f"Too many failed pairing attempts. Try again in {retry_after}s.",
-                "retry_after": retry_after,
-            })
-            return Response(
-                body_json,
-                status=429,
-                mimetype="application/json",
-                headers={"Retry-After": str(retry_after)},
-            )
-
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict):
-            data = {}
-
-        req_pin = str(data.get("pin", "")).strip()
-        dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
-        dev_name = str(data.get("device_name", "")).strip() or getattr(
-            request, "_device_name", request.remote_addr or "Mobile Device"
-        )
-        req_role = str(data.get("role", "")).strip().lower()
-        req_sig = str(data.get("sig", "")).strip()
-        req_cert_fp = str(data.get("cert_fp", "")).strip().lower()
-        try:
-            req_ts = int(data.get("ts", 0))
-        except (ValueError, TypeError):
-            req_ts = 0
-
-        with runtime_state._lock:
-            server_port = runtime_state.port
-            admin_pin = runtime_state.admin_pin
-
-        req_host = str(data.get("host", "")).strip()
-        try:
-            req_port = int(data.get("port", server_port))
-        except (ValueError, TypeError):
-            req_port = server_port
-
-        is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
-        is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
-
-        admin_err = "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
-        if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
-            pair_rate_limiter.record_failure(remote_ip)
-            return jsonify({"error": admin_err}), 403
-
-        if req_pin and admin_pin and hmac.compare_digest(req_pin, admin_pin):
-            is_admin = True
-        elif is_valid_admin_sig:
-            is_admin = True
-        elif req_role == "admin":
-            pair_rate_limiter.record_failure(remote_ip)
-            return jsonify({"error": admin_err}), 403
-        elif is_valid_guest_sig:
-            is_admin = False
-        else:
-            pair_rate_limiter.record_failure(remote_ip)
-            return jsonify({"error": "Invalid pairing credentials. Enter the 4-digit Admin PIN or scan a valid Guest/Admin QR code."}), 401
-
-        pair_rate_limiter.record_success(remote_ip)
-        role = "admin" if is_admin else "guest"
-        dev_token = secrets.token_hex(16)
-        discovery_key = generate_discovery_key()
-        now = time.time()
-
-        def _pair_mutator(live_cdata):
-            live_devices = live_cdata.setdefault("devices", {})
-            live_cdata.setdefault("revoked_devices", {}).pop(dev_id, None)
-            live_devices[dev_id] = {
-                "device_id": dev_id,
-                "name": dev_name,
-                "role": role,
-                "token": dev_token,
-                "discovery_key": discovery_key,
-                "paired_at": now,
-                "last_seen": now,
-                "last_ip": remote_ip,
-            }
-
-        update_clients_data(_pair_mutator)
-        record_client_activity(dev_id, dev_name, request.remote_addr)
-
-        broadcast_system_event(
-            "client_paired",
-            {"device_id": dev_id, "name": dev_name, "role": role, "active_clients": len(get_active_clients())},
-            source_device_id=dev_id,
-        )
-
-        logger.info("[Pairing] Paired device '%s' (%s...) as [%s].", dev_name, dev_id[:8], role.upper())
-        cert_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
-        pair_resp = {
-            "status": "paired",
-            "server_id": runtime_state.server_id,
-            "device_id": dev_id,
-            "device_name": dev_name,
-            "role": role,
-            "token": dev_token,
-            "discovery_key": discovery_key,
-            "state_version": runtime_state.get_state_version(),
-            "use_https": runtime_state.active_use_https,
-        }
-        if cert_fp:
-            pair_resp["cert_fp"] = cert_fp
-        return jsonify(pair_resp)
-
-    @app.route("/clients", methods=["GET"])
-    def list_clients():
-        cdata = get_clients_snapshot()
-        client_role = getattr(request, "_client_role", "guest")
-        with runtime_state._lock:
-            admin_pin = runtime_state.admin_pin
-        return jsonify(
-            {
-                "clients": _serialize_clients(cdata.get("devices", {})),
-                "active_count": len(get_active_clients()),
-                "state_version": runtime_state.get_state_version(),
-                "your_role": client_role,
-                "admin_pin": admin_pin if client_role == "admin" else None,
-            }
-        )
-
-    @app.route("/clients/revoke", methods=["POST"])
-    @app.route("/clients/<path:target_dev_id>/revoke", methods=["POST", "DELETE"])
-    @require_admin("Revoking connected clients")
-    def revoke_client(target_dev_id=None):
-        data = request.get_json(silent=True) or {}
-        target_id = str(target_dev_id or data.get("device_id", "") or request.args.get("device_id", "")).strip()
-        found_key = revoke_client_by_id(target_id, source_device_id=getattr(request, "_device_id", None))
-        if found_key:
-            return jsonify({"status": "revoked", "device_id": found_key})
-        return jsonify({"error": "Device not found"}), 404
-
     @app.route("/audio/status", methods=["GET"])
     def audio_status():
-        vol, muted = get_system_audio()
+        vol, muted = _resolve_mobile_dep("get_system_audio", get_system_audio)()
         return jsonify({"volume": vol, "muted": muted, "state_version": runtime_state.get_state_version()})
 
     @app.route("/audio/volume", methods=["POST"])
     @require_guest_system_control_allowed("System volume control")
     def set_volume():
         data = request.get_json(silent=True) or {}
-        vol = set_system_volume(int(data.get("volume", 50)))
+        vol = _resolve_mobile_dep("set_system_volume", set_system_volume)(int(data.get("volume", 50)))
         ver = broadcast_system_event(
             "volume_change",
             {"volume": vol, "muted": False},
@@ -375,7 +215,7 @@ def register_mobile_routes(app):
     @require_guest_system_control_allowed("System mute control")
     def set_mute():
         data = request.get_json(silent=True) or {}
-        muted = set_system_mute(bool(data.get("muted", False)))
+        muted = _resolve_mobile_dep("set_system_mute", set_system_mute)(bool(data.get("muted", False)))
         ver = broadcast_system_event(
             "mute_change",
             {"muted": muted},
@@ -385,7 +225,7 @@ def register_mobile_routes(app):
 
     @app.route("/display/brightness", methods=["GET"])
     def get_brightness_route():
-        result = get_monitors_brightness()
+        result = _resolve_mobile_dep("get_monitors_brightness", get_monitors_brightness)()
         result["state_version"] = runtime_state.get_state_version()
         return jsonify(result)
 
@@ -394,8 +234,8 @@ def register_mobile_routes(app):
     def set_brightness_route():
         data = request.get_json(silent=True) or {}
         b = max(0, min(100, int(data.get("brightness", 80))))
-        set_system_brightness(b, display_id=data.get("display"))
-        result = get_monitors_brightness()
+        _resolve_mobile_dep("set_system_brightness", set_system_brightness)(b, display_id=data.get("display"))
+        result = _resolve_mobile_dep("get_monitors_brightness", get_monitors_brightness)()
         ver = broadcast_system_event(
             "brightness_change",
             result,
@@ -405,7 +245,7 @@ def register_mobile_routes(app):
         return jsonify(result)
 
     def _handle_media_action(action_name, win_vk, mac_cmds, linux_cmds):
-        send_system_media_key(win_vk, mac_cmds, linux_cmds)
+        _resolve_mobile_dep("send_system_media_key", send_system_media_key)(win_vk, mac_cmds, linux_cmds)
         ver = broadcast_system_event(
             "media_action", {"action": action_name}, source_device_id=getattr(request, "_device_id", None)
         )

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -26,14 +27,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.OndemandVideo
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -55,12 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
@@ -294,32 +296,14 @@ internal fun LazyAssTopBarContent(
                         R.string.topbar_settings_cd
                     }
                 )
-                if (hasAvailableUpdateBadge) {
-                    BadgedBox(
-                        badge = {
-                            Badge(
-                                containerColor = PulseEmerald,
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .testTag("top_bar_settings_update_badge")
-                            )
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = settingsCd,
-                            tint = TextSecondaryDark,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = settingsCd,
-                        tint = TextSecondaryDark,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                CornerDotIcon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = settingsCd,
+                    tint = TextSecondaryDark,
+                    dotColor = if (hasAvailableUpdateBadge) PulseEmerald else null,
+                    dotSize = 8.dp,
+                    dotTestTag = "top_bar_settings_update_badge"
+                )
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -332,37 +316,58 @@ internal fun LazyAssTopBarContent(
 }
 
 @Composable
+private fun CornerDotIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tint: Color = LocalContentColor.current,
+    dotColor: Color?,
+    dotSize: Dp = 8.dp,
+    dotTestTag: String? = null
+) {
+    if (dotColor == null) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        return
+    }
+
+    Box(contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 2.dp, y = 2.dp)
+                .size(dotSize + 2.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+                .border(1.dp, PulseCardBg, CircleShape)
+                .let { base -> if (dotTestTag != null) base.testTag(dotTestTag) else base }
+        )
+    }
+}
+
+@Composable
 private fun NavTabIconWithBadge(
     tab: LazyAssNavTab,
     isSelected: Boolean,
     showDevicesBadge: Boolean
 ) {
-    val badgeColor = when (tab) {
-        LazyAssNavTab.PROFILES -> if (showDevicesBadge) PulseCyan else null
-        else -> null
-    }
-    val iconComposable: @Composable () -> Unit = {
-        Icon(
-            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-            contentDescription = stringResource(tab.titleRes),
-            modifier = Modifier.size(22.dp)
-        )
-    }
-
-    if (badgeColor != null) {
-        BadgedBox(
-            badge = {
-                Badge(
-                    containerColor = badgeColor,
-                    modifier = Modifier.size(7.dp)
-                )
-            }
-        ) {
-            iconComposable()
-        }
-    } else {
-        iconComposable()
-    }
+    val showDot = tab == LazyAssNavTab.PROFILES && showDevicesBadge
+    CornerDotIcon(
+        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+        contentDescription = stringResource(tab.titleRes),
+        dotColor = if (showDot) PulseCyan else null,
+        dotSize = 7.dp,
+        dotTestTag = if (showDot) "nav_tab_devices_badge" else null
+    )
 }
 
 @Composable

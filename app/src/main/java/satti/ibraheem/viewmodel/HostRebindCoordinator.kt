@@ -5,11 +5,12 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcDiscoveryRepository
 import satti.ibraheem.data.PcProfileDao
@@ -28,7 +30,6 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.network.CompanionStatusResult
 import satti.ibraheem.network.TofuCertStore
 import satti.ibraheem.util.AppLogger
-import java.util.concurrent.atomic.AtomicInteger
 
 internal class HostRebindCoordinator(
     private val context: Context?,
@@ -258,56 +259,54 @@ internal class HostRebindCoordinator(
         expectedFp: String?
     ): VerifiedMatch? {
         if (targets.isEmpty()) return null
-        val sharedProbeClient = systemRepo.createSubnetProbeClient(expectedFp)
-        val probeScopeJob = SupervisorJob()
-        val probeScope = CoroutineScope(Dispatchers.IO + probeScopeJob)
-        val semaphore = Semaphore(SUBNET_PROBE_CONCURRENCY)
-        val matchDeferred = CompletableDeferred<VerifiedMatch?>()
-        val remaining = AtomicInteger(targets.size)
+        return withContext(Dispatchers.IO) {
+            val sharedProbeClient = systemRepo.createSubnetProbeClient(expectedFp)
+            val semaphore = Semaphore(SUBNET_PROBE_CONCURRENCY)
+            val matchDeferred = CompletableDeferred<VerifiedMatch?>()
 
-        try {
-            for ((host, port) in targets) {
-                if (matchDeferred.isCompleted || !probeScope.isActive) {
-                    if (remaining.decrementAndGet() == 0) {
-                        matchDeferred.complete(null)
-                    }
-                    continue
-                }
-                probeScope.launch {
-                    try {
-                        semaphore.withPermit {
-                            if (matchDeferred.isCompleted || !isActive) return@withPermit
-                            val status = systemRepo.probeStatus(
-                                host = host,
-                                port = port,
-                                useHttps = profile.useHttps,
-                                authToken = profile.authToken,
-                                deviceId = devId,
-                                deviceName = devName,
-                                expectedServerFingerprint = expectedFp,
-                                probeClient = sharedProbeClient
-                            )
-                            if (isVerifiedCandidateMatch(profile, status)) {
-                                matchDeferred.complete(
-                                    VerifiedMatch(
+            coroutineScope {
+                val workerJob = launch {
+                    val childJobs = targets.map { (host, port) ->
+                        launch {
+                            try {
+                                semaphore.withPermit {
+                                    if (!isActive || matchDeferred.isCompleted) return@withPermit
+                                    val status = systemRepo.probeStatus(
                                         host = host,
                                         port = port,
-                                        status = status
+                                        useHttps = profile.useHttps,
+                                        authToken = profile.authToken,
+                                        deviceId = devId,
+                                        deviceName = devName,
+                                        expectedServerFingerprint = expectedFp,
+                                        probeClient = sharedProbeClient
                                     )
-                                )
+                                    if (isVerifiedCandidateMatch(profile, status)) {
+                                        matchDeferred.complete(
+                                            VerifiedMatch(
+                                                host = host,
+                                                port = port,
+                                                status = status
+                                            )
+                                        )
+                                    }
+                                }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
                             }
                         }
-                    } catch (_: Exception) {
-                    } finally {
-                        if (remaining.decrementAndGet() == 0 && !matchDeferred.isCompleted) {
-                            matchDeferred.complete(null)
-                        }
                     }
+                    childJobs.forEach { it.join() }
+                    matchDeferred.complete(null)
+                }
+
+                try {
+                    matchDeferred.await()
+                } finally {
+                    workerJob.cancel()
                 }
             }
-            return matchDeferred.await()
-        } finally {
-            probeScopeJob.cancel()
         }
     }
 

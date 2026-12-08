@@ -1,9 +1,8 @@
-# Localhost-only web dashboard HTML serving, CSRF-protected management API endpoints, and web SSE stream.
+# Localhost-only web management dashboard HTML, SSE stream, state polling, security, and client routes.
 import json
-import os
-import platform
 import queue
 import secrets
+import sys
 import threading
 import time
 
@@ -18,14 +17,17 @@ from server.auth import (
     revoke_client_by_id,
     set_client_role_by_id,
 )
+from server.autostart import get_autostart_status, set_autostart_enabled  # noqa: F401
 from server.config import (
     API_VERSION,
+    HOST_NAME,
     LOG_FILE,
     OS_NAME,
     SERVER_VERSION,
     broadcast_system_event,
     cli_args,
     get_active_clients,
+    get_clients_snapshot,
     load_clients_data,
     load_settings,
     logger,
@@ -36,25 +38,21 @@ from server.config import (
     subscribe_web,
     unsubscribe_web,
 )
-from server.autostart import get_autostart_status, set_autostart_enabled
 from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
 from server.network import detect_adapters, get_cert_sha256_fingerprint
-from server.system_controls import _dispatch_power_action, get_scheduled_power_state
+from server.routes_web_system import register_web_system_routes
+from server.routes_web_vlc import register_web_vlc_routes
+from server.system_controls import get_scheduled_power_state
 from server.tray import stop_active_tray
 from server.updates import update_checker
 from server.vlc import (
-    add_allowed_media_folder,
-    autoconfig_vlc_lua_http,
-    cancel_vlc_end_action,
+    autoconfig_vlc_lua_http,  # noqa: F401
     check_vlc_http_running,
     check_vlc_installed,
-    close_extra_vlc_windows,
-    focus_http_vlc_window,
     get_allowed_media_folders,
     get_vlc_end_action_state,
     get_vlc_instance_info,
-    pick_media_folder_dialog,
-    remove_allowed_media_folder,
+    pick_media_folder_dialog,  # noqa: F401
 )
 from server.web_helpers import (
     build_pairing_qr_payload,
@@ -63,6 +61,79 @@ from server.web_helpers import (
     perform_graceful_shutdown_impl,
     read_sanitized_log_tail,
 )
+
+_QR_CACHE_LOCK = threading.Lock()
+_QR_CACHE = {"key": None, "admin_qr": "", "guest_qr": ""}
+
+
+def _resolve_web_dep(attr_name, fallback):
+    mod = sys.modules.get(__name__)
+    return getattr(mod, attr_name, fallback) if mod is not None else fallback
+
+
+def _get_cached_pairing_qrs(
+    *,
+    server_id,
+    hostname_val,
+    active_ip,
+    subnet_prefix,
+    server_port,
+    vlc_port,
+    auth_token,
+    cert_fp,
+    ts_now,
+):
+    cache_key = (
+        server_id,
+        hostname_val,
+        active_ip,
+        subnet_prefix,
+        server_port,
+        vlc_port,
+        auth_token,
+        cert_fp,
+        ts_now,
+    )
+    with _QR_CACHE_LOCK:
+        if _QR_CACHE["key"] == cache_key:
+            return _QR_CACHE["admin_qr"], _QR_CACHE["guest_qr"]
+
+    admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, auth_token, cert_fp=cert_fp)
+    guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, auth_token, cert_fp=cert_fp)
+    admin_payload = build_pairing_qr_payload(
+        server_id=server_id,
+        hostname=hostname_val,
+        active_ip=active_ip,
+        subnet_prefix=subnet_prefix,
+        server_port=server_port,
+        vlc_port=vlc_port,
+        role="admin",
+        os_name=OS_NAME,
+        ts_now=ts_now,
+        sig=admin_sig,
+        cert_fp=cert_fp,
+    )
+    guest_payload = build_pairing_qr_payload(
+        server_id=server_id,
+        hostname=hostname_val,
+        active_ip=active_ip,
+        subnet_prefix=subnet_prefix,
+        server_port=server_port,
+        vlc_port=vlc_port,
+        role="guest",
+        os_name=OS_NAME,
+        ts_now=ts_now,
+        sig=guest_sig,
+        cert_fp=cert_fp,
+    )
+    admin_qr = json.dumps(admin_payload, separators=(",", ":"))
+    guest_qr = json.dumps(guest_payload, separators=(",", ":"))
+
+    with _QR_CACHE_LOCK:
+        _QR_CACHE["key"] = cache_key
+        _QR_CACHE["admin_qr"] = admin_qr
+        _QR_CACHE["guest_qr"] = guest_qr
+    return admin_qr, guest_qr
 
 
 def _read_sanitized_log_tail(tail_lines=150):
@@ -74,7 +145,7 @@ def _read_sanitized_log_tail(tail_lines=150):
             runtime_state.admin_pin,
         )
     return read_sanitized_log_tail(
-        LOG_FILE,
+        _resolve_web_dep("LOG_FILE", LOG_FILE),
         tail_lines=tail_lines,
         secrets_to_redact=secrets_to_redact,
     )
@@ -85,8 +156,8 @@ def perform_graceful_shutdown(reason="Web Management Dashboard", allow_hard_exit
     perform_graceful_shutdown_impl(
         reason=reason,
         allow_hard_exit=allow_hard_exit,
-        flush_cb=flush_client_persist_executor,
-        stop_tray_cb=stop_active_tray,
+        flush_cb=_resolve_web_dep("flush_client_persist_executor", flush_client_persist_executor),
+        stop_tray_cb=_resolve_web_dep("stop_active_tray", stop_active_tray),
         runtime_state_obj=runtime_state,
         logger_obj=logger,
     )
@@ -103,6 +174,8 @@ def schedule_graceful_shutdown(reason="Web Management Dashboard", delay_sec=0.35
 
 def register_web_routes(app):
     """Register localhost-only web management dashboard HTML, push SSE, and admin APIs."""
+    register_web_vlc_routes(app, _resolve_web_dep)
+    register_web_system_routes(app, _resolve_web_dep, schedule_graceful_shutdown, _read_sanitized_log_tail)
 
     @app.route("/favicon.ico", methods=["GET"])
     def favicon():
@@ -174,13 +247,13 @@ def register_web_routes(app):
 
     @app.route("/api/web/state", methods=["GET"])
     def api_web_state():
-        adapters = detect_adapters()
+        adapters = _resolve_web_dep("detect_adapters", detect_adapters)()
         st = load_settings()
         vlc_port, vlc_pass = runtime_state.get_vlc_config()
         vlc_inst = check_vlc_installed()
         vlc_run = check_vlc_http_running(vlc_port)
         vlc_diag = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=vlc_run)
-        cdata = load_clients_data()
+        cdata = get_clients_snapshot()
         net = runtime_state.get_network_snapshot()
 
         active_ip = net["active_ip"]
@@ -201,34 +274,17 @@ def register_web_routes(app):
             admin_pin = runtime_state.admin_pin
             server_id = runtime_state.server_id
 
-        admin_sig = compute_qr_hmac(active_ip, server_port, "admin", ts_now, auth_token, cert_fp=cert_fp)
-        guest_sig = compute_qr_hmac(active_ip, server_port, "guest", ts_now, auth_token, cert_fp=cert_fp)
-        hostname_val = platform.node() or "PC"
-        admin_payload = build_pairing_qr_payload(
+        hostname_val = HOST_NAME or "PC"
+        admin_qr, guest_qr = _get_cached_pairing_qrs(
             server_id=server_id,
-            hostname=hostname_val,
+            hostname_val=hostname_val,
             active_ip=active_ip,
             subnet_prefix=subnet_prefix,
             server_port=server_port,
             vlc_port=vlc_port,
-            role="admin",
-            os_name=OS_NAME,
-            ts_now=ts_now,
-            sig=admin_sig,
+            auth_token=auth_token,
             cert_fp=cert_fp,
-        )
-        guest_payload = build_pairing_qr_payload(
-            server_id=server_id,
-            hostname=hostname_val,
-            active_ip=active_ip,
-            subnet_prefix=subnet_prefix,
-            server_port=server_port,
-            vlc_port=vlc_port,
-            role="guest",
-            os_name=OS_NAME,
             ts_now=ts_now,
-            sig=guest_sig,
-            cert_fp=cert_fp,
         )
 
         resp = jsonify(
@@ -236,7 +292,7 @@ def register_web_routes(app):
                 "server_id": server_id,
                 "server_version": SERVER_VERSION,
                 "api_version": API_VERSION,
-                "hostname": platform.node(),
+                "hostname": HOST_NAME,
                 "os": OS_NAME,
                 "port": server_port,
                 "active_ip": active_ip,
@@ -259,8 +315,8 @@ def register_web_routes(app):
                 "admin_pin": admin_pin,
                 "auth_token": auth_token,
                 "guest_vlc_only": is_guest_vlc_only(),
-                "admin_qr": json.dumps(admin_payload, separators=(",", ":")),
-                "guest_qr": json.dumps(guest_payload, separators=(",", ":")),
+                "admin_qr": admin_qr,
+                "guest_qr": guest_qr,
                 "clients": _serialize_clients(cdata.get("devices", {})),
                 "active_clients_count": len(get_active_clients()),
                 "autostart": get_autostart_status(),
@@ -278,7 +334,8 @@ def register_web_routes(app):
     def api_web_adapter():
         data = request.get_json(silent=True) or {}
         chosen_ip = str(data.get("ip", "")).strip()
-        matched = next((ad for ad in detect_adapters(force=True) if ad["ip"] == chosen_ip), None)
+        detect_fn = _resolve_web_dep("detect_adapters", detect_adapters)
+        matched = next((ad for ad in detect_fn(force=True) if ad["ip"] == chosen_ip), None)
         if matched:
             runtime_state.set_adapter(matched)
             st = load_settings()
@@ -370,218 +427,9 @@ def register_web_routes(app):
         logger.info("[Security] Guest VLC-Only policy set to %s via Web Dashboard.", enabled)
         return jsonify({"status": "ok", "guest_vlc_only": enabled, "state_version": ver})
 
-    @app.route("/api/web/vlc/skip", methods=["POST"])
-    def api_web_vlc_skip():
-        st = load_settings()
-        st["vlc_skipped"] = True
-        save_settings(st)
-        notify_web_subscribers("vlc_changed", {"skipped": True})
-        return jsonify({"status": "ok", "vlc_skipped": True})
-
-    @app.route("/api/web/vlc/config", methods=["POST"])
-    def api_web_vlc_config():
-        data = request.get_json(silent=True) or {}
-        cur_port, cur_pass = runtime_state.get_vlc_config()
-        v_port = max(1, min(65535, int(data.get("port", cur_port))))
-        v_pwd = str(data.get("password", cur_pass)).strip()
-        runtime_state.set_vlc_config(v_port, v_pwd)
-        st = load_settings()
-        st["vlc_port"] = v_port
-        st["vlc_password"] = v_pwd
-        st["vlc_skipped"] = False
-        save_settings(st)
-        notify_web_subscribers("vlc_changed", {"port": v_port})
-        return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
-
-    @app.route("/api/web/vlc/autoconfig", methods=["POST"])
-    def api_web_vlc_autoconfig():
-        try:
-            data = request.get_json(silent=True) or {}
-            cur_port, _ = runtime_state.get_vlc_config()
-            port = int(data.get("port", cur_port or 8080))
-            pwd, v_port, v_path, v_running = autoconfig_vlc_lua_http(port=port)
-            msg = "VLC Lua HTTP successfully configured."
-            if v_running:
-                msg += " Note: VLC is currently running. Please restart VLC for new settings to take effect."
-            logger.info("[VLC Autoconfig] VLC Lua HTTP configured on port %s (running=%s).", v_port, v_running)
-            notify_web_subscribers("vlc_changed", {"port": v_port})
-            return jsonify(
-                {
-                    "status": "ok",
-                    "password": pwd,
-                    "port": v_port,
-                    "vlcrc_path": v_path,
-                    "vlc_running": v_running,
-                    "message": msg,
-                }
-            )
-        except Exception as e:
-            return jsonify({"error": f"Failed to configure VLC: {e}"}), 500
-
     @app.route("/api/web/dismiss-ip-alert", methods=["POST"])
     def api_web_dismiss_ip():
         with runtime_state._lock:
             runtime_state.ip_changed = False
         notify_web_subscribers("ip_alert_dismissed")
         return jsonify({"status": "ok"})
-
-    @app.route("/api/web/autostart", methods=["POST"])
-    def api_web_autostart():
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict) or "enabled" not in data:
-            return jsonify({"error": "Missing 'enabled' boolean field"}), 400
-        try:
-            res = set_autostart_enabled(bool(data.get("enabled")))
-            return jsonify({"status": "ok", "autostart": res})
-        except Exception as e:
-            return jsonify({"error": str(e)}), 400
-
-    @app.route("/api/web/vlc/end-action/cancel", methods=["POST"])
-    def api_web_cancel_vlc_end_action():
-        snap = cancel_vlc_end_action(source_device_id="web_dashboard")
-        return jsonify({"status": "cancelled", "vlc_end_action": snap})
-
-    @app.route("/api/web/power/cancel", methods=["POST"])
-    def api_web_cancel_power_timer():
-        res = _dispatch_power_action("cancel", source_device_id="web_dashboard")
-        return jsonify(
-            {
-                "status": "cancelled",
-                "scheduled_power": get_scheduled_power_state(),
-                "state_version": res.get("state_version"),
-            }
-        )
-
-    def _handle_vlc_folder_mutation(mutator_fn):
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict):
-            data = {}
-        try:
-            folders = mutator_fn(data.get("path", ""))
-            return jsonify({"status": "ok", "vlc_media_folders": folders})
-        except ValueError as ve:
-            return jsonify({"error": str(ve)}), 400
-        except Exception as exc:
-            return jsonify({"error": str(exc)}), 500
-
-    @app.route("/api/web/vlc/folders/add", methods=["POST"])
-    def api_web_vlc_folders_add():
-        return _handle_vlc_folder_mutation(add_allowed_media_folder)
-
-    @app.route("/api/web/vlc/folders/pick", methods=["POST"])
-    def api_web_vlc_folders_pick():
-        try:
-            chosen = pick_media_folder_dialog()
-            if not chosen:
-                return jsonify(
-                    {
-                        "status": "cancelled",
-                        "cancelled": True,
-                        "vlc_media_folders": get_allowed_media_folders(),
-                    }
-                )
-            folders = add_allowed_media_folder(chosen)
-            return jsonify(
-                {
-                    "status": "ok",
-                    "cancelled": False,
-                    "path": chosen,
-                    "vlc_media_folders": folders,
-                }
-            )
-        except RuntimeError as exc:
-            return jsonify({"error": str(exc), "picker_unavailable": True}), 501
-        except ValueError as ve:
-            return jsonify({"error": str(ve)}), 400
-        except Exception as exc:
-            return jsonify({"error": str(exc)}), 500
-
-    @app.route("/api/web/vlc/folders/remove", methods=["POST"])
-    def api_web_vlc_folders_remove():
-        return _handle_vlc_folder_mutation(remove_allowed_media_folder)
-
-    @app.route("/api/web/vlc/focus-http", methods=["POST"])
-    def api_web_vlc_focus_http():
-        res = focus_http_vlc_window()
-        if not res.get("focused") and res.get("vlc_instance_count", 0) == 0:
-            return jsonify({"error": "No running VLC window found.", **res}), 404
-        return jsonify({"status": "ok", **res})
-
-    @app.route("/api/web/vlc/close-extra", methods=["POST"])
-    def api_web_vlc_close_extra():
-        try:
-            res = close_extra_vlc_windows()
-            return jsonify({"status": "ok", **res})
-        except ValueError as ve:
-            return jsonify({"error": str(ve)}), 409
-
-    @app.route("/api/web/logs", methods=["GET"])
-    def api_web_logs():
-        raw_tail = request.args.get("tail", "150")
-        try:
-            tail = int(raw_tail)
-        except (TypeError, ValueError):
-            tail = 150
-        lines = _read_sanitized_log_tail(tail_lines=tail)
-        if request.args.get("download") == "1":
-            body = "\n".join(lines) + ("\n" if lines else "")
-            return Response(
-                body,
-                status=200,
-                mimetype="text/plain; charset=utf-8",
-                headers={
-                    "Content-Disposition": 'attachment; filename="lazy_assistant_server.log"',
-                    "Cache-Control": "no-store",
-                },
-            )
-        return jsonify(
-            {
-                "lines": lines,
-                "total_returned": len(lines),
-                "log_file": os.path.basename(LOG_FILE) if LOG_FILE else "",
-                "log_dir": os.path.dirname(LOG_FILE) if LOG_FILE else "",
-            }
-        )
-
-    @app.route("/api/web/updates/check", methods=["POST"])
-    def api_web_updates_check():
-        snap = update_checker.check_for_updates(force=True)
-        return jsonify({"status": "ok", "updates": snap})
-
-    @app.route("/api/web/updates/config", methods=["POST"])
-    def api_web_updates_config():
-        data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict):
-            return jsonify({"error": "Invalid JSON object"}), 400
-        try:
-            snap = update_checker.configure(
-                channel=data.get("channel"),
-                policy=data.get("policy"),
-                manifest_url=data.get("manifest_url"),
-                public_key=data.get("public_key"),
-            )
-            return jsonify({"status": "ok", "updates": snap})
-        except ValueError as ve:
-            return jsonify({"error": str(ve)}), 400
-
-    @app.route("/api/web/updates/install", methods=["POST"])
-    def api_web_updates_install():
-        try:
-            res = update_checker.download_and_install_update(
-                shutdown_cb=lambda: schedule_graceful_shutdown(
-                    reason="Applying Verified Update",
-                    delay_sec=0.45,
-                )
-            )
-            return jsonify(res)
-        except ValueError as ve:
-            return jsonify({"error": str(ve)}), 400
-        except RuntimeError as re_err:
-            return jsonify({"error": str(re_err)}), 409
-        except Exception as exc:
-            return jsonify({"error": f"Update installation failed: {exc}"}), 500
-
-    @app.route("/api/web/shutdown", methods=["POST"])
-    def api_web_shutdown():
-        schedule_graceful_shutdown(reason="Web Management Dashboard", delay_sec=0.35)
-        return jsonify({"status": "shutting_down", "message": "Server is shutting down safely."})

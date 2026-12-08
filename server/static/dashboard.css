@@ -425,3 +425,24 @@ details.logs-details[open] .logs-chevron { transform: rotate(90deg); color: var(
 .modal-message { font-size: 13.5px; color: var(--text-sub); line-height: 1.55; margin-bottom: 16px; }
 .modal-input-wrap { margin-bottom: 16px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Extracted utility classes */
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.table-empty-cell { text-align: center; color: var(--text-muted); }
+.media-folder-empty { font-size: 12px; color: var(--text-muted); }
+.media-folder-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+}
+.media-folder-path {
+  font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+}
+.shutdown-screen {
+  display: flex; align-items: center; justify-content: center; height: 100vh;
+  background: var(--bg); color: #f8fafc; font-family: sans-serif; text-align: center; padding: 24px;
+}
+.shutdown-title { margin-bottom: 8px; }
+.shutdown-subtitle { color: var(--text-sub); font-size: 14px; }
+

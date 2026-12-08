@@ -5,7 +5,9 @@ import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -40,6 +42,8 @@ import satti.ibraheem.network.AppUpdateInfo
 import satti.ibraheem.network.AppUpdateRepository
 import satti.ibraheem.ui.actions.DashboardActions
 import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.components.LazyAssBottomNav
+import satti.ibraheem.ui.components.LazyAssNavTab
 import satti.ibraheem.ui.components.LazyAssTopBar
 import satti.ibraheem.ui.components.SettingsDialog
 import satti.ibraheem.ui.screens.DashboardScreen
@@ -449,8 +453,39 @@ class AppUpdateFeatureTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("top_bar_settings_update_badge", useUnmergedTree = true)
-            .assertIsDisplayed()
+        val settingsButtonBounds = composeRule.onNodeWithTag("top_bar_settings_button")
+            .getBoundsInRoot()
+        val settingsBadgeNode = composeRule.onNodeWithTag("top_bar_settings_update_badge", useUnmergedTree = true)
+        settingsBadgeNode.assertIsDisplayed()
+        val settingsBadgeBounds = settingsBadgeNode.getBoundsInRoot()
+        assertTrue(settingsBadgeBounds.left >= settingsButtonBounds.left + (settingsButtonBounds.right - settingsButtonBounds.left) / 2f)
+        assertTrue(settingsBadgeBounds.top >= settingsButtonBounds.top + (settingsButtonBounds.bottom - settingsButtonBounds.top) / 2f)
+    }
+
+    @Test
+    fun bottomNavDevicesBadge_rendersInBottomRightCornerOfDevicesIcon() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        composeRule.setContent {
+            LazyAssTheme {
+                LazyAssBottomNav(
+                    currentTab = LazyAssNavTab.DASHBOARD,
+                    showDevicesBadge = true,
+                    onSelectTab = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val iconBounds = composeRule.onNodeWithContentDescription(
+            context.getString(R.string.nav_devices),
+            useUnmergedTree = true
+        ).getBoundsInRoot()
+        val badgeNode = composeRule.onNodeWithTag("nav_tab_devices_badge", useUnmergedTree = true)
+        badgeNode.assertIsDisplayed()
+        val badgeBounds = badgeNode.getBoundsInRoot()
+
+        assertTrue(badgeBounds.left >= iconBounds.left + (iconBounds.right - iconBounds.left) / 2f)
+        assertTrue(badgeBounds.top >= iconBounds.top + (iconBounds.bottom - iconBounds.top) / 2f)
     }
 
     @Test

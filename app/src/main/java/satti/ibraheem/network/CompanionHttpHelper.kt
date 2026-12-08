@@ -120,12 +120,18 @@ internal object CompanionHttpHelper {
         badGatewayMessage: String = "Upstream service unavailable"
     ): String = extractErrorDetails(response, badGatewayMessage).first
 
+    private const val MAX_ERROR_BODY_BYTES = 65_536L
+
     fun extractErrorDetails(
         response: Response,
         badGatewayMessage: String = "Upstream service unavailable"
     ): Pair<String, String?> {
         val rawBody = try {
-            response.body?.string()
+            response.body?.source()?.let { src ->
+                src.request(MAX_ERROR_BODY_BYTES)
+                val bytesToRead = minOf(src.buffer.size, MAX_ERROR_BODY_BYTES)
+                if (bytesToRead > 0L) src.readUtf8(bytesToRead) else ""
+            }
         } catch (_: Exception) {
             null
         }
@@ -168,13 +174,15 @@ internal object CompanionHttpHelper {
         override val cause: Throwable? = null
     ) : Exception(message, cause)
 
-    inline fun <T> executeGet(
+    inline fun <T> executeRequest(
         client: OkHttpClient,
         host: String,
         port: Int,
         useHttps: Boolean,
+        method: String,
         path: String,
         queryParams: Map<String, String> = emptyMap(),
+        jsonBody: String? = null,
         authToken: String = "",
         deviceId: String = "",
         deviceName: String = "",
@@ -184,12 +192,17 @@ internal object CompanionHttpHelper {
         val url = buildUrlWithQuery(host, port, useHttps, path, queryParams)
             ?: return Result.failure(IllegalArgumentException("Invalid host or URL"))
         val reqBuilder = Request.Builder().url(url)
+        val bodyStr = jsonBody.orEmpty()
+        if (jsonBody != null) {
+            reqBuilder.method(method, bodyStr.toRequestBody(JSON_MEDIA_TYPE))
+        }
 
         val canonicalPath = CryptoUtil.canonicalPathWithQuery(path, queryParams)
         applySecurityHeaders(
             builder = reqBuilder,
-            method = "GET",
+            method = method,
             path = canonicalPath,
+            bodyString = bodyStr,
             authToken = authToken,
             deviceId = deviceId,
             deviceName = deviceName
@@ -222,6 +235,34 @@ internal object CompanionHttpHelper {
         }
     }
 
+    inline fun <T> executeGet(
+        client: OkHttpClient,
+        host: String,
+        port: Int,
+        useHttps: Boolean,
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        authToken: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        badGatewayMessage: String = "Upstream service unavailable",
+        onSuccess: (Response, Long) -> T
+    ): Result<T> = executeRequest(
+        client = client,
+        host = host,
+        port = port,
+        useHttps = useHttps,
+        method = "GET",
+        path = path,
+        queryParams = queryParams,
+        jsonBody = null,
+        authToken = authToken,
+        deviceId = deviceId,
+        deviceName = deviceName,
+        badGatewayMessage = badGatewayMessage,
+        onSuccess = onSuccess
+    )
+
     inline fun <T> executePost(
         client: OkHttpClient,
         host: String,
@@ -233,46 +274,19 @@ internal object CompanionHttpHelper {
         deviceId: String = "",
         deviceName: String = "",
         onSuccess: (Response) -> T
-    ): Result<T> {
-        val url = "${buildBaseUrl(host, port, useHttps)}$path"
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
-
-        applySecurityHeaders(
-            builder = reqBuilder,
-            method = "POST",
-            path = path,
-            bodyString = jsonBody,
-            authToken = authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        )
-
-        return try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
-                if (response.isSuccessful) {
-                    Result.success(onSuccess(response))
-                } else {
-                    val (errMsg, rawBody) = extractErrorDetails(response)
-                    Result.failure(
-                        HttpResponseException(
-                            code = response.code,
-                            message = errMsg,
-                            rawBody = rawBody
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Result.failure(
-                ConnectionRequestException(
-                    message = formatConnectionException(e, host),
-                    cause = e
-                )
-            )
-        }
-    }
+    ): Result<T> = executeRequest(
+        client = client,
+        host = host,
+        port = port,
+        useHttps = useHttps,
+        method = "POST",
+        path = path,
+        jsonBody = jsonBody,
+        authToken = authToken,
+        deviceId = deviceId,
+        deviceName = deviceName,
+        onSuccess = { resp, _ -> onSuccess(resp) }
+    )
 
     fun <T> streamSse(
         sseClient: OkHttpClient,
@@ -283,7 +297,11 @@ internal object CompanionHttpHelper {
         parseData: (String) -> T?,
         onFailure: ((String) -> T?)? = null
     ): Flow<T> = flow {
-        val url = "${buildBaseUrl(profile.host, profile.agentPort, profile.useHttps)}$path"
+        val url = buildUrlWithQuery(profile.host, profile.agentPort, profile.useHttps, path)
+        if (url == null) {
+            onFailure?.invoke("Invalid host or URL")?.let { emit(it) }
+            return@flow
+        }
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Accept", "text/event-stream")
@@ -323,7 +341,6 @@ internal object CompanionHttpHelper {
             val source = response.body?.source() ?: return@flow
             while (currentCoroutineContext().isActive) {
                 val line = try {
-                    if (source.exhausted()) break
                     source.readUtf8Line() ?: break
                 } catch (_: Exception) {
                     break

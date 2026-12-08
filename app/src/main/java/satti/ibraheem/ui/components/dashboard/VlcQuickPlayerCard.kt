@@ -29,6 +29,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,9 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
 
+private val QuickCardShape = RoundedCornerShape(16.dp)
+private val QuickProgressClip = RoundedCornerShape(3.dp)
+
 @Composable
 fun VlcQuickPlayerCard(
     state: LazyAssUiState,
@@ -64,207 +68,244 @@ fun VlcQuickPlayerCard(
 ) {
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
+    val amber = PulseAmber
+    val borderColor = PulseBorder
+    val cardBorderBrush = remember(amber, borderColor) {
+        Brush.verticalGradient(listOf(amber.copy(alpha = 0.4f), borderColor))
+    }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vlc_quick_player_card"),
-        shape = RoundedCornerShape(16.dp),
+        shape = QuickCardShape,
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = Brush.verticalGradient(
-                listOf(
-                    PulseAmber.copy(alpha = 0.4f),
-                    PulseBorder
-                )
-            )
-        )
+        border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            // Track header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Animated spinning disk or orange VLC cone indicator
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        PulseAmber,
-                                        Color(0xFFD97706),
-                                        PulseCardBgElevated
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = vlc.title.ifBlank { stringResource(R.string.vlc_quick_no_media) },
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimaryDark
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = when {
-                                vlc.artist.isNotBlank() -> vlc.artist
-                                vlc.album.isNotBlank() -> vlc.album
-                                else -> stringResource(R.string.vlc_player_name)
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onOpenFullVlc,
-                    modifier = Modifier.testTag("open_full_vlc_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = stringResource(R.string.vlc_quick_open_full_cd),
-                        tint = PulseAmber
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Progress bar
-            LinearProgressIndicator(
-                progress = { vlc.positionPercent.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = PulseAmber,
-                trackColor = PulseCardBgElevated
+            VlcQuickHeader(
+                title = vlc.title,
+                artist = vlc.artist,
+                album = vlc.album,
+                isPlaying = isPlaying,
+                onOpenFullVlc = onOpenFullVlc
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${vlc.formattedTime} / ${vlc.formattedLength}",
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
-                )
-                Text(
-                    text = stringResource(
-                        if (vlc.volumePercent > 100) R.string.vlc_quick_vol_boost else R.string.vlc_quick_vol,
-                        vlc.volumePercent
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (vlc.volumePercent > 100) PulseRose else PulseAmber,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-            }
+            VlcQuickProgressSection(
+                positionPercent = vlc.positionPercent,
+                formattedTime = vlc.formattedTime,
+                formattedLength = vlc.formattedLength,
+                volumePercent = vlc.volumePercent
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Media control buttons row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Previous
-                IconButton(
-                    onClick = onPrevious,
-                    modifier = Modifier.testTag("vlc_previous_button")
-                ) {
-                    Icon(
-                        Icons.Default.SkipPrevious,
-                        contentDescription = stringResource(R.string.media_prev_cd),
-                        tint = TextPrimaryDark
-                    )
-                }
+            VlcQuickTransportRow(
+                isPlaying = isPlaying,
+                seekSeconds = state.vlcSeekSeconds,
+                onPrevious = onPrevious,
+                onSeekDelta = onSeekDelta,
+                onTogglePlayPause = onTogglePlayPause,
+                onNext = onNext
+            )
+        }
+    }
+}
 
-                // Jump -vlcSeekSeconds
-                IconButton(
-                    onClick = { onSeekDelta(-state.vlcSeekSeconds) },
-                    modifier = Modifier.testTag("vlc_jump_back_button")
-                ) {
-                    SeekJumpIcon(
-                        seconds = state.vlcSeekSeconds,
-                        isForward = false,
-                        tint = TextSecondaryDark,
-                        size = 28.dp
-                    )
-                }
-
-                // Play / Pause Main Button
-                Button(
-                    onClick = onTogglePlayPause,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseAmber,
-                        contentColor = Color.Black
-                    ),
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier
-                        .size(54.dp)
-                        .testTag("vlc_play_pause_button")
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = stringResource(if (isPlaying) R.string.vlc_pause else R.string.vlc_play),
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                // Jump +vlcSeekSeconds
-                IconButton(
-                    onClick = { onSeekDelta(state.vlcSeekSeconds) },
-                    modifier = Modifier.testTag("vlc_jump_forward_button")
-                ) {
-                    SeekJumpIcon(
-                        seconds = state.vlcSeekSeconds,
-                        isForward = true,
-                        tint = TextSecondaryDark,
-                        size = 28.dp
-                    )
-                }
-
-                // Next
-                IconButton(
-                    onClick = onNext,
-                    modifier = Modifier.testTag("vlc_next_button")
-                ) {
-                    Icon(
-                        Icons.Default.SkipNext,
-                        contentDescription = stringResource(R.string.media_next_cd),
-                        tint = TextPrimaryDark
-                    )
-                }
+@Composable
+private fun VlcQuickHeader(
+    title: String,
+    artist: String,
+    album: String,
+    isPlaying: Boolean,
+    onOpenFullVlc: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            val amber = PulseAmber
+            val cardElevated = PulseCardBgElevated
+            val discGradient = remember(amber, cardElevated) {
+                Brush.radialGradient(listOf(amber, Color(0xFFD97706), cardElevated))
             }
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(discGradient),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title.ifBlank { stringResource(R.string.vlc_quick_no_media) },
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when {
+                        artist.isNotBlank() -> artist
+                        album.isNotBlank() -> album
+                        else -> stringResource(R.string.vlc_player_name)
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onOpenFullVlc,
+            modifier = Modifier.testTag("open_full_vlc_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = stringResource(R.string.vlc_quick_open_full_cd),
+                tint = PulseAmber
+            )
+        }
+    }
+}
+
+@Composable
+private fun VlcQuickProgressSection(
+    positionPercent: Float,
+    formattedTime: String,
+    formattedLength: String,
+    volumePercent: Int
+) {
+    LinearProgressIndicator(
+        progress = { positionPercent.coerceIn(0f, 1f) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(5.dp)
+            .clip(QuickProgressClip),
+        color = PulseAmber,
+        trackColor = PulseCardBgElevated
+    )
+
+    Spacer(modifier = Modifier.height(6.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$formattedTime / $formattedLength",
+            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+        )
+        Text(
+            text = stringResource(
+                if (volumePercent > 100) R.string.vlc_quick_vol_boost else R.string.vlc_quick_vol,
+                volumePercent
+            ),
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = if (volumePercent > 100) PulseRose else PulseAmber,
+                fontWeight = FontWeight.Bold
+            )
+        )
+    }
+}
+
+@Composable
+private fun VlcQuickTransportRow(
+    isPlaying: Boolean,
+    seekSeconds: Int,
+    onPrevious: () -> Unit,
+    onSeekDelta: (Int) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onPrevious,
+            modifier = Modifier.testTag("vlc_previous_button")
+        ) {
+            Icon(
+                Icons.Default.SkipPrevious,
+                contentDescription = stringResource(R.string.media_prev_cd),
+                tint = TextPrimaryDark
+            )
+        }
+
+        IconButton(
+            onClick = { onSeekDelta(-seekSeconds) },
+            modifier = Modifier.testTag("vlc_jump_back_button")
+        ) {
+            SeekJumpIcon(
+                seconds = seekSeconds,
+                isForward = false,
+                tint = TextSecondaryDark,
+                size = 28.dp
+            )
+        }
+
+        Button(
+            onClick = onTogglePlayPause,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = PulseAmber,
+                contentColor = Color.Black
+            ),
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier
+                .size(54.dp)
+                .testTag("vlc_play_pause_button")
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = stringResource(if (isPlaying) R.string.vlc_pause else R.string.vlc_play),
+                modifier = Modifier.size(30.dp)
+            )
+        }
+
+        IconButton(
+            onClick = { onSeekDelta(seekSeconds) },
+            modifier = Modifier.testTag("vlc_jump_forward_button")
+        ) {
+            SeekJumpIcon(
+                seconds = seekSeconds,
+                isForward = true,
+                tint = TextSecondaryDark,
+                size = 28.dp
+            )
+        }
+
+        IconButton(
+            onClick = onNext,
+            modifier = Modifier.testTag("vlc_next_button")
+        ) {
+            Icon(
+                Icons.Default.SkipNext,
+                contentDescription = stringResource(R.string.media_next_cd),
+                tint = TextPrimaryDark
+            )
         }
     }
 }

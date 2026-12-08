@@ -10,6 +10,8 @@ import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.Arrays
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
@@ -25,8 +27,27 @@ import javax.net.ssl.X509TrustManager
 object TofuCertStore {
     private const val PREFS_NAME = "lazyass_tofu_certs"
     private const val SERVER_PIN_PREFIX = "server_id:"
+    private const val CERT_CACHE_MAX_ENTRIES = 16
     private val memoryPins = ConcurrentHashMap<String, String>()
     private val serverPins = ConcurrentHashMap<String, String>()
+
+    private class CertBytesKey(val bytes: ByteArray) {
+        private val cachedHash: Int = Arrays.hashCode(bytes)
+        override fun hashCode(): Int = cachedHash
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is CertBytesKey && Arrays.equals(bytes, other.bytes))
+    }
+
+    private val certFingerprintCache: MutableMap<CertBytesKey, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<CertBytesKey, String>(CERT_CACHE_MAX_ENTRIES, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CertBytesKey, String>?): Boolean =
+                size > CERT_CACHE_MAX_ENTRIES
+        }
+    )
+
+    private val sha256ThreadLocal = ThreadLocal.withInitial {
+        MessageDigest.getInstance("SHA-256")
+    }
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -43,6 +64,7 @@ object TofuCertStore {
                     if (boundAppContextRef != null) {
                         memoryPins.clear()
                         serverPins.clear()
+                        certFingerprintCache.clear()
                     }
                     p.all.forEach { (key, fp) ->
                         if (fp is String && fp.isNotBlank()) {
@@ -63,7 +85,11 @@ object TofuCertStore {
         }
     }
 
-    fun sha256Fingerprint(cert: X509Certificate): String = sha256Hex(cert.encoded)
+    fun sha256Fingerprint(cert: X509Certificate): String {
+        val encoded = cert.encoded
+        val key = CertBytesKey(encoded)
+        return certFingerprintCache[key] ?: sha256Hex(encoded).also { certFingerprintCache[key] = it }
+    }
 
     fun getPinnedFingerprint(host: String): String? = memoryPins[host]
 
@@ -71,7 +97,7 @@ object TofuCertStore {
         if (serverId.isBlank()) null else serverPins[serverId]
 
     fun verifyOrPin(host: String, cert: X509Certificate): Boolean {
-        val fingerprint = sha256Hex(cert.encoded)
+        val fingerprint = sha256Fingerprint(cert)
         val existing = memoryPins.putIfAbsent(host, fingerprint)
         return if (existing == null) {
             prefs?.edit { putString(host, fingerprint) }
@@ -128,13 +154,15 @@ object TofuCertStore {
     fun clearAll() {
         memoryPins.clear()
         serverPins.clear()
+        certFingerprintCache.clear()
         prefs?.edit { clear() }
     }
 
     private val hexChars = "0123456789abcdef".toCharArray()
 
     private fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val md = sha256ThreadLocal.get() ?: MessageDigest.getInstance("SHA-256")
+        val digest = md.digest(bytes)
         val out = CharArray(digest.size * 2)
         for (i in digest.indices) {
             val v = digest[i].toInt() and 0xFF

@@ -83,13 +83,13 @@ function toggleTokenVisibility() {
 function showShutdownCompletedScreen() {
   document.body.textContent = '';
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100vh;background:#060b14;color:#f8fafc;font-family:sans-serif;text-align:center;padding:24px;';
+  wrap.className = 'shutdown-screen';
   const box = document.createElement('div');
   const h2 = document.createElement('h2');
-  h2.style.marginBottom = '8px';
+  h2.className = 'shutdown-title';
   h2.textContent = 'Server shut down safely';
   const p = document.createElement('p');
-  p.style.cssText = 'color:#94a3b8;font-size:14px;';
+  p.className = 'shutdown-subtitle';
   p.textContent = 'You may close this browser tab.';
   box.append(h2, p);
   wrap.appendChild(box);

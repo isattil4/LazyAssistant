@@ -163,7 +163,7 @@ internal class VlcSimulationController(
         applyPlaylist(list.map { it.copy(isCurrent = it.id == itemId) })
 
         val curr = currentStatus()
-        val newStatus = buildStatusForPlaylistItem(target, curr)
+        val newStatus = VlcSimulationPresets.buildStatusForPlaylistItem(target, curr)
         applyStatus(newStatus)
         refreshTicker()
         refreshMediaNotification()
@@ -219,7 +219,8 @@ internal class VlcSimulationController(
         )
 
         val newId = (nextPlaylistId++).toString()
-        val duration = if (AUDIO_EXTS.any { targetUri.lowercase().endsWith(it) }) 245L else 360L
+        val isAudio = VlcSimulationPresets.isAudioUri(targetUri, label)
+        val duration = if (isAudio) 245L else 360L
         val existingPlaylist = currentPlaylist()
 
         if (enqueue) {
@@ -249,8 +250,13 @@ internal class VlcSimulationController(
         applyBrowseResult(currentBrowse().copy(recent = recentItems))
 
         val curr = currentStatus()
-        val openedStatus = buildStatusForUri(label = label, uri = targetUri, durationSeconds = duration, curr = curr)
-        sampleMode = if (openedStatus.subtitleTracks.isEmpty() && AUDIO_EXTS.any { targetUri.lowercase().endsWith(it) }) {
+        val openedStatus = VlcSimulationPresets.buildStatusForUri(
+            label = label,
+            uri = targetUri,
+            durationSeconds = duration,
+            curr = curr
+        )
+        sampleMode = if (openedStatus.subtitleTracks.isEmpty() && isAudio) {
             DemoVlcSampleMode.AUDIO
         } else {
             DemoVlcSampleMode.VIDEO
@@ -402,79 +408,5 @@ internal class VlcSimulationController(
         )
         refreshTicker()
         clearNotification()
-    }
-
-    private fun buildStatusForPlaylistItem(item: VlcPlaylistItem, curr: VlcStatus): VlcStatus {
-        return when (item.id) {
-            "1" -> DemoSimulationDefaults.videoDemoStatus(
-                preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate,
-                preserveShuffle = curr.shuffleEnabled,
-                preserveRepeat = curr.repeatEnabled,
-                preserveLoop = curr.loopEnabled
-            ).copy(timeSeconds = 0, positionPercent = 0f, endAction = curr.endAction)
-            "2" -> DemoSimulationDefaults.audioDemoStatus(
-                preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate,
-                preserveShuffle = curr.shuffleEnabled,
-                preserveRepeat = curr.repeatEnabled,
-                preserveLoop = curr.loopEnabled
-            ).copy(timeSeconds = 0, positionPercent = 0f, endAction = curr.endAction)
-            "3" -> DemoSimulationDefaults.secondaryVideoDemoStatus(
-                preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate,
-                preserveShuffle = curr.shuffleEnabled,
-                preserveRepeat = curr.repeatEnabled,
-                preserveLoop = curr.loopEnabled
-            ).copy(endAction = curr.endAction)
-            else -> buildStatusForUri(
-                label = item.name,
-                uri = item.uri.ifBlank { item.name },
-                durationSeconds = item.durationSeconds.coerceAtLeast(180L),
-                curr = curr
-            )
-        }
-    }
-
-    private fun buildStatusForUri(
-        label: String,
-        uri: String,
-        durationSeconds: Long,
-        curr: VlcStatus
-    ): VlcStatus {
-        val isAudio = AUDIO_EXTS.any { uri.lowercase().endsWith(it) || label.lowercase().endsWith(it) }
-        val subtitles = if (isAudio) {
-            emptyList()
-        } else {
-            listOf(
-                VlcTrackInfo(id = 3, name = "English (CC)", isSelected = true, language = "English", codec = "subt")
-            )
-        }
-        return curr.copy(
-            isConnected = true,
-            latencyMs = 10L,
-            state = PlaybackState.PLAYING,
-            title = label,
-            artist = if (isAudio) "Demo Artist" else "Demo Workstation",
-            album = if (isAudio) "Demo Audio Collection" else "",
-            filename = uri,
-            timeSeconds = 0,
-            lengthSeconds = durationSeconds,
-            positionPercent = 0f,
-            audioTracks = listOf(
-                VlcTrackInfo(id = 1, name = if (isAudio) "Lossless Stereo" else "English - 5.1", isSelected = true, language = "English", codec = if (isAudio) "flac" else "aac")
-            ),
-            subtitleTracks = subtitles,
-            currentAudioTrackId = 1,
-            currentSubtitleTrackId = if (isAudio) -1 else 3,
-            hasReportedAudioTrack = true,
-            hasReportedSubtitleTrack = !isAudio,
-            activeExternalSubtitle = "",
-            vlcInstalled = true
-        )
-    }
-
-    private companion object {
-        val AUDIO_EXTS = listOf(".flac", ".mp3", ".wav", ".aac", ".ogg", ".m4a", ".opus")
     }
 }
