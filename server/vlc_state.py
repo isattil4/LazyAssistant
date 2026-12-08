@@ -24,7 +24,7 @@ from server.vlc_pool import (  # noqa: F401
 
 _vlc_runtime_lock = threading.Lock()
 _vlc_runtime_state = {}
-_CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
+_CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1")
 _STREAM_KEY_RE = re.compile(r"^stream\s*(\d+)$", re.IGNORECASE)
 
 

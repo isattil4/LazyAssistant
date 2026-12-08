@@ -1010,6 +1010,13 @@ class VlcPlaybackSyncTest {
         playbackRepo.resetCrop()
         awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "crop_reset" } }
         assertEquals("Default", playbackRepo.vlcStatus.value.cropRatio)
+
+        val expectedCropCycle = listOf("16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1", "Default")
+        val observedCropCycle = expectedCropCycle.map {
+            playbackRepo.cycleCrop()
+            playbackRepo.vlcStatus.value.cropRatio
+        }
+        assertEquals(expectedCropCycle, observedCropCycle)
     }
 
     @Test

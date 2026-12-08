@@ -240,18 +240,21 @@ class VlcPlaybackRepository internal constructor(
 
         if (simulated) {
             volumeSynchronizer.reset()
+            trackToolsActions.resetPendingPlaybackModes()
             if (!wasSimulated) simulationController.onEnterSimulation()
             return
         }
         canCancelEndAction = profile?.isGuest != true
         if (wasSimulated) {
             volumeSynchronizer.reset()
+            trackToolsActions.resetPendingPlaybackModes()
             simulationController.onExitSimulation()
             updateStatus(VlcStatus())
             return
         }
         if (profileIdChanged) {
             volumeSynchronizer.reset()
+            trackToolsActions.resetPendingPlaybackModes()
             _playlist.value = emptyList()
             _mediaBrowseResult.value = VlcMediaBrowseResult()
             _isBrowsingMedia.value = false
@@ -289,7 +292,7 @@ class VlcPlaybackRepository internal constructor(
             current = _vlcStatus.value,
             incoming = status,
             keepPendingVideoTools = trackToolsActions.hasPendingVideoTools(),
-            keepPendingPlaybackModes = trackToolsActions.hasPendingPlaybackModes(),
+            keepPendingPlaybackModes = trackToolsActions.shouldKeepPendingPlaybackModes(status),
             keepPendingVolume = volumeSynchronizer.shouldKeepPendingVolume(status)
         )
         _vlcStatus.value = mergedStatus

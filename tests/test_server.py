@@ -1784,6 +1784,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(mock_crop_http.call_count, len(server_vlc._CROP_CYCLE_LABELS) - 2)
             for call in mock_crop_http.call_args_list:
                 self.assertEqual(call.kwargs["params"], {"command": "key", "val": "crop"})
+            self.assertEqual(server_vlc._CROP_CYCLE_LABELS[-3:], ("5:3", "5:4", "1:1"))
 
     def test_vlc_recent_media_cap_and_removal(self):
         cdata = config_store.load_clients()

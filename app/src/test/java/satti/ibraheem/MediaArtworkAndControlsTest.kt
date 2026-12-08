@@ -264,6 +264,89 @@ class MediaArtworkAndControlsTest {
     }
 
     @Test
+    fun cycleRepeatMode_loopQueueToLoopOne_ignoresStaleIntermediateRepeatOffSnapshot() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val recordedCommands = CopyOnWriteArrayList<String>()
+        var serverRepeat = false
+        var serverLoop = true
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/command") {
+                    val cmd = req.url.queryParameter("command").orEmpty()
+                    recordedCommands.add(cmd)
+                    when (cmd) {
+                        "pl_repeat" -> serverRepeat = !serverRepeat
+                        "pl_loop" -> serverLoop = !serverLoop
+                    }
+                }
+                val jsonBody = """{"state":"playing","random":false,"repeat":$serverRepeat,"loop":$serverLoop}"""
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 43L,
+            name = "HTPC",
+            host = "192.168.1.43",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-43", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = true,
+                repeatEnabled = false
+            )
+        )
+        assertEquals(VlcRepeatMode.LOOP_QUEUE, playbackRepo.vlcStatus.value.repeatMode)
+
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+        awaitCondition { recordedCommands == listOf("pl_loop", "pl_repeat") }
+
+        // Simulate stale SSE snapshot emitted right after pl_loop (loop=false, repeat=false -> OFF)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = false,
+                repeatEnabled = false
+            )
+        )
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+        assertTrue(playbackRepo.vlcStatus.value.repeatEnabled)
+        assertFalse(playbackRepo.vlcStatus.value.loopEnabled)
+
+        // Final SSE snapshot from pl_repeat arrives and settles cleanly
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = false,
+                repeatEnabled = true
+            )
+        )
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+    }
+
+    @Test
     fun vlcVolume_roundTripsAllPercentages_withoutDrift_andCoalescesRapidSteps() = runBlocking {
         // Every integer 0..200 must survive percent -> raw(0..512) -> percent with zero 1% drift
         for (percent in 0..200) {

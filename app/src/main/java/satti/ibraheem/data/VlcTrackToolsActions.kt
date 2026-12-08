@@ -37,17 +37,33 @@ internal class VlcTrackToolsActions(
         delayMs: Long,
         refreshPlaylist: Boolean,
         onlyIfNoError: Boolean
-    ) -> Unit
+    ) -> Unit,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val videoToolsMutex = Mutex()
     private val videoToolsSeq = AtomicLong(0L)
     private val pendingVideoToolsOps = AtomicInteger(0)
     private val playbackModeMutex = Mutex()
+    private val playbackModeSeq = AtomicLong(0L)
     private val pendingPlaybackModeOps = AtomicInteger(0)
+
+    @Volatile
+    private var ignoreIncomingPlaybackModesUntilMs: Long = 0L
 
     fun hasPendingVideoTools(): Boolean = pendingVideoToolsOps.get() > 0
 
-    fun hasPendingPlaybackModes(): Boolean = pendingPlaybackModeOps.get() > 0
+    fun shouldKeepPendingPlaybackModes(incoming: VlcStatus): Boolean {
+        if (!incoming.isConnected) return false
+        if (pendingPlaybackModeOps.get() > 0 || clockMs() < ignoreIncomingPlaybackModesUntilMs) {
+            return true
+        }
+        ignoreIncomingPlaybackModesUntilMs = 0L
+        return false
+    }
+
+    fun resetPendingPlaybackModes() {
+        ignoreIncomingPlaybackModesUntilMs = 0L
+    }
 
     fun toggleShuffle() {
         mutatePlaybackMode(
@@ -171,6 +187,9 @@ internal class VlcTrackToolsActions(
         commandsProvider: (VlcStatus) -> List<String>,
         transform: (VlcStatus) -> VlcStatus
     ) {
+        if (!isSimulatedMode()) {
+            ignoreIncomingPlaybackModesUntilMs = clockMs() + PLAYBACK_MODE_SETTLE_COOLDOWN_MS
+        }
         var commandsToSend: List<String> = emptyList()
         var latestEndAction: VlcEndActionState? = null
         statusFlow.update { current ->
@@ -193,14 +212,20 @@ internal class VlcTrackToolsActions(
     }
 
     private fun dispatchPlaybackModeCommands(commands: List<String>) {
-        if (isSimulatedMode() || commands.isEmpty()) return
+        if (isSimulatedMode() || commands.isEmpty()) {
+            ignoreIncomingPlaybackModesUntilMs = 0L
+            return
+        }
+        val mySeq = playbackModeSeq.incrementAndGet()
         pendingPlaybackModeOps.incrementAndGet()
         scope.launch {
             var latestFinalStatus: VlcStatus? = null
+            var failed = false
             try {
                 playbackModeMutex.withLock {
                     val profile = resolveDefaultProfile()
                     if (profile == null) {
+                        failed = true
                         reportMissingProfile(commands.first())
                         return@withLock
                     }
@@ -209,6 +234,7 @@ internal class VlcTrackToolsActions(
                         val result = mediaRepo.sendCommand(profile, cmd, emptyMap(), devId, devName)
                         val err = result.exceptionOrNull()
                         if (err != null) {
+                            failed = true
                             reportVlcCommandFailure(cmd, profile, err)
                             return@withLock
                         }
@@ -218,8 +244,16 @@ internal class VlcTrackToolsActions(
                     }
                 }
             } finally {
+                val isLatest = playbackModeSeq.get() == mySeq
+                if (isLatest) {
+                    ignoreIncomingPlaybackModesUntilMs = if (failed) {
+                        0L
+                    } else {
+                        clockMs() + PLAYBACK_MODE_SETTLE_COOLDOWN_MS
+                    }
+                }
                 val remaining = pendingPlaybackModeOps.decrementAndGet().coerceAtLeast(0)
-                if (remaining == 0) {
+                if (remaining == 0 && isLatest) {
                     latestFinalStatus?.let { returned ->
                         if (returned.errorMessage.isNullOrBlank() &&
                             (!isStreamActive() || !statusFlow.value.isConnected)
@@ -262,7 +296,8 @@ internal class VlcTrackToolsActions(
     }
 
     private companion object {
+        const val PLAYBACK_MODE_SETTLE_COOLDOWN_MS = 850L
         val ASPECT_PRESETS = listOf("default", "16:9", "4:3", "16:10", "221:100", "1:1")
-        val CROP_LABELS = listOf("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "1:1", "5:4")
+        val CROP_LABELS = listOf("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1")
     }
 }
