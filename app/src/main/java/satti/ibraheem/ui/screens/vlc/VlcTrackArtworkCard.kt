@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -90,7 +91,9 @@ internal fun VlcTrackArtworkCard(
     onOpenEndAction: () -> Unit,
     onOpenMediaBrowser: () -> Unit,
     onOpenTools: () -> Unit,
-    showEndAction: Boolean = true
+    showEndAction: Boolean = true,
+    highlightNextEpisode: Boolean = false,
+    onPlayNextEpisode: ((String) -> Unit)? = null
 ) {
     // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
     val shouldSpinVinyl = isPlaying && !isVideoMedia
@@ -282,6 +285,22 @@ internal fun VlcTrackArtworkCard(
                     onClick = onOpenTools,
                     modifier = Modifier.testTag("vlc_tools_button")
                 )
+
+                val nextEp = vlc.nextEpisode
+                if (nextEp != null && !highlightNextEpisode && onPlayNextEpisode != null) {
+                    val chipLabel = if (nextEp.episodeLabel.isNotBlank()) {
+                        "${stringResource(R.string.vlc_next_episode_chip)} • ${nextEp.episodeLabel}"
+                    } else {
+                        stringResource(R.string.vlc_next_episode_chip)
+                    }
+                    VlcQuickActionChip(
+                        icon = Icons.Default.SkipNext,
+                        label = chipLabel,
+                        iconTint = PulseCyan,
+                        onClick = { onPlayNextEpisode(nextEp.path) },
+                        modifier = Modifier.testTag("vlc_next_episode_chip")
+                    )
+                }
             }
         }
     }

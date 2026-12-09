@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -47,6 +49,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MediaEntryRow(
     entry: VlcMediaEntry,
@@ -127,8 +130,8 @@ internal fun MediaEntryRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (badgeLabel != null) {
@@ -145,11 +148,19 @@ internal fun MediaEntryRow(
                         modifier = Modifier.testTag("vlc_media_active_badge_${entry.name}")
                     )
                 }
+                if (entry.formattedResumeTime.isNotBlank()) {
+                    MediaTypeBadge(
+                        label = stringResource(R.string.vlc_browser_resume_badge, entry.formattedResumeTime),
+                        color = PulseAmber,
+                        modifier = Modifier.testTag("vlc_media_resume_badge_${entry.name}")
+                    )
+                }
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
             }
         }

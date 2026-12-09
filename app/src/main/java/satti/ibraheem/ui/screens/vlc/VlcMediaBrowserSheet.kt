@@ -70,6 +70,7 @@ fun VlcMediaBrowserSheet(
     onOpenMediaPath: (String, Boolean) -> Unit,
     onOpenStreamUrl: (String, Boolean) -> Unit,
     onLoadSubtitlePath: (String) -> Unit = {},
+    onPlayNextEpisode: (String) -> Unit = {},
     onRemoveRecent: (String, String) -> Unit = { _, _ -> },
     onClearRecent: () -> Unit = {},
     vlc: VlcStatus = VlcStatus()
@@ -200,6 +201,10 @@ fun VlcMediaBrowserSheet(
                         if (!enqueue) onDismiss()
                     },
                     onLoadSubtitlePath = onLoadSubtitlePath,
+                    onPlayNextEpisode = { path ->
+                        onPlayNextEpisode(path)
+                        onDismiss()
+                    },
                     onSwitchToStreamTab = { selectedTab = 2 }
                 )
 

@@ -271,6 +271,9 @@ internal class ConnectionCoordinator(
                 }
 
                 val isRevoked = statusResult.isRevoked && targetProfile.authToken.isNotBlank()
+                if (online && !isRevoked) {
+                    vlcPlaybackRepo.setSupportsAtomicRepeatMode(statusResult.supportsRepeatMode)
+                }
                 if (!vlcStreamAlreadyActive && !isRevoked) {
                     vlcPlaybackRepo.updateStatus(vlcRes)
                 }

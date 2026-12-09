@@ -122,24 +122,55 @@ enum class VlcMediaKind(val wireValue: String) {
     }
 }
 
+data class VlcResumeState(
+    val filename: String = "",
+    val title: String = "",
+    val timeSeconds: Long = 0L,
+    val lengthSeconds: Long = 0L,
+    val audioTrackId: Int? = null,
+    val subtitleTrackId: Int? = null,
+    val updatedAt: Double = 0.0
+) {
+    val formattedResumeTime: String
+        get() = VlcStatus.formatTimestampHms(timeSeconds)
+}
+
+data class VlcNextEpisodeInfo(
+    val name: String = "",
+    val path: String = "",
+    val episodeLabel: String = "",
+    val afterName: String = "",
+    val isFinished: Boolean = false
+)
+
 data class VlcMediaEntry(
     val name: String,
     val path: String,
     val isDirectory: Boolean,
     val sizeBytes: Long = 0L,
     val extension: String = "",
-    val mediaKind: String = ""
+    val mediaKind: String = "",
+    val resumeTimeSeconds: Long = 0L,
+    val lengthSeconds: Long = 0L
 ) {
     val resolvedMediaKind: VlcMediaKind
         get() = VlcMediaKind.resolve(isDirectory, mediaKind, extension)
+
+    val formattedResumeTime: String
+        get() = if (resumeTimeSeconds >= 10L) VlcStatus.formatTimestampHms(resumeTimeSeconds) else ""
 }
 
 data class VlcRecentMediaItem(
     val target: String,
     val name: String,
     val mediaType: String,
-    val playedAtSeconds: Double = 0.0
-)
+    val playedAtSeconds: Double = 0.0,
+    val resumeTimeSeconds: Long = 0L,
+    val lengthSeconds: Long = 0L
+) {
+    val formattedResumeTime: String
+        get() = if (resumeTimeSeconds >= 10L) VlcStatus.formatTimestampHms(resumeTimeSeconds) else ""
+}
 
 data class VlcMediaBrowseResult(
     val currentFolder: String? = null,
@@ -148,6 +179,7 @@ data class VlcMediaBrowseResult(
     val folders: List<VlcMediaFolder> = emptyList(),
     val entries: List<VlcMediaEntry> = emptyList(),
     val recent: List<VlcRecentMediaItem> = emptyList(),
+    val nextEpisode: VlcNextEpisodeInfo? = null,
     val vlcInstalled: Boolean = true
 )
 
@@ -194,6 +226,8 @@ data class VlcStatus(
     val vlcInstanceWarning: String? = null,
     val vlcPort: Int? = null,
     val activeExternalSubtitle: String = "",
+    val resumeState: VlcResumeState? = null,
+    val nextEpisode: VlcNextEpisodeInfo? = null,
     val isSseTransportError: Boolean = false,
     val errorMessage: String? = null
 ) {
@@ -242,6 +276,19 @@ data class VlcStatus(
             ""
         }
 
+    val shouldHighlightNextEpisodeBanner: Boolean
+        get() {
+            val next = nextEpisode ?: return false
+            if (next.isFinished) return true
+            if (!isConnected) return false
+            if (state == PlaybackState.STOPPED) return true
+            if (lengthSeconds >= 30L) {
+                val threshold = (lengthSeconds * 0.85f).toLong().coerceAtLeast(lengthSeconds - 120L)
+                if (timeSeconds >= threshold) return true
+            }
+            return false
+        }
+
     fun matchesActiveSubtitle(entryName: String): Boolean {
         if (!hasActiveMedia || currentSubtitleTrackId == -1) return false
         if (activeExternalSubtitle.isNotBlank() &&
@@ -283,6 +330,14 @@ data class VlcStatus(
             } else {
                 String.format(Locale.US, "%02d:%02d", mins, secs)
             }
+        }
+
+        fun formatTimestampHms(seconds: Long): String {
+            val clamped = seconds.coerceAtLeast(0L)
+            val hrs = clamped / 3600
+            val mins = (clamped % 3600) / 60
+            val secs = clamped % 60
+            return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
         }
     }
 }

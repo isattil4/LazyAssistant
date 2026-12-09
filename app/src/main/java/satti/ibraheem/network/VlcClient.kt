@@ -345,6 +345,52 @@ class VlcClient(
         ) { response -> parseStatusResponse(response) }
     }
 
+    suspend fun resumeVlcPlayback(
+        profile: PcProfile,
+        timeSeconds: Long,
+        audioTrackId: Int? = null,
+        subtitleTrackId: Int? = null,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("time_seconds", timeSeconds.coerceAtLeast(0L))
+        if (audioTrackId != null) {
+            payload.put("audio_track_id", audioTrackId)
+        }
+        if (subtitleTrackId != null) {
+            payload.put("subtitle_track_id", subtitleTrackId)
+        }
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/resume",
+            jsonBody = payload.toString(),
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response -> parseStatusResponse(response) }
+    }
+
+    suspend fun dismissVlcResume(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        CompanionHttpHelper.executePost(
+            client = client,
+            host = profile.host,
+            port = profile.agentPort,
+            useHttps = profile.useHttps,
+            path = "/vlc/resume/dismiss",
+            jsonBody = "{}",
+            authToken = profile.authToken,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { }
+    }
+
     private fun parseStatusResponse(response: Response): VlcStatus {
         val body = response.body?.string()
         return if (!body.isNullOrBlank()) {

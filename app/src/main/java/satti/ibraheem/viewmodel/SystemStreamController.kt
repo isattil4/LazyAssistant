@@ -68,18 +68,15 @@ internal class SystemStreamController(
         activeVlcStreamProfileKey = key
         vlcPlaybackRepo.startStream(
             profile = profile,
-            onStatus = { status -> uiState.update { it.copy(isVlcOnline = true, vlcStatus = status) } },
+            onStatus = { status ->
+                if (!uiState.value.isVlcOnline && status.isConnected) {
+                    uiState.update { it.copy(isVlcOnline = true) }
+                }
+            },
             onError = { errMsg ->
                 if (activeVlcStreamProfileKey == key) activeVlcStreamProfileKey = null
-                uiState.update {
-                    it.copy(
-                        isVlcOnline = false,
-                        vlcStatus = it.vlcStatus.copy(
-                            isConnected = false,
-                            subtitleScalePercent = 100,
-                            hasReportedSubtitleScale = false
-                        )
-                    )
+                if (uiState.value.isVlcOnline) {
+                    uiState.update { it.copy(isVlcOnline = false) }
                 }
                 AppLogger.w("VlcStream", errMsg)
             }

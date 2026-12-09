@@ -12,6 +12,7 @@ import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcRecentMediaItem
+import satti.ibraheem.model.VlcResumeState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 
@@ -40,6 +41,7 @@ internal class VlcSimulationController(
     private val refreshMediaNotification: () -> Unit
 ) {
     private var recentItems: List<VlcRecentMediaItem> = DemoSimulationDefaults.defaultRecentItems()
+    private val watchHistoryByFile: MutableMap<String, VlcResumeState> = mutableMapOf()
     private var nextPlaylistId: Int = 100
     private var sampleMode: DemoVlcSampleMode = DemoVlcSampleMode.VIDEO
     private var endCountdownJob: Job? = null
@@ -47,6 +49,7 @@ internal class VlcSimulationController(
     fun onEnterSimulation() {
         endCountdownJob?.cancel()
         recentItems = DemoSimulationDefaults.defaultRecentItems()
+        watchHistoryByFile.clear()
         sampleMode = DemoVlcSampleMode.VIDEO
         applyPlaylist(DemoSimulationDefaults.defaultPlaylist())
         applyBrowseResult(DemoSimulationDefaults.browseResult(folder = null, recentItems = recentItems))
@@ -56,6 +59,7 @@ internal class VlcSimulationController(
     fun onExitSimulation() {
         endCountdownJob?.cancel()
         endCountdownJob = null
+        watchHistoryByFile.clear()
         sampleMode = DemoVlcSampleMode.VIDEO
         applyPlaylist(emptyList())
         applyBrowseResult(VlcMediaBrowseResult())
@@ -189,8 +193,33 @@ internal class VlcSimulationController(
         applyStoppedEmptyState()
     }
 
+    private fun recordCurrentToDemoHistory(status: VlcStatus) {
+        val fileKey = VlcStatus.filenameFromPath(status.filename, "").lowercase()
+        if (fileKey.isNotBlank() && status.timeSeconds >= 10L && status.lengthSeconds >= 30L) {
+            watchHistoryByFile[fileKey] = VlcResumeState(
+                filename = status.filename,
+                title = status.title,
+                timeSeconds = status.timeSeconds,
+                lengthSeconds = status.lengthSeconds,
+                audioTrackId = status.currentAudioTrackId.takeIf { it >= 0 },
+                subtitleTrackId = if (status.hasReportedSubtitleTrack) status.currentSubtitleTrackId else null
+            )
+        }
+    }
+
     fun browseMedia(folder: String?) {
-        applyBrowseResult(DemoSimulationDefaults.browseResult(folder, recentItems))
+        recordCurrentToDemoHistory(currentStatus())
+        val base = DemoSimulationDefaults.browseResult(folder, recentItems)
+        val annotatedEntries = base.entries.map { entry ->
+            val saved = watchHistoryByFile[entry.name.lowercase()]
+            if (saved != null) entry.copy(resumeTimeSeconds = saved.timeSeconds, lengthSeconds = saved.lengthSeconds) else entry
+        }
+        val annotatedRecent = base.recent.map { item ->
+            val key = VlcStatus.filenameFromPath(item.target, item.name).lowercase()
+            val saved = watchHistoryByFile[key]
+            if (saved != null) item.copy(resumeTimeSeconds = saved.timeSeconds, lengthSeconds = saved.lengthSeconds) else item
+        }
+        applyBrowseResult(base.copy(entries = annotatedEntries, recent = annotatedRecent))
     }
 
     fun removeRecentMedia(target: String, mediaType: String) {
@@ -206,10 +235,10 @@ internal class VlcSimulationController(
     }
 
     fun openMedia(
-        path: String?,
-        url: String?,
-        enqueue: Boolean,
-        onResult: ((Boolean, String) -> Unit)?
+        path: String? = null,
+        url: String? = null,
+        enqueue: Boolean = false,
+        onResult: ((Boolean, String) -> Unit)? = null
     ) {
         val targetUri = path?.takeIf { it.isNotBlank() } ?: url?.takeIf { it.isNotBlank() } ?: return
         val mediaType = if (!path.isNullOrBlank()) "file" else "stream"
@@ -217,6 +246,9 @@ internal class VlcSimulationController(
             path,
             fallback = VlcStatus.filenameFromPath(url, fallback = "Media Stream")
         )
+
+        val curr = currentStatus()
+        recordCurrentToDemoHistory(curr)
 
         val newId = (nextPlaylistId++).toString()
         val isAudio = VlcSimulationPresets.isAudioUri(targetUri, label)
@@ -249,12 +281,19 @@ internal class VlcSimulationController(
             recentItems.filterNot { it.target == targetUri }).take(4)
         applyBrowseResult(currentBrowse().copy(recent = recentItems))
 
-        val curr = currentStatus()
+        val parentFolder = targetUri.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+        val folderBrowse = DemoSimulationDefaults.browseResult(parentFolder, recentItems)
+        val nextEpisode = VlcEpisodeUtils.findNextEpisodeInFolder(label, folderBrowse.entries, currentPath = targetUri)
+        val savedResume = watchHistoryByFile[label.lowercase()]
+
         val openedStatus = VlcSimulationPresets.buildStatusForUri(
             label = label,
             uri = targetUri,
             durationSeconds = duration,
             curr = curr
+        ).copy(
+            resumeState = savedResume,
+            nextEpisode = nextEpisode
         )
         sampleMode = if (openedStatus.subtitleTracks.isEmpty() && isAudio) {
             DemoVlcSampleMode.AUDIO
@@ -263,6 +302,38 @@ internal class VlcSimulationController(
         }
         applyStatus(openedStatus)
         onResult?.invoke(true, "Playing $label [Simulated]")
+    }
+
+    fun resumeSavedPlayback(onResult: ((Boolean, String) -> Unit)? = null) {
+        val curr = currentStatus()
+        val rs = curr.resumeState
+        if (rs == null || rs.timeSeconds <= 0L) {
+            onResult?.invoke(false, "No saved playback position to resume.")
+            return
+        }
+        val audioId = rs.audioTrackId ?: curr.currentAudioTrackId
+        val subId = rs.subtitleTrackId ?: curr.currentSubtitleTrackId
+        val targetTime = rs.timeSeconds.coerceIn(0L, curr.lengthSeconds.takeIf { it > 0L } ?: rs.timeSeconds)
+        applyStatus(
+            curr.copy(
+                timeSeconds = targetTime,
+                positionPercent = if (curr.lengthSeconds > 0L) targetTime.toFloat() / curr.lengthSeconds else 0f,
+                currentAudioTrackId = audioId,
+                currentSubtitleTrackId = subId,
+                audioTracks = curr.audioTracks.map { it.copy(isSelected = it.id == audioId) },
+                subtitleTracks = curr.subtitleTracks.map { it.copy(isSelected = it.id == subId) },
+                resumeState = null
+            )
+        )
+        refreshMediaNotification()
+        onResult?.invoke(true, "Resumed at ${rs.formattedResumeTime} [Simulated]")
+    }
+
+    fun dismissResumePrompt() {
+        val curr = currentStatus()
+        if (curr.resumeState != null) {
+            applyStatus(curr.copy(resumeState = null))
+        }
     }
 
     fun loadSubtitle(
@@ -366,6 +437,9 @@ internal class VlcSimulationController(
         if (curr.loopEnabled && currentPlaylist().isNotEmpty()) {
             stepTrack(forward = true)
             return
+        }
+        if (curr.nextEpisode != null && !curr.nextEpisode.isFinished) {
+            applyStatus(curr.copy(nextEpisode = curr.nextEpisode.copy(isFinished = true)))
         }
         val endAction = curr.endAction
         if (!endAction.armed) return

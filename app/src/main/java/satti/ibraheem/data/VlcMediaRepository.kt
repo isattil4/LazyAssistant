@@ -98,6 +98,25 @@ class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
         return vlcClient.loadSubtitle(profile, path, deviceId, deviceName)
     }
 
+    suspend fun resumeVlcPlayback(
+        profile: PcProfile,
+        timeSeconds: Long,
+        audioTrackId: Int? = null,
+        subtitleTrackId: Int? = null,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<VlcStatus> {
+        return vlcClient.resumeVlcPlayback(profile, timeSeconds, audioTrackId, subtitleTrackId, deviceId, deviceName)
+    }
+
+    suspend fun dismissVlcResume(
+        profile: PcProfile,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Unit> {
+        return vlcClient.dismissVlcResume(profile, deviceId, deviceName)
+    }
+
     fun streamVlcEvents(
         profile: PcProfile,
         deviceId: String = "",

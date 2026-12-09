@@ -71,6 +71,17 @@ from server.vlc_media import (  # noqa: F401
     remove_allowed_media_folder,
     remove_recent_media,
 )
+from server.vlc_history import (  # noqa: F401
+    attach_resume_and_next_metadata,
+    dismiss_resume_state,
+    execute_vlc_resume,
+    extract_episode_label,
+    find_next_episode,
+    natural_sort_key,
+    note_opened_media_path,
+    record_watch_progress,
+    reset_watch_history_caches_for_tests,
+)
 from server.vlc_state import (  # noqa: F401
     _CROP_CYCLE_LABELS,
     _VLC_CONN_POOLS,
@@ -82,6 +93,7 @@ from server.vlc_state import (  # noqa: F401
     _execute_vlc_aspect_ratio,
     _execute_vlc_crop_reset,
     _execute_vlc_delay_ms,
+    _execute_vlc_repeat_mode,
     _execute_vlc_subtitle_scale,
     _extract_vlc_subtitle_streams,
     _fetch_vlc_binary,
@@ -214,6 +226,8 @@ class VlcEventBroker:
         last_artwork = None
         last_av_tools_sig = None
         last_end_action_sig = None
+        last_resume_sig = None
+        last_next_ep_sig = None
         last_push_time = 0.0
         conn = None
 
@@ -306,6 +320,35 @@ class VlcEventBroker:
                     )
                     first_push = last_push_time == 0.0
 
+                    record_watch_progress(
+                        vlc_port,
+                        data,
+                        force_flush=(state_changed or track_changed or streams_changed or time_jump),
+                    )
+                    attach_resume_and_next_metadata(
+                        data,
+                        vlc_port=vlc_port,
+                        http_reachable=True,
+                        vlc_pass=vlc_pass,
+                        fetch_fn=_fetch_vlc_http,
+                    )
+                    curr_resume = data.get("resume_state") or {}
+                    curr_resume_sig = (
+                        curr_resume.get("filename"),
+                        curr_resume.get("time_seconds"),
+                        curr_resume.get("audio_track_id"),
+                        curr_resume.get("subtitle_track_id"),
+                    )
+                    curr_next_ep = data.get("next_episode") or {}
+                    curr_next_ep_sig = (
+                        curr_next_ep.get("path"),
+                        curr_next_ep.get("is_finished"),
+                    )
+                    history_changed = (
+                        curr_resume_sig != last_resume_sig
+                        or curr_next_ep_sig != last_next_ep_sig
+                    )
+
                     if (
                         first_push
                         or state_changed
@@ -314,6 +357,7 @@ class VlcEventBroker:
                         or streams_changed
                         or instances_changed
                         or end_action_changed
+                        or history_changed
                         or time_jump
                     ):
                         last_state = curr_state
@@ -333,6 +377,8 @@ class VlcEventBroker:
                         last_loop = curr_loop
                         last_artwork = curr_artwork
                         last_end_action_sig = curr_end_action_sig
+                        last_resume_sig = curr_resume_sig
+                        last_next_ep_sig = curr_next_ep_sig
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data))
                 else:
@@ -347,31 +393,37 @@ class VlcEventBroker:
                         curr_end_action.get("countdown_remaining"),
                         curr_end_action.get("warning"),
                     )
+                    err_dict = {
+                        "state": "stopped",
+                        "time": 0,
+                        "length": 0,
+                        "volume": 0,
+                        "vlc_offline": True,
+                        "vlc_installed": check_vlc_installed(),
+                        "vlc_port": inst_info["vlc_port"],
+                        "vlc_instance_count": curr_instance_count,
+                        "end_action": curr_end_action,
+                    }
+                    attach_resume_and_next_metadata(err_dict, vlc_port=vlc_port, http_reachable=False)
+                    curr_next_ep = err_dict.get("next_episode") or {}
+                    curr_next_ep_sig = (curr_next_ep.get("path"), curr_next_ep.get("is_finished"))
                     if (
                         last_state != "offline"
                         or curr_instance_count != last_instance_count
                         or curr_instance_warning != last_instance_warning
                         or curr_end_action_sig != last_end_action_sig
+                        or curr_next_ep_sig != last_next_ep_sig
                     ):
                         last_state = "offline"
                         last_time = -1
                         last_instance_count = curr_instance_count
                         last_instance_warning = curr_instance_warning
                         last_end_action_sig = curr_end_action_sig
+                        last_resume_sig = ()
+                        last_next_ep_sig = curr_next_ep_sig
                         last_push_time = now
                         err_msg = data.get("error", "VLC not reachable") if isinstance(data, dict) else "VLC not reachable"
-                        err_dict = {
-                            "state": "stopped",
-                            "time": 0,
-                            "length": 0,
-                            "volume": 0,
-                            "vlc_offline": True,
-                            "vlc_installed": check_vlc_installed(),
-                            "vlc_port": inst_info["vlc_port"],
-                            "vlc_instance_count": curr_instance_count,
-                            "end_action": curr_end_action,
-                            "error": curr_instance_warning or err_msg,
-                        }
+                        err_dict["error"] = curr_instance_warning or err_msg
                         if curr_instance_warning:
                             err_dict["vlc_instance_warning"] = curr_instance_warning
                         self._broadcast(ch, json.dumps(err_dict))

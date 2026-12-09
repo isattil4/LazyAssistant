@@ -114,6 +114,7 @@ internal fun VlcSheetsHost(
             onOpenMediaPath = actions.onOpenMediaPath,
             onLoadSubtitlePath = actions.onLoadSubtitlePath,
             onOpenStreamUrl = actions.onOpenStreamUrl,
+            onPlayNextEpisode = actions.onPlayNextEpisode,
             onRemoveRecent = actions.onRemoveRecentMedia,
             onClearRecent = actions.onClearRecentMedia
         )

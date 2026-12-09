@@ -299,6 +299,32 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
+    fun resumePlayback() {
+        onTriggerClickHaptic()
+        val rs = uiState.value.vlcStatus.resumeState
+        if (rs != null) {
+            uiState.update { current ->
+                current.copy(
+                    selectedAudioTrackId = rs.audioTrackId ?: current.selectedAudioTrackId,
+                    selectedSubtitleTrackId = rs.subtitleTrackId ?: current.selectedSubtitleTrackId
+                )
+            }
+        }
+        vlcPlaybackRepo.resumeSavedPlayback(::notifyOperationResult)
+    }
+
+    fun dismissResumePrompt() {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.dismissResumePrompt()
+    }
+
+    fun playNextEpisode(path: String) {
+        val cleaned = path.trim()
+        if (cleaned.isBlank()) return
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.openMedia(path = cleaned, enqueue = false, onResult = ::notifyOperationResult)
+    }
+
     fun armEndAction(action: PowerAction, mode: VlcEndActionMode) {
         if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
             onTriggerErrorHaptic()

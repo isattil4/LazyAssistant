@@ -29,6 +29,7 @@ internal class VlcMediaSessionActions(
     private val mutateStatus: ((VlcStatus) -> VlcStatus) -> Unit,
     private val syncEndActionNotification: (VlcEndActionState) -> Unit,
     private val fetchPlaylist: () -> Unit,
+    private val markSeekCooldown: () -> Unit = {},
     private val emitCommandError: (String) -> Unit,
     private val withDefaultProfile: (
         emitMissingError: Boolean,
@@ -39,6 +40,20 @@ internal class VlcMediaSessionActions(
     val isBrowsingMedia: MutableStateFlow<Boolean>,
     val isLaunchingVlc: MutableStateFlow<Boolean>
 ) {
+    @Volatile
+    private var dismissedResumeKey: String? = null
+
+    private fun resumeKeyFor(status: VlcStatus): String? {
+        val rs = status.resumeState ?: return null
+        val name = (rs.filename.ifBlank { status.filename.ifBlank { status.title } }).trim().lowercase()
+        val len = if (rs.lengthSeconds > 0L) rs.lengthSeconds else status.lengthSeconds
+        return if (name.isBlank()) null else "$name::$len::${rs.timeSeconds}"
+    }
+
+    fun shouldSuppressResume(status: VlcStatus): Boolean {
+        val key = resumeKeyFor(status) ?: return false
+        return key == dismissedResumeKey
+    }
 
     fun launchVlc(onResult: ((Boolean, String) -> Unit)? = null) {
         if (isSimulatedMode()) {
@@ -136,6 +151,9 @@ internal class VlcMediaSessionActions(
         enqueue: Boolean = false,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
+        if (!enqueue) {
+            dismissedResumeKey = null
+        }
         if (isSimulatedMode()) {
             simulationController.openMedia(path, url, enqueue, onResult)
             return
@@ -161,6 +179,92 @@ internal class VlcMediaSessionActions(
                     emitCommandError(detail)
                     onResult?.invoke(false, detail)
                 }
+        }
+    }
+
+    fun resumeSavedPlayback(onResult: ((Boolean, String) -> Unit)? = null) {
+        if (isSimulatedMode()) {
+            simulationController.resumeSavedPlayback(onResult)
+            return
+        }
+        val snapshot = currentStatus()
+        val rs = snapshot.resumeState
+        if (rs == null || rs.timeSeconds <= 0L) {
+            onResult?.invoke(false, "No saved playback position to resume.")
+            return
+        }
+        dismissedResumeKey = resumeKeyFor(snapshot)
+        markSeekCooldown()
+        val total = snapshot.lengthSeconds.coerceAtLeast(rs.lengthSeconds)
+        val newAudio = rs.audioTrackId ?: snapshot.currentAudioTrackId
+        val newSub = rs.subtitleTrackId ?: snapshot.currentSubtitleTrackId
+        mutateStatus { curr ->
+            curr.copy(
+                timeSeconds = rs.timeSeconds,
+                positionPercent = if (total > 0L) rs.timeSeconds.toFloat() / total else curr.positionPercent,
+                currentAudioTrackId = newAudio,
+                currentSubtitleTrackId = newSub,
+                hasReportedAudioTrack = curr.hasReportedAudioTrack || rs.audioTrackId != null,
+                hasReportedSubtitleTrack = curr.hasReportedSubtitleTrack || rs.subtitleTrackId != null,
+                audioTracks = curr.audioTracks.map { it.copy(isSelected = it.id == newAudio) },
+                subtitleTracks = curr.subtitleTracks.map { it.copy(isSelected = it.id == newSub) },
+                resumeState = null
+            )
+        }
+
+        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            val res = mediaRepo.resumeVlcPlayback(
+                profile = profile,
+                timeSeconds = rs.timeSeconds,
+                audioTrackId = rs.audioTrackId,
+                subtitleTrackId = rs.subtitleTrackId,
+                deviceId = devId,
+                deviceName = devName
+            )
+            res.onSuccess { returnedStatus ->
+                if (returnedStatus.isConnected &&
+                    returnedStatus.errorMessage.isNullOrBlank() &&
+                    (returnedStatus.hasActiveMedia || returnedStatus.timeSeconds > 0L)
+                ) {
+                    updateStatus(returnedStatus.copy(latencyMs = currentStatus().latencyMs, resumeState = null))
+                }
+                onResult?.invoke(true, "Resumed from ${rs.formattedResumeTime}")
+            }.onFailure { err ->
+                // Older server fallback: dispatch individual seek & track commands
+                val seekRes = mediaRepo.sendCommand(
+                    profile = profile,
+                    command = "seek",
+                    params = mapOf("val" to rs.timeSeconds.toString()),
+                    deviceId = devId,
+                    deviceName = devName
+                )
+                if (seekRes.isSuccess) {
+                    rs.audioTrackId?.let { aId ->
+                        mediaRepo.sendCommand(profile, "audio_track", mapOf("val" to aId.toString()), devId, devName)
+                    }
+                    rs.subtitleTrackId?.let { sId ->
+                        mediaRepo.sendCommand(profile, "subtitle_track", mapOf("val" to sId.toString()), devId, devName)
+                    }
+                    onResult?.invoke(true, "Resumed from ${rs.formattedResumeTime}")
+                } else {
+                    val detail = err.message ?: "Failed to resume playback"
+                    emitCommandError(detail)
+                    onResult?.invoke(false, detail)
+                }
+            }
+        }
+    }
+
+    fun dismissResumePrompt() {
+        if (isSimulatedMode()) {
+            simulationController.dismissResumePrompt()
+            return
+        }
+        val snapshot = currentStatus()
+        dismissedResumeKey = resumeKeyFor(snapshot)
+        mutateStatus { it.copy(resumeState = null) }
+        withDefaultProfile(false, null) { profile, devId, devName ->
+            mediaRepo.dismissVlcResume(profile, devId, devName)
         }
     }
 

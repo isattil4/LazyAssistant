@@ -34,8 +34,9 @@ from server.vlc_picker import (  # noqa: F401
 )
 
 
-def browse_allowed_media(folder_path=None):
+def browse_allowed_media(folder_path=None, vlc_port=8080):
     from server.vlc import check_vlc_installed
+    from server.vlc_history import annotate_browse_entries_and_next, natural_sort_key
 
     allowed = get_allowed_media_folders()
     recent = get_recent_media()
@@ -43,6 +44,7 @@ def browse_allowed_media(folder_path=None):
     folder_summaries = [{"name": os.path.basename(p) or p, "path": p} for p in allowed]
 
     if not folder_path or not str(folder_path).strip():
+        annotate_browse_entries_and_next(None, [], recent, vlc_port=vlc_port or 8080)
         return {
             "current_folder": None,
             "root_folder": None,
@@ -99,10 +101,11 @@ def browse_allowed_media(folder_path=None):
             except OSError:
                 continue
 
-    dirs.sort(key=lambda d: d["name"].lower())
-    files.sort(key=lambda f: f["name"].lower())
+    dirs.sort(key=lambda d: natural_sort_key(d["name"]))
+    files.sort(key=lambda f: natural_sort_key(f["name"]))
+    next_episode = annotate_browse_entries_and_next(real_dir, files, recent, vlc_port=vlc_port or 8080)
 
-    return {
+    payload = {
         "current_folder": real_dir,
         "root_folder": matched_root,
         "parent_folder": parent_folder,
@@ -111,6 +114,9 @@ def browse_allowed_media(folder_path=None):
         "recent": recent,
         "vlc_installed": vlc_installed,
     }
+    if next_episode is not None:
+        payload["next_episode"] = next_episode
+    return payload
 
 
 def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_pass=None):
@@ -151,6 +157,15 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
     else:
         raise ValueError("Provide a file path or a stream URL.")
 
+    from server.vlc_history import (
+        attach_resume_and_next_metadata,
+        note_opened_media_path,
+        record_watch_progress,
+    )
+
+    if not enqueue:
+        note_opened_media_path(resolved_port, real_file if raw_path else None, display_name)
+
     launched_now = False
     if not check_vlc_http_running(resolved_port):
         launch_res = launch_vlc(
@@ -183,12 +198,21 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
             _apply_vlc_runtime_state(resolved_port, data)
             attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=True)
             attach_vlc_end_action_metadata(data)
+            record_watch_progress(resolved_port, data, force_flush=True)
+            attach_resume_and_next_metadata(
+                data,
+                vlc_port=resolved_port,
+                http_reachable=True,
+                vlc_pass=resolved_pass,
+                fetch_fn=_fetch_vlc_http,
+            )
             data["opened_name"] = display_name
             data["opened_type"] = media_type
         vlc_event_broker.notify_command(resolved_port, resolved_pass)
     elif isinstance(data, dict):
         attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=False)
         attach_vlc_end_action_metadata(data)
+        attach_resume_and_next_metadata(data, vlc_port=resolved_port, http_reachable=False)
 
     return data, code
 

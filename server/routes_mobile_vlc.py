@@ -10,21 +10,26 @@ from server.vlc import (
     _execute_vlc_aspect_ratio,
     _execute_vlc_crop_reset,
     _execute_vlc_delay_ms,
+    _execute_vlc_repeat_mode,
     _execute_vlc_subtitle_scale,
     _fetch_vlc_binary,
     _proxy_to_vlc,
     _record_vlc_command,
     _resolve_vlc_target,
     arm_vlc_end_action,
+    attach_resume_and_next_metadata,
     attach_vlc_end_action_metadata,
     attach_vlc_instance_metadata,
     browse_allowed_media,
     cancel_vlc_end_action,
     check_vlc_installed,
+    dismiss_resume_state,
+    execute_vlc_resume,
     get_vlc_end_action_state,
     launch_vlc,
     load_subtitle_file,
     open_media_or_stream,
+    record_watch_progress,
     remove_recent_media,
     vlc_event_broker,
 )
@@ -90,11 +95,26 @@ def register_mobile_vlc_routes(app):
         ok = code < 400
         if isinstance(data, dict):
             if ok:
+                cmd = str((record_params or {}).get("command") or "").strip()
                 if record_params is not None:
                     _record_vlc_command(vlc_port, record_params, data=data)
                 _apply_vlc_runtime_state(vlc_port, data)
+                record_watch_progress(
+                    vlc_port,
+                    data,
+                    force_flush=cmd in ("audio_track", "subtitle_track", "seek", "pl_pause", "pl_stop", "pl_play"),
+                    explicit_track_cmd=cmd in ("audio_track", "subtitle_track"),
+                )
             attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=ok)
             attach_vlc_end_action_metadata(data)
+            attach_resume_and_next_metadata(
+                data,
+                vlc_port=vlc_port,
+                http_reachable=ok,
+                vlc_pass=vlc_pass,
+                fetch_fn=_fetch_via_routes_mobile,
+                allow_playlist_lookup=not notify_sse,
+            )
             if not ok and data.get("vlc_instance_warning"):
                 data["error"] = data["vlc_instance_warning"]
         if ok and notify_sse:
@@ -128,6 +148,9 @@ def register_mobile_vlc_routes(app):
             return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
         if cmd == "crop_reset":
             data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "repeat_mode":
+            data, code = _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass)
             return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
         if cmd == "key":
@@ -164,8 +187,9 @@ def register_mobile_vlc_routes(app):
     @app.route("/vlc/media/browse", methods=["GET"])
     def vlc_media_browse():
         folder = request.args.get("folder")
+        vlc_port, _ = _resolve_vlc_target()
         try:
-            return jsonify(browse_allowed_media(folder_path=folder)), 200
+            return jsonify(browse_allowed_media(folder_path=folder, vlc_port=vlc_port)), 200
         except PermissionError as pe:
             return jsonify({"error": str(pe)}), 403
         except FileNotFoundError as fnf:
@@ -213,6 +237,28 @@ def register_mobile_vlc_routes(app):
                 vlc_pass=vlc_pass,
             )
         )
+
+    @app.route("/vlc/resume", methods=["POST"])
+    def vlc_resume_playback():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        data, code = execute_vlc_resume(
+            vlc_port,
+            vlc_pass,
+            time_seconds=body.get("time_seconds"),
+            audio_track_id=body.get("audio_track_id"),
+            subtitle_track_id=body.get("subtitle_track_id"),
+        )
+        return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+
+    @app.route("/vlc/resume/dismiss", methods=["POST"])
+    def vlc_dismiss_resume():
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        dismiss_resume_state(vlc_port)
+        vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify({"status": "dismissed"}), 200
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():

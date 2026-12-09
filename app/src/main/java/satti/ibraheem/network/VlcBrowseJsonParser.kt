@@ -5,10 +5,25 @@ import org.json.JSONObject
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.model.VlcMediaFolder
+import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcTrackInfo
 
 internal object VlcBrowseJsonParser {
+
+    fun parseNextEpisode(obj: JSONObject?): VlcNextEpisodeInfo? {
+        if (obj == null) return null
+        val path = obj.optString("path", "").trim()
+        val name = obj.optString("name", "").trim()
+        if (path.isBlank() || name.isBlank()) return null
+        return VlcNextEpisodeInfo(
+            name = name,
+            path = path,
+            episodeLabel = obj.optString("episode_label", "").trim(),
+            afterName = obj.optString("after_name", "").trim(),
+            isFinished = obj.optBoolean("is_finished", false)
+        )
+    }
 
     fun parseMediaBrowseJson(jsonString: String): VlcMediaBrowseResult {
         if (jsonString.isBlank()) return VlcMediaBrowseResult()
@@ -39,7 +54,9 @@ internal object VlcBrowseJsonParser {
                                 isDirectory = obj.optString("entry_type", "file") == "dir",
                                 sizeBytes = obj.optLong("size_bytes", 0L),
                                 extension = obj.optString("extension", ""),
-                                mediaKind = obj.optString("media_kind", "")
+                                mediaKind = obj.optString("media_kind", ""),
+                                resumeTimeSeconds = obj.optLong("resume_time_seconds", 0L).coerceAtLeast(0L),
+                                lengthSeconds = obj.optLong("length_seconds", 0L).coerceAtLeast(0L)
                             )
                         )
                     }
@@ -53,6 +70,7 @@ internal object VlcBrowseJsonParser {
             folders = folders,
             entries = entries,
             recent = parseRecentMediaArray(json.optJSONArray("recent")),
+            nextEpisode = parseNextEpisode(json.optJSONObject("next_episode")),
             vlcInstalled = json.optBoolean("vlc_installed", true)
         )
     }
@@ -69,7 +87,9 @@ internal object VlcBrowseJsonParser {
                             target = target,
                             name = obj.optString("name", target),
                             mediaType = obj.optString("media_type", "stream"),
-                            playedAtSeconds = obj.optDouble("played_at", 0.0)
+                            playedAtSeconds = obj.optDouble("played_at", 0.0),
+                            resumeTimeSeconds = obj.optLong("resume_time_seconds", 0L).coerceAtLeast(0L),
+                            lengthSeconds = obj.optLong("length_seconds", 0L).coerceAtLeast(0L)
                         )
                     )
                     if (size >= 4) break

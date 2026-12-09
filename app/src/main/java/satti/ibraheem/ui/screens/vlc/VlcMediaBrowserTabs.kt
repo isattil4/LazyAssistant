@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -23,7 +24,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,8 +47,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.data.VlcEpisodeUtils
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaKind
+import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -63,6 +68,7 @@ internal fun FoldersTabContent(
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
     onLoadSubtitlePath: (String) -> Unit,
+    onPlayNextEpisode: (String) -> Unit = {},
     onSwitchToStreamTab: () -> Unit
 ) {
     if (browse.currentFolder != null) {
@@ -232,6 +238,32 @@ internal fun FoldersTabContent(
             }
             Spacer(modifier = Modifier.height(10.dp))
         }
+        val folderNext = remember(browse.nextEpisode, browse.entries, vlc.filename, vlc.title) {
+            browse.nextEpisode ?: run {
+                val currentMediaHint = vlc.filename.ifBlank {
+                    vlc.title.takeUnless {
+                        it.isBlank() ||
+                            it.equals("No media loaded", ignoreCase = true) ||
+                            it.equals("No Media Playing", ignoreCase = true)
+                    }.orEmpty()
+                }
+                if (currentMediaHint.isNotBlank()) {
+                    VlcEpisodeUtils.findNextEpisodeInFolder(
+                        currentNameOrPath = currentMediaHint,
+                        entries = browse.entries
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+        if (folderNext != null) {
+            VlcBrowserNextEpisodeCard(
+                nextEpisode = folderNext,
+                onPlayNext = { onPlayNextEpisode(folderNext.path) }
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             browse.entries.forEach { entry ->
                 key(entry.path) {
@@ -354,12 +386,24 @@ internal fun RecentTabContent(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = if (isStream) item.target else stringResource(R.string.vlc_media_local_file),
-                            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (item.formattedResumeTime.isNotBlank()) {
+                                MediaTypeBadge(
+                                    label = stringResource(R.string.vlc_browser_resume_badge, item.formattedResumeTime),
+                                    color = PulseAmber,
+                                    modifier = Modifier.testTag("vlc_recent_resume_badge_$idx")
+                                )
+                            }
+                            Text(
+                                text = if (isStream) item.target else stringResource(R.string.vlc_media_local_file),
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { onPlayOrQueue(item.target, item.mediaType, true) },
@@ -390,3 +434,79 @@ internal fun RecentTabContent(
         }
     }
 }
+
+@Composable
+private fun VlcBrowserNextEpisodeCard(
+    nextEpisode: VlcNextEpisodeInfo,
+    onPlayNext: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PulseCyan.copy(alpha = 0.12f))
+            .border(1.dp, PulseCyan.copy(alpha = 0.44f), RoundedCornerShape(12.dp))
+            .padding(12.dp)
+            .testTag("vlc_browser_next_episode_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.SkipNext,
+                contentDescription = null,
+                tint = PulseCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = stringResource(R.string.vlc_next_episode_browser_title),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = PulseCyan,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+            if (nextEpisode.episodeLabel.isNotBlank()) {
+                MediaTypeBadge(
+                    label = nextEpisode.episodeLabel,
+                    color = PulseCyan
+                )
+            }
+        }
+        Text(
+            text = nextEpisode.name,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                color = TextPrimaryDark,
+                fontWeight = FontWeight.SemiBold
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        FilledTonalButton(
+            onClick = onPlayNext,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = PulseCyan.copy(alpha = 0.22f),
+                contentColor = PulseCyan
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("vlc_browser_play_next_episode_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.SkipNext,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.vlc_next_episode_play_cta),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+    }
+}
+

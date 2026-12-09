@@ -10,6 +10,7 @@ import satti.ibraheem.model.VlcLaunchResult
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcRecentMediaItem
+import satti.ibraheem.model.VlcResumeState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.model.VlcTrackInfo
 
@@ -54,6 +55,34 @@ internal object VlcJsonParser {
             countdownSecondsRemaining = countdown,
             graceSeconds = grace,
             warning = warning
+        )
+    }
+
+    fun parseResumeState(obj: JSONObject?): VlcResumeState? {
+        if (obj == null) return null
+        val timeSeconds = obj.optLong("time_seconds", 0L)
+        if (timeSeconds < 10L) return null
+        val filename = obj.optString("filename", "").trim()
+        val title = obj.optString("title", "").trim()
+        val lengthSeconds = obj.optLong("length_seconds", 0L).coerceAtLeast(0L)
+        val audioTrackId = if (obj.has("audio_track_id") && !obj.isNull("audio_track_id")) {
+            obj.optInt("audio_track_id")
+        } else {
+            null
+        }
+        val subtitleTrackId = if (obj.has("subtitle_track_id") && !obj.isNull("subtitle_track_id")) {
+            obj.optInt("subtitle_track_id")
+        } else {
+            null
+        }
+        return VlcResumeState(
+            filename = filename,
+            title = title,
+            timeSeconds = timeSeconds,
+            lengthSeconds = lengthSeconds,
+            audioTrackId = audioTrackId,
+            subtitleTrackId = subtitleTrackId,
+            updatedAt = obj.optDouble("updated_at", 0.0)
         )
     }
 
@@ -109,6 +138,8 @@ internal object VlcJsonParser {
             val loopEnabled = json.optBoolean("loop", false)
             val vlcInstalled = if (json.has("vlc_installed")) json.optBoolean("vlc_installed", true) else true
             val endActionState = parseEndActionState(json.optJSONObject("end_action"))
+            val resumeState = parseResumeState(json.optJSONObject("resume_state"))
+            val nextEpisode = VlcBrowseJsonParser.parseNextEpisode(json.optJSONObject("next_episode"))
 
             if (isVlcOffline) {
                 return VlcStatus(
@@ -123,6 +154,7 @@ internal object VlcJsonParser {
                     vlcInstanceCount = vlcInstanceCount,
                     vlcInstanceWarning = vlcInstanceWarning,
                     vlcPort = reportedVlcPort,
+                    nextEpisode = nextEpisode,
                     isSseTransportError = false,
                     errorMessage = vlcInstanceWarning ?: serverError
                 )
@@ -250,6 +282,8 @@ internal object VlcJsonParser {
                 vlcInstanceWarning = vlcInstanceWarning,
                 vlcPort = reportedVlcPort,
                 activeExternalSubtitle = loadedSubtitle,
+                resumeState = resumeState,
+                nextEpisode = nextEpisode,
                 errorMessage = null
             )
         } catch (e: Exception) {

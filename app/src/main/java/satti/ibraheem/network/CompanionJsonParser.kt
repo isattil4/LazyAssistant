@@ -44,6 +44,7 @@ internal object CompanionJsonParser {
         val serverId = json.optString("server_id", "").trim()
         val discoveryKey = json.optString("discovery_key", "").trim()
         val guestVlcOnly = json.optBoolean("guest_vlc_only", false)
+        val supportsRepeatMode = json.optBoolean("supports_repeat_mode", false)
 
         val mismatch = if (isAuth && profile.authToken.isBlank()) {
             "Server requires an Auth Token, but none is configured in your app profile."
@@ -69,7 +70,8 @@ internal object CompanionJsonParser {
             serverId = serverId,
             peerCertFingerprint = peerFp,
             discoveryKey = discoveryKey,
-            guestVlcOnly = guestVlcOnly
+            guestVlcOnly = guestVlcOnly,
+            supportsRepeatMode = supportsRepeatMode
         )
     }
 

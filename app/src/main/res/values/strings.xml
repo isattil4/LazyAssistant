@@ -810,4 +810,24 @@
     <string name="backup_import_encrypted_detected">Encrypted backup detected — enter passphrase to unlock</string>
     <string name="backup_import_passphrase_label">Decryption Passphrase</string>
     <string name="backup_toggle_visibility_cd">Toggle passphrase visibility</string>
+
+    <!-- VLC Notification Seek Actions, Watch History Resume & Next-Up Episode -->
+    <string name="vlc_notif_rewind_seconds">Rewind %1$ds</string>
+    <string name="vlc_notif_forward_seconds">Forward %1$ds</string>
+    <string name="vlc_resume_title">Resume from %1$s</string>
+    <string name="vlc_resume_track_audio">Audio #%1$d</string>
+    <string name="vlc_resume_track_sub_off">Subtitles Off</string>
+    <string name="vlc_resume_track_sub_on">Subtitle #%1$d</string>
+    <string name="vlc_resume_saved_tracks">Restores %1$s</string>
+    <string name="vlc_resume_saved_position">Pick up where you left off</string>
+    <string name="vlc_resume_cta">Resume</string>
+    <string name="vlc_resume_dismiss_cd">Dismiss resume prompt</string>
+    <string name="vlc_browser_resume_badge">Resume %1$s</string>
+    <string name="vlc_next_episode_up_next">UP NEXT</string>
+    <string name="vlc_next_episode_finished">EPISODE FINISHED</string>
+    <string name="vlc_next_episode_after">After %1$s</string>
+    <string name="vlc_next_episode_ready_sub">Continue watching in episode order</string>
+    <string name="vlc_next_episode_play_cta">Play Next Episode</string>
+    <string name="vlc_next_episode_chip">Next Episode</string>
+    <string name="vlc_next_episode_browser_title">Next Episode</string>
 </resources>

@@ -1,0 +1,643 @@
+package satti.ibraheem
+
+import android.app.Application
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import satti.ibraheem.data.VlcEpisodeUtils
+import satti.ibraheem.data.VlcMediaRepository
+import satti.ibraheem.data.VlcPlaybackRepository
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcNextEpisodeInfo
+import satti.ibraheem.model.VlcRecentMediaItem
+import satti.ibraheem.model.VlcResumeState
+import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.network.VlcClient
+import satti.ibraheem.network.VlcJsonParser
+import satti.ibraheem.service.VlcMediaNotificationManager
+import satti.ibraheem.service.VlcMediaReceiver
+import satti.ibraheem.ui.actions.VlcActions
+import satti.ibraheem.ui.screens.VlcScreen
+import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
+import satti.ibraheem.ui.theme.LazyAssTheme
+import satti.ibraheem.viewmodel.LazyAssUiState
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class VlcResumeAndNextEpisodeTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var app: Application
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+    }
+
+    @After
+    fun tearDown() {
+        VlcMediaNotificationManager.cancelNotification(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun awaitCondition(maxWaitMs: Long = 4000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun notificationManager_exposesConfiguredSeekIntervalActions_andCustomMediaSessionActions() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val status = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Severance S01E01",
+            artist = "Apple TV+",
+            lengthSeconds = 2700,
+            timeSeconds = 120
+        )
+
+        VlcMediaNotificationManager.updateNotification(
+            context = app,
+            vlcStatus = status,
+            profile = PcProfile(id = 1L, name = "Living Room", host = "192.168.1.5"),
+            seekSeconds = 30
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val notif = Shadows.shadowOf(nm).allNotifications.last()
+        val actions = notif.actions
+        assertEquals(5, actions.size)
+        assertEquals("Rewind 30s", actions[0].title.toString())
+        assertEquals("Previous", actions[1].title.toString())
+        assertEquals("Pause", actions[2].title.toString())
+        assertEquals("Next", actions[3].title.toString())
+        assertEquals("Forward 30s", actions[4].title.toString())
+
+        val rewindIntent = Shadows.shadowOf(actions[0].actionIntent).savedIntent
+        val forwardIntent = Shadows.shadowOf(actions[4].actionIntent).savedIntent
+        assertEquals(VlcMediaReceiver.ACTION_SEEK_BACK, rewindIntent.action)
+        assertEquals(30, rewindIntent.getIntExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, -1))
+        assertEquals(VlcMediaReceiver.ACTION_SEEK_FWD, forwardIntent.action)
+        assertEquals(30, forwardIntent.getIntExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, -1))
+
+        val compactIndices = notif.extras.getIntArray("android.compactActions")
+        assertNotNull(compactIndices)
+        assertEquals(listOf(0, 2, 4), compactIndices!!.toList())
+
+        val playbackState = VlcMediaNotificationManager.currentPlaybackStateForTests()
+        assertNotNull(playbackState)
+        val customActions = playbackState!!.customActions
+        assertTrue(customActions.any { it.action == VlcMediaNotificationManager.CUSTOM_ACTION_SEEK_BACK && it.name == "Rewind 30s" })
+        assertTrue(customActions.any { it.action == VlcMediaNotificationManager.CUSTOM_ACTION_SEEK_FWD && it.name == "Forward 30s" })
+
+        // Updating seekSeconds updates notification labels & MediaSession custom actions dynamically
+        VlcMediaNotificationManager.updateNotification(
+            context = app,
+            vlcStatus = status,
+            profile = PcProfile(id = 1L, name = "Living Room", host = "192.168.1.5"),
+            seekSeconds = 15
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val updatedNotif = Shadows.shadowOf(nm).allNotifications.last()
+        assertEquals("Rewind 15s", updatedNotif.actions[0].title.toString())
+        assertEquals("Forward 15s", updatedNotif.actions[4].title.toString())
+        val updatedCustom = VlcMediaNotificationManager.currentPlaybackStateForTests()?.customActions.orEmpty()
+        assertTrue(updatedCustom.any { it.action == VlcMediaNotificationManager.CUSTOM_ACTION_SEEK_BACK && it.name == "Rewind 15s" })
+        assertTrue(updatedCustom.any { it.action == VlcMediaNotificationManager.CUSTOM_ACTION_SEEK_FWD && it.name == "Forward 15s" })
+
+        val callback = VlcMediaNotificationManager.currentSessionCallbackForTests()
+        assertNotNull(callback)
+        callback!!.onCustomAction(VlcMediaNotificationManager.CUSTOM_ACTION_SEEK_FWD, null)
+        callback.onCustomAction(VlcMediaNotificationManager.CUSTOM_ACTION_SEEK_BACK, null)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val broadcasts = Shadows.shadowOf(app).broadcastIntents
+        assertTrue(
+            broadcasts.any {
+                it.action == VlcMediaReceiver.ACTION_SEEK_FWD &&
+                    it.getIntExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, -1) == 15
+            }
+        )
+        assertTrue(
+            broadcasts.any {
+                it.action == VlcMediaReceiver.ACTION_SEEK_BACK &&
+                    it.getIntExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, -1) == 15
+            }
+        )
+    }
+
+    @Test
+    fun parsers_decodeResumeState_nextEpisode_andBrowseAnnotations() {
+        val statusJson = """
+            {
+              "state": "playing",
+              "time": 12,
+              "length": 3600,
+              "information": {
+                "category": {
+                  "meta": {
+                    "title": "Show.S01E01.mkv",
+                    "filename": "Show.S01E01.mkv"
+                  }
+                }
+              },
+              "resume_state": {
+                "filename": "Show.S01E01.mkv",
+                "title": "Show.S01E01.mkv",
+                "time_seconds": 1245,
+                "length_seconds": 3600,
+                "audio_track_id": 2,
+                "subtitle_track_id": 4,
+                "updated_at": 1700000100.0
+              },
+              "next_episode": {
+                "name": "Show.S01E02.mkv",
+                "path": "D:/Shows/Show.S01E02.mkv",
+                "episode_label": "S01E02",
+                "after_name": "Show.S01E01.mkv",
+                "is_finished": false
+              }
+            }
+        """.trimIndent()
+
+        val parsed = VlcJsonParser.parseVlcStatusJson(statusJson)
+        assertNotNull(parsed.resumeState)
+        assertEquals(1245L, parsed.resumeState!!.timeSeconds)
+        assertEquals("00:20:45", parsed.resumeState!!.formattedResumeTime)
+        assertEquals(2, parsed.resumeState!!.audioTrackId)
+        assertEquals(4, parsed.resumeState!!.subtitleTrackId)
+        assertNotNull(parsed.nextEpisode)
+        assertEquals("Show.S01E02.mkv", parsed.nextEpisode!!.name)
+        assertEquals("S01E02", parsed.nextEpisode!!.episodeLabel)
+        assertFalse(parsed.nextEpisode!!.isFinished)
+
+        // Offline EOF retention should still preserve next_episode
+        val offlineJson = """
+            {
+              "vlc_offline": true,
+              "vlc_installed": true,
+              "next_episode": {
+                "name": "Show.S01E02.mkv",
+                "path": "D:/Shows/Show.S01E02.mkv",
+                "episode_label": "S01E02",
+                "after_name": "Show.S01E01.mkv",
+                "is_finished": true
+              }
+            }
+        """.trimIndent()
+        val parsedOffline = VlcJsonParser.parseVlcStatusJson(offlineJson)
+        assertFalse(parsedOffline.isConnected)
+        assertNotNull(parsedOffline.nextEpisode)
+        assertTrue(parsedOffline.nextEpisode!!.isFinished)
+        assertTrue(parsedOffline.shouldHighlightNextEpisodeBanner)
+
+        // Browse JSON annotations
+        val browseJson = """
+            {
+              "current_folder": "D:/Shows",
+              "entries": [
+                {
+                  "name": "Show.S01E01.mkv",
+                  "path": "D:/Shows/Show.S01E01.mkv",
+                  "is_dir": false,
+                  "size": 1024000,
+                  "extension": ".mkv",
+                  "media_kind": "video",
+                  "resume_time_seconds": 750,
+                  "length_seconds": 3600
+                }
+              ],
+              "recent": [
+                {
+                  "target": "D:/Shows/Show.S01E01.mkv",
+                  "name": "Show.S01E01.mkv",
+                  "type": "file",
+                  "played_at": 100.0,
+                  "resume_time_seconds": 750,
+                  "length_seconds": 3600
+                }
+              ],
+              "next_episode": {
+                "name": "Show.S01E02.mkv",
+                "path": "D:/Shows/Show.S01E02.mkv",
+                "episode_label": "S01E02",
+                "after_name": "Show.S01E01.mkv"
+              }
+            }
+        """.trimIndent()
+        val parsedBrowse = VlcJsonParser.parseMediaBrowseJson(browseJson)
+        assertEquals(750L, parsedBrowse.entries.first().resumeTimeSeconds)
+        assertEquals("00:12:30", parsedBrowse.entries.first().formattedResumeTime)
+        assertEquals("00:12:30", parsedBrowse.recent.first().formattedResumeTime)
+        assertEquals("Show.S01E02.mkv", parsedBrowse.nextEpisode?.name)
+    }
+
+    @Test
+    fun repository_resumeAndDismiss_updateOptimisticState_andSuppressStaleSseBounce() = runBlocking {
+        val nowMs = AtomicLong(10_000L)
+        val recordedPaths = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                recordedPaths.add(req.url.encodedPath)
+                val body = when (req.url.encodedPath) {
+                    "/vlc/resume" -> """{"status":"resumed","time_seconds":1245,"audio_track_id":2,"subtitle_track_id":4}"""
+                    "/vlc/resume/dismiss" -> """{"status":"dismissed"}"""
+                    else -> """{"state":"playing"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo, clockMs = { nowMs.get() })
+        val profile = PcProfile(
+            id = 77L,
+            name = "MediaPC",
+            host = "192.168.1.77",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-77", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        val initialResume = VlcResumeState(
+            filename = "Movie.mkv",
+            title = "Movie.mkv",
+            timeSeconds = 1245L,
+            lengthSeconds = 3600L,
+            audioTrackId = 2,
+            subtitleTrackId = 4,
+            updatedAt = 1.0
+        )
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie.mkv",
+                filename = "Movie.mkv",
+                timeSeconds = 8L,
+                lengthSeconds = 3600L,
+                currentAudioTrackId = 1,
+                currentSubtitleTrackId = -1,
+                audioTracks = listOf(VlcTrackInfo(1, "English"), VlcTrackInfo(2, "Japanese")),
+                subtitleTracks = listOf(VlcTrackInfo(4, "English (SRT)")),
+                resumeState = initialResume
+            )
+        )
+
+        val resumeSuccess = AtomicBoolean(false)
+        playbackRepo.resumeSavedPlayback { ok, _ ->
+            resumeSuccess.set(ok)
+        }
+        awaitCondition { resumeSuccess.get() }
+
+        assertTrue(recordedPaths.contains("/vlc/resume"))
+        val afterResume = playbackRepo.vlcStatus.value
+        assertEquals(1245L, afterResume.timeSeconds)
+        assertEquals(2, afterResume.currentAudioTrackId)
+        assertEquals(4, afterResume.currentSubtitleTrackId)
+        assertNull(afterResume.resumeState)
+
+        // Stale SSE tick carrying the same old resume_state is suppressed client-side
+        nowMs.addAndGet(1500L)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie.mkv",
+                filename = "Movie.mkv",
+                timeSeconds = 1246L,
+                lengthSeconds = 3600L,
+                currentAudioTrackId = 2,
+                currentSubtitleTrackId = 4,
+                resumeState = initialResume
+            )
+        )
+        assertNull(playbackRepo.vlcStatus.value.resumeState)
+
+        // Dismiss flow for a new media item clears prompt & suppresses repeat
+        val secondResume = VlcResumeState(
+            filename = "Other.mkv",
+            title = "Other.mkv",
+            timeSeconds = 600L,
+            lengthSeconds = 1800L
+        )
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Other.mkv",
+                filename = "Other.mkv",
+                timeSeconds = 5L,
+                lengthSeconds = 1800L,
+                resumeState = secondResume
+            )
+        )
+        assertNotNull(playbackRepo.vlcStatus.value.resumeState)
+
+        playbackRepo.dismissResumePrompt()
+        awaitCondition { recordedPaths.contains("/vlc/resume/dismiss") }
+        assertNull(playbackRepo.vlcStatus.value.resumeState)
+
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Other.mkv",
+                filename = "Other.mkv",
+                timeSeconds = 6L,
+                lengthSeconds = 1800L,
+                resumeState = secondResume
+            )
+        )
+        assertNull(playbackRepo.vlcStatus.value.resumeState)
+    }
+
+    @Test
+    fun episodeUtils_naturalSortAndNextUpDetection_handleSeriesAndNumericOrdering() {
+        val rawNames = listOf(
+            "Show.S01E10.mkv",
+            "Show.S01E02.mkv",
+            "Show.S01E01.srt",
+            "Show.S01E01.mkv",
+            "Show.S01E03.mkv"
+        )
+        val entries = rawNames.map { name ->
+            VlcMediaEntry(
+                name = name,
+                path = "D:/Series/$name",
+                isDirectory = false,
+                extension = "." + name.substringAfterLast('.')
+            )
+        }
+        val next = VlcEpisodeUtils.findNextEpisodeInFolder("Show.S01E02.mkv", entries)
+        assertNotNull(next)
+        assertEquals("Show.S01E03.mkv", next!!.name)
+        assertEquals("S01E03", next.episodeLabel)
+
+        val nextTen = VlcEpisodeUtils.findNextEpisodeInFolder("Show.S01E03.mkv", entries)
+        assertEquals("Show.S01E10.mkv", nextTen?.name)
+
+        // Numeric ordering: 2 precedes 10
+        assertTrue(VlcEpisodeUtils.compareNatural("2.mp4", "10.mp4") < 0)
+
+        // Unrelated standalone movies in same folder should not prompt Play Next Episode
+        val movies = listOf(
+            VlcMediaEntry("Inception.mkv", "D:/Movies/Inception.mkv", isDirectory = false, extension = ".mkv"),
+            VlcMediaEntry("Interstellar.mkv", "D:/Movies/Interstellar.mkv", isDirectory = false, extension = ".mkv")
+        )
+        assertNull(VlcEpisodeUtils.findNextEpisodeInFolder("Inception.mkv", movies))
+    }
+
+    @Test
+    fun ui_resumeBannerAndNextEpisodeFlows_renderAndTriggerCallbacks() {
+        var resumedTapped = 0
+        var dismissedTapped = 0
+        var nextEpisodePathTapped: String? = null
+
+        val statusMidEpisode = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Cosmos S01E01",
+            filename = "Cosmos.S01E01.mkv",
+            timeSeconds = 15L,
+            lengthSeconds = 2700L,
+            audioTracks = listOf(VlcTrackInfo(1, "English"), VlcTrackInfo(2, "Japanese (AAC)")),
+            subtitleTracks = listOf(VlcTrackInfo(4, "English (SRT)")),
+            resumeState = VlcResumeState(
+                filename = "Cosmos.S01E01.mkv",
+                title = "Cosmos S01E01",
+                timeSeconds = 1245L,
+                lengthSeconds = 2700L,
+                audioTrackId = 2,
+                subtitleTrackId = 4
+            ),
+            nextEpisode = VlcNextEpisodeInfo(
+                name = "Cosmos.S01E02.mkv",
+                path = "/Simulated/Series/Cosmos.S01E02.mkv",
+                episodeLabel = "S01E02",
+                afterName = "Cosmos.S01E01.mkv",
+                isFinished = false
+            )
+        )
+
+        val actions = VlcActions(
+            onTogglePlayPause = {},
+            onStop = {},
+            onNext = {},
+            onPrevious = {},
+            onSeekDelta = {},
+            onSeekPosition = {},
+            onSetVlcVolume = {},
+            onToggleFullscreen = {},
+            onFetchPlaylist = {},
+            onPlayPlaylistItem = {},
+            onSetAudioTrack = {},
+            onSetSubtitleTrack = {},
+            onResumePlayback = { resumedTapped++ },
+            onDismissResumePrompt = { dismissedTapped++ },
+            onPlayNextEpisode = { nextEpisodePathTapped = it },
+            onRefreshConnection = {}
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        isSimulatedMode = true,
+                        vlcStatus = statusMidEpisode
+                    ),
+                    actions = actions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Resume from 00:20:45").assertIsDisplayed()
+        composeRule.onNodeWithText("Restores Japanese (AAC) • English (SRT)").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_next_episode_chip").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_resume_play_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_resume_dismiss_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vlc_next_episode_chip").performScrollTo().performClick()
+        assertEquals(1, resumedTapped)
+        assertEquals(1, dismissedTapped)
+        assertEquals("/Simulated/Series/Cosmos.S01E02.mkv", nextEpisodePathTapped)
+    }
+
+    @Test
+    fun ui_nextEpisodeBanner_highlightsAtEof_andMediaBrowserShowsResumeBadgeAndNextCard() {
+        var nextEpisodePath: String? = null
+        val finishedStatus = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.STOPPED,
+            title = "Cosmos S01E01",
+            filename = "Cosmos.S01E01.mkv",
+            nextEpisode = VlcNextEpisodeInfo(
+                name = "Cosmos.S01E02.mkv",
+                path = "/Simulated/Series/Cosmos.S01E02.mkv",
+                episodeLabel = "S01E02",
+                afterName = "Cosmos.S01E01.mkv",
+                isFinished = true
+            )
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        isSimulatedMode = true,
+                        vlcStatus = finishedStatus
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onPlayNextEpisode = { nextEpisodePath = it },
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("EPISODE FINISHED").assertIsDisplayed()
+        composeRule.onNodeWithText("Cosmos.S01E02.mkv").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_play_next_episode_button").performClick()
+        assertEquals("/Simulated/Series/Cosmos.S01E02.mkv", nextEpisodePath)
+    }
+
+    @Test
+    fun mediaBrowserSheet_rendersResumeBadgeAndPlayNextEpisodeCard() {
+        var browserPlayedNext: String? = null
+        val browse = VlcMediaBrowseResult(
+            currentFolder = "/Simulated/Series",
+            entries = listOf(
+                VlcMediaEntry(
+                    name = "Cosmos.S01E01.mkv",
+                    path = "/Simulated/Series/Cosmos.S01E01.mkv",
+                    isDirectory = false,
+                    extension = ".mkv",
+                    mediaKind = "video",
+                    resumeTimeSeconds = 750L,
+                    lengthSeconds = 2700L
+                ),
+                VlcMediaEntry(
+                    name = "Cosmos.S01E02.mkv",
+                    path = "/Simulated/Series/Cosmos.S01E02.mkv",
+                    isDirectory = false,
+                    extension = ".mkv",
+                    mediaKind = "video"
+                )
+            ),
+            recent = listOf(
+                VlcRecentMediaItem(
+                    target = "/Simulated/Series/Cosmos.S01E01.mkv",
+                    name = "Cosmos.S01E01.mkv",
+                    mediaType = "file",
+                    resumeTimeSeconds = 750L,
+                    lengthSeconds = 2700L
+                )
+            ),
+            nextEpisode = VlcNextEpisodeInfo(
+                name = "Cosmos.S01E02.mkv",
+                path = "/Simulated/Series/Cosmos.S01E02.mkv",
+                episodeLabel = "S01E02",
+                afterName = "Cosmos.S01E01.mkv"
+            )
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = browse,
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = {},
+                    onOpenMediaPath = { _, _ -> },
+                    onOpenStreamUrl = { _, _ -> },
+                    onPlayNextEpisode = { browserPlayedNext = it },
+                    vlc = VlcStatus(isConnected = true, state = PlaybackState.PLAYING, filename = "Cosmos.S01E01.mkv")
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_browser_next_episode_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_entry_Cosmos.S01E01.mkv").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_resume_badge_Cosmos.S01E01.mkv", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Resume 00:12:30").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_browser_play_next_episode_button").performScrollTo().performClick()
+        assertEquals("/Simulated/Series/Cosmos.S01E02.mkv", browserPlayedNext)
+
+        composeRule.onNodeWithTag("vlc_media_tab_recent").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_recent_item_0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_recent_resume_badge_0", useUnmergedTree = true).assertIsDisplayed()
+    }
+}

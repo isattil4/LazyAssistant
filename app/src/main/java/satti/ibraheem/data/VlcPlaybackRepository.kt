@@ -27,9 +27,21 @@ import satti.ibraheem.service.VlcMediaReceiver
 class VlcPlaybackRepository internal constructor(
     private val appContext: Context,
     private val mediaRepo: VlcMediaRepository = VlcMediaRepository(),
-    clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var ignoreIncomingPlayStateUntilMs: Long = 0L
+
+    @Volatile
+    private var ignoreIncomingSeekUntilMs: Long = 0L
+
+    @Volatile
+    private var ignoreIncomingFullscreenUntilMs: Long = 0L
+
+    @Volatile
+    private var ignoreIncomingRateUntilMs: Long = 0L
 
     private val _vlcStatus = MutableStateFlow(VlcStatus())
     val vlcStatus: StateFlow<VlcStatus> = _vlcStatus.asStateFlow()
@@ -196,6 +208,7 @@ class VlcPlaybackRepository internal constructor(
         mutateStatus = { transform -> _vlcStatus.update(transform) },
         syncEndActionNotification = notificationSync::syncEndActionNotification,
         fetchPlaylist = ::fetchPlaylist,
+        markSeekCooldown = { ignoreIncomingSeekUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS },
         emitCommandError = { _commandErrors.tryEmit(it) },
         withDefaultProfile = { emitErr, onMissing, block ->
             commandDispatcher.withDefaultProfile(emitErr, onMissing, block)
@@ -222,13 +235,36 @@ class VlcPlaybackRepository internal constructor(
         },
         refreshStatusAfterCommand = { profile, delayMs, refreshPl, onlyIfNoError ->
             commandDispatcher.refreshStatusAfterCommand(profile, delayMs, refreshPl, onlyIfNoError)
-        }
+        },
+        clockMs = clockMs
     )
 
     fun setDeviceIdentity(id: String, name: String) {
         if (id.isNotBlank()) deviceId = id
         if (name.isNotBlank()) deviceName = name
         CompanionHttpHelper.setDefaultDeviceIdentity(deviceId, deviceName)
+    }
+
+    fun setSupportsAtomicRepeatMode(supported: Boolean) {
+        trackToolsActions.setSupportsAtomicRepeatMode(supported)
+    }
+
+    private fun resetTransportCooldowns() {
+        ignoreIncomingPlayStateUntilMs = 0L
+        ignoreIncomingSeekUntilMs = 0L
+        ignoreIncomingFullscreenUntilMs = 0L
+        ignoreIncomingRateUntilMs = 0L
+    }
+
+    private inline fun isWithinTransportCooldown(
+        untilMs: Long,
+        incoming: VlcStatus,
+        clear: () -> Unit
+    ): Boolean {
+        if (!incoming.isConnected) return false
+        if (clockMs() < untilMs) return true
+        clear()
+        return false
     }
 
     fun setActiveProfile(profile: PcProfile?, simulated: Boolean) {
@@ -240,21 +276,27 @@ class VlcPlaybackRepository internal constructor(
 
         if (simulated) {
             volumeSynchronizer.reset()
-            trackToolsActions.resetPendingPlaybackModes()
+            trackToolsActions.resetPendingStates()
+            trackToolsActions.setSupportsAtomicRepeatMode(false)
+            resetTransportCooldowns()
             if (!wasSimulated) simulationController.onEnterSimulation()
             return
         }
         canCancelEndAction = profile?.isGuest != true
         if (wasSimulated) {
             volumeSynchronizer.reset()
-            trackToolsActions.resetPendingPlaybackModes()
+            trackToolsActions.resetPendingStates()
+            trackToolsActions.setSupportsAtomicRepeatMode(false)
+            resetTransportCooldowns()
             simulationController.onExitSimulation()
             updateStatus(VlcStatus())
             return
         }
         if (profileIdChanged) {
             volumeSynchronizer.reset()
-            trackToolsActions.resetPendingPlaybackModes()
+            trackToolsActions.resetPendingStates()
+            trackToolsActions.setSupportsAtomicRepeatMode(false)
+            resetTransportCooldowns()
             _playlist.value = emptyList()
             _mediaBrowseResult.value = VlcMediaBrowseResult()
             _isBrowsingMedia.value = false
@@ -288,13 +330,31 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun updateStatus(status: VlcStatus) {
-        val mergedStatus = VlcStatusMerger.merge(
+        val rawMerged = VlcStatusMerger.merge(
             current = _vlcStatus.value,
             incoming = status,
-            keepPendingVideoTools = trackToolsActions.hasPendingVideoTools(),
+            keepPendingVideoTools = trackToolsActions.shouldKeepPendingVideoTools(status),
             keepPendingPlaybackModes = trackToolsActions.shouldKeepPendingPlaybackModes(status),
-            keepPendingVolume = volumeSynchronizer.shouldKeepPendingVolume(status)
+            keepPendingVolume = volumeSynchronizer.shouldKeepPendingVolume(status),
+            keepPendingSubtitleScale = trackToolsActions.shouldKeepPendingSubtitleScale(status),
+            keepPendingPlayState = isWithinTransportCooldown(ignoreIncomingPlayStateUntilMs, status) {
+                ignoreIncomingPlayStateUntilMs = 0L
+            },
+            keepPendingSeek = isWithinTransportCooldown(ignoreIncomingSeekUntilMs, status) {
+                ignoreIncomingSeekUntilMs = 0L
+            },
+            keepPendingFullscreen = isWithinTransportCooldown(ignoreIncomingFullscreenUntilMs, status) {
+                ignoreIncomingFullscreenUntilMs = 0L
+            },
+            keepPendingRate = isWithinTransportCooldown(ignoreIncomingRateUntilMs, status) {
+                ignoreIncomingRateUntilMs = 0L
+            }
         )
+        val mergedStatus = if (rawMerged.resumeState != null && mediaSessionActions.shouldSuppressResume(rawMerged)) {
+            rawMerged.copy(resumeState = null)
+        } else {
+            rawMerged
+        }
         _vlcStatus.value = mergedStatus
         ensureTickerState()
         notificationSync.syncEndActionNotification(mergedStatus.endAction)
@@ -323,6 +383,9 @@ class VlcPlaybackRepository internal constructor(
     fun togglePlayPause() = togglePlayPauseInternal(null)
 
     private fun togglePlayPauseInternal(onComplete: (() -> Unit)?) {
+        if (!isSimulatedMode) {
+            ignoreIncomingPlayStateUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS
+        }
         val next = if (_vlcStatus.value.state == PlaybackState.PLAYING) PlaybackState.PAUSED else PlaybackState.PLAYING
         _vlcStatus.update { it.copy(state = next) }
         ensureTickerState()
@@ -331,6 +394,11 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun stop() {
+        if (!isSimulatedMode) {
+            val until = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS
+            ignoreIncomingPlayStateUntilMs = until
+            ignoreIncomingSeekUntilMs = until
+        }
         _vlcStatus.update { it.copy(state = PlaybackState.STOPPED, timeSeconds = 0, positionPercent = 0f) }
         ensureTickerState()
         notificationSync.clearMediaNotification()
@@ -362,6 +430,9 @@ class VlcPlaybackRepository internal constructor(
     fun seekDelta(deltaSeconds: Int) = seekDeltaInternal(deltaSeconds, null)
 
     private fun seekDeltaInternal(deltaSeconds: Int, onComplete: (() -> Unit)?) {
+        if (!isSimulatedMode) {
+            ignoreIncomingSeekUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS
+        }
         val current = _vlcStatus.value.timeSeconds
         val total = _vlcStatus.value.lengthSeconds
         val target = (current + deltaSeconds).coerceIn(0L, if (total > 0) total else Long.MAX_VALUE)
@@ -374,6 +445,9 @@ class VlcPlaybackRepository internal constructor(
     }
 
     private fun applyLocalSeek(targetSeconds: Long, fraction: Float) {
+        if (!isSimulatedMode) {
+            ignoreIncomingSeekUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS
+        }
         _vlcStatus.update { it.copy(timeSeconds = targetSeconds, positionPercent = fraction) }
         syncNotification()
         commandDispatcher.dispatchVlcCommand("seek", mapOf("val" to targetSeconds.toString()))
@@ -404,11 +478,17 @@ class VlcPlaybackRepository internal constructor(
     fun cycleRepeatMode() = trackToolsActions.cycleRepeatMode()
 
     fun toggleFullscreen() {
+        if (!isSimulatedMode) {
+            ignoreIncomingFullscreenUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS
+        }
         _vlcStatus.update { it.copy(isFullscreen = !it.isFullscreen) }
         commandDispatcher.dispatchVlcCommand("fullscreen")
     }
 
     fun setPlaybackRate(rate: Float) {
+        if (!isSimulatedMode) {
+            ignoreIncomingRateUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS
+        }
         _vlcStatus.update { it.copy(playbackRate = rate) }
         syncNotification()
         commandDispatcher.dispatchVlcCommand("rate", mapOf("val" to rate.toString()))
@@ -444,6 +524,11 @@ class VlcPlaybackRepository internal constructor(
     fun loadSubtitle(path: String, onResult: ((Boolean, String) -> Unit)? = null) =
         mediaSessionActions.loadSubtitle(path, onResult)
 
+    fun resumeSavedPlayback(onResult: ((Boolean, String) -> Unit)? = null) =
+        mediaSessionActions.resumeSavedPlayback(onResult)
+
+    fun dismissResumePrompt() = mediaSessionActions.dismissResumePrompt()
+
     fun armEndAction(
         action: PowerAction,
         mode: VlcEndActionMode,
@@ -464,6 +549,8 @@ class VlcPlaybackRepository internal constructor(
     fun stopStream() = streamManager.stopStream()
 
     companion object {
+        private const val TRANSPORT_SETTLE_COOLDOWN_MS = 850L
+
         @Volatile
         private var INSTANCE: VlcPlaybackRepository? = null
 

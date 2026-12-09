@@ -10,7 +10,12 @@ internal object VlcStatusMerger {
         incoming: VlcStatus,
         keepPendingVideoTools: Boolean,
         keepPendingPlaybackModes: Boolean = false,
-        keepPendingVolume: Boolean = false
+        keepPendingVolume: Boolean = false,
+        keepPendingSubtitleScale: Boolean = false,
+        keepPendingPlayState: Boolean = false,
+        keepPendingSeek: Boolean = false,
+        keepPendingFullscreen: Boolean = false,
+        keepPendingRate: Boolean = false
     ): VlcStatus {
         val hasMediaIdentity = current.title.isNotBlank() ||
             current.filename.isNotBlank() ||
@@ -42,14 +47,16 @@ internal object VlcStatusMerger {
         val mergedSubtitleReported = incoming.hasReportedSubtitleTrack ||
             (sameMedia && current.hasReportedSubtitleTrack)
 
+        val applyPendingSubtitleScale = keepPendingSubtitleScale && incoming.isConnected
         val mergedScale = when {
             !incoming.isConnected -> 100
+            applyPendingSubtitleScale -> current.subtitleScalePercent
             incoming.hasReportedSubtitleScale -> incoming.subtitleScalePercent
             current.isConnected -> current.subtitleScalePercent
             else -> 100
         }
         val mergedScaleReported = incoming.isConnected &&
-            (incoming.hasReportedSubtitleScale || (current.isConnected && current.hasReportedSubtitleScale))
+            (applyPendingSubtitleScale || incoming.hasReportedSubtitleScale || (current.isConnected && current.hasReportedSubtitleScale))
 
         val mergedExternalSubtitle = when {
             !incoming.isConnected || !sameMedia || mergedSubtitleId == -1 -> ""
@@ -63,9 +70,29 @@ internal object VlcStatusMerger {
         val applyPendingTools = keepPendingVideoTools && sameMedia
         val applyPendingModes = keepPendingPlaybackModes && incoming.isConnected
         val applyPendingVolume = keepPendingVolume && incoming.isConnected
+        val applyPendingPlayState = keepPendingPlayState && sameMedia
+        val applyPendingSeek = keepPendingSeek && sameMedia
+        val applyPendingFullscreen = keepPendingFullscreen && incoming.isConnected
+        val applyPendingRate = keepPendingRate && sameMedia
+        val mergedResumeState = when {
+            !incoming.isConnected -> null
+            applyPendingSeek && current.resumeState == null -> null
+            else -> incoming.resumeState
+        }
+        val mergedNextEpisode = when {
+            incoming.nextEpisode != null -> incoming.nextEpisode
+            sameMedia -> current.nextEpisode
+            else -> null
+        }
+
         return incoming.copy(
+            state = if (applyPendingPlayState) current.state else incoming.state,
+            timeSeconds = if (applyPendingSeek) current.timeSeconds else incoming.timeSeconds,
+            positionPercent = if (applyPendingSeek) current.positionPercent else incoming.positionPercent,
             volume = if (applyPendingVolume) current.volume else incoming.volume,
             volumePercent = if (applyPendingVolume) current.volumePercent else incoming.volumePercent,
+            isFullscreen = if (applyPendingFullscreen) current.isFullscreen else incoming.isFullscreen,
+            playbackRate = if (applyPendingRate) current.playbackRate else incoming.playbackRate,
             currentAudioTrackId = mergedAudioId,
             currentSubtitleTrackId = mergedSubtitleId,
             subtitleScalePercent = mergedScale.coerceIn(10, 500),
@@ -78,6 +105,8 @@ internal object VlcStatusMerger {
             hasReportedSubtitleTrack = mergedSubtitleReported,
             hasReportedSubtitleScale = mergedScaleReported,
             activeExternalSubtitle = mergedExternalSubtitle,
+            resumeState = mergedResumeState,
+            nextEpisode = mergedNextEpisode,
             audioTracks = incoming.audioTracks.map { it.copy(isSelected = it.id == mergedAudioId) },
             subtitleTracks = incoming.subtitleTracks.map { track ->
                 val isSelected = track.id == mergedSubtitleId

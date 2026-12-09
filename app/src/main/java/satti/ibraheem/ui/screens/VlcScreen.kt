@@ -207,6 +207,30 @@ fun VlcScreen(
                     }
                 }
 
+                val resumeState = staticVlc.resumeState
+                if (resumeState != null) {
+                    item(key = "vlc_resume_banner") {
+                        VlcResumeBanner(
+                            resumeState = resumeState,
+                            audioTracks = staticVlc.audioTracks,
+                            subtitleTracks = staticVlc.subtitleTracks,
+                            onResume = actions.onResumePlayback,
+                            onDismiss = actions.onDismissResumePrompt
+                        )
+                    }
+                }
+
+                val highlightNextEpisode = vlc.shouldHighlightNextEpisodeBanner
+                val nextEpisode = vlc.nextEpisode
+                if (highlightNextEpisode && nextEpisode != null) {
+                    item(key = "vlc_next_episode_banner") {
+                        VlcNextEpisodeBanner(
+                            nextEpisode = nextEpisode,
+                            onPlayNextEpisode = actions.onPlayNextEpisode
+                        )
+                    }
+                }
+
                 item(key = "vlc_track_artwork") {
                     VlcTrackArtworkCard(
                         vlc = staticVlc,
@@ -226,7 +250,9 @@ fun VlcScreen(
                             showMediaBrowserSheet = true
                         },
                         onOpenTools = { showToolsSheet = true },
-                        showEndAction = isAdmin
+                        showEndAction = isAdmin,
+                        highlightNextEpisode = highlightNextEpisode,
+                        onPlayNextEpisode = actions.onPlayNextEpisode
                     )
                 }
 

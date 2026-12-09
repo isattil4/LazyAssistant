@@ -294,17 +294,31 @@ internal object DemoSimulationDefaults {
             )
             "/Simulated/Series" -> null to listOf(
                 VlcMediaEntry("Planet Earth II - S01E01.mp4", "/Simulated/Series/Planet Earth II - S01E01.mp4", isDirectory = false, sizeBytes = 1_450_000_000L, extension = "mp4", mediaKind = "video"),
+                VlcMediaEntry("Planet Earth II - S01E02.mp4", "/Simulated/Series/Planet Earth II - S01E02.mp4", isDirectory = false, sizeBytes = 1_420_000_000L, extension = "mp4", mediaKind = "video"),
+                VlcMediaEntry("Planet Earth II - S01E10.mp4", "/Simulated/Series/Planet Earth II - S01E10.mp4", isDirectory = false, sizeBytes = 1_510_000_000L, extension = "mp4", mediaKind = "video"),
                 VlcMediaEntry("Planet Earth II - S01E01.srt", "/Simulated/Series/Planet Earth II - S01E01.srt", isDirectory = false, sizeBytes = 64_500L, extension = "srt", mediaKind = "subtitle")
             )
             else -> null to emptyList()
+        }
+        val sortedEntries = demoEntries.sortedWith { a, b ->
+            when {
+                a.isDirectory != b.isDirectory -> if (a.isDirectory) -1 else 1
+                else -> VlcEpisodeUtils.compareNatural(a.name, b.name)
+            }
+        }
+        val folderNextEpisode = if (folder == "/Simulated/Series") {
+            VlcEpisodeUtils.findNextEpisodeInFolder("Planet Earth II - S01E01.mp4", sortedEntries)
+        } else {
+            null
         }
         return VlcMediaBrowseResult(
             currentFolder = folder,
             rootFolder = if (folder != null) "/Simulated" else null,
             parentFolder = parentFolder,
             folders = demoFolders,
-            entries = demoEntries,
+            entries = sortedEntries,
             recent = recentItems.take(4),
+            nextEpisode = folderNextEpisode,
             vlcInstalled = true
         )
     }

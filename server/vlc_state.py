@@ -25,6 +25,7 @@ from server.vlc_pool import (  # noqa: F401
 _vlc_runtime_lock = threading.Lock()
 _vlc_runtime_state = {}
 _CROP_CYCLE_LABELS = ("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1")
+_VALID_REPEAT_MODES = ("off", "queue", "one")
 _STREAM_KEY_RE = re.compile(r"^stream\s*(\d+)$", re.IGNORECASE)
 
 
@@ -412,3 +413,41 @@ def _execute_vlc_crop_reset(vlc_port, vlc_pass):
             _apply_vlc_runtime_state(vlc_port, data)
             data["crop_ratio"] = _CROP_CYCLE_LABELS[0]
     return data, code
+
+
+def _execute_vlc_repeat_mode(raw_val, vlc_port, vlc_pass):
+    """Atomically set VLC repeat mode ('off', 'queue', 'one') over a single pooled VLC connection."""
+    mode = str(raw_val or "").strip().lower()
+    if mode not in _VALID_REPEAT_MODES:
+        return {"error": f"Unsupported VLC repeat_mode: {raw_val or '(empty)'}"}, 400
+
+    want_loop = mode == "queue"
+    want_repeat = mode == "one"
+
+    def _run(send_req):
+        data, code = send_req(None)
+        if code >= 400 or not isinstance(data, dict):
+            return data, code
+
+        curr_loop = bool(data.get("loop", False))
+        curr_repeat = bool(data.get("repeat", False))
+        cmds = []
+        if curr_loop != want_loop:
+            cmds.append("pl_loop")
+        if curr_repeat != want_repeat:
+            cmds.append("pl_repeat")
+
+        for idx, toggle_cmd in enumerate(cmds):
+            if idx > 0:
+                time.sleep(0.02)
+            step_data, step_code = send_req({"command": toggle_cmd})
+            if step_code >= 400:
+                return step_data, step_code
+            data, code = step_data, step_code
+        return data, code
+
+    data, code = _with_pooled_vlc_conn(vlc_port, vlc_pass, _run)
+    if code < 400 and isinstance(data, dict):
+        _apply_vlc_runtime_state(vlc_port, data)
+    return data, code
+
