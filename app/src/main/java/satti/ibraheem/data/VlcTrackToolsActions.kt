@@ -296,7 +296,7 @@ internal class VlcTrackToolsActions(
     }
 
     private companion object {
-        const val PLAYBACK_MODE_SETTLE_COOLDOWN_MS = 850L
+        const val PLAYBACK_MODE_SETTLE_COOLDOWN_MS = 1200L
         val ASPECT_PRESETS = listOf("default", "16:9", "4:3", "16:10", "221:100", "1:1")
         val CROP_LABELS = listOf("Default", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1")
     }

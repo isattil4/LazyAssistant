@@ -70,7 +70,7 @@ internal class VlcStreamManager(
                             attempt = 0
                             _reconnectionState.value = ReconnectionState()
                             updateStatus(newStatus)
-                            onStatus(newStatus)
+                            onStatus(currentStatus())
                         }
                     }
                 } catch (e: Exception) {

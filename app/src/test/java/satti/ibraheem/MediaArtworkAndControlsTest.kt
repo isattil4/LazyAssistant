@@ -347,6 +347,69 @@ class MediaArtworkAndControlsTest {
     }
 
     @Test
+    fun startStream_loopQueueToLoopOne_neverEmitsUnmergedRepeatOffToOnStatusCallback() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val emittedModes = CopyOnWriteArrayList<VlcRepeatMode>()
+        val ssePayload = buildString {
+            append("""data: {"state":"playing","title":"Movie","random":false,"repeat":false,"loop":false}""").append("\n\n")
+            append("""data: {"state":"playing","title":"Movie","random":false,"repeat":true,"loop":false}""").append("\n\n")
+        }
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val (mediaType, bodyText) = when (req.url.encodedPath) {
+                    "/vlc/events" -> "text/event-stream".toMediaType() to ssePayload
+                    else -> "application/json".toMediaType() to """{"state":"playing","title":"Movie","random":false,"repeat":true,"loop":false}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(bodyText.toResponseBody(mediaType))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 44L,
+            name = "HTPC",
+            host = "192.168.1.44",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-44", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = true,
+                repeatEnabled = false
+            )
+        )
+
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+
+        playbackRepo.startStream(
+            profile = profile,
+            onStatus = { status -> emittedModes.add(status.repeatMode) },
+            onError = {}
+        )
+        awaitCondition { emittedModes.size >= 2 }
+        playbackRepo.stopStream()
+
+        assertTrue(emittedModes.all { it == VlcRepeatMode.LOOP_ONE })
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+    }
+
+    @Test
     fun vlcVolume_roundTripsAllPercentages_withoutDrift_andCoalescesRapidSteps() = runBlocking {
         // Every integer 0..200 must survive percent -> raw(0..512) -> percent with zero 1% drift
         for (percent in 0..200) {

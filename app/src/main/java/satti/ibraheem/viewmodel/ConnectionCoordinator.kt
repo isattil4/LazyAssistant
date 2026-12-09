@@ -270,13 +270,22 @@ internal class ConnectionCoordinator(
                     lastKnownStateVersion = statusResult.stateVersion
                 }
 
-                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, vlcRes, vlcStreamAlreadyActive) }
+                val isRevoked = statusResult.isRevoked && targetProfile.authToken.isNotBlank()
+                if (!vlcStreamAlreadyActive && !isRevoked) {
+                    vlcPlaybackRepo.updateStatus(vlcRes)
+                }
+                val effectiveVlcRes = if (!vlcStreamAlreadyActive && !isRevoked && vlcRes.isConnected) {
+                    vlcPlaybackRepo.vlcStatus.value
+                } else {
+                    vlcRes
+                }
 
-                if (statusResult.isRevoked && targetProfile.authToken.isNotBlank()) {
+                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, effectiveVlcRes, vlcStreamAlreadyActive) }
+
+                if (isRevoked) {
                     pairingCoordinator.handleCurrentDeviceRevoked(targetProfile, modeMismatch)
                     return@launch
                 }
-                if (!vlcStreamAlreadyActive) vlcPlaybackRepo.updateStatus(vlcRes)
 
                 val schedAction = statusResult.scheduledPowerAction
                 val schedSec = statusResult.scheduledPowerSecondsRemaining
