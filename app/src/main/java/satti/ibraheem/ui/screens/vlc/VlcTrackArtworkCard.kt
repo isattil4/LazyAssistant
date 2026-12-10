@@ -7,18 +7,15 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +31,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -60,8 +56,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +63,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
-import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -97,15 +90,12 @@ internal fun VlcTrackArtworkCard(
     onOpenEndAction: () -> Unit,
     onOpenMediaBrowser: () -> Unit,
     onOpenTools: () -> Unit,
-    showEndAction: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") highlightNextEpisode: Boolean = false,
-    onPlayNextEpisode: ((String) -> Unit)? = null
+    showEndAction: Boolean = true
 ) {
     // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
     val shouldSpinVinyl = isPlaying && !isVideoMedia
     val vinylRotationState = rememberVinylRotationState(shouldSpin = shouldSpinVinyl)
     val accent = if (isVideoMedia) PulseCyan else PulseAmber
-    val nextEp = vlc.nextEpisode
 
     Card(
         modifier = Modifier
@@ -116,35 +106,15 @@ internal fun VlcTrackArtworkCard(
         border = CardDefaults.outlinedCardBorder()
             .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (isCompactHeight) 16.dp else 20.dp)
+                .padding(if (isCompactHeight) 16.dp else 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val isVeryNarrow = maxWidth < 276.dp
+            VlcMediaTypePill(isVideoMedia = isVideoMedia, accent = accent)
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (isVeryNarrow && nextEp != null && onPlayNextEpisode != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        VlcMediaTypePill(isVideoMedia = isVideoMedia, accent = accent)
-                        VlcNextEpisodeCornerButton(
-                            nextEpisode = nextEp,
-                            onClick = { onPlayNextEpisode(nextEp.path) },
-                            modifier = Modifier.testTag("vlc_next_episode_chip")
-                        )
-                    }
-                } else {
-                    VlcMediaTypePill(isVideoMedia = isVideoMedia, accent = accent)
-                }
-
-                Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
+            Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
 
                 val validArtwork = remember(artworkBitmap) {
                     artworkBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
@@ -291,17 +261,6 @@ internal fun VlcTrackArtworkCard(
                         modifier = Modifier.testTag("vlc_tools_button")
                     )
                 }
-            }
-
-            if (!isVeryNarrow && nextEp != null && onPlayNextEpisode != null) {
-                VlcNextEpisodeCornerButton(
-                    nextEpisode = nextEp,
-                    onClick = { onPlayNextEpisode(nextEp.path) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .testTag("vlc_next_episode_chip")
-                )
-            }
         }
     }
 }
@@ -337,62 +296,6 @@ private fun VlcMediaTypePill(
     }
 }
 
-@Composable
-private fun VlcNextEpisodeCornerButton(
-    nextEpisode: VlcNextEpisodeInfo,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val labelTarget = nextEpisode.episodeLabel.ifBlank { nextEpisode.name }
-    val cd = stringResource(R.string.vlc_next_episode_cd, labelTarget)
-    FilledTonalButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.45f)),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = PulseCyan.copy(alpha = 0.20f),
-            contentColor = PulseCyan
-        ),
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .semantics(mergeDescendants = true) { contentDescription = cd }
-    ) {
-        Icon(
-            imageVector = Icons.Default.SkipNext,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = PulseCyan
-        )
-        Spacer(modifier = Modifier.size(4.dp))
-        Column(horizontalAlignment = Alignment.Start) {
-            Text(
-                text = stringResource(R.string.vlc_next_episode_short),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    color = TextPrimaryDark
-                ),
-                maxLines = 1,
-                softWrap = false
-            )
-            if (nextEpisode.episodeLabel.isNotBlank()) {
-                Text(
-                    text = nextEpisode.episodeLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        color = PulseCyan
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun rememberVinylRotationState(shouldSpin: Boolean): State<Float> {

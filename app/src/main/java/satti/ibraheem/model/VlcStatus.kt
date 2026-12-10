@@ -279,9 +279,9 @@ data class VlcStatus(
     val shouldHighlightNextEpisodeBanner: Boolean
         get() {
             val next = nextEpisode ?: return false
+            if (resumeState != null) return false
             if (next.isFinished) return true
             if (!isConnected) return false
-            if (state == PlaybackState.STOPPED) return true
             if (lengthSeconds >= 30L) {
                 val threshold = (lengthSeconds * 0.85f).toLong().coerceAtLeast(lengthSeconds - 120L)
                 if (timeSeconds >= threshold) return true

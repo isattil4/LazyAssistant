@@ -439,10 +439,10 @@ class VlcResumeAndNextEpisodeTest {
     }
 
     @Test
-    fun ui_resumeBannerAndNextEpisodeFlows_renderAndTriggerCallbacks() {
+    @Config(qualifiers = "w412dp-h915dp")
+    fun ui_resumeBannerRendersAboveArtworkCard_suppressesNextBanner_andTriggersCallbacks() {
         var resumedTapped = 0
         var dismissedTapped = 0
-        var nextEpisodePathTapped: String? = null
 
         val statusMidEpisode = VlcStatus(
             isConnected = true,
@@ -466,7 +466,7 @@ class VlcResumeAndNextEpisodeTest {
                 path = "/Simulated/Series/Cosmos.S01E02.mkv",
                 episodeLabel = "S01E02",
                 afterName = "Cosmos.S01E01.mkv",
-                isFinished = false
+                isFinished = true
             )
         )
 
@@ -485,7 +485,7 @@ class VlcResumeAndNextEpisodeTest {
             onSetSubtitleTrack = {},
             onResumePlayback = { resumedTapped++ },
             onDismissResumePrompt = { dismissedTapped++ },
-            onPlayNextEpisode = { nextEpisodePathTapped = it },
+            onPlayNextEpisode = {},
             onRefreshConnection = {}
         )
 
@@ -504,53 +504,48 @@ class VlcResumeAndNextEpisodeTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Resume from 00:20:45").assertIsDisplayed()
-        composeRule.onNodeWithText("Restores Japanese (AAC) • English (SRT)").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("vlc_track_title").performScrollTo()
-        val nextChipBounds = composeRule.onNodeWithTag("vlc_next_episode_chip")
-            .performScrollTo()
+        val resumeBounds = composeRule.onNodeWithTag("vlc_resume_banner")
             .assertIsDisplayed()
             .fetchSemanticsNode()
             .boundsInRoot
-        val cardBounds = composeRule.onNodeWithTag("vlc_track_info_card").fetchSemanticsNode().boundsInRoot
-        val pillBounds = composeRule.onNodeWithTag("vlc_media_type_pill").fetchSemanticsNode().boundsInRoot
-        val titleBounds = composeRule.onNodeWithTag("vlc_track_title").fetchSemanticsNode().boundsInRoot
-        if (titleBounds.height > 0f) {
-            assertTrue(
-                "Expected nextChip ($nextChipBounds) above title ($titleBounds)",
-                nextChipBounds.top < titleBounds.top
-            )
-        }
+        composeRule.onNodeWithText("Resume from 00:20:45").assertIsDisplayed()
+        composeRule.onNodeWithText("Restores Japanese (AAC) • English (SRT)").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_next_episode_chip").assertDoesNotExist()
+
+        val cardBounds = composeRule.onNodeWithTag("vlc_track_info_card")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
         assertTrue(
-            "Expected nextChip ($nextChipBounds) to the right of pill ($pillBounds)",
-            nextChipBounds.left >= pillBounds.right
-        )
-        assertTrue(
-            "Expected nextChip ($nextChipBounds) in right half of card ($cardBounds)",
-            nextChipBounds.left >= cardBounds.left + (cardBounds.width / 2f)
+            "Expected resume banner ($resumeBounds) above track artwork card ($cardBounds)",
+            resumeBounds.bottom <= cardBounds.top + 4f
         )
 
         composeRule.onNodeWithTag("vlc_resume_play_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_resume_dismiss_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_next_episode_chip").performScrollTo().performClick()
         assertEquals(1, resumedTapped)
         assertEquals(1, dismissedTapped)
-        assertEquals("/Simulated/Series/Cosmos.S01E02.mkv", nextEpisodePathTapped)
     }
 
     @Test
-    fun ui_nonSeriesMovie_hidesCornerNextEpisodeButton() {
-        val movieStatus = VlcStatus(
+    fun ui_stoppedAtZeroNotFinished_hidesBothNextEpisodeBannerAndRemovedCornerButton() {
+        val stoppedAtStartStatus = VlcStatus(
             isConnected = true,
-            state = PlaybackState.PLAYING,
-            title = "Inception",
-            filename = "Inception.mkv",
-            timeSeconds = 30L,
-            lengthSeconds = 7200L,
-            nextEpisode = null
+            state = PlaybackState.STOPPED,
+            title = "Regular Show S01E03",
+            filename = "Regular Show S01E03 Caffeinated Concert Tickets.mkv",
+            timeSeconds = 0L,
+            lengthSeconds = 683L,
+            nextEpisode = VlcNextEpisodeInfo(
+                name = "Regular Show S01E04 Death Punchies.mkv",
+                path = "D:/Shows/Regular Show/Regular Show S01E04 Death Punchies.mkv",
+                episodeLabel = "S01E04",
+                afterName = "Regular Show S01E03 Caffeinated Concert Tickets.mkv",
+                isFinished = false
+            )
         )
+        assertFalse(stoppedAtStartStatus.shouldHighlightNextEpisodeBanner)
         composeRule.setContent {
             LazyAssTheme {
                 VlcScreen(
@@ -558,7 +553,7 @@ class VlcResumeAndNextEpisodeTest {
                         isCompanionOnline = true,
                         isVlcOnline = true,
                         isSimulatedMode = true,
-                        vlcStatus = movieStatus
+                        vlcStatus = stoppedAtStartStatus
                     ),
                     actions = VlcActions(
                         onTogglePlayPause = {},
@@ -582,12 +577,12 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vlc_track_info_card").assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_next_episode_chip").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertDoesNotExist()
     }
 
     @Test
     @Config(qualifiers = "w412dp-h915dp")
-    fun ui_nextEpisodeCornerButton_phoneWidth_alignsTopEndWithoutOverlap() {
-        var clickedPath: String? = null
+    fun ui_trackArtworkCard_omitsCornerNextEpisodeChip() {
         val regularShowPlaying = VlcStatus(
             isConnected = true,
             state = PlaybackState.PLAYING,
@@ -615,27 +610,15 @@ class VlcResumeAndNextEpisodeTest {
                     onOpenPlaylist = {},
                     onOpenEndAction = {},
                     onOpenMediaBrowser = {},
-                    onOpenTools = {},
-                    onPlayNextEpisode = { clickedPath = it }
+                    onOpenTools = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        val cardBounds = composeRule.onNodeWithTag("vlc_track_info_card").fetchSemanticsNode().boundsInRoot
-        val pillBounds = composeRule.onNodeWithTag("vlc_media_type_pill").fetchSemanticsNode().boundsInRoot
-        val nextChipBounds = composeRule.onNodeWithTag("vlc_next_episode_chip")
-            .assertIsDisplayed()
-            .fetchSemanticsNode()
-            .boundsInRoot
-        composeRule.onNodeWithText("Next Ep").assertIsDisplayed()
-        composeRule.onNodeWithText("S01E02").assertIsDisplayed()
-        assertTrue(nextChipBounds.left > pillBounds.right)
-        assertTrue(nextChipBounds.top <= pillBounds.top + 4f)
-        assertTrue(nextChipBounds.right <= cardBounds.right)
-
-        composeRule.onNodeWithTag("vlc_next_episode_chip").performClick()
-        assertEquals("D:/Shows/Regular Show/Regular Show S01E02 Just Set Up The Chairs.mkv", clickedPath)
+        composeRule.onNodeWithTag("vlc_track_info_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_type_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_next_episode_chip").assertDoesNotExist()
     }
 
     @Test

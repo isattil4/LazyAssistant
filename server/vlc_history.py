@@ -508,7 +508,16 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
 
         # Stopped / empty playlist resets active session so reopening the same file always prompts Resume again
         if state == "stopped" and (
-            media_key is None or (prev_state in ("playing", "paused") and time_s <= 5)
+            media_key is None
+            or (
+                time_s <= 5
+                and (
+                    prev_state in ("playing", "paused")
+                    or sess["media_key"] is not None
+                    or sess["dismissed_resume_key"] is not None
+                    or sess["awaiting_resume_key"] is not None
+                )
+            )
         ):
             reset_active_playback_session_on_stop_or_offline(vlc_port)
             return
@@ -530,6 +539,18 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
                 sess["opened_path"] = None
                 sess["opened_name"] = None
                 sess["playlist_uri_path"] = None
+        elif (
+            media_key is not None
+            and media_key == prev_key
+            and prev_time >= (_MIN_RESUME_TIME_SECONDS + _MIN_RESUME_DELTA_SECONDS)
+            and time_s <= 5
+            and sess["dismissed_resume_key"] == media_key
+        ):
+            # Reopening the same file in single-instance VLC restarts from t=0 without an intermediate stopped state
+            sess["dismissed_resume_key"] = None
+            sess["awaiting_resume_key"] = None
+            sess["resume_candidate"] = None
+            sess["active_track_override"] = False
 
         if explicit_track_cmd:
             sess["active_track_override"] = True
@@ -1165,9 +1186,6 @@ def attach_resume_and_next_metadata(
     if not isinstance(data, dict):
         return data
     if http_reachable:
-        resume_state = get_active_resume_state(vlc_port, data=data)
-        if resume_state is not None:
-            data["resume_state"] = resume_state
         next_ep = get_next_episode_for_status(
             vlc_port,
             vlc_pass=vlc_pass,
@@ -1175,6 +1193,15 @@ def attach_resume_and_next_metadata(
             fetch_fn=fetch_fn,
             allow_playlist_lookup=allow_playlist_lookup,
         )
+        resume_state = get_active_resume_state(vlc_port, data=data)
+        if resume_state is None and not _has_explicit_meta_filename(data):
+            with _session_lock:
+                has_resolved_path = bool(_get_session_unlocked(vlc_port).get("playlist_uri_path"))
+            if has_resolved_path:
+                record_watch_progress(vlc_port, data)
+                resume_state = get_active_resume_state(vlc_port, data=data)
+        if resume_state is not None:
+            data["resume_state"] = resume_state
         if next_ep is not None:
             data["next_episode"] = next_ep
     else:

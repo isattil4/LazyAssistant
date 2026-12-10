@@ -220,7 +220,7 @@ fun VlcScreen(
                     }
                 }
 
-                val highlightNextEpisode = vlc.shouldHighlightNextEpisodeBanner
+                val highlightNextEpisode = resumeState == null && vlc.shouldHighlightNextEpisodeBanner
                 val nextEpisode = vlc.nextEpisode
                 if (highlightNextEpisode && nextEpisode != null) {
                     item(key = "vlc_next_episode_banner") {
@@ -250,9 +250,7 @@ fun VlcScreen(
                             showMediaBrowserSheet = true
                         },
                         onOpenTools = { showToolsSheet = true },
-                        showEndAction = isAdmin,
-                        highlightNextEpisode = highlightNextEpisode,
-                        onPlayNextEpisode = actions.onPlayNextEpisode
+                        showEndAction = isAdmin
                     )
                 }
 

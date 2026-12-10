@@ -4497,6 +4497,99 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(resumed["time_seconds"], 315)
         self.assertEqual(resumed["audio_track_id"], 3)
 
+    def test_first_tick_title_only_mkv_resolves_playlist_and_single_instance_reopen(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "tick1-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        show_dir = os.path.join(self._tmpdir.name, "FirstTickShow")
+        os.makedirs(show_dir, exist_ok=True)
+        ep3_name = "Regular Show S01E03 Caffeinated Concert Tickets.mkv"
+        ep4_name = "Regular Show S01E04 Death Punchies.mkv"
+        ep3_path = os.path.join(show_dir, ep3_name)
+        ep4_path = os.path.join(show_dir, ep4_name)
+        for p in (ep3_path, ep4_path):
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+        ep3_uri = pathlib.Path(ep3_path).as_uri()
+
+        # Save progress under full filename + stripped S01E03 title
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 300,
+                "length": 683,
+                "information": {"category": {"meta": {"filename": ep3_name, "title": "Regular Show S01E03"}}},
+            },
+            force_flush=True,
+        )
+        # Transition through stopped twice at t=0 (verifies stopped->stopped session reset)
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 683})
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 683})
+
+        # Reopen directly on PC with a completely different embedded title ("Unrelated Tag") and no meta.filename;
+        # only playlist.json reveals the file path on Tick 1.
+        reopen_tick1 = {
+            "state": "playing",
+            "time": 1,
+            "length": 683,
+            "information": {"category": {"meta": {"title": "Unrelated Tag"}}},
+        }
+        playlist_payload = {
+            "type": "node",
+            "children": [{"type": "leaf", "name": "Unrelated Tag", "current": "current", "uri": ep3_uri}],
+        }
+
+        def fake_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(playlist_payload), 200
+            return dict(reopen_tick1), 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_fetch),
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+        ):
+            resp = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            body = resp.get_json()
+            self.assertIsNotNone(body.get("resume_state"))
+            self.assertEqual(body["resume_state"]["time_seconds"], 300)
+            self.assertIsNotNone(body.get("next_episode"))
+            self.assertEqual(body["next_episode"]["name"], ep4_name)
+
+        # Single-instance VLC reopen: dismiss/resume at t=300, then reopen straight to t=2 without stopped state
+        self.client.post(
+            "/vlc/resume/dismiss",
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 300,
+                "length": 683,
+                "information": {"category": {"meta": {"filename": ep3_name}}},
+            },
+        )
+        reopen_single_instance = {
+            "state": "playing",
+            "time": 2,
+            "length": 683,
+            "information": {"category": {"meta": {"filename": ep3_name}}},
+        }
+        server_vlc.record_watch_progress(8080, reopen_single_instance)
+        reoffered = server_vlc.get_active_resume_state(8080, reopen_single_instance)
+        self.assertIsNotNone(reoffered)
+        self.assertEqual(reoffered["time_seconds"], 300)
+
 
 if __name__ == "__main__":
     unittest.main()

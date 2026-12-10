@@ -488,10 +488,10 @@ fun VlcResumeBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(PulseAmber.copy(alpha = 0.14f))
-            .border(1.dp, PulseAmber.copy(alpha = 0.44f), RoundedCornerShape(12.dp))
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+            .border(1.dp, PulseAmber.copy(alpha = 0.44f), RoundedCornerShape(14.dp))
+            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
             .testTag("vlc_resume_banner")
     ) {
         Row(
