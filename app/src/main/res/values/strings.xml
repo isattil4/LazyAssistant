@@ -829,5 +829,7 @@
     <string name="vlc_next_episode_ready_sub">Continue watching in episode order</string>
     <string name="vlc_next_episode_play_cta">Play Next Episode</string>
     <string name="vlc_next_episode_chip">Next Episode</string>
+    <string name="vlc_next_episode_short">Next Ep</string>
+    <string name="vlc_next_episode_cd">Play next episode %1$s</string>
     <string name="vlc_next_episode_browser_title">Next Episode</string>
 </resources>

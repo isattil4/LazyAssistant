@@ -227,6 +227,7 @@ def _get_session_unlocked(vlc_port):
             "opened_name": None,
             "playlist_uri_path": None,
             "playlist_uri_checked_key": None,
+            "playlist_uri_checked_ts": 0.0,
             "awaiting_resume_key": None,
             "dismissed_resume_key": None,
             "resume_candidate": None,
@@ -595,10 +596,10 @@ def _uri_to_local_path(uri):
         return None
     parsed = urllib.parse.urlparse(raw)
     path_part = urllib.parse.unquote(parsed.path or "")
-    if parsed.netloc and re.match(r"^[A-Za-z]:$", parsed.netloc):
-        path_part = f"{parsed.netloc}{path_part}"
-    elif re.match(r"^/[A-Za-z]:", path_part):
-        path_part = path_part[1:]
+    if parsed.netloc and re.match(r"^[A-Za-z][:|]$", parsed.netloc):
+        path_part = f"{parsed.netloc[0]}:{path_part}"
+    elif re.match(r"^/[A-Za-z][:|]", path_part):
+        path_part = f"{path_part[1]}:{path_part[3:]}"
     elif parsed.netloc and parsed.netloc not in ("", "localhost"):
         path_part = f"//{parsed.netloc}{path_part}"
     if os.sep == "\\" and re.match(r"^[A-Za-z]:/", path_part):
@@ -733,6 +734,8 @@ def _resolve_current_file_path(
             cached_path = sess.get("playlist_uri_path")
             if cached_path and os.path.isfile(cached_path):
                 return cached_path
+            if cached_path is None and (time.monotonic() - float(sess.get("playlist_uri_checked_ts") or 0.0)) < 2.0:
+                return None
 
     allowed_folders = get_allowed_media_folders()
     resolved = None
@@ -775,6 +778,7 @@ def _resolve_current_file_path(
             sess = _get_session_unlocked(vlc_port)
             sess["playlist_uri_checked_key"] = lookup_key
             sess["playlist_uri_path"] = resolved
+            sess["playlist_uri_checked_ts"] = time.monotonic()
     return resolved
 
 

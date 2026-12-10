@@ -507,7 +507,30 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Resume from 00:20:45").assertIsDisplayed()
         composeRule.onNodeWithText("Restores Japanese (AAC) • English (SRT)").assertIsDisplayed()
-        composeRule.onNodeWithTag("vlc_next_episode_chip").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_track_title").performScrollTo()
+        val nextChipBounds = composeRule.onNodeWithTag("vlc_next_episode_chip")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val cardBounds = composeRule.onNodeWithTag("vlc_track_info_card").fetchSemanticsNode().boundsInRoot
+        val pillBounds = composeRule.onNodeWithTag("vlc_media_type_pill").fetchSemanticsNode().boundsInRoot
+        val titleBounds = composeRule.onNodeWithTag("vlc_track_title").fetchSemanticsNode().boundsInRoot
+        if (titleBounds.height > 0f) {
+            assertTrue(
+                "Expected nextChip ($nextChipBounds) above title ($titleBounds)",
+                nextChipBounds.top < titleBounds.top
+            )
+        }
+        assertTrue(
+            "Expected nextChip ($nextChipBounds) to the right of pill ($pillBounds)",
+            nextChipBounds.left >= pillBounds.right
+        )
+        assertTrue(
+            "Expected nextChip ($nextChipBounds) in right half of card ($cardBounds)",
+            nextChipBounds.left >= cardBounds.left + (cardBounds.width / 2f)
+        )
 
         composeRule.onNodeWithTag("vlc_resume_play_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("vlc_resume_dismiss_button").performScrollTo().performClick()
@@ -515,6 +538,104 @@ class VlcResumeAndNextEpisodeTest {
         assertEquals(1, resumedTapped)
         assertEquals(1, dismissedTapped)
         assertEquals("/Simulated/Series/Cosmos.S01E02.mkv", nextEpisodePathTapped)
+    }
+
+    @Test
+    fun ui_nonSeriesMovie_hidesCornerNextEpisodeButton() {
+        val movieStatus = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Inception",
+            filename = "Inception.mkv",
+            timeSeconds = 30L,
+            lengthSeconds = 7200L,
+            nextEpisode = null
+        )
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        isSimulatedMode = true,
+                        vlcStatus = movieStatus
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onPlayNextEpisode = {},
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_track_info_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_next_episode_chip").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun ui_nextEpisodeCornerButton_phoneWidth_alignsTopEndWithoutOverlap() {
+        var clickedPath: String? = null
+        val regularShowPlaying = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Regular Show S01E01",
+            filename = "Regular Show S01E01 The Power.mkv",
+            timeSeconds = 7L,
+            lengthSeconds = 682L,
+            nextEpisode = VlcNextEpisodeInfo(
+                name = "Regular Show S01E02 Just Set Up The Chairs.mkv",
+                path = "D:/Shows/Regular Show/Regular Show S01E02 Just Set Up The Chairs.mkv",
+                episodeLabel = "S01E02",
+                afterName = "Regular Show S01E01 The Power.mkv",
+                isFinished = false
+            )
+        )
+        composeRule.setContent {
+            LazyAssTheme {
+                satti.ibraheem.ui.screens.vlc.VlcTrackArtworkCard(
+                    vlc = regularShowPlaying,
+                    isPlaying = true,
+                    isVideoMedia = true,
+                    isCompactHeight = false,
+                    artworkSize = androidx.compose.ui.unit.Dp(142f),
+                    onOpenTracks = {},
+                    onOpenPlaylist = {},
+                    onOpenEndAction = {},
+                    onOpenMediaBrowser = {},
+                    onOpenTools = {},
+                    onPlayNextEpisode = { clickedPath = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val cardBounds = composeRule.onNodeWithTag("vlc_track_info_card").fetchSemanticsNode().boundsInRoot
+        val pillBounds = composeRule.onNodeWithTag("vlc_media_type_pill").fetchSemanticsNode().boundsInRoot
+        val nextChipBounds = composeRule.onNodeWithTag("vlc_next_episode_chip")
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        composeRule.onNodeWithText("Next Ep").assertIsDisplayed()
+        composeRule.onNodeWithText("S01E02").assertIsDisplayed()
+        assertTrue(nextChipBounds.left > pillBounds.right)
+        assertTrue(nextChipBounds.top <= pillBounds.top + 4f)
+        assertTrue(nextChipBounds.right <= cardBounds.right)
+
+        composeRule.onNodeWithTag("vlc_next_episode_chip").performClick()
+        assertEquals("D:/Shows/Regular Show/Regular Show S01E02 Just Set Up The Chairs.mkv", clickedPath)
     }
 
     @Test
