@@ -640,4 +640,75 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.onNodeWithTag("vlc_recent_item_0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_recent_resume_badge_0", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    fun regularShow_episodes_and_quickPlayerCard_exposeNextEpisodeAtPlaybackStart() {
+        val regularShowFiles = listOf(
+            "Regular Show S01E01 The Power.mkv",
+            "Regular Show S01E02 Just Set Up The Chairs.mkv",
+            "Regular Show S01E03 Caffeinated Concert Tickets.mkv",
+            "Regular Show S01E04 Death Punchies.mkv",
+            "Regular Show S01E05 Free Cake.mkv",
+            "Regular Show S01E06 Meat Your Maker.mkv",
+            "Regular Show S01E07 Grilled Cheese Deluxe.mkv",
+            "Regular Show S01E08 The Unicorns Have Got to Go.mkv",
+            "Regular Show S01E09 Prank Callers.mkv",
+            "Regular Show S01E10 Don.mkv",
+            "Regular Show S01E11 Rigby's Body.mkv",
+            "Regular Show S01E12 Mordecai and the Rigbys.mkv"
+        )
+        val entries = regularShowFiles.map { name ->
+            VlcMediaEntry(name = name, path = "D:/Shows/Regular Show/$name", isDirectory = false, extension = ".mkv")
+        }
+        val nextAfterFirst = VlcEpisodeUtils.findNextEpisodeInFolder(regularShowFiles.first(), entries)
+        assertNotNull(nextAfterFirst)
+        assertEquals("Regular Show S01E02 Just Set Up The Chairs.mkv", nextAfterFirst!!.name)
+        assertEquals("S01E02", nextAfterFirst.episodeLabel)
+
+        val nextAfterNine = VlcEpisodeUtils.findNextEpisodeInFolder("Regular Show S01E09 Prank Callers.mkv", entries)
+        assertEquals("Regular Show S01E10 Don.mkv", nextAfterNine?.name)
+
+        // VlcStatusMerger keeps nextEpisode across transient updates while same episode title plays
+        val currentStatus = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "The Power",
+            filename = "Regular Show S01E01 The Power.mkv",
+            timeSeconds = 5L,
+            lengthSeconds = 680L,
+            nextEpisode = nextAfterFirst
+        )
+        val transientWithoutNext = currentStatus.copy(filename = "", timeSeconds = 6L, nextEpisode = null)
+        val merged = satti.ibraheem.data.VlcStatusMerger.merge(
+            current = currentStatus,
+            incoming = transientWithoutNext,
+            keepPendingVideoTools = false
+        )
+        assertEquals("Regular Show S01E02 Just Set Up The Chairs.mkv", merged.nextEpisode?.name)
+
+        var quickCardTappedPath: String? = null
+        composeRule.setContent {
+            LazyAssTheme {
+                satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        vlcStatus = currentStatus
+                    ),
+                    onTogglePlayPause = {},
+                    onStop = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onSeekDelta = {},
+                    onOpenFullVlc = {},
+                    onPlayNextEpisode = { quickCardTappedPath = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_quick_next_episode_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Next Episode • S01E02").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_quick_next_episode_button").performClick()
+        assertEquals("D:/Shows/Regular Show/Regular Show S01E02 Just Set Up The Chairs.mkv", quickCardTappedPath)
+    }
 }

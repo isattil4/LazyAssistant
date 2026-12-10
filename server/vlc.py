@@ -211,6 +211,7 @@ class VlcEventBroker:
         vlc_port, vlc_pass = key
         last_state = None
         last_title = None
+        last_filename = None
         last_length = None
         last_time = -1
         last_volume = -1
@@ -258,10 +259,11 @@ class VlcEventBroker:
                     _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=True)
                     attach_vlc_end_action_metadata(data)
                     curr_state = data.get("state")
-                    curr_title = (
-                        data.get("information", {}).get("category", {}).get("meta", {}).get("title")
-                        or data.get("title")
-                    )
+                    meta_obj = data.get("information", {}).get("category", {}).get("meta", {})
+                    if not isinstance(meta_obj, dict):
+                        meta_obj = {}
+                    curr_title = meta_obj.get("title") or data.get("title")
+                    curr_filename = str(meta_obj.get("filename", "") or "")
                     curr_length = data.get("length", 0)
                     curr_time = data.get("time", 0)
                     curr_vol = data.get("volume", 0)
@@ -299,7 +301,12 @@ class VlcEventBroker:
                     time_jump = abs(curr_time - expected_time) >= 3 if last_time >= 0 else True
 
                     state_changed = curr_state != last_state
-                    track_changed = curr_title != last_title or curr_length != last_length or curr_artwork != last_artwork
+                    track_changed = (
+                        curr_title != last_title
+                        or curr_filename != last_filename
+                        or curr_length != last_length
+                        or curr_artwork != last_artwork
+                    )
                     vol_changed = curr_vol != last_volume
                     streams_changed = (
                         curr_audio != last_audio
@@ -362,6 +369,7 @@ class VlcEventBroker:
                     ):
                         last_state = curr_state
                         last_title = curr_title
+                        last_filename = curr_filename
                         last_length = curr_length
                         last_time = curr_time
                         last_volume = curr_vol

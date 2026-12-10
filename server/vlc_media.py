@@ -137,7 +137,14 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
     raw_url = str(url or "").strip()
 
     if raw_path:
-        real_file, _ = _resolve_safe_media_path(raw_path)
+        try:
+            real_file, _ = _resolve_safe_media_path(raw_path)
+        except PermissionError:
+            from server.vlc_history import is_authorized_next_episode_path
+
+            if not is_authorized_next_episode_path(raw_path):
+                raise
+            real_file = os.path.realpath(raw_path)
         if not os.path.isfile(real_file):
             raise FileNotFoundError(f"Media file not found: {real_file}")
         _, ext = os.path.splitext(real_file)
@@ -205,6 +212,7 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
                 http_reachable=True,
                 vlc_pass=resolved_pass,
                 fetch_fn=_fetch_vlc_http,
+                allow_playlist_lookup=bool(raw_path),
             )
             data["opened_name"] = display_name
             data["opened_type"] = media_type
@@ -340,15 +348,58 @@ def _subtitle_add_candidates(real_file):
     return candidates
 
 
-def _find_current_playlist_uri(playlist_node):
+def _is_playlist_node_current(playlist_node):
+    if not isinstance(playlist_node, dict) or "current" not in playlist_node:
+        return False
+    val = playlist_node.get("current")
+    if val is False or val == 0:
+        return False
+    if isinstance(val, str) and val.strip().lower() in ("false", "0", "no"):
+        return False
+    return True
+
+
+def _find_current_playlist_uri(playlist_node, filename="", title=""):
     if not isinstance(playlist_node, dict):
         return None
-    if playlist_node.get("current") and playlist_node.get("uri"):
+    if _is_playlist_node_current(playlist_node) and playlist_node.get("uri"):
         return str(playlist_node["uri"])
-    for child in playlist_node.get("children") or []:
-        found = _find_current_playlist_uri(child)
-        if found:
-            return found
+
+    leaves = []
+
+    def _walk(node):
+        if not isinstance(node, dict):
+            return None
+        if _is_playlist_node_current(node) and node.get("uri"):
+            return str(node["uri"])
+        uri = node.get("uri")
+        if uri:
+            leaves.append((str(node.get("name") or "").strip(), str(uri)))
+        for child in node.get("children") or []:
+            hit = _walk(child)
+            if hit:
+                return hit
+        return None
+
+    direct = _walk(playlist_node)
+    if direct:
+        return direct
+    if not leaves:
+        return None
+
+    hints = {h.strip().lower() for h in (filename, title) if str(h or "").strip()}
+    if hints:
+        for leaf_name, leaf_uri in leaves:
+            if leaf_name.lower() in hints:
+                return leaf_uri
+            parsed_path = urllib.parse.unquote(urllib.parse.urlparse(leaf_uri).path or "")
+            leaf_base = os.path.basename(parsed_path.replace("\\", "/")).strip().lower()
+            if leaf_base and leaf_base in hints:
+                return leaf_uri
+
+    file_leaves = [u for _, u in leaves if u.lower().startswith("file://")]
+    if len(file_leaves) == 1:
+        return file_leaves[0]
     return None
 
 

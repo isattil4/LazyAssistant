@@ -27,6 +27,7 @@ data class DashboardActions(
     val onVlcNext: () -> Unit,
     val onVlcPrevious: () -> Unit,
     val onVlcSeekDelta: (Int) -> Unit,
+    val onVlcPlayNextEpisode: (String) -> Unit = {},
     val onSystemMediaAction: (SystemMediaAction) -> Unit = {},
     val onSendWakeOnLan: () -> Unit,
     val onRefreshConnection: () -> Unit,

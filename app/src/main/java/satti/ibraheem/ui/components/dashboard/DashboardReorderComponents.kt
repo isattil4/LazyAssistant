@@ -329,6 +329,7 @@ internal fun DashboardControlCard(
                 onNext = actions.onVlcNext,
                 onPrevious = actions.onVlcPrevious,
                 onSeekDelta = actions.onVlcSeekDelta,
+                onPlayNextEpisode = actions.onVlcPlayNextEpisode,
                 onOpenFullVlc = actions.onNavigateToVlc
             )
         }

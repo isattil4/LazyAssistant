@@ -56,6 +56,9 @@ _session_lock = threading.RLock()
 _session_state_by_port = {}
 _dir_scan_cache = {}
 _path_resolve_cache = {}
+_authorized_next_episode_paths = {}
+_MAX_AUTHORIZED_NEXT_PATHS = 64
+_PERCENT_ENCODED_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 
 
 def _history_file_path():
@@ -153,13 +156,30 @@ def _history_key(filename, length_seconds):
     return f"{clean_name.lower()}::{length_int}"
 
 
+def _normalize_reported_filename(raw_value):
+    text = str(raw_value or "").strip().strip('"').strip("'")
+    if not text:
+        return ""
+    if text.lower().startswith("file://"):
+        parsed = urllib.parse.urlparse(text)
+        text = urllib.parse.unquote(parsed.path or "")
+    elif _PERCENT_ENCODED_RE.search(text):
+        text = urllib.parse.unquote(text)
+    if "/" in text or "\\" in text:
+        text = text.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return text
+
+
 def _extract_media_identity(data):
     if not isinstance(data, dict):
         return "", "", 0, 0, "stopped", None, None
     meta = data.get("information", {}).get("category", {}).get("meta", {})
     if not isinstance(meta, dict):
         meta = {}
-    filename = str(meta.get("filename", "") or "").strip()
+    raw_filename = str(meta.get("filename", "") or "").strip()
+    filename = _normalize_reported_filename(raw_filename)
+    if filename.lower() in _IGNORED_MEDIA_NAMES:
+        filename = ""
     title = str(meta.get("title", "") or data.get("title", "") or "").strip()
     if not filename and title and title.lower() not in _IGNORED_MEDIA_NAMES:
         filename = title
@@ -305,7 +325,11 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
             sess["playlist_uri_checked_key"] = None
             sess["finished_next_episode"] = None
             sess["finished_next_ts"] = 0.0
-            if sess["opened_name"] and sess["opened_name"].lower() != filename.lower():
+            meta_obj = data.get("information", {}).get("category", {}).get("meta", {})
+            raw_meta_file = _normalize_reported_filename(
+                meta_obj.get("filename", "") if isinstance(meta_obj, dict) else ""
+            )
+            if sess["opened_name"] and raw_meta_file and sess["opened_name"].lower() != raw_meta_file.lower():
                 sess["opened_path"] = None
                 sess["opened_name"] = None
                 sess["playlist_uri_path"] = None
@@ -562,16 +586,55 @@ def find_next_episode(current_name_or_path, file_entries, current_path=None, rea
 
 
 def _uri_to_local_path(uri):
-    raw = str(uri or "").strip()
+    raw = str(uri or "").strip().strip('"').strip("'")
+    if not raw:
+        return None
     if not raw.lower().startswith("file://"):
+        if os.path.isabs(raw):
+            return os.path.realpath(raw)
         return None
     parsed = urllib.parse.urlparse(raw)
     path_part = urllib.parse.unquote(parsed.path or "")
-    if re.match(r"^/[A-Za-z]:", path_part):
+    if parsed.netloc and re.match(r"^[A-Za-z]:$", parsed.netloc):
+        path_part = f"{parsed.netloc}{path_part}"
+    elif re.match(r"^/[A-Za-z]:", path_part):
         path_part = path_part[1:]
-    if parsed.netloc and parsed.netloc not in ("", "localhost"):
+    elif parsed.netloc and parsed.netloc not in ("", "localhost"):
         path_part = f"//{parsed.netloc}{path_part}"
+    if os.sep == "\\" and re.match(r"^[A-Za-z]:/", path_part):
+        path_part = path_part.replace("/", "\\")
     return os.path.realpath(path_part) if path_part else None
+
+
+def register_authorized_next_episode_path(path):
+    raw = str(path or "").strip()
+    if not raw or "\x00" in raw:
+        return
+    real_p = os.path.realpath(raw)
+    ext = os.path.splitext(real_p)[1].lower()
+    if ext not in PLAYABLE_EPISODE_EXTENSIONS or not os.path.isfile(real_p):
+        return
+    norm_key = os.path.normcase(real_p)
+    with _session_lock:
+        if norm_key in _authorized_next_episode_paths:
+            _authorized_next_episode_paths.pop(norm_key, None)
+        _authorized_next_episode_paths[norm_key] = real_p
+        while len(_authorized_next_episode_paths) > _MAX_AUTHORIZED_NEXT_PATHS:
+            oldest_key = next(iter(_authorized_next_episode_paths))
+            _authorized_next_episode_paths.pop(oldest_key, None)
+
+
+def is_authorized_next_episode_path(raw_path):
+    raw = str(raw_path or "").strip()
+    if not raw or "\x00" in raw:
+        return False
+    real_p = os.path.realpath(raw)
+    ext = os.path.splitext(real_p)[1].lower()
+    if ext not in PLAYABLE_EPISODE_EXTENSIONS or not os.path.isfile(real_p):
+        return False
+    norm_key = os.path.normcase(real_p)
+    with _session_lock:
+        return norm_key in _authorized_next_episode_paths
 
 
 def _list_folder_playable_files(folder_dir):
@@ -614,7 +677,7 @@ def _list_folder_playable_files(folder_dir):
 
 
 def _find_allowlisted_file_by_name(filename):
-    clean = str(filename or "").strip()
+    clean = _normalize_reported_filename(filename)
     if not clean or clean.lower() in _IGNORED_MEDIA_NAMES:
         return None
     allowed = tuple(get_allowed_media_folders())
@@ -627,18 +690,23 @@ def _find_allowlisted_file_by_name(filename):
         if cached and (now - cached["ts"]) < 15.0:
             return cached["path"]
 
-    target_lower = clean.lower()
+    targets = {clean.lower()}
+    raw_trimmed = str(filename or "").strip()
+    if raw_trimmed:
+        targets.add(os.path.basename(raw_trimmed.replace("\\", "/")).lower())
     matched = None
+    visited_dirs = 0
     for root in allowed:
         for base, dirs, files in os.walk(root):
+            visited_dirs += 1
             rel_depth = os.path.relpath(base, root).count(os.sep) if base != root else 0
-            if rel_depth >= 2:
+            if rel_depth >= 6 or visited_dirs >= 400:
                 dirs[:] = []
             for f in files:
-                if f.lower() == target_lower:
+                if f.lower() in targets:
                     matched = os.path.realpath(os.path.join(base, f))
                     break
-            if matched:
+            if matched or visited_dirs >= 400:
                 break
         if matched:
             break
@@ -648,90 +716,108 @@ def _find_allowlisted_file_by_name(filename):
     return matched
 
 
-def _resolve_current_file_path(vlc_port, vlc_pass, media_key, filename, fetch_fn=None, allow_playlist_lookup=True):
+def _resolve_current_file_path(
+    vlc_port,
+    vlc_pass,
+    lookup_key,
+    filename,
+    title="",
+    fetch_fn=None,
+    allow_playlist_lookup=True,
+):
     with _session_lock:
         sess = _get_session_unlocked(vlc_port)
         if sess.get("opened_path") and os.path.isfile(sess["opened_path"]):
             return sess["opened_path"]
-        if sess.get("playlist_uri_checked_key") == media_key:
+        if lookup_key is not None and sess.get("playlist_uri_checked_key") == lookup_key:
             cached_path = sess.get("playlist_uri_path")
-            if cached_path:
+            if cached_path and os.path.isfile(cached_path):
                 return cached_path
 
     allowed_folders = get_allowed_media_folders()
-    if not allowed_folders:
-        return None
-
     resolved = None
-    # 1. Check watch history stored path
-    with _history_lock:
-        entries = _load_history_unlocked()
-        _, rec = _lookup_history_record_unlocked(entries, filename, 0)
-        cand_path = rec.get("path") if isinstance(rec, dict) else None
-    if cand_path and os.path.isfile(cand_path):
-        try:
-            resolved, _ = _resolve_safe_media_path(cand_path, allowed_folders=allowed_folders)
-        except PermissionError:
-            resolved = None
 
-    # 2. Check VLC playlist.json current item URI once per media_key
-    if resolved is None and allow_playlist_lookup and fetch_fn is not None:
+    # 1. Check VLC playlist.json current item URI (works for direct PC playback too)
+    if allow_playlist_lookup and fetch_fn is not None:
         try:
             pl_data, pl_code = fetch_fn("playlist.json", vlc_port=vlc_port, vlc_pass=vlc_pass)
             if pl_code < 400 and isinstance(pl_data, dict):
                 from server.vlc_media import _find_current_playlist_uri
 
-                uri = _find_current_playlist_uri(pl_data)
+                uri = _find_current_playlist_uri(pl_data, filename=filename, title=title)
                 local_p = _uri_to_local_path(uri) if uri else None
                 if local_p and os.path.isfile(local_p):
-                    try:
-                        resolved, _ = _resolve_safe_media_path(local_p, allowed_folders=allowed_folders)
-                    except PermissionError:
-                        resolved = None
+                    resolved = os.path.realpath(local_p)
         except Exception:
             resolved = None
 
-    # 3. Fallback search within top 2 levels of allowlisted folders
-    if resolved is None:
+    # 2. Check watch history stored path (validated against allowlist if present)
+    if resolved is None and filename:
+        with _history_lock:
+            entries = _load_history_unlocked()
+            _, rec = _lookup_history_record_unlocked(entries, filename, 0)
+            cand_path = rec.get("path") if isinstance(rec, dict) else None
+        if cand_path and os.path.isfile(cand_path):
+            if allowed_folders:
+                try:
+                    resolved, _ = _resolve_safe_media_path(cand_path, allowed_folders=allowed_folders)
+                except PermissionError:
+                    resolved = None
+            else:
+                resolved = os.path.realpath(cand_path)
+
+    # 3. Fallback search within allowlisted folders
+    if resolved is None and allowed_folders and filename:
         resolved = _find_allowlisted_file_by_name(filename)
 
-    if resolved is not None or allow_playlist_lookup:
+    if (resolved is not None or allow_playlist_lookup) and lookup_key is not None:
         with _session_lock:
             sess = _get_session_unlocked(vlc_port)
-            sess["playlist_uri_checked_key"] = media_key
+            sess["playlist_uri_checked_key"] = lookup_key
             sess["playlist_uri_path"] = resolved
     return resolved
 
 
 def get_next_episode_for_status(vlc_port, vlc_pass="", data=None, fetch_fn=None, allow_playlist_lookup=True):
     if isinstance(data, dict):
-        filename, _, length_s, time_s, state, _, _ = _extract_media_identity(data)
-        media_key = _history_key(filename, length_s)
+        filename, title, length_s, time_s, state, _, _ = _extract_media_identity(data)
     else:
-        filename, length_s, time_s, state, media_key = "", 0, 0, "stopped", None
+        filename, title, length_s, time_s, state = "", "", 0, 0, "stopped"
 
-    if media_key is None or state == "stopped" and not filename:
-        with _session_lock:
-            sess = _get_session_unlocked(vlc_port)
-            finished = sess.get("finished_next_episode")
-            if finished and (time.time() - float(sess.get("finished_next_ts") or 0.0)) <= _FINISHED_NEXT_EPISODE_TTL_SECONDS:
-                return copy.deepcopy(finished)
-            return None
+    has_media_signal = bool(
+        filename
+        or title
+        or length_s > 0
+        or time_s > 0
+        or (isinstance(data, dict) and data.get("information"))
+    )
+    with _session_lock:
+        sess = _get_session_unlocked(vlc_port)
+        has_opened_path = bool(sess.get("opened_path"))
+        finished = sess.get("finished_next_episode")
+        finished_ts = float(sess.get("finished_next_ts") or 0.0)
+
+    if state not in ("playing", "paused") or (not has_media_signal and not has_opened_path):
+        if finished and (time.time() - finished_ts) <= _FINISHED_NEXT_EPISODE_TTL_SECONDS:
+            return copy.deepcopy(finished)
+        return None
+
+    lookup_key = _history_key(filename, length_s) or (
+        f"name::{filename.lower()}::{length_s}" if filename else f"state::{state}::{length_s}"
+    )
 
     local_path = _resolve_current_file_path(
         vlc_port,
         vlc_pass,
-        media_key,
+        lookup_key,
         filename,
+        title=title,
         fetch_fn=fetch_fn,
         allow_playlist_lookup=allow_playlist_lookup,
     )
-    if not local_path:
+    if not local_path or not os.path.isfile(local_path):
         return None
-    try:
-        safe_path, _ = _resolve_safe_media_path(local_path)
-    except PermissionError:
-        return None
+    safe_path = os.path.realpath(local_path)
 
     parent_dir = os.path.dirname(safe_path)
     entries = _list_folder_playable_files(parent_dir)
@@ -742,6 +828,8 @@ def get_next_episode_for_status(vlc_port, vlc_pass="", data=None, fetch_fn=None,
         current_path=safe_path,
         reason="finished" if is_finished else "playing",
     )
+    if next_ep and next_ep.get("path"):
+        register_authorized_next_episode_path(next_ep["path"])
     with _session_lock:
         sess = _get_session_unlocked(vlc_port)
         sess["last_episode_next"] = copy.deepcopy(next_ep) if next_ep else None
@@ -947,3 +1035,4 @@ def reset_watch_history_caches_for_tests():
         _session_state_by_port.clear()
         _dir_scan_cache.clear()
         _path_resolve_cache.clear()
+        _authorized_next_episode_paths.clear()

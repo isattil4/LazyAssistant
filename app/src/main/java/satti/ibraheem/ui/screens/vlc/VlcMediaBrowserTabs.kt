@@ -238,8 +238,10 @@ internal fun FoldersTabContent(
             }
             Spacer(modifier = Modifier.height(10.dp))
         }
-        val folderNext = remember(browse.nextEpisode, browse.entries, vlc.filename, vlc.title) {
-            browse.nextEpisode ?: run {
+        val folderNext = remember(browse.nextEpisode, browse.entries, vlc.filename, vlc.title, vlc.nextEpisode) {
+            browse.nextEpisode ?: vlc.nextEpisode?.takeIf { candidate ->
+                browse.entries.any { !it.isDirectory && it.path.equals(candidate.path, ignoreCase = true) }
+            } ?: run {
                 val currentMediaHint = vlc.filename.ifBlank {
                     vlc.title.takeUnless {
                         it.isBlank() ||

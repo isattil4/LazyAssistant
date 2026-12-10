@@ -79,9 +79,14 @@ internal object VlcStatusMerger {
             applyPendingSeek && current.resumeState == null -> null
             else -> incoming.resumeState
         }
+        val sameOrContinuingTitle = incoming.isConnected &&
+            current.nextEpisode != null &&
+            incoming.state != satti.ibraheem.model.PlaybackState.STOPPED &&
+            ((incoming.title.isNotBlank() && incoming.title == current.title) ||
+                (incoming.filename.isNotBlank() && incoming.filename.equals(current.filename, ignoreCase = true)))
         val mergedNextEpisode = when {
             incoming.nextEpisode != null -> incoming.nextEpisode
-            sameMedia -> current.nextEpisode
+            sameMedia || sameOrContinuingTitle -> current.nextEpisode
             else -> null
         }
 

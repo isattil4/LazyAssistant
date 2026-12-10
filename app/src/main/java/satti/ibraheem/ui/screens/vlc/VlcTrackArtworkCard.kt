@@ -239,6 +239,24 @@ internal fun VlcTrackArtworkCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val nextEp = vlc.nextEpisode
+                if (nextEp != null && !highlightNextEpisode && onPlayNextEpisode != null) {
+                    val chipLabel = if (nextEp.episodeLabel.isNotBlank()) {
+                        "${stringResource(R.string.vlc_next_episode_chip)} • ${nextEp.episodeLabel}"
+                    } else {
+                        stringResource(R.string.vlc_next_episode_chip)
+                    }
+                    VlcQuickActionChip(
+                        icon = Icons.Default.SkipNext,
+                        label = chipLabel,
+                        iconTint = PulseCyan,
+                        highlighted = true,
+                        highlightColor = PulseCyan,
+                        onClick = { onPlayNextEpisode(nextEp.path) },
+                        modifier = Modifier.testTag("vlc_next_episode_chip")
+                    )
+                }
+
                 VlcQuickActionChip(
                     icon = Icons.Default.Subtitles,
                     label = stringResource(R.string.vlc_chip_subtitles),
@@ -285,22 +303,6 @@ internal fun VlcTrackArtworkCard(
                     onClick = onOpenTools,
                     modifier = Modifier.testTag("vlc_tools_button")
                 )
-
-                val nextEp = vlc.nextEpisode
-                if (nextEp != null && !highlightNextEpisode && onPlayNextEpisode != null) {
-                    val chipLabel = if (nextEp.episodeLabel.isNotBlank()) {
-                        "${stringResource(R.string.vlc_next_episode_chip)} • ${nextEp.episodeLabel}"
-                    } else {
-                        stringResource(R.string.vlc_next_episode_chip)
-                    }
-                    VlcQuickActionChip(
-                        icon = Icons.Default.SkipNext,
-                        label = chipLabel,
-                        iconTint = PulseCyan,
-                        onClick = { onPlayNextEpisode(nextEp.path) },
-                        modifier = Modifier.testTag("vlc_next_episode_chip")
-                    )
-                }
             }
         }
     }
@@ -330,7 +332,8 @@ private fun VlcQuickActionChip(
     iconTint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    highlightColor: Color = PulseAmber
 ) {
     FilledTonalButton(
         onClick = onClick,
@@ -338,8 +341,8 @@ private fun VlcQuickActionChip(
         shape = RoundedCornerShape(10.dp),
         colors = if (highlighted) {
             ButtonDefaults.filledTonalButtonColors(
-                containerColor = PulseAmber.copy(alpha = 0.22f),
-                contentColor = PulseAmber
+                containerColor = highlightColor.copy(alpha = 0.22f),
+                contentColor = highlightColor
             )
         } else {
             ButtonDefaults.filledTonalButtonColors()

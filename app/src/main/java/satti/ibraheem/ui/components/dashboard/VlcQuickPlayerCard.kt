@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +50,7 @@ import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -64,7 +68,8 @@ fun VlcQuickPlayerCard(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSeekDelta: (Int) -> Unit,
-    onOpenFullVlc: () -> Unit
+    onOpenFullVlc: () -> Unit,
+    onPlayNextEpisode: ((String) -> Unit)? = null
 ) {
     val vlc = state.vlcStatus
     val isPlaying = vlc.state == PlaybackState.PLAYING
@@ -110,6 +115,42 @@ fun VlcQuickPlayerCard(
                 onTogglePlayPause = onTogglePlayPause,
                 onNext = onNext
             )
+
+            val nextEp = vlc.nextEpisode
+            if (nextEp != null && onPlayNextEpisode != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val label = if (nextEp.episodeLabel.isNotBlank()) {
+                    "${stringResource(R.string.vlc_next_episode_chip)} • ${nextEp.episodeLabel}"
+                } else {
+                    "${stringResource(R.string.vlc_next_episode_chip)} • ${nextEp.name}"
+                }
+                FilledTonalButton(
+                    onClick = { onPlayNextEpisode(nextEp.path) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseCyan.copy(alpha = 0.18f),
+                        contentColor = PulseCyan
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_quick_next_episode_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }

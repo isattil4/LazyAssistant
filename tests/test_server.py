@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import pathlib
 import secrets
 import sys
 import tempfile
@@ -4116,6 +4117,146 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(names, ["Dark S01E01.mkv", "Dark S01E02.mkv", "Dark S01E10.mkv"])
         self.assertEqual(browse_body["entries"][0].get("resume_time_seconds"), 1020)
         self.assertEqual(browse_body["next_episode"]["name"], "Dark S01E02.mkv")
+
+    def test_regular_show_direct_playback_mkv_and_deep_allowlist(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "reg-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        reg_files = [
+            "Regular Show S01E01 The Power.mkv",
+            "Regular Show S01E02 Just Set Up The Chairs.mkv",
+            "Regular Show S01E03 Caffeinated Concert Tickets.mkv",
+            "Regular Show S01E04 Death Punchies.mkv",
+            "Regular Show S01E05 Free Cake.mkv",
+            "Regular Show S01E06 Meat Your Maker.mkv",
+            "Regular Show S01E07 Grilled Cheese Deluxe.mkv",
+            "Regular Show S01E08 The Unicorns Have Got to Go.mkv",
+            "Regular Show S01E09 Prank Callers.mkv",
+            "Regular Show S01E10 Don.mkv",
+            "Regular Show S01E11 Rigby's Body.mkv",
+            "Regular Show S01E12 Mordecai and the Rigbys.mkv",
+        ]
+        # 1) Direct PC playback with ZERO allowlisted folders, MKV embedded title ("The Power"),
+        #    startup length=0, and playlist.json using `"current": ""` + URL-encoded file URI.
+        direct_dir = os.path.join(self._tmpdir.name, "DirectPC", "Regular Show")
+        forbidden_other = os.path.join(self._tmpdir.name, "PrivateOther")
+        os.makedirs(direct_dir, exist_ok=True)
+        os.makedirs(forbidden_other, exist_ok=True)
+        for fname in reg_files:
+            with open(os.path.join(direct_dir, fname), "wb") as fh:
+                fh.write(b"mkv")
+        unrelated_secret = os.path.join(forbidden_other, "secret.mp4")
+        with open(unrelated_secret, "wb") as fh:
+            fh.write(b"secret")
+
+        ep1_path = os.path.join(direct_dir, reg_files[0])
+        ep2_path = os.path.join(direct_dir, reg_files[1])
+        ep1_uri = pathlib.Path(ep1_path).as_uri()
+
+        status_mkv_startup = {
+            "state": "playing",
+            "time": 0,
+            "length": 0,
+            "information": {"category": {"meta": {"title": "The Power"}}},
+        }
+        playlist_empty_current = {
+            "ro": "rw",
+            "type": "node",
+            "children": [
+                {
+                    "type": "node",
+                    "name": "Playlist",
+                    "children": [
+                        {
+                            "type": "leaf",
+                            "id": "5",
+                            "name": "The Power",
+                            "current": "",
+                            "uri": ep1_uri,
+                        }
+                    ],
+                }
+            ],
+        }
+
+        def fake_vlc_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(playlist_empty_current), 200
+            if params and params.get("command") == "in_play":
+                return {
+                    "state": "playing",
+                    "time": 1,
+                    "length": 680,
+                    "information": {"category": {"meta": {"filename": reg_files[1]}}},
+                }, 200
+            return dict(status_mkv_startup), 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_vlc_fetch),
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+        ):
+            resp = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            next_ep = resp.get_json().get("next_episode")
+            self.assertIsNotNone(next_ep)
+            self.assertEqual(next_ep["name"], "Regular Show S01E02 Just Set Up The Chairs.mkv")
+            self.assertEqual(next_ep["episode_label"], "S01E02")
+            self.assertFalse(next_ep["is_finished"])
+
+            # Tapping Play Next Episode succeeds for the server-detected sibling S01E02
+            open_next = self.client.post(
+                "/vlc/open",
+                json={"path": next_ep["path"]},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(open_next.status_code, 200)
+
+            # Unrelated path outside allowlist MUST still be blocked with 403
+            open_forbidden = self.client.post(
+                "/vlc/open",
+                json={"path": unrelated_secret},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(open_forbidden.status_code, 403)
+
+        # 2) Deep nested folder (> 2 levels under allowlisted root) + URL-encoded meta.filename
+        server_vlc.reset_watch_history_caches_for_tests()
+        media_root = os.path.join(self._tmpdir.name, "MediaRoot")
+        deep_dir = os.path.join(media_root, "Cartoons", "Regular Show", "Season 1")
+        os.makedirs(deep_dir, exist_ok=True)
+        for fname in reg_files:
+            with open(os.path.join(deep_dir, fname), "wb") as fh:
+                fh.write(b"mkv")
+        settings = config_store.load_settings()
+        settings["vlc_media_folders"] = [media_root]
+        config_store.save_settings(settings)
+
+        encoded_name = urllib.parse.quote(reg_files[0])
+        status_encoded = {
+            "state": "playing",
+            "time": 12,
+            "length": 680,
+            "information": {"category": {"meta": {"filename": encoded_name, "title": "The Power"}}},
+        }
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(status_encoded), 200)):
+            resp_deep = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_deep.status_code, 200)
+            deep_next = resp_deep.get_json().get("next_episode")
+            self.assertIsNotNone(deep_next)
+            self.assertEqual(deep_next["name"], "Regular Show S01E02 Just Set Up The Chairs.mkv")
+            self.assertEqual(deep_next["episode_label"], "S01E02")
 
 
 if __name__ == "__main__":
