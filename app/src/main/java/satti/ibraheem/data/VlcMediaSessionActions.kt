@@ -62,6 +62,29 @@ internal class VlcMediaSessionActions(
         return key == dismissedResumeKey
     }
 
+    fun resetDismissedResume() {
+        dismissedResumeKey = null
+    }
+
+    fun syncDismissedResumeForTransition(previous: VlcStatus, next: VlcStatus) {
+        if (!next.hasActiveMedia) {
+            dismissedResumeKey = null
+            return
+        }
+        val prevTitle = previous.title.trim()
+        val prevFile = previous.filename.trim()
+        val nextTitle = next.title.trim()
+        val nextFile = next.filename.trim()
+        val hadActive = previous.hasActiveMedia
+        val mediaChanged = hadActive &&
+            (prevFile.isNotEmpty() || prevTitle.isNotEmpty()) &&
+            !prevFile.equals(nextFile, ignoreCase = true) &&
+            !prevTitle.equals(nextTitle, ignoreCase = true)
+        if (mediaChanged) {
+            dismissedResumeKey = null
+        }
+    }
+
     fun resetNextEpisodeFallback() {
         synchronized(fallbackLock) {
             lastFallbackLookupKey = null

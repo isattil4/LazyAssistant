@@ -4310,6 +4310,193 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(esc_next["name"], "Regular Show S01E12 Mordecai and the Rigbys.mkv")
             self.assertEqual(esc_next["episode_label"], "S01E12")
 
+    def test_resume_offer_survives_past_20s_stop_reopen_and_mkv_title_mismatch(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "resume-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+
+        show_dir = os.path.join(self._tmpdir.name, "DirectPC", "Regular Show")
+        os.makedirs(show_dir, exist_ok=True)
+        ep1_name = "Regular Show S01E01 The Power.mkv"
+        ep1_path = os.path.join(show_dir, ep1_name)
+        with open(ep1_path, "wb") as fh:
+            fh.write(b"mkv")
+
+        # 1) Save progress where track IDs are only exposed inside information.category["Stream N"]
+        mid_status = {
+            "state": "playing",
+            "time": 420,
+            "length": 682,
+            "information": {
+                "category": {
+                    "meta": {"filename": ep1_name, "title": "The Power"},
+                    "Stream 0": {"Type": "Video", "id": "0"},
+                    "Stream 1": {"Type": "Audio", "id": "2", "selected": "true"},
+                    "Stream 3": {"Type": "Subtitle", "id": "4", "selected": "true"},
+                }
+            },
+        }
+        server_vlc.record_watch_progress(8080, dict(mid_status))
+        server_vlc.flush_pending_watch_history()
+
+        # Stop VLC cleanly
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+
+        # 2) Reopen later with stripped MKV title only (no meta.filename) already at t=25s
+        reopen_status = {
+            "state": "playing",
+            "time": 25,
+            "length": 682,
+            "information": {"category": {"meta": {"title": "Regular Show S01E01"}}},
+        }
+        server_vlc.record_watch_progress(8080, dict(reopen_status))
+        offer = server_vlc.get_active_resume_state(8080, dict(reopen_status))
+        self.assertIsNotNone(offer)
+        self.assertEqual(offer["time_seconds"], 420)
+        self.assertEqual(offer["audio_track_id"], 2)
+        self.assertEqual(offer["subtitle_track_id"], 4)
+
+        # 3) Advance normal playback ticks past old 20s window (t=26 -> 34 -> 42 -> 50 -> 55); prompt must remain
+        #    active and saved 420s position on disk must NOT be clobbered by early ticks.
+        for tick in (26, 34, 42, 50, 55):
+            tick_status = {
+                "state": "playing",
+                "time": tick,
+                "length": 682,
+                "information": {"category": {"meta": {"title": "Regular Show S01E01"}}},
+            }
+            server_vlc.record_watch_progress(8080, tick_status)
+            still_offered = server_vlc.get_active_resume_state(8080, tick_status)
+            self.assertIsNotNone(still_offered, f"Resume disappeared prematurely at t={tick}")
+            self.assertEqual(still_offered["time_seconds"], 420)
+
+        # 4) Execute resume via /vlc/resume, then stop/go offline, and verify reopening offers Resume again
+        sent_cmds = []
+
+        def fake_pool(_port, _pass, fn):
+            def send_req(params=None):
+                sent_cmds.append(dict(params or {}))
+                return {
+                    "state": "playing",
+                    "time": 420,
+                    "length": 682,
+                    "audio_track": 2,
+                    "subtitle_track": 4,
+                    "information": reopen_status["information"],
+                }, 200
+
+            return fn(send_req)
+
+        with patch("server.vlc_state._with_pooled_vlc_conn", side_effect=fake_pool):
+            res = self.client.post(
+                "/vlc/resume",
+                json={},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(
+                sent_cmds,
+                [
+                    {"command": "seek", "val": "420"},
+                    {"command": "audio_track", "val": "2"},
+                    {"command": "subtitle_track", "val": "4"},
+                ],
+            )
+
+        self.assertIsNone(server_vlc.get_active_resume_state(8080, dict(reopen_status)))
+
+        # Offline or stopped clears active session so reopening the same file offers Resume again
+        offline_payload = {"vlc_offline": True}
+        server_vlc.attach_resume_and_next_metadata(8080, offline_payload, http_reachable=False)
+
+        reopen_again = {
+            "state": "playing",
+            "time": 5,
+            "length": 682,
+            "information": {"category": {"meta": {"filename": ep1_name}}},
+        }
+        server_vlc.record_watch_progress(8080, dict(reopen_again))
+        reoffered = server_vlc.get_active_resume_state(8080, dict(reopen_again))
+        self.assertIsNotNone(reoffered)
+        self.assertEqual(reoffered["time_seconds"], 420)
+
+    def test_poll_vlc_watch_history_once_saves_direct_pc_progress_and_flushes_offline(self):
+        server_vlc.reset_watch_history_caches_for_tests()
+        show_dir = os.path.join(self._tmpdir.name, "DirectPoll")
+        os.makedirs(show_dir, exist_ok=True)
+        ep_name = "Severance S01E02 Half Loop.mkv"
+        ep_path = os.path.join(show_dir, ep_name)
+        with open(ep_path, "wb") as fh:
+            fh.write(b"mkv")
+        ep_uri = pathlib.Path(ep_path).as_uri()
+
+        status_playing = {
+            "state": "playing",
+            "time": 315,
+            "length": 2400,
+            "information": {
+                "category": {
+                    "meta": {"title": "Half Loop"},
+                    "Stream 1": {"Type": "Audio", "id": "3", "selected": "true"},
+                }
+            },
+        }
+        playlist_payload = {
+            "type": "node",
+            "children": [{"type": "leaf", "name": "Half Loop", "current": "current", "uri": ep_uri}],
+        }
+
+        def fake_poll_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(playlist_payload), 200
+            return dict(status_playing), 200
+
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_poll_fetch),
+        ):
+            conn, was_online, resolved_key = server_vlc.poll_vlc_watch_history_once(
+                8080,
+                vlc_pass="",
+                conn=None,
+                was_online=False,
+                last_resolved_key=None,
+            )
+            self.assertTrue(was_online)
+            self.assertIsNotNone(resolved_key)
+            if conn is not None:
+                conn.close()
+
+        # Simulate VLC closing offline: dirty watch history must be flushed to disk
+        with patch("server.vlc.check_vlc_http_running", return_value=False):
+            conn2, was_online2, resolved_key2 = server_vlc.poll_vlc_watch_history_once(
+                8080,
+                vlc_pass="",
+                conn=None,
+                was_online=True,
+                last_resolved_key=resolved_key,
+            )
+            self.assertIsNone(conn2)
+            self.assertFalse(was_online2)
+            self.assertIsNone(resolved_key2)
+
+        # Reopening the episode on disk should find the persisted 315s resume state
+        reopen_early = {
+            "state": "playing",
+            "time": 4,
+            "length": 2400,
+            "information": {"category": {"meta": {"filename": ep_name}}},
+        }
+        server_vlc.record_watch_progress(8080, reopen_early)
+        resumed = server_vlc.get_active_resume_state(8080, reopen_early)
+        self.assertIsNotNone(resumed)
+        self.assertEqual(resumed["time_seconds"], 315)
+        self.assertEqual(resumed["audio_track_id"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1018,4 +1018,117 @@ class VlcResumeAndNextEpisodeTest {
         assertEquals(0, browseCalls.size)
         assertEquals("S01E04", playbackRepo.vlcStatus.value.nextEpisode?.episodeLabel)
     }
+
+    @Test
+    fun repository_stopOrOffline_clearsDismissedResume_soSameFileOffersResumeAgain() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val body = when (req.url.encodedPath) {
+                    "/vlc/resume/dismiss" -> """{"status":"dismissed"}"""
+                    "/vlc/resume" -> """{"status":"resumed","time_seconds":1245}"""
+                    else -> """{"state":"playing"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 91L,
+            name = "LivingRoom",
+            host = "192.168.1.91",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-91", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        val savedResume = VlcResumeState(
+            filename = "Regular Show S01E01 The Power.mkv",
+            title = "Regular Show S01E01",
+            timeSeconds = 420L,
+            lengthSeconds = 682L
+        )
+        val activePlaying = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Regular Show S01E01",
+            filename = "Regular Show S01E01 The Power.mkv",
+            timeSeconds = 5L,
+            lengthSeconds = 682L,
+            resumeState = savedResume
+        )
+        playbackRepo.updateStatus(activePlaying)
+        assertNotNull(playbackRepo.vlcStatus.value.resumeState)
+
+        // Dismiss while playing suppresses repeat SSE ticks for the current playback session
+        playbackRepo.dismissResumePrompt()
+        awaitCondition { playbackRepo.vlcStatus.value.resumeState == null }
+        playbackRepo.updateStatus(activePlaying.copy(timeSeconds = 6L))
+        assertNull(playbackRepo.vlcStatus.value.resumeState)
+
+        // Transition to STOPPED (or offline) must reset client suppression so reopening the exact same file works
+        playbackRepo.updateStatus(VlcStatus(isConnected = true, state = PlaybackState.STOPPED))
+        playbackRepo.updateStatus(activePlaying.copy(timeSeconds = 4L))
+        assertNotNull(playbackRepo.vlcStatus.value.resumeState)
+        assertEquals(420L, playbackRepo.vlcStatus.value.resumeState?.timeSeconds)
+    }
+
+    @Test
+    fun quickPlayerCard_displaysResumeBanner_andTriggersResumeAndDismissCallbacks() {
+        var resumeTapped = 0
+        var dismissTapped = 0
+        val statusWithResume = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Regular Show S01E01",
+            filename = "Regular Show S01E01 The Power.mkv",
+            timeSeconds = 10L,
+            lengthSeconds = 2700L,
+            resumeState = VlcResumeState(
+                filename = "Regular Show S01E01 The Power.mkv",
+                title = "Regular Show S01E01",
+                timeSeconds = 1245L,
+                lengthSeconds = 2700L
+            )
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        vlcStatus = statusWithResume
+                    ),
+                    onTogglePlayPause = {},
+                    onStop = {},
+                    onNext = {},
+                    onPrevious = {},
+                    onSeekDelta = {},
+                    onOpenFullVlc = {},
+                    onResumePlayback = { resumeTapped++ },
+                    onDismissResumePrompt = { dismissTapped++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_quick_resume_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Resume from 00:20:45").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_quick_resume_button").performClick()
+        composeRule.onNodeWithTag("vlc_quick_resume_dismiss").performClick()
+        assertEquals(1, resumeTapped)
+        assertEquals(1, dismissTapped)
+    }
 }

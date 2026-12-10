@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -30,7 +33,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.VlcResumeState
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -69,6 +75,8 @@ fun VlcQuickPlayerCard(
     onPrevious: () -> Unit,
     onSeekDelta: (Int) -> Unit,
     onOpenFullVlc: () -> Unit,
+    onResumePlayback: (() -> Unit)? = null,
+    onDismissResumePrompt: (() -> Unit)? = null,
     onPlayNextEpisode: ((String) -> Unit)? = null
 ) {
     val vlc = state.vlcStatus
@@ -104,6 +112,16 @@ fun VlcQuickPlayerCard(
                 formattedLength = vlc.formattedLength,
                 volumePercent = vlc.volumePercent
             )
+
+            val resumeState = vlc.resumeState
+            if (resumeState != null && onResumePlayback != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                VlcQuickResumeRow(
+                    resumeState = resumeState,
+                    onResume = onResumePlayback,
+                    onDismiss = onDismissResumePrompt ?: {}
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -150,6 +168,77 @@ fun VlcQuickPlayerCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VlcQuickResumeRow(
+    resumeState: VlcResumeState,
+    onResume: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = PulseAmber.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, PulseAmber.copy(alpha = 0.44f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vlc_quick_resume_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.History,
+                contentDescription = null,
+                tint = PulseAmber,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = stringResource(R.string.vlc_resume_title, resumeState.formattedResumeTime),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = PulseAmber,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalButton(
+                onClick = onResume,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = PulseAmber.copy(alpha = 0.24f),
+                    contentColor = PulseAmber
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("vlc_quick_resume_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.vlc_resume_cta),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("vlc_quick_resume_dismiss")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.vlc_resume_dismiss_cd),
+                    tint = TextSecondaryDark,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

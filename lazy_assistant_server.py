@@ -159,6 +159,7 @@ from server.vlc import (  # noqa: F401
     _execute_vlc_subtitle_scale,
     _fetch_vlc_http,
     vlc_event_broker,
+    vlc_watch_history_monitor,
 )
 
 _WINDOWS_MUTEX_HANDLE = None
@@ -291,6 +292,7 @@ def main():
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
     update_checker.start_background_monitor()
+    vlc_watch_history_monitor.start()
     auto_open_browser(server_port)
 
     start_tray_or_serve(

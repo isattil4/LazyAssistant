@@ -72,14 +72,20 @@ from server.vlc_media import (  # noqa: F401
     remove_recent_media,
 )
 from server.vlc_history import (  # noqa: F401
+    _extract_media_identity,
+    _history_key,
     attach_resume_and_next_metadata,
     dismiss_resume_state,
     execute_vlc_resume,
     extract_episode_label,
     find_next_episode,
+    flush_pending_watch_history,
+    get_active_resume_state,
+    get_next_episode_for_status,
     natural_sort_key,
     note_opened_media_path,
     record_watch_progress,
+    reset_active_playback_session_on_stop_or_offline,
     reset_watch_history_caches_for_tests,
 )
 from server.vlc_state import (  # noqa: F401
@@ -174,6 +180,14 @@ class VlcEventBroker:
                 ch["running"] = False
                 ch["wake_event"].set()
                 self._channels.pop(key, None)
+
+    def has_active_poller(self, vlc_port):
+        target_port = int(vlc_port)
+        with self._lock:
+            return any(
+                port == target_port and bool(ch.get("running"))
+                for (port, _), ch in self._channels.items()
+            )
 
     def notify_command(self, vlc_port, vlc_pass=""):
         target_port = int(vlc_port)
@@ -447,3 +461,125 @@ class VlcEventBroker:
 
 
 vlc_event_broker = VlcEventBroker()
+
+
+def poll_vlc_watch_history_once(
+    vlc_port,
+    vlc_pass="",
+    conn=None,
+    was_online=False,
+    last_resolved_key=None,
+):
+    """Poll VLC HTTP once outside SSE to persist direct-PC watch history with minimal overhead."""
+    if not check_vlc_http_running(vlc_port):
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+        if was_online:
+            reset_active_playback_session_on_stop_or_offline(vlc_port)
+        return None, False, None
+
+    if conn is None:
+        conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=2.0)
+
+    data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn)
+    if code == 502:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        conn = None
+
+    if code == 200 and isinstance(data, dict):
+        _apply_vlc_runtime_state(vlc_port, data)
+        filename, _, length_s, _, state, _, _ = _extract_media_identity(data)
+        curr_key = _history_key(filename, length_s)
+        if curr_key is not None and curr_key != last_resolved_key and state in ("playing", "paused"):
+            # Resolve real playlist file path once per media item so MKV title-only items keep exact filenames
+            get_next_episode_for_status(
+                vlc_port,
+                vlc_pass=vlc_pass,
+                data=data,
+                fetch_fn=_fetch_vlc_http,
+                allow_playlist_lookup=True,
+            )
+            last_resolved_key = curr_key
+        elif state == "stopped" and curr_key is None:
+            last_resolved_key = None
+        record_watch_progress(vlc_port, data)
+        return conn, True, last_resolved_key
+
+    if was_online:
+        reset_active_playback_session_on_stop_or_offline(vlc_port)
+    return conn, False, None
+
+
+class VlcWatchHistoryMonitor:
+    """Lightweight background monitor keeping watch history saved even when no mobile SSE client is connected."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._thread = None
+
+    def start(self):
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            t = threading.Thread(target=self._run, name="VlcWatchHistoryMonitor", daemon=True)
+            self._thread = t
+            t.start()
+
+    def _run(self):
+        conn = None
+        was_online = False
+        last_resolved_key = None
+        last_port = None
+        try:
+            while not runtime_state.shutdown_event.is_set():
+                try:
+                    vlc_port, vlc_pass = runtime_state.get_vlc_config()
+                    if last_port is not None and last_port != vlc_port and conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        conn = None
+                        was_online = False
+                        last_resolved_key = None
+                    last_port = vlc_port
+
+                    if vlc_event_broker.has_active_poller(vlc_port):
+                        if conn is not None:
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+                            conn = None
+                        was_online = False
+                        last_resolved_key = None
+                        wait_s = 3.0
+                    else:
+                        conn, was_online, last_resolved_key = poll_vlc_watch_history_once(
+                            vlc_port,
+                            vlc_pass=vlc_pass,
+                            conn=conn,
+                            was_online=was_online,
+                            last_resolved_key=last_resolved_key,
+                        )
+                        wait_s = 2.0 if was_online else 3.0
+                except Exception:
+                    wait_s = 3.0
+                runtime_state.shutdown_event.wait(wait_s)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+
+vlc_watch_history_monitor = VlcWatchHistoryMonitor()
+

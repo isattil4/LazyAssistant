@@ -40,6 +40,8 @@ internal fun rememberLazyAssUiActionBundle(
             onVlcNext = { viewModel.vlcNext() },
             onVlcPrevious = { viewModel.vlcPrevious() },
             onVlcSeekDelta = { viewModel.vlcSeekDelta(it) },
+            onVlcResumePlayback = { viewModel.resumeVlcPlayback() },
+            onVlcDismissResumePrompt = { viewModel.dismissVlcResumePrompt() },
             onVlcPlayNextEpisode = { viewModel.playNextVlcEpisode(it) },
             onSystemMediaAction = { viewModel.executeSystemMediaAction(it) },
             onSendWakeOnLan = { viewModel.sendWakeOnLan() },

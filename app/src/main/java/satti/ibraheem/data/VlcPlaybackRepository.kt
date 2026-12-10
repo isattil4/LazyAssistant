@@ -333,8 +333,9 @@ class VlcPlaybackRepository internal constructor(
     }
 
     fun updateStatus(status: VlcStatus) {
+        val previousStatus = _vlcStatus.value
         val rawMerged = VlcStatusMerger.merge(
-            current = _vlcStatus.value,
+            current = previousStatus,
             incoming = status,
             keepPendingVideoTools = trackToolsActions.shouldKeepPendingVideoTools(status),
             keepPendingPlaybackModes = trackToolsActions.shouldKeepPendingPlaybackModes(status),
@@ -353,6 +354,7 @@ class VlcPlaybackRepository internal constructor(
                 ignoreIncomingRateUntilMs = 0L
             }
         )
+        mediaSessionActions.syncDismissedResumeForTransition(previousStatus, rawMerged)
         var mergedStatus = if (rawMerged.resumeState != null && mediaSessionActions.shouldSuppressResume(rawMerged)) {
             rawMerged.copy(resumeState = null)
         } else {
@@ -366,6 +368,7 @@ class VlcPlaybackRepository internal constructor(
         _vlcStatus.value = mergedStatus
         if (!mergedStatus.hasActiveMedia) {
             mediaSessionActions.resetNextEpisodeFallback()
+            mediaSessionActions.resetDismissedResume()
         } else if (mergedStatus.nextEpisode == null) {
             mediaSessionActions.ensureNextEpisodeFromAllowedFoldersIfNeeded(mergedStatus)
         }
