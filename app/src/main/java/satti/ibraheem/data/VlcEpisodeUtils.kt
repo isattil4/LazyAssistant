@@ -1,8 +1,10 @@
 package satti.ibraheem.data
 
+import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.model.VlcMediaKind
 import satti.ibraheem.model.VlcNextEpisodeInfo
+import satti.ibraheem.model.VlcStatus
 import java.util.Locale
 
 internal object VlcEpisodeUtils {
@@ -15,6 +17,21 @@ internal object VlcEpisodeUtils {
     private val LEADING_NUM_REGEX = Regex("""^\d{1,4}(?:[.\s_\-]|$)""")
     private val PREFIX_CLEAN_REGEX = Regex("""[\s._\-]+""")
     private val NUMBER_TOKEN_REGEX = Regex("""\d+""")
+    private val TOKEN_SPLIT_REGEX = Regex("""[^a-z0-9]+""")
+
+    private val IGNORED_MEDIA_NAMES = setOf(
+        "",
+        "no media loaded",
+        "no media playing",
+        "active playback",
+        "vlc media player"
+    )
+
+    private val STOP_TOKENS = setOf(
+        "the", "and", "for", "with", "season", "episode", "series", "complete",
+        "mkv", "mp4", "avi", "mov", "webm", "wmv", "m4v", "mp3", "flac",
+        "720p", "1080p", "2160p", "480p", "webrip", "web", "hdrip", "bluray", "x264", "x265", "hevc"
+    )
 
     private data class EpisodeMatchInfo(
         val label: String,
@@ -74,6 +91,11 @@ internal object VlcEpisodeUtils {
 
     fun extractEpisodeLabel(filename: String): String = parseEpisodeMatch(filename)?.label.orEmpty()
 
+    private fun episodesMatch(a: EpisodeMatchInfo, b: EpisodeMatchInfo): Boolean {
+        if (a.label != b.label) return false
+        return a.prefix.isBlank() || b.prefix.isBlank() || a.prefix == b.prefix
+    }
+
     private fun looksRelatedEpisode(currName: String, nextName: String): Boolean {
         val currEp = parseEpisodeMatch(currName)
         val nextEp = parseEpisodeMatch(nextName)
@@ -94,6 +116,58 @@ internal object VlcEpisodeUtils {
         return "#" in currSkel && currSkel == nextSkel
     }
 
+    fun mediaHintsFor(status: VlcStatus): List<String> {
+        val rawHints = listOf(status.filename, status.title)
+        val result = ArrayList<String>(2)
+        val seen = HashSet<String>(2)
+        for (raw in rawHints) {
+            val cleaned = raw.trim()
+            val lower = cleaned.lowercase(Locale.US)
+            if (lower !in IGNORED_MEDIA_NAMES && seen.add(lower)) {
+                result.add(cleaned)
+            }
+        }
+        return result
+    }
+
+    fun matchesMediaHint(candidateNameOrPath: String, hints: List<String>): Boolean {
+        if (hints.isEmpty()) return false
+        val candBase = candidateNameOrPath.substringAfterLast('/').substringAfterLast('\\').trim()
+        if (candBase.isBlank()) return false
+        val candEp = parseEpisodeMatch(candBase)
+        return hints.any { hint ->
+            val hintBase = hint.substringAfterLast('/').substringAfterLast('\\').trim()
+            if (hintBase.isBlank()) return@any false
+            if (candBase.equals(hintBase, ignoreCase = true)) return@any true
+            if (candEp != null) {
+                val hintEp = parseEpisodeMatch(hintBase)
+                if (hintEp != null && episodesMatch(candEp, hintEp)) return@any true
+            }
+            false
+        }
+    }
+
+    fun folderMatchScore(folderName: String, folderPath: String, hints: List<String>): Int {
+        if (hints.isEmpty()) return 0
+        val haystack = "$folderName $folderPath".lowercase(Locale.US)
+        var score = 0
+        val tokens = HashSet<String>()
+        for (hint in hints) {
+            val ep = parseEpisodeMatch(hint)
+            if (ep != null && ep.prefix.isNotBlank()) {
+                if (haystack.contains(ep.prefix)) score += 10
+                TOKEN_SPLIT_REGEX.split(ep.prefix).filter { it.length >= 3 && it !in STOP_TOKENS }.forEach { tokens.add(it) }
+            }
+            TOKEN_SPLIT_REGEX.split(hint.lowercase(Locale.US))
+                .filter { it.length >= 3 && it !in STOP_TOKENS && !SE_REGEX.matches(it) }
+                .forEach { tokens.add(it) }
+        }
+        for (tok in tokens) {
+            if (haystack.contains(tok)) score += 2
+        }
+        return score
+    }
+
     fun findNextEpisodeInFolder(
         currentNameOrPath: String,
         entries: List<VlcMediaEntry>,
@@ -107,12 +181,21 @@ internal object VlcEpisodeUtils {
 
         val normTargetPath = currentPath?.trim()?.takeIf { it.isNotBlank() }
         val baseName = currentNameOrPath.substringAfterLast('/').substringAfterLast('\\').trim()
-        val idx = when {
+        var idx = when {
             normTargetPath != null -> playable.indexOfFirst { it.path.equals(normTargetPath, ignoreCase = true) }
                 .takeIf { it >= 0 }
                 ?: playable.indexOfFirst { it.name.equals(baseName, ignoreCase = true) }
             baseName.isNotBlank() -> playable.indexOfFirst { it.name.equals(baseName, ignoreCase = true) }
             else -> -1
+        }
+        if (idx < 0 && baseName.isNotBlank()) {
+            val hintEp = parseEpisodeMatch(baseName)
+            if (hintEp != null) {
+                idx = playable.indexOfFirst { item ->
+                    val itemEp = parseEpisodeMatch(item.name) ?: return@indexOfFirst false
+                    episodesMatch(hintEp, itemEp)
+                }
+            }
         }
         if (idx < 0 || idx + 1 >= playable.size) return null
 
@@ -127,5 +210,30 @@ internal object VlcEpisodeUtils {
             afterName = currItem.name,
             isFinished = isFinished
         )
+    }
+
+    fun resolveNextEpisodeFromBrowse(
+        status: VlcStatus,
+        browse: VlcMediaBrowseResult
+    ): VlcNextEpisodeInfo? {
+        if (!status.hasActiveMedia) return null
+        val hints = mediaHintsFor(status)
+        if (hints.isEmpty()) return null
+
+        if (browse.entries.isNotEmpty()) {
+            for (hint in hints) {
+                findNextEpisodeInFolder(currentNameOrPath = hint, entries = browse.entries)?.let {
+                    return it
+                }
+            }
+        }
+
+        val candidate = browse.nextEpisode
+        if (candidate != null && candidate.path.isNotBlank() && candidate.name.isNotBlank()) {
+            if (candidate.afterName.isNotBlank() && matchesMediaHint(candidate.afterName, hints)) {
+                return candidate
+            }
+        }
+        return null
     }
 }

@@ -1,4 +1,5 @@
 # Native OS folder picker dialog, media directory browser, VLC file/stream launcher, and external subtitle loader.
+import html
 import os
 import pathlib
 import shutil  # noqa: F401
@@ -387,17 +388,39 @@ def _find_current_playlist_uri(playlist_node, filename="", title=""):
     if not leaves:
         return None
 
-    hints = {h.strip().lower() for h in (filename, title) if str(h or "").strip()}
+    hints = {html.unescape(str(h or "")).strip().lower() for h in (filename, title) if str(h or "").strip()}
     if hints:
         for leaf_name, leaf_uri in leaves:
-            if leaf_name.lower() in hints:
-                return leaf_uri
-            parsed_path = urllib.parse.unquote(urllib.parse.urlparse(leaf_uri).path or "")
+            decoded_name = html.unescape(leaf_name).strip()
+            if decoded_name.lower() in hints:
+                return html.unescape(leaf_uri)
+            decoded_uri = html.unescape(leaf_uri)
+            parsed_path = urllib.parse.unquote(urllib.parse.urlparse(decoded_uri).path or "")
             leaf_base = os.path.basename(parsed_path.replace("\\", "/")).strip().lower()
             if leaf_base and leaf_base in hints:
-                return leaf_uri
+                return decoded_uri
 
-    file_leaves = [u for _, u in leaves if u.lower().startswith("file://")]
+        from server.vlc_history import _parse_episode_info
+
+        hint_infos = [info for info in (_parse_episode_info(h) for h in hints) if info]
+        if hint_infos:
+            for leaf_name, leaf_uri in leaves:
+                decoded_uri = html.unescape(leaf_uri)
+                parsed_path = urllib.parse.unquote(urllib.parse.urlparse(decoded_uri).path or "")
+                leaf_base = os.path.basename(parsed_path.replace("\\", "/")).strip()
+                for cand_text in (leaf_base, html.unescape(leaf_name).strip()):
+                    leaf_info = _parse_episode_info(cand_text) if cand_text else None
+                    if not leaf_info:
+                        continue
+                    for h_info in hint_infos:
+                        if leaf_info["label"] == h_info["label"] and (
+                            not leaf_info["prefix"]
+                            or not h_info["prefix"]
+                            or leaf_info["prefix"] == h_info["prefix"]
+                        ):
+                            return decoded_uri
+
+    file_leaves = [html.unescape(u) for _, u in leaves if u.lower().startswith("file://")]
     if len(file_leaves) == 1:
         return file_leaves[0]
     return None

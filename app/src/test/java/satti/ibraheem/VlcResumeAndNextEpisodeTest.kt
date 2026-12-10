@@ -832,4 +832,190 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.onNodeWithTag("vlc_quick_next_episode_button").performClick()
         assertEquals("D:/Shows/Regular Show/Regular Show S01E02 Just Set Up The Chairs.mkv", quickCardTappedPath)
     }
+
+    @Test
+    fun episodeUtils_strippedTitleMatchesFullEpisodeFile_andRejectsUnrelatedMovie() {
+        val regFolder = "C:\\Users\\iabdelrahim\\Videos\\Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]"
+        val regFiles = listOf(
+            "Regular Show S01E01 The Power.mkv",
+            "Regular Show S01E02 Just Set Up The Chairs.mkv",
+            "Regular Show S01E03 Caffeinated Concert Tickets.mkv"
+        )
+        val entries = regFiles.map { name ->
+            VlcMediaEntry(name = name, path = "$regFolder\\$name", isDirectory = false, extension = ".mkv")
+        }
+
+        // Stripped title without .mkv or episode subtitle still matches S01E01 -> returns S01E02
+        val nextFromStrippedTitle = VlcEpisodeUtils.findNextEpisodeInFolder("Regular Show S01E01", entries)
+        assertNotNull(nextFromStrippedTitle)
+        assertEquals("Regular Show S01E02 Just Set Up The Chairs.mkv", nextFromStrippedTitle!!.name)
+        assertEquals("S01E02", nextFromStrippedTitle.episodeLabel)
+
+        val browseWithEntries = VlcMediaBrowseResult(
+            currentFolder = regFolder,
+            entries = entries,
+            nextEpisode = nextFromStrippedTitle
+        )
+        val playingStripped = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Regular Show S01E01",
+            filename = "",
+            timeSeconds = 7L,
+            lengthSeconds = 682L
+        )
+        val resolvedFromBrowse = VlcEpisodeUtils.resolveNextEpisodeFromBrowse(playingStripped, browseWithEntries)
+        assertEquals("Regular Show S01E02 Just Set Up The Chairs.mkv", resolvedFromBrowse?.name)
+
+        // Playing an unrelated standalone movie must NOT pick up Regular Show's browse.nextEpisode
+        val playingMovie = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Inception",
+            filename = "Inception.mkv",
+            timeSeconds = 30L,
+            lengthSeconds = 7200L
+        )
+        assertNull(VlcEpisodeUtils.resolveNextEpisodeFromBrowse(playingMovie, browseWithEntries))
+    }
+
+    @Test
+    fun repository_nextEpisodeFallback_syncsFromAllowedFoldersOnce_andSkipsWhenServerProvidesNext() = runBlocking {
+        val regFolder = "C:\\Users\\iabdelrahim\\Videos\\Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]"
+        val videosRoot = "C:\\Users\\iabdelrahim\\Videos"
+        val browseCalls = CopyOnWriteArrayList<String>()
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val folderParam = req.url.queryParameter("folder").orEmpty()
+                if (req.url.encodedPath == "/vlc/media/browse") {
+                    browseCalls.add(folderParam)
+                }
+                val body = when {
+                    req.url.encodedPath == "/vlc/media/browse" && folderParam.isBlank() -> """
+                        {
+                          "current_folder": null,
+                          "folders": [
+                            {"name": "Videos", "path": "C:\\Users\\iabdelrahim\\Videos"}
+                          ],
+                          "entries": [],
+                          "recent": []
+                        }
+                    """.trimIndent()
+                    req.url.encodedPath == "/vlc/media/browse" &&
+                        folderParam.replace('/', '\\').equals(videosRoot, ignoreCase = true) -> """
+                        {
+                          "current_folder": "C:\\Users\\iabdelrahim\\Videos",
+                          "folders": [],
+                          "entries": [
+                            {
+                              "name": "Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]",
+                              "path": "C:\\Users\\iabdelrahim\\Videos\\Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]",
+                              "entry_type": "dir",
+                              "media_kind": "dir"
+                            }
+                          ],
+                          "recent": []
+                        }
+                    """.trimIndent()
+                    req.url.encodedPath == "/vlc/media/browse" &&
+                        folderParam.replace('/', '\\').equals(regFolder, ignoreCase = true) -> """
+                        {
+                          "current_folder": "C:\\Users\\iabdelrahim\\Videos\\Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]",
+                          "folders": [],
+                          "entries": [
+                            {
+                              "name": "Regular Show S01E01 The Power.mkv",
+                              "path": "C:\\Users\\iabdelrahim\\Videos\\Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]\\Regular Show S01E01 The Power.mkv",
+                              "entry_type": "file",
+                              "media_kind": "video",
+                              "extension": "mkv"
+                            },
+                            {
+                              "name": "Regular Show S01E02 Just Set Up The Chairs.mkv",
+                              "path": "C:\\Users\\iabdelrahim\\Videos\\Regular Show 2010 Season 1 Complete 720p WEBRip x264 [i_c]\\Regular Show S01E02 Just Set Up The Chairs.mkv",
+                              "entry_type": "file",
+                              "media_kind": "video",
+                              "extension": "mkv"
+                            }
+                          ],
+                          "recent": []
+                        }
+                    """.trimIndent()
+                    else -> """{"state":"playing"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 88L,
+            name = "IT09",
+            host = "192.168.1.88",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-88", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+
+        // When server status omits next_episode, client resolves it via Shared Media Folders once
+        val statusWithoutNext = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.PLAYING,
+            title = "Regular Show S01E01",
+            filename = "",
+            timeSeconds = 7L,
+            lengthSeconds = 682L,
+            nextEpisode = null
+        )
+        playbackRepo.updateStatus(statusWithoutNext)
+        awaitCondition { playbackRepo.vlcStatus.value.nextEpisode != null }
+
+        assertEquals("Regular Show S01E02 Just Set Up The Chairs.mkv", playbackRepo.vlcStatus.value.nextEpisode?.name)
+        assertEquals("S01E02", playbackRepo.vlcStatus.value.nextEpisode?.episodeLabel)
+        val callsAfterFirstResolve = browseCalls.size
+        assertTrue(callsAfterFirstResolve in 1..3)
+
+        // Subsequent status ticks keep nextEpisode without issuing any additional browse requests
+        playbackRepo.updateStatus(statusWithoutNext.copy(timeSeconds = 8L))
+        playbackRepo.updateStatus(statusWithoutNext.copy(timeSeconds = 9L))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(callsAfterFirstResolve, browseCalls.size)
+
+        // Reset to stopped, then play an episode where server ALREADY includes next_episode -> 0 browse requests
+        browseCalls.clear()
+        playbackRepo.updateStatus(VlcStatus(isConnected = true, state = PlaybackState.STOPPED))
+        val directNext = VlcNextEpisodeInfo(
+            name = "Regular Show S01E04 Death Punchies.mkv",
+            path = "$regFolder\\Regular Show S01E04 Death Punchies.mkv",
+            episodeLabel = "S01E04",
+            afterName = "Regular Show S01E03 Caffeinated Concert Tickets.mkv"
+        )
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Regular Show S01E03",
+                filename = "Regular Show S01E03 Caffeinated Concert Tickets.mkv",
+                timeSeconds = 5L,
+                lengthSeconds = 680L,
+                nextEpisode = directNext
+            )
+        )
+        Thread.sleep(450L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, browseCalls.size)
+        assertEquals("S01E04", playbackRepo.vlcStatus.value.nextEpisode?.episodeLabel)
+    }
 }

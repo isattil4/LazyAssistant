@@ -279,6 +279,7 @@ class VlcPlaybackRepository internal constructor(
             trackToolsActions.resetPendingStates()
             trackToolsActions.setSupportsAtomicRepeatMode(false)
             resetTransportCooldowns()
+            mediaSessionActions.resetNextEpisodeFallback()
             if (!wasSimulated) simulationController.onEnterSimulation()
             return
         }
@@ -288,6 +289,7 @@ class VlcPlaybackRepository internal constructor(
             trackToolsActions.resetPendingStates()
             trackToolsActions.setSupportsAtomicRepeatMode(false)
             resetTransportCooldowns()
+            mediaSessionActions.resetNextEpisodeFallback()
             simulationController.onExitSimulation()
             updateStatus(VlcStatus())
             return
@@ -297,6 +299,7 @@ class VlcPlaybackRepository internal constructor(
             trackToolsActions.resetPendingStates()
             trackToolsActions.setSupportsAtomicRepeatMode(false)
             resetTransportCooldowns()
+            mediaSessionActions.resetNextEpisodeFallback()
             _playlist.value = emptyList()
             _mediaBrowseResult.value = VlcMediaBrowseResult()
             _isBrowsingMedia.value = false
@@ -350,12 +353,22 @@ class VlcPlaybackRepository internal constructor(
                 ignoreIncomingRateUntilMs = 0L
             }
         )
-        val mergedStatus = if (rawMerged.resumeState != null && mediaSessionActions.shouldSuppressResume(rawMerged)) {
+        var mergedStatus = if (rawMerged.resumeState != null && mediaSessionActions.shouldSuppressResume(rawMerged)) {
             rawMerged.copy(resumeState = null)
         } else {
             rawMerged
         }
+        if (mergedStatus.nextEpisode == null && mergedStatus.hasActiveMedia) {
+            VlcEpisodeUtils.resolveNextEpisodeFromBrowse(mergedStatus, _mediaBrowseResult.value)?.let { matched ->
+                mergedStatus = mergedStatus.copy(nextEpisode = matched)
+            }
+        }
         _vlcStatus.value = mergedStatus
+        if (!mergedStatus.hasActiveMedia) {
+            mediaSessionActions.resetNextEpisodeFallback()
+        } else if (mergedStatus.nextEpisode == null) {
+            mediaSessionActions.ensureNextEpisodeFromAllowedFoldersIfNeeded(mergedStatus)
+        }
         ensureTickerState()
         notificationSync.syncEndActionNotification(mergedStatus.endAction)
         notificationSync.syncIfNeeded(mergedStatus)

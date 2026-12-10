@@ -1,5 +1,6 @@
 # Unit and integration tests for server pairing, revocation, web security guards, SSE streams, and VLC proxy behavior.
 import copy
+import html
 import importlib.util
 import io
 import json
@@ -4257,6 +4258,57 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertIsNotNone(deep_next)
             self.assertEqual(deep_next["name"], "Regular Show S01E02 Just Set Up The Chairs.mkv")
             self.assertEqual(deep_next["episode_label"], "S01E02")
+
+        # 3) HTML-escaped playlist.json URI (e.g. &amp; / &#39; / [i_c]) + stripped meta.title only
+        server_vlc.reset_watch_history_caches_for_tests()
+        settings = config_store.load_settings()
+        settings["vlc_media_folders"] = []
+        config_store.save_settings(settings)
+
+        special_dir = os.path.join(self._tmpdir.name, "Shows & Clips [i_c]")
+        os.makedirs(special_dir, exist_ok=True)
+        ep11_path = os.path.join(special_dir, reg_files[10])  # Rigby's Body.mkv
+        ep12_path = os.path.join(special_dir, reg_files[11])  # Mordecai and the Rigbys.mkv
+        for p in (ep11_path, ep12_path):
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+        escaped_uri = html.escape(pathlib.Path(ep11_path).as_uri(), quote=True)
+        escaped_status = {
+            "state": "playing",
+            "time": 10,
+            "length": 680,
+            "information": {"category": {"meta": {"title": "Regular Show S01E11"}}},
+        }
+        escaped_playlist = {
+            "type": "node",
+            "children": [
+                {
+                    "type": "leaf",
+                    "name": html.escape("Regular Show S01E11 Rigby's Body.mkv", quote=True),
+                    "uri": escaped_uri,
+                }
+            ],
+        }
+
+        def fake_escaped_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(escaped_playlist), 200
+            return dict(escaped_status), 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_escaped_fetch),
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+        ):
+            resp_esc = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_esc.status_code, 200)
+            esc_next = resp_esc.get_json().get("next_episode")
+            self.assertIsNotNone(esc_next)
+            self.assertEqual(esc_next["name"], "Regular Show S01E12 Mordecai and the Rigbys.mkv")
+            self.assertEqual(esc_next["episode_label"], "S01E12")
 
 
 if __name__ == "__main__":

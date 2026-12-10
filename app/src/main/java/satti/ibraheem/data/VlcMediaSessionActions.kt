@@ -2,6 +2,7 @@ package satti.ibraheem.data
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -11,8 +12,10 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.util.AppToast
+import java.util.Locale
 
 internal class VlcMediaSessionActions(
     private val appContext: Context,
@@ -43,6 +46,10 @@ internal class VlcMediaSessionActions(
     @Volatile
     private var dismissedResumeKey: String? = null
 
+    private val fallbackLock = Any()
+    private var lastFallbackLookupKey: String? = null
+    private var fallbackLookupJob: Job? = null
+
     private fun resumeKeyFor(status: VlcStatus): String? {
         val rs = status.resumeState ?: return null
         val name = (rs.filename.ifBlank { status.filename.ifBlank { status.title } }).trim().lowercase()
@@ -53,6 +60,117 @@ internal class VlcMediaSessionActions(
     fun shouldSuppressResume(status: VlcStatus): Boolean {
         val key = resumeKeyFor(status) ?: return false
         return key == dismissedResumeKey
+    }
+
+    fun resetNextEpisodeFallback() {
+        synchronized(fallbackLock) {
+            lastFallbackLookupKey = null
+            fallbackLookupJob?.cancel()
+            fallbackLookupJob = null
+        }
+    }
+
+    private fun fallbackLookupKeyFor(status: VlcStatus): String? {
+        if (!status.hasActiveMedia) return null
+        return VlcEpisodeUtils.mediaHintsFor(status).firstOrNull()?.lowercase(Locale.US)
+    }
+
+    private fun syncNextEpisodeFromBrowse(browseResult: VlcMediaBrowseResult) {
+        val latest = currentStatus()
+        if (!latest.hasActiveMedia || latest.nextEpisode != null) return
+        val matched = VlcEpisodeUtils.resolveNextEpisodeFromBrowse(latest, browseResult) ?: return
+        mutateStatus { curr ->
+            if (!curr.hasActiveMedia || curr.nextEpisode != null) curr
+            else curr.copy(nextEpisode = matched)
+        }
+    }
+
+    fun ensureNextEpisodeFromAllowedFoldersIfNeeded(status: VlcStatus) {
+        if (isSimulatedMode() || !status.hasActiveMedia || status.nextEpisode != null) return
+        val lookupKey = fallbackLookupKeyFor(status) ?: return
+        val jobToLaunch: Job
+        synchronized(fallbackLock) {
+            if (lastFallbackLookupKey == lookupKey) return
+            lastFallbackLookupKey = lookupKey
+            fallbackLookupJob?.cancel()
+            jobToLaunch = scope.launch {
+                delay(NEXT_EPISODE_FALLBACK_DEBOUNCE_MS)
+                val latest = currentStatus()
+                if (!latest.hasActiveMedia || latest.nextEpisode != null) return@launch
+                if (fallbackLookupKeyFor(latest) != lookupKey) return@launch
+
+                val profile = getActiveProfile() ?: resolveDefaultProfile() ?: return@launch
+                val (devId, devName) = ensureDeviceIdentity()
+                val resolved = resolveNextEpisodeViaAllowedFolders(profile, devId, devName, latest)
+                    ?: return@launch
+
+                mutateStatus { curr ->
+                    if (!curr.hasActiveMedia || curr.nextEpisode != null) curr
+                    else if (fallbackLookupKeyFor(curr) != lookupKey) curr
+                    else curr.copy(nextEpisode = resolved)
+                }
+            }
+            fallbackLookupJob = jobToLaunch
+        }
+    }
+
+    private suspend fun resolveNextEpisodeViaAllowedFolders(
+        profile: PcProfile,
+        devId: String,
+        devName: String,
+        status: VlcStatus
+    ): VlcNextEpisodeInfo? {
+        val hints = VlcEpisodeUtils.mediaHintsFor(status)
+        if (hints.isEmpty()) return null
+
+        val rootBrowse = mediaRepo.browseMedia(profile, null, devId, devName).getOrNull() ?: return null
+        if (currentStatus().nextEpisode != null) return null
+
+        // 1. Direct parent folder of matching recent file item
+        val matchingRecent = rootBrowse.recent.firstOrNull { recent ->
+            !recent.mediaType.equals("stream", ignoreCase = true) &&
+                recent.target.isNotBlank() &&
+                VlcEpisodeUtils.matchesMediaHint(recent.name.ifBlank { recent.target }, hints)
+        }
+        if (matchingRecent != null) {
+            val parentFolder = matchingRecent.target
+                .replace('\\', '/')
+                .substringBeforeLast('/', "")
+                .trim()
+            if (parentFolder.isNotBlank()) {
+                val parentBrowse = mediaRepo.browseMedia(profile, parentFolder, devId, devName).getOrNull()
+                if (parentBrowse != null) {
+                    VlcEpisodeUtils.resolveNextEpisodeFromBrowse(status, parentBrowse)?.let { return it }
+                }
+            }
+        }
+
+        // 2. Top-scoring shared media folders (+ up to 1 child directory level)
+        val rankedRoots = rootBrowse.folders
+            .sortedByDescending { VlcEpisodeUtils.folderMatchScore(it.name, it.path, hints) }
+            .take(3)
+        for (folder in rankedRoots) {
+            if (currentStatus().nextEpisode != null) return null
+            val dirBrowse = mediaRepo.browseMedia(profile, folder.path, devId, devName).getOrNull() ?: continue
+            VlcEpisodeUtils.resolveNextEpisodeFromBrowse(status, dirBrowse)?.let { return it }
+
+            val matchingChildDirs = dirBrowse.entries
+                .asSequence()
+                .filter { it.isDirectory }
+                .map { it to VlcEpisodeUtils.folderMatchScore(it.name, it.path, hints) }
+                .filter { (_, score) -> score > 0 }
+                .sortedByDescending { (_, score) -> score }
+                .take(2)
+                .map { (entry, _) -> entry }
+                .toList()
+            for (childDir in matchingChildDirs) {
+                if (currentStatus().nextEpisode != null) return null
+                val childBrowse = mediaRepo.browseMedia(profile, childDir.path, devId, devName).getOrNull()
+                    ?: continue
+                VlcEpisodeUtils.resolveNextEpisodeFromBrowse(status, childBrowse)?.let { return it }
+            }
+        }
+        return null
     }
 
     fun launchVlc(onResult: ((Boolean, String) -> Unit)? = null) {
@@ -104,7 +222,9 @@ internal class VlcMediaSessionActions(
             try {
                 mediaRepo.browseMedia(profile, folder, devId, devName)
                     .onSuccess { result ->
-                        mediaBrowseResult.value = result.copy(recent = result.recent.take(4))
+                        val trimmedResult = result.copy(recent = result.recent.take(4))
+                        mediaBrowseResult.value = trimmedResult
+                        syncNextEpisodeFromBrowse(trimmedResult)
                     }
                     .onFailure { err ->
                         val detail = err.message ?: "Failed to browse PC media folders"
@@ -153,6 +273,7 @@ internal class VlcMediaSessionActions(
     ) {
         if (!enqueue) {
             dismissedResumeKey = null
+            resetNextEpisodeFallback()
         }
         if (isSimulatedMode()) {
             simulationController.openMedia(path, url, enqueue, onResult)
@@ -169,7 +290,11 @@ internal class VlcMediaSessionActions(
                         fetchPlaylist()
                     }
                     mediaRepo.browseMedia(profile, mediaBrowseResult.value.currentFolder, devId, devName)
-                        .onSuccess { mediaBrowseResult.value = it.copy(recent = it.recent.take(4)) }
+                        .onSuccess {
+                            val trimmedResult = it.copy(recent = it.recent.take(4))
+                            mediaBrowseResult.value = trimmedResult
+                            syncNextEpisodeFromBrowse(trimmedResult)
+                        }
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
                         ?: VlcStatus.filenameFromPath(path, fallback = url ?: "Media")
                     onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
@@ -475,5 +600,9 @@ internal class VlcMediaSessionActions(
                 onComplete?.invoke()
             }
         }
+    }
+
+    private companion object {
+        const val NEXT_EPISODE_FALLBACK_DEBOUNCE_MS = 350L
     }
 }

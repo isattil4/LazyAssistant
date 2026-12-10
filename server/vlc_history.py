@@ -1,5 +1,6 @@
 # Per-media watch history persistence, natural episode ordering, and next-up episode detection.
 import copy
+import html
 import json
 import os
 import pathlib
@@ -157,7 +158,7 @@ def _history_key(filename, length_seconds):
 
 
 def _normalize_reported_filename(raw_value):
-    text = str(raw_value or "").strip().strip('"').strip("'")
+    text = html.unescape(str(raw_value or "")).strip().strip('"').strip("'")
     if not text:
         return ""
     if text.lower().startswith("file://"):
@@ -568,6 +569,18 @@ def find_next_episode(current_name_or_path, file_entries, current_path=None, rea
             if item["name"].lower() == curr_basename:
                 curr_idx = i
                 break
+    if curr_idx < 0 and curr_basename:
+        hint_info = _parse_episode_info(curr_basename)
+        if hint_info:
+            for i, item in enumerate(playable):
+                item_info = _parse_episode_info(item["name"])
+                if item_info and item_info["label"] == hint_info["label"] and (
+                    not item_info["prefix"]
+                    or not hint_info["prefix"]
+                    or item_info["prefix"] == hint_info["prefix"]
+                ):
+                    curr_idx = i
+                    break
 
     if curr_idx < 0 or curr_idx + 1 >= len(playable):
         return None
@@ -587,7 +600,7 @@ def find_next_episode(current_name_or_path, file_entries, current_path=None, rea
 
 
 def _uri_to_local_path(uri):
-    raw = str(uri or "").strip().strip('"').strip("'")
+    raw = html.unescape(str(uri or "")).strip().strip('"').strip("'")
     if not raw:
         return None
     if not raw.lower().startswith("file://"):
@@ -695,22 +708,37 @@ def _find_allowlisted_file_by_name(filename):
     raw_trimmed = str(filename or "").strip()
     if raw_trimmed:
         targets.add(os.path.basename(raw_trimmed.replace("\\", "/")).lower())
+    ep_hint = _parse_episode_info(clean)
     matched = None
-    visited_dirs = 0
+    ep_fallback_match = None
     for root in allowed:
+        visited_dirs = 0
         for base, dirs, files in os.walk(root):
             visited_dirs += 1
             rel_depth = os.path.relpath(base, root).count(os.sep) if base != root else 0
             if rel_depth >= 6 or visited_dirs >= 400:
                 dirs[:] = []
             for f in files:
-                if f.lower() in targets:
+                f_lower = f.lower()
+                if f_lower in targets:
                     matched = os.path.realpath(os.path.join(base, f))
                     break
+                if ep_hint and ep_fallback_match is None:
+                    ext = os.path.splitext(f_lower)[1]
+                    if ext in PLAYABLE_EPISODE_EXTENSIONS:
+                        f_info = _parse_episode_info(f)
+                        if f_info and f_info["label"] == ep_hint["label"] and (
+                            not f_info["prefix"]
+                            or not ep_hint["prefix"]
+                            or f_info["prefix"] == ep_hint["prefix"]
+                        ):
+                            ep_fallback_match = os.path.realpath(os.path.join(base, f))
             if matched or visited_dirs >= 400:
                 break
         if matched:
             break
+    if matched is None:
+        matched = ep_fallback_match
 
     with _session_lock:
         _path_resolve_cache[cache_key] = {"path": matched, "ts": now}
@@ -769,9 +797,50 @@ def _resolve_current_file_path(
             else:
                 resolved = os.path.realpath(cand_path)
 
+    # 2b. Check recent media items (fast in-memory list for browse-opened files)
+    if resolved is None and (filename or title):
+        from server.vlc_library import get_recent_media
+
+        hints_lower = {
+            _normalize_reported_filename(h).lower()
+            for h in (filename, title)
+            if _normalize_reported_filename(h)
+        }
+        hint_infos = [info for info in (_parse_episode_info(h) for h in hints_lower) if info]
+        for recent in get_recent_media():
+            if not isinstance(recent, dict) or recent.get("media_type") != "file":
+                continue
+            r_target = str(recent.get("target") or "").strip()
+            r_name = str(recent.get("name") or "").strip()
+            if not r_target or not os.path.isfile(r_target):
+                continue
+            name_match = r_name.lower() in hints_lower
+            if not name_match and hint_infos:
+                r_info = _parse_episode_info(r_name)
+                name_match = bool(
+                    r_info
+                    and any(
+                        r_info["label"] == hi["label"]
+                        and (not r_info["prefix"] or not hi["prefix"] or r_info["prefix"] == hi["prefix"])
+                        for hi in hint_infos
+                    )
+                )
+            if name_match:
+                if allowed_folders:
+                    try:
+                        resolved, _ = _resolve_safe_media_path(r_target, allowed_folders=allowed_folders)
+                    except PermissionError:
+                        resolved = None
+                else:
+                    resolved = os.path.realpath(r_target)
+                if resolved:
+                    break
+
     # 3. Fallback search within allowlisted folders
-    if resolved is None and allowed_folders and filename:
-        resolved = _find_allowlisted_file_by_name(filename)
+    if resolved is None and allowed_folders and (filename or title):
+        resolved = _find_allowlisted_file_by_name(filename or title)
+        if resolved is None and title and title != filename:
+            resolved = _find_allowlisted_file_by_name(title)
 
     if (resolved is not None or allow_playlist_lookup) and lookup_key is not None:
         with _session_lock:
