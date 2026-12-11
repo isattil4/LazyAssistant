@@ -4590,6 +4590,151 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(reoffered)
         self.assertEqual(reoffered["time_seconds"], 300)
 
+    def test_mkv_extensionless_filename_stop_reopen_recents_and_browser_badges(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "reg-resume-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        settings = config_store.load_settings()
+        show_dir = os.path.join(self._tmpdir.name, "Regular Show Season 1")
+        os.makedirs(show_dir, exist_ok=True)
+        ep1_name = "Regular Show S01E01 The Power.mkv"
+        ep2_name = "Regular Show S01E02 Just Set Up The Chairs.mkv"
+        ep1_path = os.path.join(show_dir, ep1_name)
+        ep2_path = os.path.join(show_dir, ep2_name)
+        for p in (ep1_path, ep2_path):
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+        settings["vlc_media_folders"] = [show_dir]
+        settings["vlc_recent_media"] = []
+        config_store.save_settings(settings)
+
+        # Scenario A: Open from File Browser -> VLC immediately returns stopped/empty before MKV starts,
+        # then starts playing with stripped extensionless meta.filename ("Regular Show S01E01").
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=({"state": "stopped", "time": 0, "length": 0}, 200),
+            ),
+        ):
+            open_res = self.client.post(
+                "/vlc/open",
+                json={"path": ep1_path},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(open_res.status_code, 200)
+
+        # Play for ~3 minutes (180s), then press Stop
+        playing_180 = {
+            "state": "playing",
+            "time": 180,
+            "length": 682,
+            "information": {
+                "category": {
+                    "meta": {"title": "Regular Show S01E01", "filename": "Regular Show S01E01"},
+                    "Stream 1": {"Type": "Audio", "id": "1", "selected": "true"},
+                }
+            },
+        }
+        server_vlc.record_watch_progress(8080, playing_180)
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+
+        # Browse folder AND Recents tab: BOTH must show Resume 00:03:00 (180s) badge!
+        browse_url = f"/vlc/media/browse?folder={urllib.parse.quote(show_dir, safe='')}"
+        browse_res = self.client.get(
+            browse_url,
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(browse_res.status_code, 200)
+        browse_json = browse_res.get_json()
+        ep1_entry = next(e for e in browse_json["entries"] if e["name"] == ep1_name)
+        self.assertEqual(ep1_entry.get("resume_time_seconds"), 180)
+        recent_ep1 = next(r for r in browse_json["recent"] if r["name"] == ep1_name)
+        self.assertEqual(recent_ep1.get("resume_time_seconds"), 180)
+
+        # Scenario B: Reopen from Recents / File Browser while VLC emits transient stopped status,
+        # then first playing tick arrives with stripped extensionless meta.filename -> Resume banner MUST appear!
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=({"state": "stopped", "time": 0, "length": 0}, 200),
+            ),
+        ):
+            reopen_res = self.client.post(
+                "/vlc/open",
+                json={"path": ep1_path},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(reopen_res.status_code, 200)
+
+        reopen_tick = {
+            "state": "playing",
+            "time": 2,
+            "length": 682,
+            "information": {
+                "category": {
+                    "meta": {"title": "Regular Show S01E01", "filename": "Regular Show S01E01"}
+                }
+            },
+        }
+        server_vlc.record_watch_progress(8080, dict(reopen_tick))
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch("server.vlc._fetch_vlc_http", return_value=(dict(reopen_tick), 200)),
+        ):
+            status_res = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(status_res.status_code, 200)
+            status_json = status_res.get_json()
+            self.assertIsNotNone(status_json.get("resume_state"))
+            self.assertEqual(status_json["resume_state"]["time_seconds"], 180)
+            self.assertEqual(status_json["resume_state"]["audio_track_id"], 1)
+
+        # Scenario C: Even if history only had a pathless stripped record ("The Power") and an older 0s exact record,
+        # lookup and browse must both prefer the unfinished 180s progress.
+        server_vlc.reset_watch_history_caches_for_tests()
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 680,
+                "length": 682,
+                "information": {"category": {"meta": {"filename": ep1_name}}},
+            },
+            force_flush=True,
+        )
+        time.sleep(0.02)
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 185,
+                "length": 682,
+                "information": {"category": {"meta": {"title": "The Power", "filename": "The Power"}}},
+            },
+            force_flush=True,
+        )
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+
+        browse_stripped = self.client.get(
+            browse_url,
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        ).get_json()
+        ep1_stripped_entry = next(e for e in browse_stripped["entries"] if e["name"] == ep1_name)
+        self.assertEqual(ep1_stripped_entry.get("resume_time_seconds"), 185)
+
 
 if __name__ == "__main__":
     unittest.main()

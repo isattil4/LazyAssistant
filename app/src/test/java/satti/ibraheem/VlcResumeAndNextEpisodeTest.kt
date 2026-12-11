@@ -1065,6 +1065,14 @@ class VlcResumeAndNextEpisodeTest {
         playbackRepo.updateStatus(activePlaying.copy(timeSeconds = 4L))
         assertNotNull(playbackRepo.vlcStatus.value.resumeState)
         assertEquals(420L, playbackRepo.vlcStatus.value.resumeState?.timeSeconds)
+
+        // Single-instance restart without STOPPED gap: dismiss at t=180s, then restart to t=2s -> suppression clears
+        playbackRepo.dismissResumePrompt()
+        awaitCondition { playbackRepo.vlcStatus.value.resumeState == null }
+        playbackRepo.updateStatus(activePlaying.copy(timeSeconds = 180L, resumeState = null))
+        playbackRepo.updateStatus(activePlaying.copy(timeSeconds = 2L, resumeState = savedResume))
+        assertNotNull(playbackRepo.vlcStatus.value.resumeState)
+        assertEquals(420L, playbackRepo.vlcStatus.value.resumeState?.timeSeconds)
     }
 
     @Test

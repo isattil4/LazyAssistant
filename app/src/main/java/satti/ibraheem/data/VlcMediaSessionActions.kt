@@ -80,7 +80,10 @@ internal class VlcMediaSessionActions(
             (prevFile.isNotEmpty() || prevTitle.isNotEmpty()) &&
             !prevFile.equals(nextFile, ignoreCase = true) &&
             !prevTitle.equals(nextTitle, ignoreCase = true)
-        if (mediaChanged) {
+        val restartedFromStart = hadActive &&
+            previous.timeSeconds >= 15L &&
+            next.timeSeconds <= 5L
+        if (mediaChanged || restartedFromStart) {
             dismissedResumeKey = null
         }
     }
