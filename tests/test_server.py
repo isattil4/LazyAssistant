@@ -4951,6 +4951,186 @@ class ServerIntegrationTests(unittest.TestCase):
         active_remaining = [k for k in pruned if k.startswith("active unfinished show")]
         self.assertEqual(len(active_remaining), 50)
 
+    def test_new_media_selection_resets_067x_rate_to_1x(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-rate"] = {
+            "device_id": "mob-rate",
+            "name": "RatePhone",
+            "role": "admin",
+            "token": "mob_tok_rate",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_rate",
+            "X-LazyAssistant-Device-Id": "mob-rate",
+            "X-LazyAssistant-Device-Name": "RatePhone",
+        }
+
+        with server_vlc._vlc_runtime_lock:
+            server_vlc._vlc_runtime_state.clear()
+
+        # 1. launch_vlc always includes --rate=1.0
+        with (
+            patch("server.vlc_desktop._find_vlc_executable", return_value=["/usr/bin/vlc"]),
+            patch("server.vlc_desktop.subprocess.Popen", return_value=types.SimpleNamespace(pid=777)) as mock_popen,
+            patch("server.vlc_desktop.check_vlc_http_running", return_value=True),
+            patch("server.vlc_desktop.bring_vlc_window_to_front", return_value=True),
+            patch.object(server_vlc.vlc_event_broker, "notify_command"),
+        ):
+            launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="pw")
+        self.assertTrue(launch_res["launched"])
+        self.assertIn("--rate=1.0", mock_popen.call_args.args[0])
+
+        # 2. /vlc/open resets immediate 0.67x rate to 1.0x via VLC command=rate&val=1
+        with tempfile.TemporaryDirectory() as media_dir:
+            ep1 = os.path.join(media_dir, "Show.S01E01.mkv")
+            ep2 = os.path.join(media_dir, "Show.S01E02.mkv")
+            with open(ep1, "wb") as f1, open(ep2, "wb") as f2:
+                f1.write(b"mkv1")
+                f2.write(b"mkv2")
+            st = config_store.load_settings()
+            st["vlc_media_folders"] = [media_dir]
+            config_store.save_settings(st)
+
+            seen_cmds = []
+
+            def fake_open_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+                cmd = (params or {}).get("command")
+                if cmd:
+                    seen_cmds.append((cmd, (params or {}).get("val")))
+                if cmd == "in_play":
+                    return {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 600,
+                        "rate": 0.67,
+                        "information": {"category": {"meta": {"filename": "Show.S01E01.mkv"}}},
+                    }, 200
+                if cmd == "rate":
+                    return {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 600,
+                        "rate": 1,
+                        "information": {"category": {"meta": {"filename": "Show.S01E01.mkv"}}},
+                    }, 200
+                return {"state": "playing", "rate": 1}, 200
+
+            with (
+                patch("server.vlc.check_vlc_http_running", return_value=True),
+                patch("server.vlc._fetch_vlc_http", side_effect=fake_open_http),
+                patch.object(server_vlc.vlc_event_broker, "notify_command"),
+            ):
+                r_open = self.client.post(
+                    "/vlc/open",
+                    json={"path": ep1},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(r_open.status_code, 200)
+            self.assertEqual(r_open.get_json()["rate"], 1)
+            self.assertIn(("rate", "1"), seen_cmds)
+
+            # 3. Delayed 0.67x when VLC initializes new input after in_play is caught by follow-up status poll
+            seen_cmds.clear()
+
+            def fake_delayed_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+                cmd = (params or {}).get("command")
+                if cmd:
+                    seen_cmds.append((cmd, (params or {}).get("val")))
+                if cmd == "in_play":
+                    return {"state": "stopped", "time": 0, "length": 0, "rate": 1}, 200
+                if cmd == "rate":
+                    return {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 650,
+                        "rate": 1,
+                        "information": {"category": {"meta": {"filename": "Show.S01E02.mkv"}}},
+                    }, 200
+                return {
+                    "state": "playing",
+                    "time": 1,
+                    "length": 650,
+                    "rate": 0.67,
+                    "information": {"category": {"meta": {"filename": "Show.S01E02.mkv"}}},
+                }, 200
+
+            with (
+                patch("server.vlc.check_vlc_http_running", return_value=True),
+                patch("server.vlc._fetch_vlc_http", side_effect=fake_delayed_http),
+                patch.object(server_vlc.vlc_event_broker, "notify_command"),
+            ):
+                r_open2 = self.client.post(
+                    "/vlc/open",
+                    json={"path": ep2},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_open2.status_code, 200)
+                self.assertNotIn(("rate", "1"), seen_cmds)
+
+                r_status = self.client.get(
+                    "/vlc/status",
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_status.status_code, 200)
+                self.assertEqual(r_status.get_json()["rate"], 1)
+                self.assertIn(("rate", "1"), seen_cmds)
+
+        # 4. Playlist item selection (pl_play) resets 0.67x to 1.0x, while explicit user rate command is preserved
+        seen_pl_cmds = []
+
+        def fake_pl_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            cmd = (params or {}).get("command")
+            if cmd:
+                seen_pl_cmds.append((cmd, (params or {}).get("val")))
+            if cmd == "pl_play":
+                return {
+                    "state": "playing",
+                    "time": 0,
+                    "length": 500,
+                    "rate": 0.67,
+                    "information": {"category": {"meta": {"filename": "Track2.mkv"}}},
+                }, 200
+            if cmd == "rate":
+                val = float((params or {}).get("val") or 1)
+                return {
+                    "state": "playing",
+                    "time": 10,
+                    "length": 500,
+                    "rate": val,
+                    "information": {"category": {"meta": {"filename": "Track2.mkv"}}},
+                }, 200
+            return {"state": "playing", "rate": 0.5}, 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_pl_http),
+            patch.object(server_vlc.vlc_event_broker, "notify_command"),
+        ):
+            r_pl = self.client.post(
+                "/vlc/command",
+                json={"command": "pl_play", "id": "4"},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_pl.status_code, 200)
+            self.assertEqual(r_pl.get_json()["rate"], 1)
+            self.assertIn(("rate", "1"), seen_pl_cmds)
+
+            seen_pl_cmds.clear()
+            r_user_rate = self.client.post(
+                "/vlc/command",
+                json={"command": "rate", "val": "0.5"},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_user_rate.status_code, 200)
+            self.assertEqual(r_user_rate.get_json()["rate"], 0.5)
+            self.assertEqual(seen_pl_cmds, [("rate", "0.5")])
+
 
 if __name__ == "__main__":
     unittest.main()

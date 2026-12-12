@@ -345,6 +345,7 @@ def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):
         "--extraintf=http",
         f"--http-port={resolved_port}",
         "--one-instance",
+        "--rate=1.0",
     ]
     if target_uri:
         args.append(str(target_uri))

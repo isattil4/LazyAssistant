@@ -1394,4 +1394,63 @@ class VlcPlaybackSyncTest {
         awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining == null }
         assertNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
     }
+
+    @Test
+    fun vlcPlaybackRepository_openMediaAndPlayPlaylistItem_resetPlaybackRateTo1x() = runBlocking {
+        // 1. Simulated mode: openMedia and playPlaylistItem reset custom/0.67x playbackRate to 1.0f
+        val simRepo = VlcPlaybackRepository(app)
+        simRepo.setActiveProfile(satti.ibraheem.data.DemoSimulationDefaults.demoProfile, simulated = true)
+        simRepo.setPlaybackRate(0.67f)
+        assertEquals(0.67f, simRepo.vlcStatus.value.playbackRate)
+
+        simRepo.openMedia(path = "/Simulated/Series/Planet Earth II - S01E02.mp4", enqueue = false)
+        assertEquals(1.0f, simRepo.vlcStatus.value.playbackRate)
+
+        simRepo.setPlaybackRate(0.67f)
+        assertEquals(0.67f, simRepo.vlcStatus.value.playbackRate)
+        simRepo.playPlaylistItem("2")
+        assertEquals(1.0f, simRepo.vlcStatus.value.playbackRate)
+
+        // 2. Real mode: opening media clears rate cooldown so incoming 1.0f applies immediately
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val body = when (req.url.encodedPath) {
+                    "/vlc/open" ->
+                        """{"state":"playing","time":1,"length":600,"rate":1.0,"information":{"category":{"meta":{"filename":"NewEp.mkv"}}}}"""
+                    "/vlc/command" ->
+                        """{"state":"playing","time":1,"length":600,"rate":0.67,"information":{"category":{"meta":{"filename":"NewEp.mkv"}}}}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val realRepo = VlcPlaybackRepository(app, VlcMediaRepository(VlcClient(client = client, sseClient = client)))
+        val profile = PcProfile(id = 31L, name = "Living Room", host = "192.168.1.45", agentPort = 5000, authToken = "tok", useHttps = false)
+        realRepo.setDeviceIdentity("dev-31", "Pixel")
+        realRepo.setActiveProfile(profile, simulated = false)
+        realRepo.updateStatus(
+            satti.ibraheem.model.VlcStatus(
+                isConnected = true,
+                state = satti.ibraheem.model.PlaybackState.PLAYING,
+                title = "NewEp.mkv",
+                filename = "NewEp.mkv",
+                lengthSeconds = 600L,
+                playbackRate = 1.0f
+            )
+        )
+        realRepo.setPlaybackRate(0.67f)
+        assertEquals(0.67f, realRepo.vlcStatus.value.playbackRate)
+
+        var opened = false
+        realRepo.openMedia(path = "D:/Shows/NewEp.mkv") { ok, _ -> opened = ok }
+        awaitCondition { opened && realRepo.vlcStatus.value.playbackRate == 1.0f }
+        assertEquals(1.0f, realRepo.vlcStatus.value.playbackRate)
+    }
 }

@@ -126,9 +126,11 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
         _apply_vlc_runtime_state,
         _fetch_vlc_http,
         _resolve_vlc_target,
+        arm_vlc_rate_reset,
         attach_vlc_end_action_metadata,
         attach_vlc_instance_metadata,
         check_vlc_http_running,
+        ensure_vlc_normal_rate,
         launch_vlc,
         vlc_event_broker,
     )
@@ -173,6 +175,7 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
 
     if not enqueue:
         note_opened_media_path(resolved_port, real_file if raw_path else None, display_name)
+        arm_vlc_rate_reset(resolved_port)
 
     launched_now = False
     if not check_vlc_http_running(resolved_port):
@@ -203,6 +206,14 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
     if code < 400:
         record_recent_media(recent_key, display_name, media_type)
         if isinstance(data, dict):
+            if not enqueue:
+                data = ensure_vlc_normal_rate(
+                    resolved_port,
+                    resolved_pass,
+                    data,
+                    fetch_fn=_fetch_vlc_http,
+                    from_initial_command=True,
+                )
             _apply_vlc_runtime_state(resolved_port, data)
             attach_vlc_instance_metadata(data, vlc_port=resolved_port, http_reachable=True)
             attach_vlc_end_action_metadata(data)

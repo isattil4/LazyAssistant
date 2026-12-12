@@ -33,6 +33,7 @@ internal class VlcMediaSessionActions(
     private val syncEndActionNotification: (VlcEndActionState) -> Unit,
     private val fetchPlaylist: () -> Unit,
     private val markSeekCooldown: () -> Unit = {},
+    private val clearRateCooldown: () -> Unit = {},
     private val emitCommandError: (String) -> Unit,
     private val withDefaultProfile: (
         emitMissingError: Boolean,
@@ -99,6 +100,24 @@ internal class VlcMediaSessionActions(
     private fun fallbackLookupKeyFor(status: VlcStatus): String? {
         if (!status.hasActiveMedia) return null
         return VlcEpisodeUtils.mediaHintsFor(status).firstOrNull()?.lowercase(Locale.US)
+    }
+
+    private fun applyBrowseResult(result: VlcMediaBrowseResult) {
+        val trimmedResult = result.copy(recent = result.recent.take(4))
+        mediaBrowseResult.value = trimmedResult
+        syncNextEpisodeFromBrowse(trimmedResult)
+    }
+
+    private fun notifyResult(
+        onResult: ((Boolean, String) -> Unit)?,
+        success: Boolean,
+        message: String
+    ) {
+        if (onResult != null) {
+            onResult.invoke(success, message)
+        } else if (!success) {
+            emitCommandError(message)
+        }
     }
 
     private fun syncNextEpisodeFromBrowse(browseResult: VlcMediaBrowseResult) {
@@ -247,11 +266,7 @@ internal class VlcMediaSessionActions(
             isBrowsingMedia.value = true
             try {
                 mediaRepo.browseMedia(profile, folder, devId, devName)
-                    .onSuccess { result ->
-                        val trimmedResult = result.copy(recent = result.recent.take(4))
-                        mediaBrowseResult.value = trimmedResult
-                        syncNextEpisodeFromBrowse(trimmedResult)
-                    }
+                    .onSuccess(::applyBrowseResult)
                     .onFailure { err ->
                         val detail = err.message ?: "Failed to browse PC media folders"
                         emitCommandError(detail)
@@ -300,6 +315,7 @@ internal class VlcMediaSessionActions(
         if (!enqueue) {
             dismissedResumeKey = null
             resetNextEpisodeFallback()
+            clearRateCooldown()
         }
         if (isSimulatedMode()) {
             simulationController.openMedia(path, url, enqueue, onResult)
@@ -316,11 +332,7 @@ internal class VlcMediaSessionActions(
                         fetchPlaylist()
                     }
                     mediaRepo.browseMedia(profile, mediaBrowseResult.value.currentFolder, devId, devName)
-                        .onSuccess {
-                            val trimmedResult = it.copy(recent = it.recent.take(4))
-                            mediaBrowseResult.value = trimmedResult
-                            syncNextEpisodeFromBrowse(trimmedResult)
-                        }
+                        .onSuccess(::applyBrowseResult)
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
                         ?: VlcStatus.filenameFromPath(path, fallback = url ?: "Media")
                     onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
@@ -424,12 +436,7 @@ internal class VlcMediaSessionActions(
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         if (!currentStatus().hasActiveMedia) {
-            val msg = "There is no media playing in VLC."
-            if (onResult != null) {
-                onResult.invoke(false, msg)
-            } else {
-                emitCommandError(msg)
-            }
+            notifyResult(onResult, false, "There is no media playing in VLC.")
             return
         }
         if (isSimulatedMode()) {
@@ -443,11 +450,7 @@ internal class VlcMediaSessionActions(
                 .onSuccess { returnedStatus ->
                     val statusErr = returnedStatus.errorMessage?.takeIf { it.isNotBlank() }
                     if (statusErr != null) {
-                        if (onResult != null) {
-                            onResult.invoke(false, statusErr)
-                        } else {
-                            emitCommandError(statusErr)
-                        }
+                        notifyResult(onResult, false, statusErr)
                         return@onSuccess
                     }
                     updateStatus(
@@ -473,12 +476,7 @@ internal class VlcMediaSessionActions(
                     }
                 }
                 .onFailure { err ->
-                    val detail = err.message ?: "Failed to load subtitle in VLC"
-                    if (onResult != null) {
-                        onResult.invoke(false, detail)
-                    } else {
-                        emitCommandError(detail)
-                    }
+                    notifyResult(onResult, false, err.message ?: "Failed to load subtitle in VLC")
                 }
         }
     }
@@ -491,12 +489,7 @@ internal class VlcMediaSessionActions(
     ) {
         val profileSnapshot = getActiveProfile()
         if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
-            val msg = "Admin role required to schedule PC power actions."
-            if (onResult != null) {
-                onResult.invoke(false, msg)
-            } else {
-                emitCommandError(msg)
-            }
+            notifyResult(onResult, false, "Admin role required to schedule PC power actions.")
             return
         }
         if (isSimulatedMode()) {

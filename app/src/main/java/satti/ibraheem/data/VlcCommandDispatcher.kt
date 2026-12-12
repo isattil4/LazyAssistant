@@ -29,6 +29,7 @@ internal class VlcCommandDispatcher(
     private val getIdentity: () -> Pair<String, String>,
     private val setIdentity: (String, String) -> Unit,
     private val updateStatus: (VlcStatus) -> Unit,
+    private val clearRateCooldown: () -> Unit = {},
     private val ensureTickerState: () -> Unit,
     private val clearMediaNotification: () -> Unit,
     private val onSimulationFetchPlaylist: () -> Unit,
@@ -168,6 +169,7 @@ internal class VlcCommandDispatcher(
             onSimulationPlayItem(itemId)
             return
         }
+        clearRateCooldown()
         dispatchVlcCommand("pl_play", mapOf("id" to itemId)) { profile ->
             refreshStatusAfterCommand(profile, delayMs = 400L, refreshPlaylist = true)
         }

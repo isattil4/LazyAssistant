@@ -134,6 +134,7 @@ class VlcPlaybackRepository internal constructor(
             deviceName = name
         },
         updateStatus = ::updateStatus,
+        clearRateCooldown = { ignoreIncomingRateUntilMs = 0L },
         ensureTickerState = ::ensureTickerState,
         clearMediaNotification = notificationSync::clearMediaNotification,
         onSimulationFetchPlaylist = { simulationController.fetchPlaylist() },
@@ -209,6 +210,7 @@ class VlcPlaybackRepository internal constructor(
         syncEndActionNotification = notificationSync::syncEndActionNotification,
         fetchPlaylist = ::fetchPlaylist,
         markSeekCooldown = { ignoreIncomingSeekUntilMs = clockMs() + TRANSPORT_SETTLE_COOLDOWN_MS },
+        clearRateCooldown = { ignoreIncomingRateUntilMs = 0L },
         emitCommandError = { _commandErrors.tryEmit(it) },
         withDefaultProfile = { emitErr, onMissing, block ->
             commandDispatcher.withDefaultProfile(emitErr, onMissing, block)
@@ -267,6 +269,14 @@ class VlcPlaybackRepository internal constructor(
         return false
     }
 
+    private fun resetSessionSyncState() {
+        volumeSynchronizer.reset()
+        trackToolsActions.resetPendingStates()
+        trackToolsActions.setSupportsAtomicRepeatMode(false)
+        resetTransportCooldowns()
+        mediaSessionActions.resetNextEpisodeFallback()
+    }
+
     fun setActiveProfile(profile: PcProfile?, simulated: Boolean) {
         if (activeProfile == profile && isSimulatedMode == simulated) return
         val wasSimulated = isSimulatedMode
@@ -275,31 +285,19 @@ class VlcPlaybackRepository internal constructor(
         isSimulatedMode = simulated
 
         if (simulated) {
-            volumeSynchronizer.reset()
-            trackToolsActions.resetPendingStates()
-            trackToolsActions.setSupportsAtomicRepeatMode(false)
-            resetTransportCooldowns()
-            mediaSessionActions.resetNextEpisodeFallback()
+            resetSessionSyncState()
             if (!wasSimulated) simulationController.onEnterSimulation()
             return
         }
         canCancelEndAction = profile?.isGuest != true
         if (wasSimulated) {
-            volumeSynchronizer.reset()
-            trackToolsActions.resetPendingStates()
-            trackToolsActions.setSupportsAtomicRepeatMode(false)
-            resetTransportCooldowns()
-            mediaSessionActions.resetNextEpisodeFallback()
+            resetSessionSyncState()
             simulationController.onExitSimulation()
             updateStatus(VlcStatus())
             return
         }
         if (profileIdChanged) {
-            volumeSynchronizer.reset()
-            trackToolsActions.resetPendingStates()
-            trackToolsActions.setSupportsAtomicRepeatMode(false)
-            resetTransportCooldowns()
-            mediaSessionActions.resetNextEpisodeFallback()
+            resetSessionSyncState()
             _playlist.value = emptyList()
             _mediaBrowseResult.value = VlcMediaBrowseResult()
             _isBrowsingMedia.value = false

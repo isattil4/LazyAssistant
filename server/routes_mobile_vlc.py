@@ -17,13 +17,16 @@ from server.vlc import (
     _record_vlc_command,
     _resolve_vlc_target,
     arm_vlc_end_action,
+    arm_vlc_rate_reset,
     attach_resume_and_next_metadata,
     attach_vlc_end_action_metadata,
     attach_vlc_instance_metadata,
     browse_allowed_media,
     cancel_vlc_end_action,
     check_vlc_installed,
+    clear_vlc_rate_reset,
     dismiss_resume_state,
+    ensure_vlc_normal_rate,
     execute_vlc_resume,
     get_vlc_end_action_state,
     launch_vlc,
@@ -96,6 +99,16 @@ def register_mobile_vlc_routes(app):
         if isinstance(data, dict):
             if ok:
                 cmd = str((record_params or {}).get("command") or "").strip()
+                if cmd == "rate":
+                    clear_vlc_rate_reset(vlc_port)
+                else:
+                    data = ensure_vlc_normal_rate(
+                        vlc_port,
+                        vlc_pass,
+                        data,
+                        fetch_fn=_fetch_via_routes_mobile,
+                        from_initial_command=(cmd == "pl_play"),
+                    )
                 if record_params is not None:
                     _record_vlc_command(vlc_port, record_params, data=data)
                 _apply_vlc_runtime_state(vlc_port, data)
@@ -137,20 +150,17 @@ def register_mobile_vlc_routes(app):
         vlc_port, vlc_pass = _resolve_vlc_target()
         cmd = str(req_params.get("command", "") or "").strip()
 
-        if cmd == "subtitle_scale":
-            data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
-            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
-        if cmd in ("audiodelay_ms", "subdelay_ms"):
-            data, code = _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass)
-            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
-        if cmd == "aspectratio":
-            data, code = _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass)
-            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
-        if cmd == "crop_reset":
-            data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
-            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
-        if cmd == "repeat_mode":
-            data, code = _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass)
+        special_handlers = {
+            "subtitle_scale": lambda: _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass),
+            "audiodelay_ms": lambda: _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass),
+            "subdelay_ms": lambda: _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass),
+            "aspectratio": lambda: _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass),
+            "crop_reset": lambda: _execute_vlc_crop_reset(vlc_port, vlc_pass),
+            "repeat_mode": lambda: _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass),
+        }
+        special_fn = special_handlers.get(cmd)
+        if special_fn is not None:
+            data, code = special_fn()
             return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
         if cmd == "key":
@@ -168,6 +178,11 @@ def register_mobile_vlc_routes(app):
                 safe_params["id"] = str(req_params["id"])
         else:
             return jsonify({"error": f"Unsupported VLC command: {cmd or '(empty)'}. Use /vlc/open for media."}), 400
+
+        if cmd == "pl_play":
+            arm_vlc_rate_reset(vlc_port)
+        elif cmd == "rate":
+            clear_vlc_rate_reset(vlc_port)
 
         data, code = _fetch_via_routes_mobile("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         return _finalize_vlc_response(

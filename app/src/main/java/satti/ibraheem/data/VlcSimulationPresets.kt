@@ -19,21 +19,21 @@ internal object VlcSimulationPresets {
         return when (item.id) {
             "1" -> DemoSimulationDefaults.videoDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate,
+                preserveRate = 1.0f,
                 preserveShuffle = curr.shuffleEnabled,
                 preserveRepeat = curr.repeatEnabled,
                 preserveLoop = curr.loopEnabled
             ).copy(timeSeconds = 0, positionPercent = 0f, endAction = curr.endAction)
             "2" -> DemoSimulationDefaults.audioDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate,
+                preserveRate = 1.0f,
                 preserveShuffle = curr.shuffleEnabled,
                 preserveRepeat = curr.repeatEnabled,
                 preserveLoop = curr.loopEnabled
             ).copy(timeSeconds = 0, positionPercent = 0f, endAction = curr.endAction)
             "3" -> DemoSimulationDefaults.secondaryVideoDemoStatus(
                 preserveVolumePercent = curr.volumePercent,
-                preserveRate = curr.playbackRate,
+                preserveRate = 1.0f,
                 preserveShuffle = curr.shuffleEnabled,
                 preserveRepeat = curr.repeatEnabled,
                 preserveLoop = curr.loopEnabled
@@ -72,6 +72,7 @@ internal object VlcSimulationPresets {
             timeSeconds = 0,
             lengthSeconds = durationSeconds,
             positionPercent = 0f,
+            playbackRate = 1.0f,
             audioTracks = listOf(
                 VlcTrackInfo(
                     id = 1,

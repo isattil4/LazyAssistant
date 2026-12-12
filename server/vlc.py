@@ -115,6 +115,9 @@ from server.vlc_state import (  # noqa: F401
     _vlc_runtime_lock,
     _vlc_runtime_state,
     _vlc_stream_signature,
+    arm_vlc_rate_reset,
+    clear_vlc_rate_reset,
+    ensure_vlc_normal_rate,
 )
 
 
@@ -229,6 +232,7 @@ class VlcEventBroker:
         last_length = None
         last_time = -1
         last_volume = -1
+        last_rate = None
         last_audio = None
         last_sub = None
         last_sub_scale = None
@@ -268,6 +272,13 @@ class VlcEventBroker:
                     conn = None
 
                 if code == 200 and isinstance(data, dict):
+                    data = ensure_vlc_normal_rate(
+                        vlc_port,
+                        vlc_pass,
+                        data,
+                        fetch_fn=_fetch_vlc_http,
+                        conn=conn,
+                    )
                     _apply_vlc_runtime_state(vlc_port, data)
                     attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=True)
                     _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=True)
@@ -281,6 +292,7 @@ class VlcEventBroker:
                     curr_length = data.get("length", 0)
                     curr_time = data.get("time", 0)
                     curr_vol = data.get("volume", 0)
+                    curr_rate = data.get("rate")
                     curr_audio = data.get("audio_track")
                     curr_sub = data.get("subtitle_track")
                     curr_sub_scale = data.get("sub_text_scale")
@@ -322,6 +334,7 @@ class VlcEventBroker:
                         or curr_artwork != last_artwork
                     )
                     vol_changed = curr_vol != last_volume
+                    rate_changed = curr_rate != last_rate
                     streams_changed = (
                         curr_audio != last_audio
                         or curr_sub != last_sub
@@ -375,6 +388,7 @@ class VlcEventBroker:
                         or state_changed
                         or track_changed
                         or vol_changed
+                        or rate_changed
                         or streams_changed
                         or instances_changed
                         or end_action_changed
@@ -387,6 +401,7 @@ class VlcEventBroker:
                         last_length = curr_length
                         last_time = curr_time
                         last_volume = curr_vol
+                        last_rate = curr_rate
                         last_audio = curr_audio
                         last_sub = curr_sub
                         last_sub_scale = curr_sub_scale
@@ -438,6 +453,7 @@ class VlcEventBroker:
                     ):
                         last_state = "offline"
                         last_time = -1
+                        last_rate = None
                         last_instance_count = curr_instance_count
                         last_instance_warning = curr_instance_warning
                         last_end_action_sig = curr_end_action_sig
@@ -494,6 +510,7 @@ def poll_vlc_watch_history_once(
         conn = None
 
     if code == 200 and isinstance(data, dict):
+        data = ensure_vlc_normal_rate(vlc_port, vlc_pass, data, fetch_fn=_fetch_vlc_http, conn=conn)
         _apply_vlc_runtime_state(vlc_port, data)
         filename, _, length_s, _, state, _, _ = _extract_media_identity(data)
         curr_key = _history_key(filename, length_s)

@@ -16,6 +16,7 @@ from server.vlc_pool import (  # noqa: F401
     _fetch_vlc_binary,
     _fetch_vlc_http,
     _proxy_to_vlc,
+    _resolve_active_fetch_vlc_http,
     _resolve_vlc_target,
     _return_vlc_conn,
     _send_on_conn,
@@ -134,6 +135,8 @@ def _get_vlc_runtime_entry(vlc_port):
             "subtitle_delay_ms": 0,
             "aspect_ratio": "default",
             "crop_step": 0,
+            "pending_rate_reset_until": 0.0,
+            "pending_rate_reset_prev_key": None,
         }
         _vlc_runtime_state[port_key] = entry
     return entry
@@ -148,6 +151,102 @@ def _reset_vlc_media_fields_unlocked(entry, clear_media_key=False):
     entry["subtitle_delay_ms"] = 0
     entry["aspect_ratio"] = "default"
     entry["crop_step"] = 0
+
+
+def _parse_vlc_rate(data):
+    if not isinstance(data, dict) or "rate" not in data or data["rate"] is None:
+        return None
+    try:
+        return float(data["rate"])
+    except Exception:
+        return None
+
+
+def _is_non_normal_rate(data):
+    rate = _parse_vlc_rate(data)
+    return rate is not None and rate > 0.0 and abs(rate - 1.0) > 0.01
+
+
+def arm_vlc_rate_reset(vlc_port, prev_media_key=None, duration_s=4.0):
+    """Arm a short post-selection guard ensuring newly opened/selected VLC media plays at 1.0x speed."""
+    deadline = time.monotonic() + max(0.5, float(duration_s or 4.0))
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        entry["pending_rate_reset_until"] = deadline
+        entry["pending_rate_reset_prev_key"] = (
+            prev_media_key if prev_media_key is not None else entry.get("media_key")
+        )
+
+
+def clear_vlc_rate_reset(vlc_port):
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        entry["pending_rate_reset_until"] = 0.0
+        entry["pending_rate_reset_prev_key"] = None
+
+
+def ensure_vlc_normal_rate(
+    vlc_port,
+    vlc_pass,
+    data,
+    fetch_fn=None,
+    conn=None,
+    from_initial_command=False,
+):
+    """Reset VLC playback rate back to 1.0x if newly selected media inherited a non-1.0x rate (e.g. 0.67x)."""
+    if not isinstance(data, dict):
+        return data
+
+    now = time.monotonic()
+    with _vlc_runtime_lock:
+        entry = _get_vlc_runtime_entry(vlc_port)
+        until = float(entry.get("pending_rate_reset_until") or 0.0)
+        if until <= 0.0 or now >= until:
+            if until > 0.0:
+                entry["pending_rate_reset_until"] = 0.0
+                entry["pending_rate_reset_prev_key"] = None
+            return data
+        prev_media_key = entry.get("pending_rate_reset_prev_key")
+
+    state = str(data.get("state", "") or "").strip().lower()
+    if state not in ("playing", "paused"):
+        return data
+
+    rate = _parse_vlc_rate(data)
+    if rate is None or rate <= 0.0:
+        return data
+
+    if abs(rate - 1.0) <= 0.01:
+        if not from_initial_command:
+            curr_key = _vlc_media_key(data)
+            if prev_media_key is None or curr_key != prev_media_key:
+                clear_vlc_rate_reset(vlc_port)
+        return data
+
+    active_fetch = fetch_fn or _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    req_kwargs = {
+        "params": {"command": "rate", "val": "1"},
+        "vlc_port": vlc_port,
+        "vlc_pass": vlc_pass,
+    }
+    if conn is not None:
+        try:
+            reset_data, reset_code = active_fetch("status.json", **req_kwargs, conn=conn)
+        except TypeError:
+            reset_data, reset_code = active_fetch("status.json", **req_kwargs)
+    else:
+        reset_data, reset_code = active_fetch("status.json", **req_kwargs)
+
+    if reset_code < 400 and isinstance(reset_data, dict):
+        if "state" in reset_data or "information" in reset_data:
+            merged = dict(reset_data)
+            if _is_non_normal_rate(merged):
+                merged["rate"] = 1
+            return merged
+        updated = dict(data)
+        updated["rate"] = 1
+        return updated
+    return data
 
 
 def _apply_vlc_runtime_state(vlc_port, data):
@@ -234,8 +333,13 @@ def _record_vlc_command(vlc_port, req_params, data=None):
                 entry["subtitle_delay_ms"] = _clamp_delay_ms(int(entry["subtitle_delay_ms"]) - 50)
             elif val_s == "crop":
                 entry["crop_step"] = (int(entry["crop_step"]) + 1) % len(_CROP_CYCLE_LABELS)
+        elif cmd == "rate":
+            entry["pending_rate_reset_until"] = 0.0
+            entry["pending_rate_reset_prev_key"] = None
         elif cmd == "pl_empty":
             _reset_vlc_media_fields_unlocked(entry, clear_media_key=True)
+            entry["pending_rate_reset_until"] = 0.0
+            entry["pending_rate_reset_prev_key"] = None
 
 
 def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
