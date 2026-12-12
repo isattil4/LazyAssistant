@@ -1,11 +1,9 @@
 package satti.ibraheem.data
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.VlcArtworkRepository
@@ -15,14 +13,7 @@ import satti.ibraheem.service.VlcMediaNotificationManager
 
 internal class VlcNotificationSync(
     private val appContext: Context,
-    private val scope: CoroutineScope,
-    private val activeProfile: () -> PcProfile?,
-    private val isSimulatedMode: () -> Boolean,
-    private val resolveDefaultProfile: suspend () -> PcProfile?,
-    private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
-    private val currentStatus: () -> VlcStatus,
-    private val currentSeekSeconds: () -> Int,
-    private val canCancelEndAction: () -> Boolean = { true }
+    private val host: VlcSessionHost
 ) {
     private var lastNotifiedStatus: VlcStatus? = null
     private var lastNotifiedSeekSeconds: Int = -1
@@ -41,7 +32,7 @@ internal class VlcNotificationSync(
                 previous = previous,
                 next = mergedStatus,
                 lastNotifiedSeekSeconds = lastNotifiedSeekSeconds,
-                seekSeconds = currentSeekSeconds()
+                seekSeconds = host.seekSeconds
             )
         ) {
             syncNotification()
@@ -54,29 +45,29 @@ internal class VlcNotificationSync(
     }
 
     fun syncEndActionNotification(endAction: VlcEndActionState) {
-        val canCancel = canCancelEndAction()
+        val canCancel = host.canCancelEndAction
         if (lastNotifiedEndAction == endAction && lastNotifiedEndActionCanCancel == canCancel) return
         lastNotifiedEndAction = endAction
         lastNotifiedEndActionCanCancel = canCancel
-        val pcName = activeProfile()?.name ?: if (isSimulatedMode()) DemoSimulationDefaults.demoProfile.name else null
+        val pcName = host.activeProfile?.name ?: if (host.isSimulatedMode) DemoSimulationDefaults.demoProfile.name else null
         PowerScheduleNotificationManager.syncVlcEndActionNotification(
             context = appContext,
             endAction = endAction,
             pcName = pcName,
             canCancel = canCancel
         )
-        if (endAction.armed && !isSimulatedMode() && activeProfile() != null) {
+        if (endAction.armed && !host.isSimulatedMode && host.activeProfile != null) {
             PowerSyncForegroundService.syncServiceState(appContext)
         }
     }
 
     fun syncNotification() {
-        scope.launch {
-            val status = currentStatus()
-            val simulated = isSimulatedMode()
-            val profile = activeProfile()
-                ?: if (simulated) DemoSimulationDefaults.demoProfile else resolveDefaultProfile()
-            val (devId, devName) = ensureDeviceIdentity()
+        host.scope.launch {
+            val status = host.currentStatus
+            val simulated = host.isSimulatedMode
+            val profile = host.activeProfile
+                ?: if (simulated) DemoSimulationDefaults.demoProfile else host.resolveDefaultProfile()
+            val (devId, devName) = host.ensureDeviceIdentity()
             val artwork = if (status.isConnected && profile != null) {
                 VlcArtworkRepository.getInstance(appContext).loadArtwork(
                     profile = profile,
@@ -89,8 +80,8 @@ internal class VlcNotificationSync(
                 null
             }
             withContext(Dispatchers.Main) {
-                val latestStatus = currentStatus()
-                val seekSec = currentSeekSeconds()
+                val latestStatus = host.currentStatus
+                val seekSec = host.seekSeconds
                 if (latestStatus.isConnected && profile != null) {
                     lastNotifiedStatus = latestStatus
                     lastNotifiedSeekSeconds = seekSec

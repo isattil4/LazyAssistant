@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -287,6 +288,92 @@ internal object CompanionHttpHelper {
         deviceName = deviceName,
         onSuccess = { resp, _ -> onSuccess(resp) }
     )
+
+    inline fun <T> executeGetForProfile(
+        client: OkHttpClient,
+        profile: PcProfile,
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        deviceId: String = "",
+        deviceName: String = "",
+        badGatewayMessage: String = "Upstream service unavailable",
+        onSuccess: (Response, Long) -> T
+    ): Result<T> = executeGet(
+        client = client,
+        host = profile.host,
+        port = profile.agentPort,
+        useHttps = profile.useHttps,
+        path = path,
+        queryParams = queryParams,
+        authToken = profile.authToken,
+        deviceId = deviceId,
+        deviceName = deviceName,
+        badGatewayMessage = badGatewayMessage,
+        onSuccess = onSuccess
+    )
+
+    inline fun <T> executePostForProfile(
+        client: OkHttpClient,
+        profile: PcProfile,
+        path: String,
+        jsonBody: String,
+        deviceId: String = "",
+        deviceName: String = "",
+        onSuccess: (Response) -> T
+    ): Result<T> = executePost(
+        client = client,
+        host = profile.host,
+        port = profile.agentPort,
+        useHttps = profile.useHttps,
+        path = path,
+        jsonBody = jsonBody,
+        authToken = profile.authToken,
+        deviceId = deviceId,
+        deviceName = deviceName,
+        onSuccess = onSuccess
+    )
+
+    suspend inline fun <T> executeProfileGet(
+        client: OkHttpClient,
+        profile: PcProfile,
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        deviceId: String = "",
+        deviceName: String = "",
+        badGatewayMessage: String = "Upstream service unavailable",
+        crossinline onSuccess: (Response, Long) -> T
+    ): Result<T> = withContext(Dispatchers.IO) {
+        executeGetForProfile(
+            client = client,
+            profile = profile,
+            path = path,
+            queryParams = queryParams,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            badGatewayMessage = badGatewayMessage,
+            onSuccess = { response, elapsed -> onSuccess(response, elapsed) }
+        )
+    }
+
+    suspend inline fun <T> executeProfilePost(
+        client: OkHttpClient,
+        profile: PcProfile,
+        path: String,
+        jsonBody: String,
+        deviceId: String = "",
+        deviceName: String = "",
+        crossinline onSuccess: (Response) -> T
+    ): Result<T> = withContext(Dispatchers.IO) {
+        executePostForProfile(
+            client = client,
+            profile = profile,
+            path = path,
+            jsonBody = jsonBody,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            onSuccess = { response -> onSuccess(response) }
+        )
+    }
 
     fun <T> streamSse(
         sseClient: OkHttpClient,

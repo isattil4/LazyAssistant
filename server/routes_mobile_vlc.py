@@ -6,7 +6,6 @@ from flask import Response, jsonify, request, stream_with_context
 from server.auth import require_admin
 from server.config import runtime_state
 from server.vlc import (
-    _apply_vlc_runtime_state,
     _execute_vlc_aspect_ratio,
     _execute_vlc_crop_reset,
     _execute_vlc_delay_ms,
@@ -14,25 +13,20 @@ from server.vlc import (
     _execute_vlc_subtitle_scale,
     _fetch_vlc_binary,
     _proxy_to_vlc,
-    _record_vlc_command,
     _resolve_vlc_target,
     arm_vlc_end_action,
     arm_vlc_rate_reset,
-    attach_resume_and_next_metadata,
-    attach_vlc_end_action_metadata,
-    attach_vlc_instance_metadata,
     browse_allowed_media,
     cancel_vlc_end_action,
     check_vlc_installed,
     clear_vlc_rate_reset,
     dismiss_resume_state,
-    ensure_vlc_normal_rate,
     execute_vlc_resume,
+    finalize_vlc_status_payload,
     get_vlc_end_action_state,
     launch_vlc,
     load_subtitle_file,
     open_media_or_stream,
-    record_watch_progress,
     remove_recent_media,
     vlc_event_broker,
 )
@@ -95,43 +89,21 @@ def register_mobile_vlc_routes(app):
     """Register all /vlc/* REST and SSE endpoints on the Flask application."""
 
     def _finalize_vlc_response(data, code, vlc_port, vlc_pass, record_params=None, notify_sse=True):
-        ok = code < 400
-        if isinstance(data, dict):
-            if ok:
-                cmd = str((record_params or {}).get("command") or "").strip()
-                if cmd == "rate":
-                    clear_vlc_rate_reset(vlc_port)
-                else:
-                    data = ensure_vlc_normal_rate(
-                        vlc_port,
-                        vlc_pass,
-                        data,
-                        fetch_fn=_fetch_via_routes_mobile,
-                        from_initial_command=(cmd == "pl_play"),
-                    )
-                if record_params is not None:
-                    _record_vlc_command(vlc_port, record_params, data=data)
-                _apply_vlc_runtime_state(vlc_port, data)
-                record_watch_progress(
-                    vlc_port,
-                    data,
-                    force_flush=cmd in ("audio_track", "subtitle_track", "seek", "pl_pause", "pl_stop", "pl_play"),
-                    explicit_track_cmd=cmd in ("audio_track", "subtitle_track"),
-                )
-            attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=ok)
-            attach_vlc_end_action_metadata(data)
-            attach_resume_and_next_metadata(
-                data,
-                vlc_port=vlc_port,
-                http_reachable=ok,
-                vlc_pass=vlc_pass,
-                fetch_fn=_fetch_via_routes_mobile,
-                allow_playlist_lookup=not notify_sse,
-            )
-            if not ok and data.get("vlc_instance_warning"):
-                data["error"] = data["vlc_instance_warning"]
-        if ok and notify_sse:
-            vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        cmd = str((record_params or {}).get("command") or "").strip()
+        data, code = finalize_vlc_status_payload(
+            data,
+            code,
+            vlc_port,
+            vlc_pass,
+            fetch_fn=_fetch_via_routes_mobile,
+            record_params=record_params,
+            rate_check=(cmd != "rate"),
+            from_initial_command=(cmd == "pl_play"),
+            force_flush_history=cmd in ("audio_track", "subtitle_track", "seek", "pl_pause", "pl_stop", "pl_play"),
+            explicit_track_cmd=cmd in ("audio_track", "subtitle_track"),
+            allow_playlist_lookup=not notify_sse,
+            notify_sse=notify_sse,
+        )
         return jsonify(data), code
 
     @app.route("/vlc/status", methods=["GET"])

@@ -56,6 +56,7 @@ from server.vlc_media import (  # noqa: F401
     SUBTITLE_EXTENSIONS,
     VIDEO_EXTENSIONS,
     _FOLDER_PICK_LOCK,
+    _find_current_playlist_uri,
     _pick_folder_via_tk_subprocess,
     _resolve_safe_media_path,
     add_allowed_media_folder,
@@ -74,6 +75,7 @@ from server.vlc_media import (  # noqa: F401
 from server.vlc_history import (  # noqa: F401
     _extract_media_identity,
     _history_key,
+    _is_completed_position,
     attach_resume_and_next_metadata,
     dismiss_resume_state,
     execute_vlc_resume,
@@ -115,10 +117,85 @@ from server.vlc_state import (  # noqa: F401
     _vlc_runtime_lock,
     _vlc_runtime_state,
     _vlc_stream_signature,
+    _with_pooled_vlc_conn,
+    _with_vlc_conn,
     arm_vlc_rate_reset,
     clear_vlc_rate_reset,
     ensure_vlc_normal_rate,
 )
+
+
+def finalize_vlc_status_payload(
+    data,
+    code,
+    vlc_port,
+    vlc_pass="",
+    fetch_fn=None,
+    record_params=None,
+    rate_check=True,
+    from_initial_command=False,
+    force_flush_history=False,
+    explicit_track_cmd=False,
+    allow_playlist_lookup=True,
+    attach_resume_and_next=True,
+    skip_history=False,
+    notify_sse=True,
+):
+    """Apply post-command VLC normalization, metadata attachment, watch-history tracking, and SSE wakeup."""
+    ok = code < 400
+    active_fetch = fetch_fn or _fetch_vlc_http
+    if isinstance(data, dict):
+        if ok:
+            if not rate_check:
+                clear_vlc_rate_reset(vlc_port)
+            else:
+                data = ensure_vlc_normal_rate(
+                    vlc_port,
+                    vlc_pass,
+                    data,
+                    fetch_fn=active_fetch,
+                    from_initial_command=from_initial_command,
+                )
+            if record_params is not None:
+                _record_vlc_command(vlc_port, record_params, data=data)
+            _apply_vlc_runtime_state(vlc_port, data)
+            if not skip_history:
+                record_watch_progress(
+                    vlc_port,
+                    data,
+                    force_flush=force_flush_history,
+                    explicit_track_cmd=explicit_track_cmd,
+                )
+        attach_vlc_instance_metadata(data, vlc_port=vlc_port, http_reachable=ok)
+        attach_vlc_end_action_metadata(data)
+        if attach_resume_and_next:
+            attach_resume_and_next_metadata(
+                data,
+                vlc_port=vlc_port,
+                http_reachable=ok,
+                vlc_pass=vlc_pass,
+                fetch_fn=active_fetch,
+                allow_playlist_lookup=allow_playlist_lookup,
+            )
+        if not ok and data.get("vlc_instance_warning"):
+            data["error"] = data["vlc_instance_warning"]
+    if ok and notify_sse:
+        vlc_event_broker.notify_command(vlc_port, vlc_pass)
+    return data, code
+
+
+def _poll_vlc_http_conn(conn, vlc_port, vlc_pass, timeout=2.5):
+    """Ensure a dedicated polling connection, fetch status.json, and drop on 502."""
+    if conn is None:
+        conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=timeout)
+    data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn)
+    if code == 502:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        conn = None
+    return conn, data, code
 
 
 class VlcEventBroker:
@@ -248,6 +325,10 @@ class VlcEventBroker:
         last_resume_sig = None
         last_next_ep_sig = None
         last_push_time = 0.0
+        cached_next_ep = None
+        cached_next_ep_valid = False
+        cached_next_ep_ts = 0.0
+        cached_next_ep_finished = False
         conn = None
 
         try:
@@ -259,17 +340,8 @@ class VlcEventBroker:
                         self._channels.pop(key, None)
                         break
 
-                if conn is None:
-                    conn = http.client.HTTPConnection("127.0.0.1", vlc_port, timeout=2.5)
-
                 now = time.time()
-                data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn)
-                if code == 502:
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
-                    conn = None
+                conn, data, code = _poll_vlc_http_conn(conn, vlc_port, vlc_pass, timeout=2.5)
 
                 if code == 200 and isinstance(data, dict):
                     data = ensure_vlc_normal_rate(
@@ -359,13 +431,30 @@ class VlcEventBroker:
                         data,
                         force_flush=(state_changed or track_changed or streams_changed or time_jump),
                     )
+                    curr_finished_flag = _is_completed_position(curr_time, curr_length) and curr_state != "playing"
+                    next_ep_recheck_due = (
+                        first_push
+                        or state_changed
+                        or track_changed
+                        or not cached_next_ep_valid
+                        or curr_finished_flag != cached_next_ep_finished
+                        or (now - cached_next_ep_ts) >= 5.0
+                    )
                     attach_resume_and_next_metadata(
                         data,
                         vlc_port=vlc_port,
                         http_reachable=True,
                         vlc_pass=vlc_pass,
                         fetch_fn=_fetch_vlc_http,
+                        include_next_episode=next_ep_recheck_due,
                     )
+                    if next_ep_recheck_due:
+                        cached_next_ep = data.get("next_episode")
+                        cached_next_ep_valid = True
+                        cached_next_ep_ts = now
+                        cached_next_ep_finished = curr_finished_flag
+                    elif cached_next_ep is not None and "next_episode" not in data:
+                        data["next_episode"] = dict(cached_next_ep)
                     curr_resume = data.get("resume_state") or {}
                     curr_resume_sig = (
                         curr_resume.get("filename"),
@@ -441,6 +530,10 @@ class VlcEventBroker:
                         "vlc_instance_count": curr_instance_count,
                         "end_action": curr_end_action,
                     }
+                    cached_next_ep = None
+                    cached_next_ep_valid = False
+                    cached_next_ep_ts = 0.0
+                    cached_next_ep_finished = False
                     attach_resume_and_next_metadata(err_dict, vlc_port=vlc_port, http_reachable=False)
                     curr_next_ep = err_dict.get("next_episode") or {}
                     curr_next_ep_sig = (curr_next_ep.get("path"), curr_next_ep.get("is_finished"))
@@ -498,16 +591,7 @@ def poll_vlc_watch_history_once(
             reset_active_playback_session_on_stop_or_offline(vlc_port)
         return None, False, None
 
-    if conn is None:
-        conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=2.0)
-
-    data, code = _fetch_vlc_http("status.json", vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn)
-    if code == 502:
-        try:
-            conn.close()
-        except Exception:
-            pass
-        conn = None
+    conn, data, code = _poll_vlc_http_conn(conn, vlc_port, vlc_pass, timeout=2.0)
 
     if code == 200 and isinstance(data, dict):
         data = ensure_vlc_normal_rate(vlc_port, vlc_pass, data, fetch_fn=_fetch_vlc_http, conn=conn)

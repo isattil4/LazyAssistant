@@ -201,22 +201,6 @@ def main():
         pass
     _acquire_windows_app_mutex()
 
-    try:
-        import comtypes
-
-        original_bootstrap = threading.Thread._bootstrap
-
-        def patched_bootstrap(self):
-            comtypes.CoInitialize()
-            try:
-                original_bootstrap(self)
-            finally:
-                comtypes.CoUninitialize()
-
-        threading.Thread._bootstrap = patched_bootstrap
-    except ImportError:
-        pass
-
     server_port = runtime_state.port
 
     # Double-check single-instance port before binding

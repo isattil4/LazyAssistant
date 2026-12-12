@@ -1,30 +1,19 @@
 package satti.ibraheem.data
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicLong
-import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.VlcStatus
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates debounced VLC volume dispatch and guards against stale SSE/poll snapshots
  * reverting the UI volume slider immediately after a drag release or rapid key taps.
  */
 internal class VlcVolumeSynchronizer(
-    private val scope: CoroutineScope,
-    private val mediaRepo: VlcMediaRepository,
-    private val resolveDefaultProfile: suspend () -> PcProfile?,
-    private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
-    private val isStreamActive: () -> Boolean,
-    private val currentStatus: () -> VlcStatus,
-    private val reportMissingProfile: (String) -> Unit,
-    private val reportCommandFailure: (String, PcProfile, Throwable) -> Unit,
-    private val applyReturnedStatus: (VlcStatus) -> Unit,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val host: VlcSessionHost
 ) {
     private val mutex = Mutex()
     private val dispatchedSeq = AtomicLong(0L)
@@ -36,7 +25,7 @@ internal class VlcVolumeSynchronizer(
     private var dispatchJob: Job? = null
 
     fun setVolume(clampedPercent: Int, rawVlcVolume: Int, isSimulatedMode: Boolean) {
-        ignoreIncomingVolumeUntilMs = clockMs() + VOLUME_SETTLE_COOLDOWN_MS
+        ignoreIncomingVolumeUntilMs = host.clockMs() + VOLUME_SETTLE_COOLDOWN_MS
         if (isSimulatedMode) {
             ignoreIncomingVolumeUntilMs = 0L
             return
@@ -44,19 +33,19 @@ internal class VlcVolumeSynchronizer(
 
         val mySeq = dispatchedSeq.incrementAndGet()
         dispatchJob?.cancel()
-        dispatchJob = scope.launch {
+        dispatchJob = host.scope.launch {
             delay(VOLUME_DEBOUNCE_MS)
             var latestReturned: VlcStatus? = null
             mutex.withLock {
                 if (dispatchedSeq.get() != mySeq) return@withLock
-                val profile = resolveDefaultProfile()
+                val profile = host.resolveDefaultProfile()
                 if (profile == null) {
                     completedSeq.set(mySeq)
-                    reportMissingProfile("volume")
+                    host.reportMissingProfile("volume")
                     return@withLock
                 }
-                val (devId, devName) = ensureDeviceIdentity()
-                mediaRepo.sendCommand(
+                val (devId, devName) = host.ensureDeviceIdentity()
+                host.mediaRepo.sendCommand(
                     profile = profile,
                     command = "volume",
                     params = mapOf("val" to rawVlcVolume.toString()),
@@ -65,19 +54,19 @@ internal class VlcVolumeSynchronizer(
                 ).onSuccess { returnedStatus ->
                     latestReturned = returnedStatus
                 }.onFailure { err ->
-                    reportCommandFailure("volume", profile, err)
+                    host.reportVlcCommandFailure("volume", profile, err)
                 }
                 if (dispatchedSeq.get() == mySeq) {
-                    ignoreIncomingVolumeUntilMs = clockMs() + VOLUME_SETTLE_COOLDOWN_MS
+                    ignoreIncomingVolumeUntilMs = host.clockMs() + VOLUME_SETTLE_COOLDOWN_MS
                     completedSeq.set(mySeq)
                 }
             }
             if (dispatchedSeq.get() == mySeq) {
                 latestReturned?.let { returned ->
                     if (returned.errorMessage.isNullOrBlank() &&
-                        (!isStreamActive() || !currentStatus().isConnected)
+                        (!host.isStreamActive || !host.currentStatus.isConnected)
                     ) {
-                        applyReturnedStatus(returned.copy(latencyMs = currentStatus().latencyMs))
+                        host.updateStatus(returned.copy(latencyMs = host.currentStatus.latencyMs))
                     }
                 }
             }
@@ -88,7 +77,7 @@ internal class VlcVolumeSynchronizer(
 
     fun shouldKeepPendingVolume(incoming: VlcStatus): Boolean {
         if (!incoming.isConnected) return false
-        if (dispatchedSeq.get() != completedSeq.get() || clockMs() < ignoreIncomingVolumeUntilMs) {
+        if (dispatchedSeq.get() != completedSeq.get() || host.clockMs() < ignoreIncomingVolumeUntilMs) {
             return true
         }
         ignoreIncomingVolumeUntilMs = 0L

@@ -347,6 +347,11 @@ def get_monitors_brightness(force=False):
 
     else:
         try:
+            machine_out = _check_output_quiet(["brightnessctl", "-m"], timeout=2.5).strip()
+            parts = [p.strip() for p in machine_out.splitlines()[0].split(",")] if machine_out else []
+            if len(parts) >= 5 and parts[2].isdigit() and parts[4].isdigit() and int(parts[4]) > 0:
+                val = max(0, min(100, int((int(parts[2]) / int(parts[4])) * 100)))
+                return _cache_monitors_result([{"id": "0", "name": "Built-in Display", "brightness": val}])
             out = _check_output_quiet(["brightnessctl", "g"], timeout=2.5).strip()
             max_b = _check_output_quiet(["brightnessctl", "m"], timeout=2.5).strip()
             if out.isdigit() and max_b.isdigit() and int(max_b) > 0:

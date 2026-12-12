@@ -1,44 +1,24 @@
 package satti.ibraheem.data
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
-import satti.ibraheem.model.VlcPlaylistItem
-import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.util.AppLogger
 
 internal class VlcCommandDispatcher(
     private val appContext: Context,
-    private val scope: CoroutineScope,
-    private val mediaRepo: VlcMediaRepository,
-    private val statusFlow: MutableStateFlow<VlcStatus>,
-    private val playlistFlow: MutableStateFlow<List<VlcPlaylistItem>>,
-    private val isLoadingPlaylist: MutableStateFlow<Boolean>,
-    private val commandErrors: MutableSharedFlow<String>,
-    private val isSimulatedMode: () -> Boolean,
-    private val isStreamActive: () -> Boolean,
-    private val getActiveProfile: () -> PcProfile?,
-    private val cacheActiveProfile: (PcProfile) -> Unit,
-    private val getIdentity: () -> Pair<String, String>,
-    private val setIdentity: (String, String) -> Unit,
-    private val updateStatus: (VlcStatus) -> Unit,
-    private val clearRateCooldown: () -> Unit = {},
-    private val ensureTickerState: () -> Unit,
-    private val clearMediaNotification: () -> Unit,
+    private val host: VlcSessionHost,
     private val onSimulationFetchPlaylist: () -> Unit,
     private val onSimulationPlayItem: (String) -> Unit,
     private val onSimulationRemoveItem: (String) -> Unit,
     private val onSimulationClearPlaylist: () -> Unit
 ) {
     suspend fun ensureDeviceIdentity(): Pair<String, String> {
-        val (curId, curName) = getIdentity()
+        val (curId, curName) = host.getIdentity()
         if (curId.isNotBlank() && curName.isNotBlank()) {
             CompanionHttpHelper.setDefaultDeviceIdentity(curId, curName)
             return curId to curName
@@ -47,7 +27,7 @@ internal class VlcCommandDispatcher(
             val prefs = LazyAssPreferencesRepository.getInstance(appContext)
             val resolvedId = curId.ifBlank { prefs.getDeviceId() }
             val resolvedName = curName.ifBlank { prefs.getDeviceName() }
-            setIdentity(resolvedId, resolvedName)
+            host.setIdentity(resolvedId, resolvedName)
             CompanionHttpHelper.setDefaultDeviceIdentity(resolvedId, resolvedName)
             resolvedId to resolvedName
         } catch (_: Exception) {
@@ -56,11 +36,11 @@ internal class VlcCommandDispatcher(
     }
 
     suspend fun resolveDefaultProfile(): PcProfile? {
-        getActiveProfile()?.let { return it }
+        host.activeProfile?.let { return it }
         return try {
             val dao = AppDatabase.getInstance(appContext).pcProfileDao()
             val profile = (dao.getDefaultProfile() ?: dao.getFirstProfile())?.toDomain()
-            if (getActiveProfile() == null && profile != null) cacheActiveProfile(profile)
+            if (host.activeProfile == null && profile != null) host.cacheActiveProfile(profile)
             profile
         } catch (_: Exception) {
             null
@@ -72,10 +52,10 @@ internal class VlcCommandDispatcher(
         onMissingProfile: (suspend (String) -> Unit)? = null,
         block: suspend (PcProfile, String, String) -> Unit
     ) {
-        scope.launch {
+        host.scope.launch {
             val profile = resolveDefaultProfile()
             if (profile == null) {
-                if (emitMissingError) commandErrors.tryEmit(NO_PROFILE_MSG)
+                if (emitMissingError) host.commandErrors.tryEmit(NO_PROFILE_MSG)
                 onMissingProfile?.invoke(NO_PROFILE_MSG)
                 return@launch
             }
@@ -92,22 +72,22 @@ internal class VlcCommandDispatcher(
     ) {
         delay(delayMs)
         val (devId, devName) = ensureDeviceIdentity()
-        val updated = mediaRepo.getStatus(profile, devId, devName)
+        val updated = host.mediaRepo.getStatus(profile, devId, devName)
         if (!onlyIfNoError || updated.errorMessage.isNullOrBlank()) {
-            updateStatus(updated)
+            host.updateStatus(updated)
         }
         if (refreshPlaylist) fetchPlaylist()
     }
 
     fun reportMissingProfile(command: String) {
         AppLogger.w("VlcPlayback", "Cannot send VLC command '$command': $NO_PROFILE_MSG")
-        commandErrors.tryEmit(NO_PROFILE_MSG)
+        host.commandErrors.tryEmit(NO_PROFILE_MSG)
     }
 
     fun reportVlcCommandFailure(command: String, profile: PcProfile, err: Throwable) {
         val detail = err.message ?: "Could not reach PC"
         AppLogger.e("VlcPlayback", "VLC command '$command' failed on ${profile.name} (${profile.host}:${profile.agentPort}): $detail")
-        commandErrors.tryEmit("VLC command failed: $detail")
+        host.commandErrors.tryEmit("VLC command failed: $detail")
     }
 
     fun dispatchVlcCommand(
@@ -117,11 +97,11 @@ internal class VlcCommandDispatcher(
         onComplete: (() -> Unit)? = null,
         afterSend: (suspend (PcProfile) -> Unit)? = null
     ) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             onComplete?.invoke()
             return
         }
-        scope.launch {
+        host.scope.launch {
             try {
                 val profile = resolveDefaultProfile()
                 if (profile == null) {
@@ -129,12 +109,12 @@ internal class VlcCommandDispatcher(
                     return@launch
                 }
                 val (devId, devName) = ensureDeviceIdentity()
-                mediaRepo.sendCommand(profile, command, params, devId, devName)
+                host.mediaRepo.sendCommand(profile, command, params, devId, devName)
                     .onSuccess { returnedStatus ->
                         if (returnedStatus.errorMessage.isNullOrBlank() &&
-                            (forceApplyStatus || !isStreamActive() || !statusFlow.value.isConnected)
+                            (forceApplyStatus || !host.isStreamActive || !host.currentStatus.isConnected)
                         ) {
-                            updateStatus(returnedStatus.copy(latencyMs = statusFlow.value.latencyMs))
+                            host.updateStatus(returnedStatus.copy(latencyMs = host.currentStatus.latencyMs))
                         }
                         afterSend?.invoke(profile)
                     }
@@ -146,53 +126,53 @@ internal class VlcCommandDispatcher(
     }
 
     fun fetchPlaylist() {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             onSimulationFetchPlaylist()
             return
         }
         withDefaultProfile(emitMissingError = false) { profile, devId, devName ->
-            isLoadingPlaylist.value = true
-            mediaRepo.getPlaylist(profile, devId, devName)
+            host.isLoadingPlaylist.value = true
+            host.mediaRepo.getPlaylist(profile, devId, devName)
                 .onSuccess { list ->
-                    playlistFlow.value = list
-                    isLoadingPlaylist.value = false
+                    host.playlistFlow.value = list
+                    host.isLoadingPlaylist.value = false
                 }
                 .onFailure { err ->
-                    isLoadingPlaylist.value = false
+                    host.isLoadingPlaylist.value = false
                     AppLogger.w("VlcPlayback", "Failed to fetch VLC playlist: ${err.message}")
                 }
         }
     }
 
     fun playPlaylistItem(itemId: String) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             onSimulationPlayItem(itemId)
             return
         }
-        clearRateCooldown()
+        host.clearRateCooldown()
         dispatchVlcCommand("pl_play", mapOf("id" to itemId)) { profile ->
             refreshStatusAfterCommand(profile, delayMs = 400L, refreshPlaylist = true)
         }
     }
 
     fun removePlaylistItem(itemId: String) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             onSimulationRemoveItem(itemId)
             return
         }
-        playlistFlow.update { list -> list.filterNot { it.id == itemId } }
+        host.playlistFlow.update { list -> list.filterNot { it.id == itemId } }
         dispatchVlcCommand("pl_delete", mapOf("id" to itemId)) { profile ->
             refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
         }
     }
 
     fun clearPlaylist() {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             onSimulationClearPlaylist()
             return
         }
-        playlistFlow.value = emptyList()
-        statusFlow.update { state ->
+        host.playlistFlow.value = emptyList()
+        host.mutateStatus { state ->
             state.copy(
                 state = PlaybackState.STOPPED,
                 title = "No Media Playing",
@@ -204,8 +184,8 @@ internal class VlcCommandDispatcher(
                 positionPercent = 0f
             )
         }
-        ensureTickerState()
-        clearMediaNotification()
+        host.ensureTickerState()
+        host.clearMediaNotification()
         dispatchVlcCommand("pl_empty") { profile ->
             refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
         }

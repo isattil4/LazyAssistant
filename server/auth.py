@@ -13,7 +13,9 @@ from server.auth_clients import (  # noqa: F401
     ensure_device_discovery_key,
     flush_client_persist_executor,
     rename_client_by_id,
+    resolve_request_device_identity,
     revoke_client_by_id,
+    schedule_persist_client_seen,
     set_client_role_by_id,
 )
 from server.auth_guards import (  # noqa: F401
@@ -165,13 +167,6 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
         h = request.host.split(":")[0]
         if h and h not in candidate_hosts:
             candidate_hosts.append(h)
-    try:
-        for adapter in detect_adapters():
-            ip = adapter.get("ip")
-            if ip and ip not in candidate_hosts:
-                candidate_hosts.append(ip)
-    except Exception:
-        pass
 
     server_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
     clean_req_fp = str(cert_fp or "").strip().lower()
@@ -181,14 +176,29 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
             candidate_fps.append(cfp)
 
     sig_lower = sig.strip().lower()
-    for secret in candidate_secrets:
-        for chost in candidate_hosts:
-            for cport in candidate_ports:
-                for cfp in candidate_fps:
-                    expected = compute_qr_hmac(chost, cport, role, ts, secret, cert_fp=cfp).lower()
-                    if expected and hmac.compare_digest(expected, sig_lower):
-                        return True
-    return False
+
+    def _matches_hosts(hosts_to_check):
+        for secret in candidate_secrets:
+            for chost in hosts_to_check:
+                for cport in candidate_ports:
+                    for cfp in candidate_fps:
+                        expected = compute_qr_hmac(chost, cport, role, ts, secret, cert_fp=cfp).lower()
+                        if expected and hmac.compare_digest(expected, sig_lower):
+                            return True
+        return False
+
+    if _matches_hosts(candidate_hosts):
+        return True
+
+    fallback_hosts = []
+    try:
+        for adapter in detect_adapters():
+            ip = adapter.get("ip")
+            if ip and ip not in candidate_hosts and ip not in fallback_hosts:
+                fallback_hosts.append(ip)
+    except Exception:
+        pass
+    return bool(fallback_hosts and _matches_hosts(fallback_hosts))
 
 
 def _validate_hmac_timestamp(ts_raw):
@@ -292,27 +302,9 @@ def register_auth_hooks(app):
             raw_device_id, token, known_devices, revoked_devices
         )
 
-        device_id = raw_device_id
-        device_name = raw_device_name
-        if not device_id or device_id == "default_device":
-            if matched_did:
-                device_id = matched_did
-                device_name = device_name or known_devices.get(matched_did, {}).get("name", "")
-            else:
-                active_by_ip = runtime_state.find_active_device_by_ip(request.remote_addr)
-                if active_by_ip:
-                    device_id = active_by_ip["device_id"]
-                    device_name = device_name or active_by_ip.get("name", "")
-                else:
-                    same_ip_paired = [
-                        (did, dinfo)
-                        for did, dinfo in known_devices.items()
-                        if dinfo.get("last_ip") == request.remote_addr
-                    ]
-                    if len(same_ip_paired) == 1:
-                        device_id = same_ip_paired[0][0]
-                        device_name = device_name or same_ip_paired[0][1].get("name", "")
-        device_id = device_id or "default_device"
+        device_id, device_name = resolve_request_device_identity(
+            raw_device_id, raw_device_name, matched_did, known_devices, request.remote_addr
+        )
 
         if (raw_device_id and raw_device_id != "default_device" and raw_device_id in revoked_devices) or (
             device_id and device_id != "default_device" and device_id in revoked_devices
@@ -325,13 +317,6 @@ def register_auth_hooks(app):
                     }
                 ),
                 401,
-            )
-
-        if not device_name:
-            device_name = (
-                known_devices[device_id]["name"]
-                if device_id in known_devices and known_devices[device_id].get("name")
-                else (request.remote_addr or "Unknown")
             )
 
         is_master_match = bool(master_token and token and hmac.compare_digest(master_token, token))
@@ -386,45 +371,13 @@ def register_auth_hooks(app):
         request._client_role = get_device_role(device_id, provided_token=token, cdata=cdata)
         request._paired_clients_count = len(known_devices)
 
-        need_persist = auto_register_alias
-        if not need_persist and known_entry is not None:
-            now = time.time()
-            prev_seen = float(known_entry.get("last_seen", 0) or 0)
-            has_custom = bool(known_entry.get("custom_name"))
-            new_name = (known_entry.get("name", "") if has_custom else raw_device_name) or known_entry.get("name", "") or device_name
-            if (now - prev_seen) >= 20.0 or known_entry.get("last_ip", "") != request.remote_addr or new_name != known_entry.get("name", ""):
-                need_persist = True
-
-        if need_persist:
-            now = time.time()
-            remote_ip = request.remote_addr
-            if known_entry is not None:
-                known_entry["last_seen"] = now
-                known_entry["last_ip"] = remote_ip
-                if raw_device_name and not known_entry.get("custom_name"):
-                    known_entry["name"] = raw_device_name
-
-            def _persist_client_seen(live_cdata):
-                live_devices = live_cdata.setdefault("devices", {})
-                if device_id in live_cdata.get("revoked_devices", {}):
-                    return False
-                if auto_register_alias and device_id not in live_devices and matched_alias_info is not None:
-                    alias_copy = dict(matched_alias_info)
-                    alias_copy["device_id"] = device_id
-                    live_devices[device_id] = alias_copy
-                if device_id in live_devices:
-                    target = live_devices[device_id]
-                    target["last_seen"] = now
-                    target["last_ip"] = remote_ip
-                    if not target.get("custom_name"):
-                        new_name = raw_device_name or target.get("name", "") or device_name
-                        if new_name:
-                            target["name"] = new_name
-                    return True
-                return False
-
-            if auto_register_alias:
-                update_clients_data(_persist_client_seen)
-            else:
-                _CLIENT_PERSIST_EXECUTOR.submit(update_clients_data, _persist_client_seen)
+        schedule_persist_client_seen(
+            device_id=device_id,
+            device_name=device_name,
+            raw_device_name=raw_device_name,
+            remote_ip=request.remote_addr,
+            known_entry=known_entry,
+            auto_register_alias=auto_register_alias,
+            matched_alias_info=matched_alias_info,
+        )
         return None

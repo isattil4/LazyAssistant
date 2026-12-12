@@ -1,111 +1,27 @@
 package satti.ibraheem.data
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcMediaBrowseResult
-import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.util.AppToast
-import java.util.Locale
 
 internal class VlcMediaSessionActions(
     private val appContext: Context,
-    private val scope: CoroutineScope,
-    private val mediaRepo: VlcMediaRepository,
+    private val host: VlcSessionHost,
     private val simulationController: VlcSimulationController,
-    private val isSimulatedMode: () -> Boolean,
-    private val getActiveProfile: () -> PcProfile? = { null },
-    private val canCancelEndAction: () -> Boolean = { true },
-    private val resolveDefaultProfile: suspend () -> PcProfile?,
-    private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
-    private val currentStatus: () -> VlcStatus,
-    private val updateStatus: (VlcStatus) -> Unit,
-    private val mutateStatus: ((VlcStatus) -> VlcStatus) -> Unit,
-    private val syncEndActionNotification: (VlcEndActionState) -> Unit,
-    private val fetchPlaylist: () -> Unit,
-    private val markSeekCooldown: () -> Unit = {},
-    private val clearRateCooldown: () -> Unit = {},
-    private val emitCommandError: (String) -> Unit,
-    private val withDefaultProfile: (
-        emitMissingError: Boolean,
-        onMissingProfile: (suspend (String) -> Unit)?,
-        block: suspend (PcProfile, String, String) -> Unit
-    ) -> Unit,
-    val mediaBrowseResult: MutableStateFlow<VlcMediaBrowseResult>,
-    val isBrowsingMedia: MutableStateFlow<Boolean>,
-    val isLaunchingVlc: MutableStateFlow<Boolean>
+    private val nextEpisodeResolver: VlcNextEpisodeResolver,
+    private val resumeCoordinator: VlcResumeCoordinator
 ) {
-    @Volatile
-    private var dismissedResumeKey: String? = null
-
-    private val fallbackLock = Any()
-    private var lastFallbackLookupKey: String? = null
-    private var fallbackLookupJob: Job? = null
-
-    private fun resumeKeyFor(status: VlcStatus): String? {
-        val rs = status.resumeState ?: return null
-        val name = (rs.filename.ifBlank { status.filename.ifBlank { status.title } }).trim().lowercase()
-        val len = if (rs.lengthSeconds > 0L) rs.lengthSeconds else status.lengthSeconds
-        return if (name.isBlank()) null else "$name::$len::${rs.timeSeconds}"
-    }
-
-    fun shouldSuppressResume(status: VlcStatus): Boolean {
-        val key = resumeKeyFor(status) ?: return false
-        return key == dismissedResumeKey
-    }
-
-    fun resetDismissedResume() {
-        dismissedResumeKey = null
-    }
-
-    fun syncDismissedResumeForTransition(previous: VlcStatus, next: VlcStatus) {
-        if (!next.hasActiveMedia) {
-            dismissedResumeKey = null
-            return
-        }
-        val prevTitle = previous.title.trim()
-        val prevFile = previous.filename.trim()
-        val nextTitle = next.title.trim()
-        val nextFile = next.filename.trim()
-        val hadActive = previous.hasActiveMedia
-        val mediaChanged = hadActive &&
-            (prevFile.isNotEmpty() || prevTitle.isNotEmpty()) &&
-            !prevFile.equals(nextFile, ignoreCase = true) &&
-            !prevTitle.equals(nextTitle, ignoreCase = true)
-        val restartedFromStart = hadActive &&
-            previous.timeSeconds >= 15L &&
-            next.timeSeconds <= 5L
-        if (mediaChanged || restartedFromStart) {
-            dismissedResumeKey = null
-        }
-    }
-
-    fun resetNextEpisodeFallback() {
-        synchronized(fallbackLock) {
-            lastFallbackLookupKey = null
-            fallbackLookupJob?.cancel()
-            fallbackLookupJob = null
-        }
-    }
-
-    private fun fallbackLookupKeyFor(status: VlcStatus): String? {
-        if (!status.hasActiveMedia) return null
-        return VlcEpisodeUtils.mediaHintsFor(status).firstOrNull()?.lowercase(Locale.US)
-    }
-
     private fun applyBrowseResult(result: VlcMediaBrowseResult) {
         val trimmedResult = result.copy(recent = result.recent.take(4))
-        mediaBrowseResult.value = trimmedResult
-        syncNextEpisodeFromBrowse(trimmedResult)
+        host.mediaBrowseResult.value = trimmedResult
+        nextEpisodeResolver.syncNextEpisodeFromBrowse(trimmedResult)
     }
 
     private fun notifyResult(
@@ -116,121 +32,23 @@ internal class VlcMediaSessionActions(
         if (onResult != null) {
             onResult.invoke(success, message)
         } else if (!success) {
-            emitCommandError(message)
+            host.emitCommandError(message)
         }
-    }
-
-    private fun syncNextEpisodeFromBrowse(browseResult: VlcMediaBrowseResult) {
-        val latest = currentStatus()
-        if (!latest.hasActiveMedia || latest.nextEpisode != null) return
-        val matched = VlcEpisodeUtils.resolveNextEpisodeFromBrowse(latest, browseResult) ?: return
-        mutateStatus { curr ->
-            if (!curr.hasActiveMedia || curr.nextEpisode != null) curr
-            else curr.copy(nextEpisode = matched)
-        }
-    }
-
-    fun ensureNextEpisodeFromAllowedFoldersIfNeeded(status: VlcStatus) {
-        if (isSimulatedMode() || !status.hasActiveMedia || status.nextEpisode != null) return
-        val lookupKey = fallbackLookupKeyFor(status) ?: return
-        val jobToLaunch: Job
-        synchronized(fallbackLock) {
-            if (lastFallbackLookupKey == lookupKey) return
-            lastFallbackLookupKey = lookupKey
-            fallbackLookupJob?.cancel()
-            jobToLaunch = scope.launch {
-                delay(NEXT_EPISODE_FALLBACK_DEBOUNCE_MS)
-                val latest = currentStatus()
-                if (!latest.hasActiveMedia || latest.nextEpisode != null) return@launch
-                if (fallbackLookupKeyFor(latest) != lookupKey) return@launch
-
-                val profile = getActiveProfile() ?: resolveDefaultProfile() ?: return@launch
-                val (devId, devName) = ensureDeviceIdentity()
-                val resolved = resolveNextEpisodeViaAllowedFolders(profile, devId, devName, latest)
-                    ?: return@launch
-
-                mutateStatus { curr ->
-                    if (!curr.hasActiveMedia || curr.nextEpisode != null) curr
-                    else if (fallbackLookupKeyFor(curr) != lookupKey) curr
-                    else curr.copy(nextEpisode = resolved)
-                }
-            }
-            fallbackLookupJob = jobToLaunch
-        }
-    }
-
-    private suspend fun resolveNextEpisodeViaAllowedFolders(
-        profile: PcProfile,
-        devId: String,
-        devName: String,
-        status: VlcStatus
-    ): VlcNextEpisodeInfo? {
-        val hints = VlcEpisodeUtils.mediaHintsFor(status)
-        if (hints.isEmpty()) return null
-
-        val rootBrowse = mediaRepo.browseMedia(profile, null, devId, devName).getOrNull() ?: return null
-        if (currentStatus().nextEpisode != null) return null
-
-        // 1. Direct parent folder of matching recent file item
-        val matchingRecent = rootBrowse.recent.firstOrNull { recent ->
-            !recent.mediaType.equals("stream", ignoreCase = true) &&
-                recent.target.isNotBlank() &&
-                VlcEpisodeUtils.matchesMediaHint(recent.name.ifBlank { recent.target }, hints)
-        }
-        if (matchingRecent != null) {
-            val parentFolder = matchingRecent.target
-                .replace('\\', '/')
-                .substringBeforeLast('/', "")
-                .trim()
-            if (parentFolder.isNotBlank()) {
-                val parentBrowse = mediaRepo.browseMedia(profile, parentFolder, devId, devName).getOrNull()
-                if (parentBrowse != null) {
-                    VlcEpisodeUtils.resolveNextEpisodeFromBrowse(status, parentBrowse)?.let { return it }
-                }
-            }
-        }
-
-        // 2. Top-scoring shared media folders (+ up to 1 child directory level)
-        val rankedRoots = rootBrowse.folders
-            .sortedByDescending { VlcEpisodeUtils.folderMatchScore(it.name, it.path, hints) }
-            .take(3)
-        for (folder in rankedRoots) {
-            if (currentStatus().nextEpisode != null) return null
-            val dirBrowse = mediaRepo.browseMedia(profile, folder.path, devId, devName).getOrNull() ?: continue
-            VlcEpisodeUtils.resolveNextEpisodeFromBrowse(status, dirBrowse)?.let { return it }
-
-            val matchingChildDirs = dirBrowse.entries
-                .asSequence()
-                .filter { it.isDirectory }
-                .map { it to VlcEpisodeUtils.folderMatchScore(it.name, it.path, hints) }
-                .filter { (_, score) -> score > 0 }
-                .sortedByDescending { (_, score) -> score }
-                .take(2)
-                .map { (entry, _) -> entry }
-                .toList()
-            for (childDir in matchingChildDirs) {
-                if (currentStatus().nextEpisode != null) return null
-                val childBrowse = mediaRepo.browseMedia(profile, childDir.path, devId, devName).getOrNull()
-                    ?: continue
-                VlcEpisodeUtils.resolveNextEpisodeFromBrowse(status, childBrowse)?.let { return it }
-            }
-        }
-        return null
     }
 
     fun launchVlc(onResult: ((Boolean, String) -> Unit)? = null) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.launchVlc(onResult)
             return
         }
-        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
-            isLaunchingVlc.value = true
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.isLaunchingVlc.value = true
             try {
-                mediaRepo.launchVlc(profile, devId, devName)
+                host.mediaRepo.launchVlc(profile, devId, devName)
                     .onSuccess { res ->
                         if (res.launched) {
-                            val updated = mediaRepo.getStatus(profile, devId, devName)
-                            updateStatus(updated)
+                            val updated = host.mediaRepo.getStatus(profile, devId, devName)
+                            host.updateStatus(updated)
                             onResult?.invoke(
                                 true,
                                 if (updated.isConnected || res.running) {
@@ -241,48 +59,47 @@ internal class VlcMediaSessionActions(
                             )
                         } else {
                             val errMsg = res.error ?: "VLC is not installed on ${profile.name}"
-                            mutateStatus { it.copy(vlcInstalled = res.vlcInstalled) }
+                            host.mutateStatus { it.copy(vlcInstalled = res.vlcInstalled) }
                             onResult?.invoke(false, errMsg)
                         }
                     }
                     .onFailure { err ->
                         val detail = err.message ?: "Failed to launch VLC"
-                        emitCommandError(detail)
+                        host.emitCommandError(detail)
                         onResult?.invoke(false, detail)
                     }
             } finally {
-                isLaunchingVlc.value = false
+                host.isLaunchingVlc.value = false
             }
         }
     }
 
     fun browseMedia(folder: String? = null) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.browseMedia(folder)
             return
         }
 
-        withDefaultProfile(false, null) { profile, devId, devName ->
-            isBrowsingMedia.value = true
+        host.withDefaultProfile(false, null) { profile, devId, devName ->
+            host.isBrowsingMedia.value = true
             try {
-                mediaRepo.browseMedia(profile, folder, devId, devName)
+                host.mediaRepo.browseMedia(profile, folder, devId, devName)
                     .onSuccess(::applyBrowseResult)
                     .onFailure { err ->
-                        val detail = err.message ?: "Failed to browse PC media folders"
-                        emitCommandError(detail)
+                        host.emitCommandError(err.message ?: "Failed to browse PC media folders")
                     }
             } finally {
-                isBrowsingMedia.value = false
+                host.isBrowsingMedia.value = false
             }
         }
     }
 
     fun removeRecentMedia(target: String, mediaType: String) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.removeRecentMedia(target, mediaType)
             return
         }
-        mediaBrowseResult.update { current ->
+        host.mediaBrowseResult.update { current ->
             current.copy(
                 recent = current.recent.filterNot {
                     it.target == target && it.mediaType.equals(mediaType, ignoreCase = true)
@@ -298,11 +115,11 @@ internal class VlcMediaSessionActions(
     }
 
     fun clearRecentMedia() {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.clearRecentMedia()
             return
         }
-        mediaBrowseResult.update { it.copy(recent = emptyList()) }
+        host.mediaBrowseResult.update { it.copy(recent = emptyList()) }
         syncRecentRemoval(clearAll = true, failureMessage = "Failed to clear recent items")
     }
 
@@ -313,25 +130,25 @@ internal class VlcMediaSessionActions(
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         if (!enqueue) {
-            dismissedResumeKey = null
-            resetNextEpisodeFallback()
-            clearRateCooldown()
+            resumeCoordinator.resetDismissedResume()
+            nextEpisodeResolver.resetNextEpisodeFallback()
+            host.clearRateCooldown()
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.openMedia(path, url, enqueue, onResult)
             return
         }
 
-        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
-            mediaRepo.openMedia(profile, path, url, enqueue, devId, devName)
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.mediaRepo.openMedia(profile, path, url, enqueue, devId, devName)
                 .onSuccess { returnedStatus ->
                     if (returnedStatus.errorMessage.isNullOrBlank()) {
-                        updateStatus(returnedStatus.copy(latencyMs = currentStatus().latencyMs))
+                        host.updateStatus(returnedStatus.copy(latencyMs = host.currentStatus.latencyMs))
                     }
                     if (enqueue) {
-                        fetchPlaylist()
+                        host.fetchPlaylist()
                     }
-                    mediaRepo.browseMedia(profile, mediaBrowseResult.value.currentFolder, devId, devName)
+                    host.mediaRepo.browseMedia(profile, host.mediaBrowseResult.value.currentFolder, devId, devName)
                         .onSuccess(::applyBrowseResult)
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
                         ?: VlcStatus.filenameFromPath(path, fallback = url ?: "Media")
@@ -339,95 +156,9 @@ internal class VlcMediaSessionActions(
                 }
                 .onFailure { err ->
                     val detail = err.message ?: "Failed to open media in VLC"
-                    emitCommandError(detail)
+                    host.emitCommandError(detail)
                     onResult?.invoke(false, detail)
                 }
-        }
-    }
-
-    fun resumeSavedPlayback(onResult: ((Boolean, String) -> Unit)? = null) {
-        if (isSimulatedMode()) {
-            simulationController.resumeSavedPlayback(onResult)
-            return
-        }
-        val snapshot = currentStatus()
-        val rs = snapshot.resumeState
-        if (rs == null || rs.timeSeconds <= 0L) {
-            onResult?.invoke(false, "No saved playback position to resume.")
-            return
-        }
-        dismissedResumeKey = resumeKeyFor(snapshot)
-        markSeekCooldown()
-        val total = snapshot.lengthSeconds.coerceAtLeast(rs.lengthSeconds)
-        val newAudio = rs.audioTrackId ?: snapshot.currentAudioTrackId
-        val newSub = rs.subtitleTrackId ?: snapshot.currentSubtitleTrackId
-        mutateStatus { curr ->
-            curr.copy(
-                timeSeconds = rs.timeSeconds,
-                positionPercent = if (total > 0L) rs.timeSeconds.toFloat() / total else curr.positionPercent,
-                currentAudioTrackId = newAudio,
-                currentSubtitleTrackId = newSub,
-                hasReportedAudioTrack = curr.hasReportedAudioTrack || rs.audioTrackId != null,
-                hasReportedSubtitleTrack = curr.hasReportedSubtitleTrack || rs.subtitleTrackId != null,
-                audioTracks = curr.audioTracks.map { it.copy(isSelected = it.id == newAudio) },
-                subtitleTracks = curr.subtitleTracks.map { it.copy(isSelected = it.id == newSub) },
-                resumeState = null
-            )
-        }
-
-        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
-            val res = mediaRepo.resumeVlcPlayback(
-                profile = profile,
-                timeSeconds = rs.timeSeconds,
-                audioTrackId = rs.audioTrackId,
-                subtitleTrackId = rs.subtitleTrackId,
-                deviceId = devId,
-                deviceName = devName
-            )
-            res.onSuccess { returnedStatus ->
-                if (returnedStatus.isConnected &&
-                    returnedStatus.errorMessage.isNullOrBlank() &&
-                    (returnedStatus.hasActiveMedia || returnedStatus.timeSeconds > 0L)
-                ) {
-                    updateStatus(returnedStatus.copy(latencyMs = currentStatus().latencyMs, resumeState = null))
-                }
-                onResult?.invoke(true, "Resumed from ${rs.formattedResumeTime}")
-            }.onFailure { err ->
-                // Older server fallback: dispatch individual seek & track commands
-                val seekRes = mediaRepo.sendCommand(
-                    profile = profile,
-                    command = "seek",
-                    params = mapOf("val" to rs.timeSeconds.toString()),
-                    deviceId = devId,
-                    deviceName = devName
-                )
-                if (seekRes.isSuccess) {
-                    rs.audioTrackId?.let { aId ->
-                        mediaRepo.sendCommand(profile, "audio_track", mapOf("val" to aId.toString()), devId, devName)
-                    }
-                    rs.subtitleTrackId?.let { sId ->
-                        mediaRepo.sendCommand(profile, "subtitle_track", mapOf("val" to sId.toString()), devId, devName)
-                    }
-                    onResult?.invoke(true, "Resumed from ${rs.formattedResumeTime}")
-                } else {
-                    val detail = err.message ?: "Failed to resume playback"
-                    emitCommandError(detail)
-                    onResult?.invoke(false, detail)
-                }
-            }
-        }
-    }
-
-    fun dismissResumePrompt() {
-        if (isSimulatedMode()) {
-            simulationController.dismissResumePrompt()
-            return
-        }
-        val snapshot = currentStatus()
-        dismissedResumeKey = resumeKeyFor(snapshot)
-        mutateStatus { it.copy(resumeState = null) }
-        withDefaultProfile(false, null) { profile, devId, devName ->
-            mediaRepo.dismissVlcResume(profile, devId, devName)
         }
     }
 
@@ -435,27 +166,27 @@ internal class VlcMediaSessionActions(
         path: String,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        if (!currentStatus().hasActiveMedia) {
+        if (!host.currentStatus.hasActiveMedia) {
             notifyResult(onResult, false, "There is no media playing in VLC.")
             return
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.loadSubtitle(path, onResult)
             return
         }
 
-        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
             val label = VlcStatus.filenameFromPath(path, fallback = "Subtitle")
-            mediaRepo.loadSubtitle(profile, path, devId, devName)
+            host.mediaRepo.loadSubtitle(profile, path, devId, devName)
                 .onSuccess { returnedStatus ->
                     val statusErr = returnedStatus.errorMessage?.takeIf { it.isNotBlank() }
                     if (statusErr != null) {
                         notifyResult(onResult, false, statusErr)
                         return@onSuccess
                     }
-                    updateStatus(
+                    host.updateStatus(
                         returnedStatus.copy(
-                            latencyMs = currentStatus().latencyMs,
+                            latencyMs = host.currentStatus.latencyMs,
                             activeExternalSubtitle = returnedStatus.activeExternalSubtitle.ifBlank { label }
                         )
                     )
@@ -465,9 +196,9 @@ internal class VlcMediaSessionActions(
                         returnedStatus.subtitleTracks.isEmpty()
                     ) {
                         delay(250L)
-                        val refreshed = mediaRepo.getStatus(profile, devId, devName)
+                        val refreshed = host.mediaRepo.getStatus(profile, devId, devName)
                         if (refreshed.isConnected && refreshed.errorMessage.isNullOrBlank()) {
-                            updateStatus(
+                            host.updateStatus(
                                 refreshed.copy(
                                     activeExternalSubtitle = refreshed.activeExternalSubtitle.ifBlank { label }
                                 )
@@ -487,26 +218,26 @@ internal class VlcMediaSessionActions(
         graceSeconds: Int = 30,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val profileSnapshot = getActiveProfile()
-        if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
+        val profileSnapshot = host.activeProfile
+        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
             notifyResult(onResult, false, "Admin role required to schedule PC power actions.")
             return
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.armEndAction(action, mode, graceSeconds, onResult)
             return
         }
 
-        withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
-            mediaRepo.setVlcEndAction(profile, action, mode, graceSeconds, devId, devName)
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.mediaRepo.setVlcEndAction(profile, action, mode, graceSeconds, devId, devName)
                 .onSuccess { newEndState ->
-                    mutateStatus { it.copy(endAction = newEndState) }
-                    syncEndActionNotification(newEndState)
+                    host.mutateStatus { it.copy(endAction = newEndState) }
+                    host.syncEndActionNotification(newEndState)
                     onResult?.invoke(true, "${action.title} armed (${mode.label})")
                 }
                 .onFailure { err ->
                     val detail = err.message ?: "Failed to arm VLC finish action"
-                    emitCommandError(detail)
+                    host.emitCommandError(detail)
                     onResult?.invoke(false, detail)
                 }
         }
@@ -517,31 +248,31 @@ internal class VlcMediaSessionActions(
     }
 
     suspend fun cancelEndActionAndAwait(): Result<String> {
-        val profileSnapshot = getActiveProfile()
-        if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
+        val profileSnapshot = host.activeProfile
+        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
             return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             var simResult: Result<String> = Result.success("VLC finish action cancelled [Simulated]")
             simulationController.cancelEndAction(null) { ok, msg ->
                 simResult = if (ok) Result.success(msg) else Result.failure(IllegalStateException(msg))
             }
             return simResult
         }
-        val profile = resolveDefaultProfile() ?: run {
+        val profile = host.resolveDefaultProfile() ?: run {
             val cleared = VlcEndActionState()
-            mutateStatus { it.copy(endAction = cleared) }
-            syncEndActionNotification(cleared)
+            host.mutateStatus { it.copy(endAction = cleared) }
+            host.syncEndActionNotification(cleared)
             return Result.failure(IllegalStateException("No PC profile selected."))
         }
         if (profile.isGuest) {
             return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
         }
-        val (devId, devName) = ensureDeviceIdentity()
-        return mediaRepo.cancelVlcEndAction(profile, devId, devName)
+        val (devId, devName) = host.ensureDeviceIdentity()
+        return host.mediaRepo.cancelVlcEndAction(profile, devId, devName)
             .onSuccess { cancelled ->
-                mutateStatus { it.copy(endAction = cancelled) }
-                syncEndActionNotification(cancelled)
+                host.mutateStatus { it.copy(endAction = cancelled) }
+                host.syncEndActionNotification(cancelled)
             }
             .map { "VLC finish action cancelled" }
     }
@@ -558,8 +289,8 @@ internal class VlcMediaSessionActions(
         clearAll: Boolean = false,
         failureMessage: String
     ) {
-        withDefaultProfile(false, null) { profile, devId, devName ->
-            mediaRepo.removeRecentMedia(
+        host.withDefaultProfile(false, null) { profile, devId, devName ->
+            host.mediaRepo.removeRecentMedia(
                 profile = profile,
                 target = target,
                 mediaType = mediaType,
@@ -567,9 +298,9 @@ internal class VlcMediaSessionActions(
                 deviceId = devId,
                 deviceName = devName
             ).onSuccess { updatedRecent ->
-                mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
+                host.mediaBrowseResult.update { it.copy(recent = updatedRecent.take(4)) }
             }.onFailure { err ->
-                emitCommandError(err.message ?: failureMessage)
+                host.emitCommandError(err.message ?: failureMessage)
             }
         }
     }
@@ -578,24 +309,24 @@ internal class VlcMediaSessionActions(
         onComplete: (() -> Unit)? = null,
         onResult: (Boolean, String) -> Unit
     ) {
-        val profileSnapshot = getActiveProfile()
-        if (!canCancelEndAction() || (!isSimulatedMode() && profileSnapshot?.isGuest == true)) {
+        val profileSnapshot = host.activeProfile
+        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
             onResult(false, "Admin role required to cancel VLC finish actions.")
             onComplete?.invoke()
             return
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             simulationController.cancelEndAction(onComplete, onResult)
             return
         }
 
-        scope.launch {
+        host.scope.launch {
             try {
-                val profile = resolveDefaultProfile()
+                val profile = host.resolveDefaultProfile()
                 if (profile == null) {
                     val cleared = VlcEndActionState()
-                    mutateStatus { it.copy(endAction = cleared) }
-                    syncEndActionNotification(cleared)
+                    host.mutateStatus { it.copy(endAction = cleared) }
+                    host.syncEndActionNotification(cleared)
                     onResult(false, "No PC profile selected.")
                     return@launch
                 }
@@ -603,25 +334,21 @@ internal class VlcMediaSessionActions(
                     onResult(false, "Admin role required to cancel VLC finish actions.")
                     return@launch
                 }
-                val (devId, devName) = ensureDeviceIdentity()
-                mediaRepo.cancelVlcEndAction(profile, devId, devName)
+                val (devId, devName) = host.ensureDeviceIdentity()
+                host.mediaRepo.cancelVlcEndAction(profile, devId, devName)
                     .onSuccess { cancelled ->
-                        mutateStatus { it.copy(endAction = cancelled) }
-                        syncEndActionNotification(cancelled)
+                        host.mutateStatus { it.copy(endAction = cancelled) }
+                        host.syncEndActionNotification(cancelled)
                         onResult(true, "VLC finish action cancelled")
                     }
                     .onFailure { err ->
                         val detail = err.message ?: "Failed to cancel VLC finish action"
-                        emitCommandError(detail)
+                        host.emitCommandError(detail)
                         onResult(false, detail)
                     }
             } finally {
                 onComplete?.invoke()
             }
         }
-    }
-
-    private companion object {
-        const val NEXT_EPISODE_FALLBACK_DEBOUNCE_MS = 350L
     }
 }

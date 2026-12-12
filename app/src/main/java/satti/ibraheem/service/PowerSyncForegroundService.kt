@@ -20,8 +20,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.PowerScheduleRepository
@@ -29,6 +29,7 @@ import satti.ibraheem.data.ScheduledPowerState
 import satti.ibraheem.data.VlcMediaRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.network.TofuCertStore
@@ -117,6 +118,13 @@ class PowerSyncForegroundService : Service() {
         super.onDestroy()
     }
 
+    private data class SyncObservation(
+        val isUiForeground: Boolean,
+        val sched: ScheduledPowerState,
+        val endAction: VlcEndActionState,
+        val isVlcSimulated: Boolean
+    )
+
     private fun startObservingState() {
         observerJob?.cancel()
         observerJob = serviceScope.launch {
@@ -125,40 +133,51 @@ class PowerSyncForegroundService : Service() {
                 powerScheduleRepo.scheduledState,
                 vlcPlaybackRepo.vlcStatus
             ) { isUiForeground, sched, vlc ->
-                Triple(isUiForeground, sched, vlc)
-            }.collectLatest { (isUiForeground, sched, vlc) ->
-                val hasLiveWork = isLiveWorkActive(sched, vlc)
-                if (!hasLiveWork) {
-                    backgroundSyncJob?.cancel()
-                    backgroundSyncJob = null
-                    detachForegroundAndStop()
-                    return@collectLatest
-                }
+                SyncObservation(
+                    isUiForeground = isUiForeground,
+                    sched = sched,
+                    endAction = vlc.endAction,
+                    isVlcSimulated = vlcPlaybackRepo.isSimulatedMode
+                )
+            }
+                .distinctUntilChanged()
+                .collectLatest { (isUiForeground, sched, endAction, isVlcSimulated) ->
+                    val hasPower = sched.secondsRemaining != null && !sched.isSimulated
+                    val hasVlcEnd = endAction.armed && !isVlcSimulated
+                    if (!hasPower && !hasVlcEnd) {
+                        backgroundSyncJob?.cancel()
+                        backgroundSyncJob = null
+                        detachForegroundAndStop()
+                        return@collectLatest
+                    }
 
-                attachForegroundForCurrentState(sched, vlc)
+                    attachForegroundForCurrentState(sched, endAction, isVlcSimulated)
 
-                if (isUiForeground) {
-                    // Foreground UI owns SSE + heartbeat; pause duplicate background sync.
-                    backgroundSyncJob?.cancel()
-                    backgroundSyncJob = null
-                } else if (backgroundSyncJob?.isActive != true) {
-                    backgroundSyncJob = serviceScope.launch(Dispatchers.IO) {
-                        syncRunner.runSyncLoop()
+                    if (isUiForeground) {
+                        // Foreground UI owns SSE + heartbeat; pause duplicate background sync.
+                        backgroundSyncJob?.cancel()
+                        backgroundSyncJob = null
+                    } else if (backgroundSyncJob?.isActive != true) {
+                        backgroundSyncJob = serviceScope.launch(Dispatchers.IO) {
+                            syncRunner.runSyncLoop()
+                        }
                     }
                 }
-            }
         }
     }
 
-    private fun isLiveWorkActive(sched: ScheduledPowerState, vlc: VlcStatus): Boolean {
-        val hasPower = sched.secondsRemaining != null && !sched.isSimulated
-        val hasVlcEnd = vlc.endAction.armed && !vlcPlaybackRepo.isSimulatedMode
-        return hasPower || hasVlcEnd
-    }
+    private fun attachForegroundForCurrentState(
+        sched: ScheduledPowerState,
+        vlc: VlcStatus
+    ): Boolean = attachForegroundForCurrentState(sched, vlc.endAction, vlcPlaybackRepo.isSimulatedMode)
 
-    private fun attachForegroundForCurrentState(sched: ScheduledPowerState, vlc: VlcStatus): Boolean {
+    private fun attachForegroundForCurrentState(
+        sched: ScheduledPowerState,
+        endAction: VlcEndActionState,
+        isVlcSimulated: Boolean
+    ): Boolean {
         val hasPower = sched.secondsRemaining != null && !sched.isSimulated
-        val hasVlcEnd = vlc.endAction.armed && !vlcPlaybackRepo.isSimulatedMode
+        val hasVlcEnd = endAction.armed && !isVlcSimulated
         return when {
             hasPower -> {
                 val secs = sched.secondsRemaining ?: return false
@@ -179,7 +198,7 @@ class PowerSyncForegroundService : Service() {
                 val pcName = vlcPlaybackRepo.activeProfile?.name
                 val notification = PowerScheduleNotificationManager.buildVlcEndActionNotification(
                     context = applicationContext,
-                    endAction = vlc.endAction,
+                    endAction = endAction,
                     pcName = pcName,
                     canCancel = vlcPlaybackRepo.canCancelEndAction
                 )
@@ -216,13 +235,7 @@ class PowerSyncForegroundService : Service() {
 
     private suspend fun resolveTargetProfile(): PcProfile? {
         powerScheduleRepo.scheduledState.value.profile?.let { return it }
-        vlcPlaybackRepo.activeProfile?.let { return it }
-        return try {
-            val dao = AppDatabase.getInstance(applicationContext).pcProfileDao()
-            (dao.getDefaultProfile() ?: dao.getFirstProfile())?.toDomain()
-        } catch (_: Exception) {
-            null
-        }
+        return vlcPlaybackRepo.resolveActiveOrDefaultProfile()
     }
 
     private fun registerNetworkObserver() {

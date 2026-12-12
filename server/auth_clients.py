@@ -246,3 +246,89 @@ def _resolve_device_token_and_id(raw_device_id, token, known_devices, revoked_de
                         matched_did = raw_device_id
                     break
     return is_valid_device_token, matched_did, auto_register_alias, matched_alias_info
+
+
+def resolve_request_device_identity(raw_device_id, raw_device_name, matched_did, known_devices, remote_addr):
+    """Resolve effective device_id and display device_name with active-session and single-IP fallbacks."""
+    device_id = raw_device_id
+    device_name = raw_device_name
+    if not device_id or device_id == "default_device":
+        if matched_did:
+            device_id = matched_did
+            device_name = device_name or known_devices.get(matched_did, {}).get("name", "")
+        else:
+            active_by_ip = runtime_state.find_active_device_by_ip(remote_addr)
+            if active_by_ip:
+                device_id = active_by_ip["device_id"]
+                device_name = device_name or active_by_ip.get("name", "")
+            else:
+                same_ip_paired = [
+                    (did, dinfo)
+                    for did, dinfo in known_devices.items()
+                    if dinfo.get("last_ip") == remote_addr
+                ]
+                if len(same_ip_paired) == 1:
+                    device_id = same_ip_paired[0][0]
+                    device_name = device_name or same_ip_paired[0][1].get("name", "")
+    device_id = device_id or "default_device"
+    if not device_name:
+        device_name = (
+            known_devices[device_id]["name"]
+            if device_id in known_devices and known_devices[device_id].get("name")
+            else (remote_addr or "Unknown")
+        )
+    return device_id, device_name
+
+
+def schedule_persist_client_seen(
+    device_id,
+    device_name,
+    raw_device_name,
+    remote_ip,
+    known_entry,
+    auto_register_alias,
+    matched_alias_info,
+):
+    """Persist client last_seen/IP/name changes when due (synchronously on alias registration, async otherwise)."""
+    now = time.time()
+    need_persist = auto_register_alias
+    if not need_persist and known_entry is not None:
+        prev_seen = float(known_entry.get("last_seen", 0) or 0)
+        has_custom = bool(known_entry.get("custom_name"))
+        new_name = (known_entry.get("name", "") if has_custom else raw_device_name) or known_entry.get("name", "") or device_name
+        if (now - prev_seen) >= 20.0 or known_entry.get("last_ip", "") != remote_ip or new_name != known_entry.get("name", ""):
+            need_persist = True
+
+    if not need_persist:
+        return
+
+    if known_entry is not None:
+        known_entry["last_seen"] = now
+        known_entry["last_ip"] = remote_ip
+        if raw_device_name and not known_entry.get("custom_name"):
+            known_entry["name"] = raw_device_name
+
+    def _persist_client_seen(live_cdata):
+        live_devices = live_cdata.setdefault("devices", {})
+        if device_id in live_cdata.get("revoked_devices", {}):
+            return False
+        if auto_register_alias and device_id not in live_devices and matched_alias_info is not None:
+            alias_copy = dict(matched_alias_info)
+            alias_copy["device_id"] = device_id
+            live_devices[device_id] = alias_copy
+        if device_id in live_devices:
+            target = live_devices[device_id]
+            target["last_seen"] = now
+            target["last_ip"] = remote_ip
+            if not target.get("custom_name"):
+                new_name = raw_device_name or target.get("name", "") or device_name
+                if new_name:
+                    target["name"] = new_name
+            return True
+        return False
+
+    if auto_register_alias:
+        update_clients_data(_persist_client_seen)
+    else:
+        _CLIENT_PERSIST_EXECUTOR.submit(update_clients_data, _persist_client_seen)
+

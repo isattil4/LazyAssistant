@@ -1,5 +1,6 @@
 package satti.ibraheem.model
 
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -22,6 +23,7 @@ enum class VlcRepeatMode {
     }
 }
 
+@Immutable
 data class VlcTrackInfo(
     val id: Int,
     val name: String,
@@ -44,6 +46,7 @@ data class VlcTrackInfo(
     }
 }
 
+@Immutable
 data class VlcPlaylistItem(
     val id: String,
     val name: String,
@@ -68,6 +71,7 @@ enum class VlcEndActionMode(val wireValue: String, val label: String) {
     }
 }
 
+@Immutable
 data class VlcEndActionState(
     val armed: Boolean = false,
     val action: PowerAction? = null,
@@ -77,6 +81,7 @@ data class VlcEndActionState(
     val warning: String? = null
 )
 
+@Immutable
 data class VlcMediaFolder(
     val name: String,
     val path: String
@@ -122,6 +127,7 @@ enum class VlcMediaKind(val wireValue: String) {
     }
 }
 
+@Immutable
 data class VlcResumeState(
     val filename: String = "",
     val title: String = "",
@@ -135,6 +141,7 @@ data class VlcResumeState(
         get() = VlcStatus.formatTimestampHms(timeSeconds)
 }
 
+@Immutable
 data class VlcNextEpisodeInfo(
     val name: String = "",
     val path: String = "",
@@ -143,6 +150,7 @@ data class VlcNextEpisodeInfo(
     val isFinished: Boolean = false
 )
 
+@Immutable
 data class VlcMediaEntry(
     val name: String,
     val path: String,
@@ -160,6 +168,7 @@ data class VlcMediaEntry(
         get() = if (resumeTimeSeconds >= 10L) VlcStatus.formatTimestampHms(resumeTimeSeconds) else ""
 }
 
+@Immutable
 data class VlcRecentMediaItem(
     val target: String,
     val name: String,
@@ -172,6 +181,7 @@ data class VlcRecentMediaItem(
         get() = if (resumeTimeSeconds >= 10L) VlcStatus.formatTimestampHms(resumeTimeSeconds) else ""
 }
 
+@Immutable
 data class VlcMediaBrowseResult(
     val currentFolder: String? = null,
     val rootFolder: String? = null,
@@ -191,6 +201,7 @@ data class VlcLaunchResult(
     val error: String? = null
 )
 
+@Immutable
 data class VlcStatus(
     val isConnected: Boolean = false,
     val latencyMs: Long? = null,

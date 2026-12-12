@@ -379,10 +379,10 @@ def _execute_vlc_delay_ms(cmd_type, req_params, vlc_port, vlc_pass):
     return data, code
 
 
-def _with_pooled_vlc_conn(vlc_port, vlc_pass, fn):
-    """Borrow one pooled VLC HTTP connection across multiple sequential commands, recovering once on 502."""
+def _with_vlc_conn(vlc_port, vlc_pass, fn, pooled=True):
+    """Run fn(send_req) over a single VLC HTTP connection (pooled or dedicated), recovering once on 502."""
     port_int = int(vlc_port)
-    conn = _borrow_vlc_conn(port_int)
+    conn = _borrow_vlc_conn(port_int) if pooled else http.client.HTTPConnection("127.0.0.1", port_int, timeout=3.5)
     failed = False
 
     def send_with_reconnect(params=None):
@@ -404,10 +404,15 @@ def _with_pooled_vlc_conn(vlc_port, vlc_pass, fn):
         failed = True
         raise
     finally:
-        if failed:
+        if failed or not pooled:
             _close_quiet(conn)
         else:
             _return_vlc_conn(port_int, conn)
+
+
+def _with_pooled_vlc_conn(vlc_port, vlc_pass, fn):
+    """Borrow one pooled VLC HTTP connection across multiple sequential commands, recovering once on 502."""
+    return _with_vlc_conn(vlc_port, vlc_pass, fn, pooled=True)
 
 
 def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
@@ -416,23 +421,8 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
     except Exception:
         target = 100
 
-    conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=3.5)
-
-    def send_with_reconnect(params):
-        nonlocal conn
-        data_res, status_code = _fetch_vlc_http(
-            "status.json", params=params, vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn
-        )
-        if status_code == 502:
-            _close_quiet(conn)
-            conn = http.client.HTTPConnection("127.0.0.1", int(vlc_port), timeout=3.5)
-            data_res, status_code = _fetch_vlc_http(
-                "status.json", params=params, vlc_port=vlc_port, vlc_pass=vlc_pass, conn=conn
-            )
-        return data_res, status_code
-
-    try:
-        data, code = send_with_reconnect({"command": "key", "val": "subtitle-text-scale-normal"})
+    def _run(send_req):
+        data, code = send_req({"command": "key", "val": "subtitle-text-scale-normal"})
         if code >= 400:
             return data, code
 
@@ -441,11 +431,12 @@ def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
             step_key = "subtitle-text-scale-up" if steps > 0 else "subtitle-text-scale-down"
             for _ in range(min(40, abs(steps))):
                 time.sleep(0.02)
-                data, code = send_with_reconnect({"command": "key", "val": step_key})
+                data, code = send_req({"command": "key", "val": step_key})
                 if code >= 400:
                     break
-    finally:
-        _close_quiet(conn)
+        return data, code
+
+    data, code = _with_vlc_conn(vlc_port, vlc_pass, _run, pooled=False)
 
     with _vlc_runtime_lock:
         _get_vlc_runtime_entry(vlc_port)["sub_text_scale"] = target

@@ -1,45 +1,17 @@
 package satti.ibraheem.data
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import satti.ibraheem.model.PcProfile
-import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcRepeatMode
 import satti.ibraheem.model.VlcStatus
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 internal class VlcTrackToolsActions(
-    private val scope: CoroutineScope,
-    private val mediaRepo: VlcMediaRepository,
-    private val statusFlow: MutableStateFlow<VlcStatus>,
-    private val isSimulatedMode: () -> Boolean,
-    private val isStreamActive: () -> Boolean,
-    private val resolveDefaultProfile: suspend () -> PcProfile?,
-    private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
-    private val reportMissingProfile: (String) -> Unit,
-    private val reportVlcCommandFailure: (String, PcProfile, Throwable) -> Unit,
-    private val updateStatus: (VlcStatus) -> Unit,
-    private val syncEndActionNotification: (VlcEndActionState) -> Unit,
-    private val dispatchVlcCommand: (
-        command: String,
-        params: Map<String, String>,
-        forceApplyStatus: Boolean,
-        afterSend: (suspend (PcProfile) -> Unit)?
-    ) -> Unit,
-    private val refreshStatusAfterCommand: suspend (
-        profile: PcProfile,
-        delayMs: Long,
-        refreshPlaylist: Boolean,
-        onlyIfNoError: Boolean
-    ) -> Unit,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val host: VlcSessionHost
 ) {
     private data class QueuedCommandBatch(
         val seq: Long,
@@ -65,17 +37,17 @@ internal class VlcTrackToolsActions(
     private var subtitleScaleDebounceJob: Job? = null
 
     init {
-        scope.launch {
+        host.scope.launch {
             for (batch in playbackModeChannel) {
                 executePlaybackModeBatch(batch)
             }
         }
-        scope.launch {
+        host.scope.launch {
             for (op in subtitleScaleChannel) {
                 executeSubtitleScaleOp(op)
             }
         }
-        scope.launch {
+        host.scope.launch {
             for (op in videoToolsChannel) {
                 executeVideoToolOp(op)
             }
@@ -103,7 +75,7 @@ internal class VlcTrackToolsActions(
 
     fun shouldKeepPendingVideoTools(incoming: VlcStatus): Boolean {
         if (!incoming.isConnected) return false
-        if (pendingVideoToolsOps.get() > 0 || clockMs() < ignoreIncomingVideoToolsUntilMs) {
+        if (pendingVideoToolsOps.get() > 0 || host.clockMs() < ignoreIncomingVideoToolsUntilMs) {
             return true
         }
         ignoreIncomingVideoToolsUntilMs = 0L
@@ -112,7 +84,7 @@ internal class VlcTrackToolsActions(
 
     fun shouldKeepPendingPlaybackModes(incoming: VlcStatus): Boolean {
         if (!incoming.isConnected) return false
-        if (pendingPlaybackModeOps.get() > 0 || clockMs() < ignoreIncomingPlaybackModesUntilMs) {
+        if (pendingPlaybackModeOps.get() > 0 || host.clockMs() < ignoreIncomingPlaybackModesUntilMs) {
             return true
         }
         ignoreIncomingPlaybackModesUntilMs = 0L
@@ -124,7 +96,7 @@ internal class VlcTrackToolsActions(
         if (subtitleScaleDebounceJob?.isActive == true ||
             pendingSubtitleStepCount.get() > 0 ||
             pendingSubtitleScaleOps.get() > 0 ||
-            clockMs() < ignoreIncomingSubtitleScaleUntilMs
+            host.clockMs() < ignoreIncomingSubtitleScaleUntilMs
         ) {
             return true
         }
@@ -137,6 +109,13 @@ internal class VlcTrackToolsActions(
         ignoreIncomingVideoToolsUntilMs = 0L
         ignoreIncomingSubtitleScaleUntilMs = 0L
         cancelPendingSubtitleDebounce()
+    }
+
+    fun close() {
+        resetPendingStates()
+        playbackModeChannel.close()
+        subtitleScaleChannel.close()
+        videoToolsChannel.close()
     }
 
     private fun cancelPendingSubtitleDebounce() {
@@ -186,22 +165,22 @@ internal class VlcTrackToolsActions(
     }
 
     fun setAudioTrack(trackId: Int) {
-        statusFlow.update { current ->
+        host.mutateStatus { current ->
             current.copy(
                 currentAudioTrackId = trackId,
                 hasReportedAudioTrack = true,
                 audioTracks = current.audioTracks.map { it.copy(isSelected = it.id == trackId) }
             )
         }
-        if (isSimulatedMode()) return
+        if (host.isSimulatedMode) return
 
-        dispatchVlcCommand("audio_track", mapOf("val" to trackId.toString()), true) { profile ->
-            refreshStatusAfterCommand(profile, 150L, false, true)
+        host.dispatchVlcCommand("audio_track", mapOf("val" to trackId.toString()), true) { profile ->
+            host.refreshStatusAfterCommand(profile, 150L, false, true)
         }
     }
 
     fun setSubtitleTrack(trackId: Int) {
-        statusFlow.update { current ->
+        host.mutateStatus { current ->
             val selectedTrack = if (trackId == -1) null else {
                 current.subtitleTracks.firstOrNull { it.id == trackId }
             }
@@ -214,42 +193,42 @@ internal class VlcTrackToolsActions(
                 subtitleTracks = current.subtitleTracks.map { it.copy(isSelected = it.id == trackId) }
             )
         }
-        if (isSimulatedMode()) return
+        if (host.isSimulatedMode) return
 
-        dispatchVlcCommand("subtitle_track", mapOf("val" to trackId.toString()), true) { profile ->
-            refreshStatusAfterCommand(profile, 150L, false, true)
+        host.dispatchVlcCommand("subtitle_track", mapOf("val" to trackId.toString()), true) { profile ->
+            host.refreshStatusAfterCommand(profile, 150L, false, true)
         }
     }
 
     fun setSubtitleScale(scalePercent: Int) {
         val clamped = scalePercent.coerceIn(10, 500)
         cancelPendingSubtitleDebounce()
-        statusFlow.update {
+        host.mutateStatus {
             it.copy(subtitleScalePercent = clamped, hasReportedSubtitleScale = true)
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             ignoreIncomingSubtitleScaleUntilMs = 0L
             return
         }
-        ignoreIncomingSubtitleScaleUntilMs = clockMs() + SHORT_SETTLE_COOLDOWN_MS
+        ignoreIncomingSubtitleScaleUntilMs = host.clockMs() + SHORT_SETTLE_COOLDOWN_MS
         enqueueSubtitleScaleCommand("subtitle_scale", mapOf("val" to clamped.toString()))
     }
 
     fun stepSubtitleScale(deltaPercent: Int) {
-        val next = (statusFlow.value.subtitleScalePercent + deltaPercent).coerceIn(10, 500)
-        statusFlow.update {
+        val next = (host.currentStatus.subtitleScalePercent + deltaPercent).coerceIn(10, 500)
+        host.mutateStatus {
             it.copy(subtitleScalePercent = next, hasReportedSubtitleScale = true)
         }
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             cancelPendingSubtitleDebounce()
             ignoreIncomingSubtitleScaleUntilMs = 0L
             return
         }
-        ignoreIncomingSubtitleScaleUntilMs = clockMs() + SUBTITLE_SCALE_DEBOUNCE_MS + SHORT_SETTLE_COOLDOWN_MS
+        ignoreIncomingSubtitleScaleUntilMs = host.clockMs() + SUBTITLE_SCALE_DEBOUNCE_MS + SHORT_SETTLE_COOLDOWN_MS
         pendingSubtitleStepCount.incrementAndGet()
         pendingSubtitleLastDelta = deltaPercent
         subtitleScaleDebounceJob?.cancel()
-        subtitleScaleDebounceJob = scope.launch {
+        subtitleScaleDebounceJob = host.scope.launch {
             delay(SUBTITLE_SCALE_DEBOUNCE_MS)
             val steps = pendingSubtitleStepCount.getAndSet(0)
             if (steps <= 0) return@launch
@@ -261,7 +240,7 @@ internal class VlcTrackToolsActions(
                 }
                 enqueueSubtitleScaleCommand("key", mapOf("val" to hotkey))
             } else {
-                val targetScale = statusFlow.value.subtitleScalePercent.coerceIn(10, 500)
+                val targetScale = host.currentStatus.subtitleScalePercent.coerceIn(10, 500)
                 enqueueSubtitleScaleCommand("subtitle_scale", mapOf("val" to targetScale.toString()))
             }
         }
@@ -269,39 +248,39 @@ internal class VlcTrackToolsActions(
 
     fun resetSubtitleScale() {
         cancelPendingSubtitleDebounce()
-        statusFlow.update { it.copy(subtitleScalePercent = 100, hasReportedSubtitleScale = true) }
-        if (isSimulatedMode()) {
+        host.mutateStatus { it.copy(subtitleScalePercent = 100, hasReportedSubtitleScale = true) }
+        if (host.isSimulatedMode) {
             ignoreIncomingSubtitleScaleUntilMs = 0L
             return
         }
-        ignoreIncomingSubtitleScaleUntilMs = clockMs() + SHORT_SETTLE_COOLDOWN_MS
+        ignoreIncomingSubtitleScaleUntilMs = host.clockMs() + SHORT_SETTLE_COOLDOWN_MS
         enqueueSubtitleScaleCommand("key", mapOf("val" to "subtitle-text-scale-normal"))
     }
 
     fun setAspectRatio(ratio: String) {
         val normalized = VlcStatus.normalizeAspectRatio(ratio)
-        statusFlow.update { it.copy(aspectRatio = normalized) }
+        host.mutateStatus { it.copy(aspectRatio = normalized) }
         dispatchVideoToolCommand(command = "aspectratio", params = mapOf("val" to normalized))
     }
 
     fun cycleAspectRatio() {
         val currIdx = ASPECT_PRESETS.indexOfFirst {
-            it.equals(statusFlow.value.aspectRatio, ignoreCase = true)
+            it.equals(host.currentStatus.aspectRatio, ignoreCase = true)
         }
         setAspectRatio(ASPECT_PRESETS[(currIdx + 1) % ASPECT_PRESETS.size])
     }
 
     fun cycleCrop() {
         val currIdx = CROP_LABELS.indexOfFirst {
-            it.equals(statusFlow.value.cropRatio, ignoreCase = true)
+            it.equals(host.currentStatus.cropRatio, ignoreCase = true)
         }
         val next = CROP_LABELS[(currIdx + 1) % CROP_LABELS.size]
-        statusFlow.update { it.copy(cropRatio = next) }
+        host.mutateStatus { it.copy(cropRatio = next) }
         dispatchVideoToolCommand(command = "key", params = mapOf("val" to "crop"))
     }
 
     fun resetCrop() {
-        statusFlow.update { it.copy(cropRatio = "Default") }
+        host.mutateStatus { it.copy(cropRatio = "Default") }
         dispatchVideoToolCommand(command = "crop_reset", params = emptyMap())
     }
 
@@ -309,12 +288,12 @@ internal class VlcTrackToolsActions(
         commandsProvider: (VlcStatus) -> List<Pair<String, Map<String, String>>>,
         transform: (VlcStatus) -> VlcStatus
     ) {
-        if (!isSimulatedMode()) {
-            ignoreIncomingPlaybackModesUntilMs = clockMs() + PLAYBACK_MODE_SETTLE_COOLDOWN_MS
+        if (!host.isSimulatedMode) {
+            ignoreIncomingPlaybackModesUntilMs = host.clockMs() + PLAYBACK_MODE_SETTLE_COOLDOWN_MS
         }
         var commandsToSend: List<Pair<String, Map<String, String>>> = emptyList()
         var latestEndAction: VlcEndActionState? = null
-        statusFlow.update { current ->
+        host.mutateStatus { current ->
             commandsToSend = commandsProvider(current)
             val updated = transform(current)
             val endAction = updated.endAction
@@ -329,12 +308,12 @@ internal class VlcTrackToolsActions(
                 updated
             }
         }
-        latestEndAction?.let(syncEndActionNotification)
+        latestEndAction?.let(host::syncEndActionNotification)
         dispatchPlaybackModeCommands(commandsToSend)
     }
 
     private fun dispatchPlaybackModeCommands(commands: List<Pair<String, Map<String, String>>>) {
-        if (isSimulatedMode() || commands.isEmpty()) {
+        if (host.isSimulatedMode || commands.isEmpty()) {
             ignoreIncomingPlaybackModesUntilMs = 0L
             return
         }
@@ -347,20 +326,20 @@ internal class VlcTrackToolsActions(
         var latestFinalStatus: VlcStatus? = null
         var failed = false
         try {
-            val profile = resolveDefaultProfile()
+            val profile = host.resolveDefaultProfile()
             if (profile == null) {
                 failed = true
-                reportMissingProfile(batch.commands.first().first)
+                host.reportMissingProfile(batch.commands.first().first)
                 return
             }
-            val (devId, devName) = ensureDeviceIdentity()
+            val (devId, devName) = host.ensureDeviceIdentity()
             for ((index, entry) in batch.commands.withIndex()) {
                 val (cmd, params) = entry
-                val result = mediaRepo.sendCommand(profile, cmd, params, devId, devName)
+                val result = host.mediaRepo.sendCommand(profile, cmd, params, devId, devName)
                 val err = result.exceptionOrNull()
                 if (err != null) {
                     failed = true
-                    reportVlcCommandFailure(cmd, profile, err)
+                    host.reportVlcCommandFailure(cmd, profile, err)
                     return
                 }
                 if (index == batch.commands.lastIndex) {
@@ -373,16 +352,16 @@ internal class VlcTrackToolsActions(
                 ignoreIncomingPlaybackModesUntilMs = if (failed) {
                     0L
                 } else {
-                    clockMs() + PLAYBACK_MODE_SETTLE_COOLDOWN_MS
+                    host.clockMs() + PLAYBACK_MODE_SETTLE_COOLDOWN_MS
                 }
             }
             val remaining = pendingPlaybackModeOps.decrementAndGet().coerceAtLeast(0)
             if (remaining == 0 && isLatest) {
                 latestFinalStatus?.let { returned ->
                     if (returned.errorMessage.isNullOrBlank() &&
-                        (!isStreamActive() || !statusFlow.value.isConnected)
+                        (!host.isStreamActive || !host.currentStatus.isConnected)
                     ) {
-                        updateStatus(returned.copy(latencyMs = statusFlow.value.latencyMs))
+                        host.updateStatus(returned.copy(latencyMs = host.currentStatus.latencyMs))
                     }
                 }
             }
@@ -403,11 +382,11 @@ internal class VlcTrackToolsActions(
     )
 
     private fun dispatchVideoToolCommand(command: String, params: Map<String, String>) {
-        if (isSimulatedMode()) {
+        if (host.isSimulatedMode) {
             ignoreIncomingVideoToolsUntilMs = 0L
             return
         }
-        ignoreIncomingVideoToolsUntilMs = clockMs() + SHORT_SETTLE_COOLDOWN_MS
+        ignoreIncomingVideoToolsUntilMs = host.clockMs() + SHORT_SETTLE_COOLDOWN_MS
         val mySeq = videoToolsSeq.incrementAndGet()
         pendingVideoToolsOps.incrementAndGet()
         videoToolsChannel.trySend(QueuedSingleCommand(mySeq, command, params))
@@ -429,31 +408,31 @@ internal class VlcTrackToolsActions(
         var failed = false
         var returnedStatus: VlcStatus? = null
         try {
-            val profile = resolveDefaultProfile()
+            val profile = host.resolveDefaultProfile()
             if (profile == null) {
                 failed = true
-                reportMissingProfile(op.command)
+                host.reportMissingProfile(op.command)
                 return
             }
-            val (devId, devName) = ensureDeviceIdentity()
-            mediaRepo.sendCommand(profile, op.command, op.params, devId, devName)
+            val (devId, devName) = host.ensureDeviceIdentity()
+            host.mediaRepo.sendCommand(profile, op.command, op.params, devId, devName)
                 .onSuccess { returnedStatus = it }
                 .onFailure { err ->
                     failed = true
-                    reportVlcCommandFailure(op.command, profile, err)
+                    host.reportVlcCommandFailure(op.command, profile, err)
                 }
         } finally {
             val isLatest = seqCounter.get() == op.seq
             if (isLatest) {
-                setCooldown(if (failed) 0L else clockMs() + SHORT_SETTLE_COOLDOWN_MS)
+                setCooldown(if (failed) 0L else host.clockMs() + SHORT_SETTLE_COOLDOWN_MS)
             }
             val remaining = pendingCounter.decrementAndGet().coerceAtLeast(0)
             if (remaining == 0 && isLatest) {
                 returnedStatus?.let { returned ->
                     if (returned.errorMessage.isNullOrBlank() &&
-                        (!isStreamActive() || !statusFlow.value.isConnected)
+                        (!host.isStreamActive || !host.currentStatus.isConnected)
                     ) {
-                        updateStatus(returned.copy(latencyMs = statusFlow.value.latencyMs))
+                        host.updateStatus(returned.copy(latencyMs = host.currentStatus.latencyMs))
                     }
                 }
             }

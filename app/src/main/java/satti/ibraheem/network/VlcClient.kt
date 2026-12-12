@@ -1,8 +1,6 @@
 package satti.ibraheem.network
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.json.JSONObject
@@ -29,63 +27,58 @@ class VlcClient(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): VlcStatus = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/vlc/status",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName,
-            badGatewayMessage = VLC_OFFLINE_MESSAGE
-        ) { response, elapsed ->
-            val body = response.body?.string()
-            if (!body.isNullOrBlank()) {
-                VlcJsonParser.parseVlcStatusJson(body, elapsed)
-            } else {
-                VlcStatus(isConnected = true, latencyMs = elapsed)
-            }
-        }.fold(
-            onSuccess = { it },
-            onFailure = { err ->
-                var instanceCount = 0
-                var instanceWarning: String? = null
-                var reportedPort: Int? = null
-                var endActionState = VlcEndActionState()
-                var vlcInstalled = true
-                if (err is CompanionHttpHelper.HttpResponseException && !err.rawBody.isNullOrBlank()) {
-                    try {
-                        val errJson = JSONObject(err.rawBody)
-                        instanceCount = errJson.optInt("vlc_instance_count", 0).coerceAtLeast(0)
-                        instanceWarning = errJson.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
-                        reportedPort = errJson.optInt("vlc_port", 0).takeIf { it > 0 }
-                        endActionState = VlcJsonParser.parseEndActionState(errJson.optJSONObject("end_action"))
-                        if (errJson.has("vlc_installed")) {
-                            vlcInstalled = errJson.optBoolean("vlc_installed", true)
-                        }
-                    } catch (_: Exception) {
+    ): VlcStatus = CompanionHttpHelper.executeProfileGet(
+        client = client,
+        profile = profile,
+        path = "/vlc/status",
+        deviceId = deviceId,
+        deviceName = deviceName,
+        badGatewayMessage = VLC_OFFLINE_MESSAGE
+    ) { response, elapsed ->
+        val body = response.body?.string()
+        if (!body.isNullOrBlank()) {
+            VlcJsonParser.parseVlcStatusJson(body, elapsed)
+        } else {
+            VlcStatus(isConnected = true, latencyMs = elapsed)
+        }
+    }.fold(
+        onSuccess = { it },
+        onFailure = { err ->
+            var instanceCount = 0
+            var instanceWarning: String? = null
+            var reportedPort: Int? = null
+            var endActionState = VlcEndActionState()
+            var vlcInstalled = true
+            if (err is CompanionHttpHelper.HttpResponseException && !err.rawBody.isNullOrBlank()) {
+                try {
+                    val errJson = JSONObject(err.rawBody)
+                    instanceCount = errJson.optInt("vlc_instance_count", 0).coerceAtLeast(0)
+                    instanceWarning = errJson.optString("vlc_instance_warning", "").takeIf { it.isNotBlank() }
+                    reportedPort = errJson.optInt("vlc_port", 0).takeIf { it > 0 }
+                    endActionState = VlcJsonParser.parseEndActionState(errJson.optJSONObject("end_action"))
+                    if (errJson.has("vlc_installed")) {
+                        vlcInstalled = errJson.optBoolean("vlc_installed", true)
                     }
+                } catch (_: Exception) {
                 }
-                val message = when (err) {
-                    is CompanionHttpHelper.ConnectionRequestException ->
-                        "Cannot reach Lazy Assistant at ${profile.host}:${profile.agentPort} (${err.message})"
-                    else -> instanceWarning ?: err.message ?: VLC_OFFLINE_MESSAGE
-                }
-                VlcStatus(
-                    isConnected = false,
-                    latencyMs = null,
-                    endAction = endActionState,
-                    vlcInstalled = vlcInstalled,
-                    vlcInstanceCount = instanceCount,
-                    vlcInstanceWarning = instanceWarning,
-                    vlcPort = reportedPort,
-                    errorMessage = message
-                )
             }
-        )
-    }
+            val message = when (err) {
+                is CompanionHttpHelper.ConnectionRequestException ->
+                    "Cannot reach Lazy Assistant at ${profile.host}:${profile.agentPort} (${err.message})"
+                else -> instanceWarning ?: err.message ?: VLC_OFFLINE_MESSAGE
+            }
+            VlcStatus(
+                isConnected = false,
+                latencyMs = null,
+                endAction = endActionState,
+                vlcInstalled = vlcInstalled,
+                vlcInstanceCount = instanceCount,
+                vlcInstanceWarning = instanceWarning,
+                vlcPort = reportedPort,
+                errorMessage = message
+            )
+        }
+    )
 
     suspend fun sendCommand(
         profile: PcProfile,
@@ -93,51 +86,36 @@ class VlcClient(
         params: Map<String, String> = emptyMap(),
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+    ): Result<VlcStatus> {
         val queryMap = linkedMapOf("command" to command).apply { putAll(params) }
-        CompanionHttpHelper.executeGet(
+        return CompanionHttpHelper.executeProfileGet(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/command",
             queryParams = queryMap,
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName,
             badGatewayMessage = VLC_OFFLINE_MESSAGE
-        ) { response, _ ->
-            val body = response.body?.string()
-            if (!body.isNullOrBlank()) {
-                VlcJsonParser.parseVlcStatusJson(body)
-            } else {
-                VlcStatus(isConnected = true)
-            }
-        }
+        ) { response, _ -> parseStatusResponse(response) }
     }
 
     suspend fun getPlaylist(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<List<VlcPlaylistItem>> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/vlc/playlist",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName,
-            badGatewayMessage = VLC_OFFLINE_MESSAGE
-        ) { response, _ ->
-            val body = response.body?.string()
-            if (!body.isNullOrBlank()) {
-                VlcJsonParser.parsePlaylistJson(body)
-            } else {
-                emptyList()
-            }
+    ): Result<List<VlcPlaylistItem>> = CompanionHttpHelper.executeProfileGet(
+        client = client,
+        profile = profile,
+        path = "/vlc/playlist",
+        deviceId = deviceId,
+        deviceName = deviceName,
+        badGatewayMessage = VLC_OFFLINE_MESSAGE
+    ) { response, _ ->
+        val body = response.body?.string()
+        if (!body.isNullOrBlank()) {
+            VlcJsonParser.parsePlaylistJson(body)
+        } else {
+            emptyList()
         }
     }
 
@@ -168,13 +146,13 @@ class VlcClient(
         graceSeconds: Int = 30,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcEndActionState> = withContext(Dispatchers.IO) {
+    ): Result<VlcEndActionState> {
         val wireAction = when (action) {
             PowerAction.SLEEP -> "sleep"
             PowerAction.SHUTDOWN -> "shutdown"
             PowerAction.HIBERNATE -> "hibernate"
             PowerAction.LOCK -> "lock"
-            else -> return@withContext Result.failure(
+            else -> return Result.failure(
                 IllegalArgumentException("${action.title} is not supported for VLC finish timer")
             )
         }
@@ -183,63 +161,42 @@ class VlcClient(
             .put("mode", mode.wireValue)
             .put("grace_seconds", graceSeconds.coerceIn(0, 120))
             .toString()
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/end-action",
             jsonBody = payload,
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
-        ) { response ->
-            val raw = response.body?.string().orEmpty()
-            val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
-            VlcJsonParser.parseEndActionState(root.optJSONObject("end_action") ?: root)
-        }
+        ) { response -> parseEndActionResponse(response) }
     }
 
     suspend fun cancelVlcEndAction(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcEndActionState> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/vlc/end-action/cancel",
-            jsonBody = "{}",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        ) { response ->
-            val raw = response.body?.string().orEmpty()
-            val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
-            VlcJsonParser.parseEndActionState(root.optJSONObject("end_action") ?: root)
-        }
-    }
+    ): Result<VlcEndActionState> = CompanionHttpHelper.executeProfilePost(
+        client = client,
+        profile = profile,
+        path = "/vlc/end-action/cancel",
+        jsonBody = "{}",
+        deviceId = deviceId,
+        deviceName = deviceName
+    ) { response -> parseEndActionResponse(response) }
 
     suspend fun launchVlc(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcLaunchResult> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/vlc/launch",
-            jsonBody = "{}",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        ) { response ->
-            VlcJsonParser.parseLaunchResult(response.body?.string().orEmpty())
-        }
+    ): Result<VlcLaunchResult> = CompanionHttpHelper.executeProfilePost(
+        client = client,
+        profile = profile,
+        path = "/vlc/launch",
+        jsonBody = "{}",
+        deviceId = deviceId,
+        deviceName = deviceName
+    ) { response ->
+        VlcJsonParser.parseLaunchResult(response.body?.string().orEmpty())
     }
 
     suspend fun browseMedia(
@@ -247,16 +204,13 @@ class VlcClient(
         folder: String? = null,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcMediaBrowseResult> = withContext(Dispatchers.IO) {
+    ): Result<VlcMediaBrowseResult> {
         val query = if (!folder.isNullOrBlank()) mapOf("folder" to folder) else emptyMap()
-        CompanionHttpHelper.executeGet(
+        return CompanionHttpHelper.executeProfileGet(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/media/browse",
             queryParams = query,
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { response, _ ->
@@ -272,7 +226,7 @@ class VlcClient(
         clearAll: Boolean = false,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<List<VlcRecentMediaItem>> = withContext(Dispatchers.IO) {
+    ): Result<List<VlcRecentMediaItem>> {
         val payload = JSONObject().put("clear_all", clearAll)
         if (!target.isNullOrBlank()) {
             payload.put("target", target)
@@ -280,14 +234,11 @@ class VlcClient(
         if (!mediaType.isNullOrBlank()) {
             payload.put("media_type", mediaType)
         }
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/media/recent/remove",
             jsonBody = payload.toString(),
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { response ->
@@ -304,7 +255,7 @@ class VlcClient(
         enqueue: Boolean = false,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+    ): Result<VlcStatus> {
         val payload = JSONObject().put("enqueue", enqueue)
         if (!path.isNullOrBlank()) {
             payload.put("path", path)
@@ -312,14 +263,11 @@ class VlcClient(
         if (!url.isNullOrBlank()) {
             payload.put("url", url)
         }
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/open",
             jsonBody = payload.toString(),
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { response -> parseStatusResponse(response) }
@@ -330,16 +278,13 @@ class VlcClient(
         path: String,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+    ): Result<VlcStatus> {
         val payload = JSONObject().put("path", path)
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/subtitle/load",
             jsonBody = payload.toString(),
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { response -> parseStatusResponse(response) }
@@ -352,7 +297,7 @@ class VlcClient(
         subtitleTrackId: Int? = null,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<VlcStatus> = withContext(Dispatchers.IO) {
+    ): Result<VlcStatus> {
         val payload = JSONObject().put("time_seconds", timeSeconds.coerceAtLeast(0L))
         if (audioTrackId != null) {
             payload.put("audio_track_id", audioTrackId)
@@ -360,14 +305,11 @@ class VlcClient(
         if (subtitleTrackId != null) {
             payload.put("subtitle_track_id", subtitleTrackId)
         }
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/vlc/resume",
             jsonBody = payload.toString(),
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { response -> parseStatusResponse(response) }
@@ -377,18 +319,19 @@ class VlcClient(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/vlc/resume/dismiss",
-            jsonBody = "{}",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        ) { }
+    ): Result<Unit> = CompanionHttpHelper.executeProfilePost(
+        client = client,
+        profile = profile,
+        path = "/vlc/resume/dismiss",
+        jsonBody = "{}",
+        deviceId = deviceId,
+        deviceName = deviceName
+    ) { }
+
+    private fun parseEndActionResponse(response: Response): VlcEndActionState {
+        val raw = response.body?.string().orEmpty()
+        val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+        return VlcJsonParser.parseEndActionState(root.optJSONObject("end_action") ?: root)
     }
 
     private fun parseStatusResponse(response: Response): VlcStatus {
