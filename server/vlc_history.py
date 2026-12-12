@@ -19,7 +19,9 @@ from server.vlc_library import (
 )
 
 PLAYABLE_EPISODE_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
-MAX_WATCH_HISTORY_ITEMS = 120
+MAX_WATCH_HISTORY_ITEMS = 500
+MAX_WATCH_HISTORY_FILE_BYTES = 300 * 1024
+_HISTORY_PRUNE_HEADROOM_BYTES = 270 * 1024
 _MIN_TRACKED_DURATION_SECONDS = 30
 _MIN_RESUME_TIME_SECONDS = 10
 _NEAR_START_WINDOW_SECONDS = 45
@@ -49,6 +51,11 @@ _EPISODE_PATTERNS = (
 _LEADING_NUM_RE = re.compile(r"^\d{1,4}(?:[.\s_\-]|$)")
 _PREFIX_CLEAN_RE = re.compile(r"[\s._\-]+")
 _STREAM_KEY_RE = re.compile(r"^stream\s*(\d+)$", re.IGNORECASE)
+_BRACKET_TAGS_RE = re.compile(r"\[[^\]]*\]|\([^\)]*\)")
+_MEDIA_EXTRA_TAGS_RE = re.compile(
+    r"\b(?:1080p|720p|480p|2160p|4k|uhd|bluray|bdrip|brrip|webrip|web-dl|web|dvdrip|hdtv|x264|x265|hevc|h264|aac|ac3|dts|remux|repack|proper)\b",
+    re.IGNORECASE,
+)
 
 _history_lock = threading.RLock()
 _history_cache = None
@@ -66,17 +73,45 @@ _MAX_AUTHORIZED_NEXT_PATHS = 64
 _PERCENT_ENCODED_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 
 
+def _clean_stem_for_comparison(text):
+    if not text:
+        return ""
+    cleaned = _BRACKET_TAGS_RE.sub(" ", str(text))
+    cleaned = _MEDIA_EXTRA_TAGS_RE.sub(" ", cleaned)
+    return _PREFIX_CLEAN_RE.sub(" ", cleaned).strip().lower()
+
+
 def _history_file_path():
     import server.config as cfg
 
     store = getattr(cfg, "config_store", None)
-    settings_file = (getattr(store, "settings_file", "") if store is not None else "") or getattr(cfg, "SETTINGS_FILE", "") or ""
-    base_dir = os.path.dirname(settings_file) if settings_file else getattr(cfg, "USER_DATA_DIR", ".")
-    return os.path.join(base_dir or ".", "vlc_watch_history.json")
+    settings_file = (
+        (getattr(store, "settings_file", "") if store is not None else "")
+        or getattr(cfg, "SETTINGS_FILE", "")
+        or ""
+    )
+    base_dir = os.path.dirname(os.path.abspath(settings_file)) if settings_file else ""
+    if not base_dir or not os.path.isabs(base_dir):
+        user_data = getattr(cfg, "USER_DATA_DIR", "")
+        if user_data:
+            base_dir = os.path.abspath(user_data)
+    if not base_dir:
+        base_dir = cfg.get_user_data_dir()
+
+    try:
+        os.makedirs(base_dir, exist_ok=True)
+    except OSError:
+        base_dir = os.path.join(tempfile.gettempdir(), "LazyAssistant")
+        try:
+            os.makedirs(base_dir, exist_ok=True)
+        except OSError:
+            pass
+
+    return os.path.join(base_dir, "vlc_watch_history.json")
 
 
 def _atomic_write_json(path, payload):
-    directory = os.path.dirname(path) or "."
+    directory = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(directory, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp_hist_", suffix=".json", dir=directory)
     try:
@@ -84,7 +119,22 @@ def _atomic_write_json(path, payload):
             json.dump(payload, fh, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
+        replaced = False
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, path)
+                replaced = True
+                break
+            except (PermissionError, OSError):
+                time.sleep(0.04 * (attempt + 1))
+        if not replaced:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except OSError:
+                pass
     except Exception:
         try:
             if os.path.exists(tmp_path):
@@ -122,6 +172,7 @@ def _load_history_unlocked():
         entries = raw.get("entries") if isinstance(raw, dict) else None
         if not isinstance(entries, dict):
             entries = {}
+        entries = _prune_entries_to_size_limit(entries)
         _history_cache = entries
         _history_cache_path = path
         _history_cache_mtime = mtime
@@ -138,13 +189,7 @@ def _load_history_unlocked():
 def _save_history_unlocked(entries):
     global _history_cache, _history_cache_path, _history_cache_mtime, _history_dirty
     path = _history_file_path()
-    if len(entries) > MAX_WATCH_HISTORY_ITEMS:
-        ordered = sorted(
-            entries.items(),
-            key=lambda kv: float(kv[1].get("updated_at") or 0.0),
-            reverse=True,
-        )[:MAX_WATCH_HISTORY_ITEMS]
-        entries = dict(ordered)
+    entries = _prune_entries_to_size_limit(entries)
     _atomic_write_json(path, {"version": 1, "entries": entries})
     _history_cache = entries
     _history_cache_path = path
@@ -246,13 +291,114 @@ def _names_refer_to_same_media(name_a, name_b):
     stem_b = os.path.splitext(norm_b)[0].strip()
     if stem_a and stem_a == stem_b:
         return True
+    clean_a = _clean_stem_for_comparison(stem_a)
+    clean_b = _clean_stem_for_comparison(stem_b)
+    if clean_a and clean_a == clean_b:
+        return True
     ep_a = _parse_episode_info(norm_a)
     ep_b = _parse_episode_info(norm_b)
     if ep_a and ep_b:
         return _episodes_compatible(ep_a, ep_b)
-    if stem_a and stem_b and min(len(stem_a), len(stem_b)) >= 4:
-        return stem_a in stem_b or stem_b in stem_a
+    if ep_a and clean_b:
+        return bool(ep_a.get("subtitle") and ep_a["subtitle"] == clean_b)
+    if ep_b and clean_a:
+        return bool(ep_b.get("subtitle") and ep_b["subtitle"] == clean_a)
     return False
+
+
+def _is_path_for_media(cand_path, filename, title=""):
+    """Verify that cand_path refers to the same media file as filename/title without cross-media bleed."""
+    if not cand_path or not isinstance(cand_path, str):
+        return False
+    cand_base = _normalize_reported_filename(os.path.basename(cand_path))
+    if not cand_base or cand_base.lower() in _IGNORED_MEDIA_NAMES:
+        return False
+
+    cand_ep = _parse_episode_info(cand_base)
+    targets = []
+    for raw_target in (filename, title):
+        target_clean = _normalize_reported_filename(raw_target)
+        if not target_clean or target_clean.lower() in _IGNORED_MEDIA_NAMES:
+            continue
+        target_ep = _parse_episode_info(target_clean)
+        if cand_ep and target_ep and not _episodes_compatible(cand_ep, target_ep):
+            return False
+        targets.append(target_clean)
+
+    if not targets:
+        return False
+
+    return any(_names_refer_to_same_media(cand_base, t) for t in targets)
+
+
+def _prune_entries_to_size_limit(
+    entries,
+    max_bytes=MAX_WATCH_HISTORY_FILE_BYTES,
+    target_bytes=_HISTORY_PRUNE_HEADROOM_BYTES,
+):
+    """Ensure the watch history dictionary stays strictly within the disk size limit."""
+    if not isinstance(entries, dict) or not entries:
+        return {}
+
+    cleaned = {}
+    for k, rec in entries.items():
+        if not isinstance(rec, dict):
+            continue
+        rec_copy = dict(rec)
+        if rec_copy.get("path"):
+            fn = rec_copy.get("filename", "")
+            ti = rec_copy.get("title", "")
+            if not _is_path_for_media(rec_copy["path"], fn, ti):
+                rec_copy.pop("path", None)
+        cleaned[k] = rec_copy
+
+    if len(cleaned) > MAX_WATCH_HISTORY_ITEMS:
+        ordered = sorted(
+            cleaned.items(),
+            key=lambda kv: float(kv[1].get("updated_at") or 0.0),
+            reverse=True,
+        )[:MAX_WATCH_HISTORY_ITEMS]
+        cleaned = dict(ordered)
+
+    def _estimate_bytes(d):
+        try:
+            return len(json.dumps({"version": 1, "entries": d}, indent=2).encode("utf-8"))
+        except Exception:
+            return 0
+
+    cur_bytes = _estimate_bytes(cleaned)
+    if cur_bytes <= max_bytes:
+        return cleaned
+
+    completed_items = []
+    unfinished_items = []
+    for k, rec in cleaned.items():
+        t_sec = int(rec.get("time_seconds") or 0)
+        l_sec = int(rec.get("length_seconds") or 0)
+        up_at = float(rec.get("updated_at") or 0.0)
+        if t_sec == 0 or _is_completed_position(t_sec, l_sec):
+            completed_items.append((k, up_at))
+        else:
+            unfinished_items.append((k, up_at))
+
+    completed_items.sort(key=lambda item: item[1])
+    unfinished_items.sort(key=lambda item: item[1])
+
+    pruned = dict(cleaned)
+    for k, _ in completed_items:
+        if cur_bytes <= target_bytes:
+            break
+        pruned.pop(k, None)
+        cur_bytes = _estimate_bytes(pruned)
+
+    if cur_bytes > target_bytes:
+        for k, _ in unfinished_items:
+            if cur_bytes <= target_bytes:
+                break
+            pruned.pop(k, None)
+            cur_bytes = _estimate_bytes(pruned)
+
+    return pruned
 
 
 def _has_explicit_meta_filename(data):
@@ -479,6 +625,16 @@ def _lookup_history_record_unlocked(entries, filename, length_seconds, title="",
         rec_title = str(rec.get("title") or "").strip()
         rec_title_lower = rec_title.lower() if rec_title.lower() not in _IGNORED_MEDIA_NAMES else ""
 
+        rec_ep_infos = []
+        for r_hint in (rec_fname, rec_title, os.path.basename(rec_norm_path) if rec_norm_path else ""):
+            if r_hint and r_hint.strip().lower() not in _IGNORED_MEDIA_NAMES:
+                r_ep = _parse_episode_info(r_hint)
+                if r_ep:
+                    rec_ep_infos.append(r_ep)
+        if query_ep_infos and rec_ep_infos:
+            if not any(_episodes_compatible(q_ep, r_ep) for q_ep in query_ep_infos for r_ep in rec_ep_infos):
+                continue
+
         score = -1
         if norm_path and rec_norm_path and norm_path == rec_norm_path:
             score = 5
@@ -489,11 +645,8 @@ def _lookup_history_record_unlocked(entries, filename, length_seconds, title="",
         ):
             score = 3
         elif query_ep_infos and length_seconds >= _MIN_TRACKED_DURATION_SECONDS and rec_len >= _MIN_TRACKED_DURATION_SECONDS:
-            for rec_hint in (rec_fname, rec_title):
-                if not rec_hint or rec_hint.strip().lower() in _IGNORED_MEDIA_NAMES:
-                    continue
-                rec_ep = _parse_episode_info(rec_hint)
-                if rec_ep and any(_episodes_compatible(rec_ep, q_ep) for q_ep in query_ep_infos):
+            for rec_ep in rec_ep_infos:
+                if any(_episodes_compatible(rec_ep, q_ep) for q_ep in query_ep_infos):
                     score = 2
                     break
 
@@ -519,6 +672,29 @@ def note_opened_media_path(vlc_port, file_path, display_name=""):
     real_path = os.path.realpath(str(file_path or "").strip()) if file_path else None
     with _session_lock:
         sess = _get_session_unlocked(vlc_port)
+        prev_key = sess.get("media_key")
+        prev_time = int(sess.get("last_seen_time") or 0)
+        prev_len = int(sess.get("last_seen_length") or 0)
+        prev_state = sess.get("last_seen_state")
+        old_path = sess.get("playlist_uri_path") or sess.get("opened_path")
+        old_name = sess.get("opened_name") or (os.path.basename(old_path) if old_path else "")
+        if (
+            prev_key
+            and prev_state in ("playing", "paused")
+            and sess.get("awaiting_resume_key") != prev_key
+            and prev_time >= _MIN_RESUME_TIME_SECONDS
+        ):
+            prev_hint = prev_key.rsplit("::", 1)[0]
+            best_hint = old_name if _is_path_for_media(old_name, prev_hint) else prev_hint
+            valid_old_path = old_path if _is_path_for_media(old_path, best_hint, prev_hint) else None
+            _commit_last_seen_progress_on_stop(
+                prev_key,
+                prev_time,
+                prev_len,
+                valid_old_path,
+                session_name=best_hint,
+            )
+
         sess["opened_path"] = real_path
         sess["opened_name"] = display_name or (os.path.basename(real_path) if real_path else None)
         sess["opened_ts"] = time.monotonic()
@@ -544,11 +720,12 @@ def _commit_last_seen_progress_on_stop(prev_key, prev_time, prev_len, resolved_p
     with _history_lock:
         entries = _load_history_unlocked()
         hint_name = session_name or prev_key.rsplit("::", 1)[0]
+        valid_path = resolved_path if _is_path_for_media(resolved_path, hint_name) else None
         rec_key, existing = _lookup_history_record_unlocked(
             entries,
             hint_name,
             prev_len,
-            resolved_path=resolved_path,
+            resolved_path=valid_path,
         )
         active_key = rec_key or prev_key
         record = dict(existing) if isinstance(existing, dict) else {}
@@ -562,8 +739,12 @@ def _commit_last_seen_progress_on_stop(prev_key, prev_time, prev_len, resolved_p
             record["length_seconds"] = prev_len
         if prev_time > existing_time or existing_time == 0:
             record["time_seconds"] = prev_time
-        if resolved_path and not record.get("path"):
-            record["path"] = resolved_path
+        existing_path = record.get("path")
+        if existing_path and not _is_path_for_media(existing_path, best_name, record.get("title", "")):
+            record.pop("path", None)
+            existing_path = None
+        if valid_path and not existing_path:
+            record["path"] = valid_path
         now = time.time()
         record["updated_at"] = now
         entries[active_key] = record
@@ -594,19 +775,21 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
         session_resolved_path = sess.get("playlist_uri_path") or sess.get("opened_path")
 
         # When VLC omits meta.filename or sends an extensionless title inside meta.filename (common for MKVs),
-        # reuse verified session/playlist filename if it refers to the same playing media.
+        # reuse verified session/playlist filename ONLY when it refers to the same playing media or was just verified via playlist.json.
         if (not has_meta_filename or not meta_has_extension) and length_s >= _MIN_TRACKED_DURATION_SECONDS:
             if session_name and session_name.lower() not in _IGNORED_MEDIA_NAMES:
                 raw_key = _history_key(filename, length_s)
-                session_key = _history_key(session_name, length_s)
-                same_session_file = bool(
-                    prev_key is None
-                    or prev_key == session_key
-                    or prev_key == raw_key
+                verified_playlist_match = bool(
+                    sess.get("playlist_uri_path")
+                    and raw_key is not None
+                    and sess.get("playlist_uri_checked_key") == raw_key
+                )
+                verified_name_match = bool(
+                    _is_path_for_media(session_resolved_path or session_name, filename, title)
                     or _names_refer_to_same_media(session_name, filename)
                     or _names_refer_to_same_media(session_name, title)
                 )
-                if same_session_file:
+                if verified_playlist_match or verified_name_match:
                     filename = session_name
 
         media_key = _history_key(filename, length_s)
@@ -638,12 +821,15 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
             )
         ):
             if prev_state in ("playing", "paused") and prev_key and sess.get("awaiting_resume_key") != prev_key:
+                prev_hint = prev_key.rsplit("::", 1)[0]
+                best_prev_hint = session_name if _is_path_for_media(session_name, prev_hint) else prev_hint
+                valid_prev_path = session_resolved_path if _is_path_for_media(session_resolved_path, best_prev_hint, prev_hint) else None
                 _commit_last_seen_progress_on_stop(
                     prev_key,
                     prev_time,
                     prev_len,
-                    session_resolved_path,
-                    session_name=session_name,
+                    valid_prev_path,
+                    session_name=best_prev_hint,
                 )
             reset_active_playback_session_on_stop_or_offline(
                 vlc_port,
@@ -656,17 +842,23 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
             and time_s <= 5
         )
         if media_key is not None and media_key != prev_key:
+            prev_name = prev_key.rsplit("::", 1)[0] if prev_key else ""
             same_media_upgrade = bool(
                 prev_key is not None
                 and not restarted_from_start
                 and (
-                    (sess.get("playlist_uri_path") and sess.get("playlist_uri_checked_key") == prev_key)
-                    or _names_refer_to_same_media(prev_key.rsplit("::", 1)[0], filename)
+                    _names_refer_to_same_media(prev_name, filename)
+                    or (
+                        not _has_media_extension(prev_name)
+                        and sess.get("playlist_uri_path")
+                        and sess.get("playlist_uri_checked_key") == prev_key
+                        and _is_path_for_media(sess["playlist_uri_path"], filename, title)
+                    )
                 )
             )
             prev_dismissed = sess["dismissed_resume_key"]
-            sess["media_key"] = media_key
             if same_media_upgrade:
+                sess["media_key"] = media_key
                 if prev_dismissed == prev_key:
                     sess["dismissed_resume_key"] = media_key
                 elif prev_dismissed != media_key:
@@ -674,6 +866,18 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
                 if sess.get("awaiting_resume_key") == prev_key:
                     sess["awaiting_resume_key"] = media_key
             else:
+                if prev_state in ("playing", "paused") and prev_key and sess.get("awaiting_resume_key") != prev_key:
+                    valid_prev_path = (
+                        session_resolved_path if _is_path_for_media(session_resolved_path, prev_name) else None
+                    )
+                    _commit_last_seen_progress_on_stop(
+                        prev_key,
+                        prev_time,
+                        prev_len,
+                        valid_prev_path,
+                        session_name=prev_name,
+                    )
+                sess["media_key"] = media_key
                 sess["awaiting_resume_key"] = None
                 sess["resume_candidate"] = None
                 sess["dismissed_resume_key"] = None
@@ -681,11 +885,11 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
                 sess["playlist_uri_checked_key"] = None
                 sess["finished_next_episode"] = None
                 sess["finished_next_ts"] = 0.0
-                open_cmp = raw_meta_file or filename
-                if sess["opened_name"] and open_cmp and not _names_refer_to_same_media(sess["opened_name"], open_cmp):
+                if sess.get("opened_path") and not _is_path_for_media(sess["opened_path"], filename, title):
                     sess["opened_path"] = None
                     sess["opened_name"] = None
                     sess["opened_ts"] = 0.0
+                if sess.get("playlist_uri_path") and not _is_path_for_media(sess["playlist_uri_path"], filename, title):
                     sess["playlist_uri_path"] = None
         elif (
             media_key is not None
@@ -710,7 +914,8 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
         if media_key is None:
             return
 
-        resolved_path = sess.get("playlist_uri_path") or sess.get("opened_path")
+        cand_session_path = sess.get("playlist_uri_path") or sess.get("opened_path")
+        resolved_path = cand_session_path if _is_path_for_media(cand_session_path, filename, title) else None
         with _history_lock:
             entries = _load_history_unlocked()
             rec_key, existing = _lookup_history_record_unlocked(
@@ -809,8 +1014,13 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
                     record["audio_track_id"] = audio_track
                 if subtitle_track is not None:
                     record["subtitle_track_id"] = subtitle_track
-                if resolved_path:
-                    record["path"] = resolved_path
+                existing_path = record.get("path")
+                if existing_path and not _is_path_for_media(existing_path, stored_filename, title):
+                    record.pop("path", None)
+                    existing_path = None
+                if resolved_path and _is_path_for_media(resolved_path, stored_filename, title):
+                    if not existing_path:
+                        record["path"] = resolved_path
                 entries[active_key] = record
                 _save_history_unlocked(entries)
                 _last_disk_flush_by_key[active_key] = time.time()
@@ -831,8 +1041,13 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
                 record["audio_track_id"] = audio_track
             if subtitle_track is not None:
                 record["subtitle_track_id"] = subtitle_track
-            if resolved_path:
-                record["path"] = resolved_path
+            existing_path = record.get("path")
+            if existing_path and not _is_path_for_media(existing_path, stored_filename, title):
+                record.pop("path", None)
+                existing_path = None
+            if resolved_path and _is_path_for_media(resolved_path, stored_filename, title):
+                if not existing_path:
+                    record["path"] = resolved_path
             now = time.time()
             record["updated_at"] = now
             entries[active_key] = record
@@ -927,6 +1142,7 @@ def _parse_episode_info(filename):
             continue
         raw_token = m.group(1)
         prefix = _PREFIX_CLEAN_RE.sub(" ", stem[:m.start()]).strip().lower()
+        subtitle = _clean_stem_for_comparison(stem[m.end():])
         if kind == "se":
             label = f"S{int(m.group(2)):02d}E{int(m.group(3)):02d}"
         elif kind == "nxn":
@@ -935,7 +1151,7 @@ def _parse_episode_info(filename):
             label = f"Ep {int(m.group(2))}"
         else:
             label = f"Part {int(m.group(2))}"
-        return {"kind": kind, "label": label, "prefix": prefix, "raw": raw_token}
+        return {"kind": kind, "label": label, "prefix": prefix, "subtitle": subtitle, "raw": raw_token}
     return None
 
 
@@ -1169,11 +1385,16 @@ def _resolve_current_file_path(
 ):
     with _session_lock:
         sess = _get_session_unlocked(vlc_port)
-        if sess.get("opened_path") and os.path.isfile(sess["opened_path"]):
-            return sess["opened_path"]
+        opened_p = sess.get("opened_path")
+        if opened_p and os.path.isfile(opened_p) and (
+            (not filename and not title) or _is_path_for_media(opened_p, filename, title)
+        ):
+            return opened_p
         if lookup_key is not None and sess.get("playlist_uri_checked_key") == lookup_key:
             cached_path = sess.get("playlist_uri_path")
-            if cached_path and os.path.isfile(cached_path):
+            if cached_path and os.path.isfile(cached_path) and (
+                (not filename and not title) or _is_path_for_media(cached_path, filename, title)
+            ):
                 return cached_path
             if cached_path is None and (time.monotonic() - float(sess.get("playlist_uri_checked_ts") or 0.0)) < 2.0:
                 return None
@@ -1201,7 +1422,7 @@ def _resolve_current_file_path(
             entries = _load_history_unlocked()
             _, rec = _lookup_history_record_unlocked(entries, filename, 0, title=title)
             cand_path = rec.get("path") if isinstance(rec, dict) else None
-        if cand_path and os.path.isfile(cand_path):
+        if cand_path and os.path.isfile(cand_path) and _is_path_for_media(cand_path, filename, title):
             if allowed_folders:
                 try:
                     resolved, _ = _resolve_safe_media_path(cand_path, allowed_folders=allowed_folders)

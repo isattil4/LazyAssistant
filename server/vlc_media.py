@@ -422,7 +422,18 @@ def _find_current_playlist_uri(playlist_node, filename="", title=""):
 
     file_leaves = [html.unescape(u) for _, u in leaves if u.lower().startswith("file://")]
     if len(file_leaves) == 1:
-        return file_leaves[0]
+        sole_uri = file_leaves[0]
+        if not hints:
+            return sole_uri
+        from server.vlc_history import _parse_episode_info, _episodes_compatible
+
+        parsed_p = urllib.parse.unquote(urllib.parse.urlparse(sole_uri).path or "")
+        sole_base = os.path.basename(parsed_p.replace("\\", "/")).strip()
+        sole_ep = _parse_episode_info(sole_base) if sole_base else None
+        if sole_ep and hint_infos:
+            if not any(_episodes_compatible(sole_ep, h_info) for h_info in hint_infos):
+                return None
+        return sole_uri
     return None
 
 

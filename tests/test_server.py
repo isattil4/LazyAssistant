@@ -4735,6 +4735,222 @@ class ServerIntegrationTests(unittest.TestCase):
         ep1_stripped_entry = next(e for e in browse_stripped["entries"] if e["name"] == ep1_name)
         self.assertEqual(ep1_stripped_entry.get("resume_time_seconds"), 185)
 
+    def test_seamless_file_switch_never_overwrites_first_file_path(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "switch-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        settings = config_store.load_settings()
+        show_dir = os.path.join(self._tmpdir.name, "SwitchShow")
+        os.makedirs(show_dir, exist_ok=True)
+        movie1_name = "Movie.mkv"
+        movie2_name = "Movie 2.mkv"
+        ep1_name = "Regular Show S01E01 The Power.mkv"
+        ep2_name = "Regular Show S01E02 Just Set Up The Chairs.mkv"
+        paths = {}
+        for name in (movie1_name, movie2_name, ep1_name, ep2_name):
+            p = os.path.join(show_dir, name)
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+            paths[name] = os.path.realpath(p)
+        settings["vlc_media_folders"] = [show_dir]
+        config_store.save_settings(settings)
+
+        # 1. Play Movie.mkv via /vlc/open up to t=140s (no stop)
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 5400,
+                        "information": {"category": {"meta": {"filename": movie1_name}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            r1 = self.client.post(
+                "/vlc/open",
+                json={"path": paths[movie1_name]},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(r1.status_code, 200)
+
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 140,
+                "length": 5400,
+                "information": {"category": {"meta": {"filename": movie1_name, "title": "Movie"}}},
+            },
+            force_flush=True,
+        )
+
+        # 2. Switch directly to Movie 2.mkv WITHOUT stopping Movie.mkv first;
+        # simulate VLC returning Movie.mkv's status on the synchronous in_play response.
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 142,
+                        "length": 5400,
+                        "information": {"category": {"meta": {"filename": movie1_name, "title": "Movie"}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            r2 = self.client.post(
+                "/vlc/open",
+                json={"path": paths[movie2_name]},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(r2.status_code, 200)
+
+        # Then Movie 2.mkv begins playing
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 65,
+                "length": 5401,
+                "information": {"category": {"meta": {"filename": movie2_name, "title": "Movie 2"}}},
+            },
+            force_flush=True,
+        )
+
+        # 3. Also switch directly between S01E01 (with extensionless title) -> S01E02 without stopping
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 682,
+                        "information": {"category": {"meta": {"filename": ep1_name, "title": "The Power"}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            self.assertEqual(
+                self.client.post(
+                    "/vlc/open",
+                    json={"path": paths[ep1_name]},
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                ).status_code,
+                200,
+            )
+
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 210,
+                "length": 682,
+                "information": {"category": {"meta": {"filename": "Regular Show S01E01", "title": "The Power"}}},
+            },
+            force_flush=True,
+        )
+
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 212,
+                        "length": 682,
+                        "information": {"category": {"meta": {"filename": "Regular Show S01E01", "title": "The Power"}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            self.assertEqual(
+                self.client.post(
+                    "/vlc/open",
+                    json={"path": paths[ep2_name]},
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                ).status_code,
+                200,
+            )
+
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 95,
+                "length": 685,
+                "information": {"category": {"meta": {"filename": ep2_name, "title": "Just Set Up The Chairs"}}},
+            },
+            force_flush=True,
+        )
+
+        hist_path = os.path.join(os.path.dirname(config_store.settings_file), "vlc_watch_history.json")
+        with open(hist_path, "r", encoding="utf-8") as fh:
+            entries = json.load(fh)["entries"]
+
+        self.assertEqual(entries[f"{movie1_name.lower()}::5400"]["path"], paths[movie1_name])
+        self.assertEqual(entries[f"{movie2_name.lower()}::5401"]["path"], paths[movie2_name])
+        self.assertEqual(entries[f"{ep1_name.lower()}::682"]["path"], paths[ep1_name])
+        self.assertEqual(entries[f"{ep2_name.lower()}::685"]["path"], paths[ep2_name])
+
+    def test_watch_history_300kb_size_limit_and_smart_pruning(self):
+        from server import vlc_history as vh
+
+        self.assertEqual(vh.MAX_WATCH_HISTORY_FILE_BYTES, 300 * 1024)
+        entries = {}
+        now = time.time()
+        long_dir = "/media/" + ("nested_archive_folder/" * 12)
+        # Create 850 completed entries and 50 active unfinished entries exceeding 300KB
+        for idx in range(850):
+            fname = f"Archive Completed Show S01E{idx:04d} Very Long Episode Subtitle_{idx:04d}.mkv"
+            entries[f"{fname.lower()}::1200"] = {
+                "filename": fname,
+                "title": f"Episode {idx}",
+                "length_seconds": 1200,
+                "time_seconds": 0,
+                "path": f"{long_dir}{fname}",
+                "updated_at": now - (10000 - idx),
+            }
+        for idx in range(50):
+            fname = f"Active Unfinished Show S02E{idx:03d} Ongoing Episode_{idx:03d}.mkv"
+            entries[f"{fname.lower()}::1500"] = {
+                "filename": fname,
+                "title": f"Ongoing {idx}",
+                "length_seconds": 1500,
+                "time_seconds": 420 + idx,
+                "path": f"{long_dir}{fname}",
+                "updated_at": now - (500 - idx),
+            }
+
+        raw_bytes = len(json.dumps({"version": 1, "entries": entries}, indent=2).encode("utf-8"))
+        self.assertGreater(raw_bytes, vh.MAX_WATCH_HISTORY_FILE_BYTES)
+
+        pruned = vh._prune_entries_to_size_limit(entries)
+        pruned_bytes = len(json.dumps({"version": 1, "entries": pruned}, indent=2).encode("utf-8"))
+        self.assertLessEqual(pruned_bytes, vh.MAX_WATCH_HISTORY_FILE_BYTES)
+        # Active unfinished entries must be preserved before completed ones are dropped
+        active_remaining = [k for k in pruned if k.startswith("active unfinished show")]
+        self.assertEqual(len(active_remaining), 50)
+
 
 if __name__ == "__main__":
     unittest.main()

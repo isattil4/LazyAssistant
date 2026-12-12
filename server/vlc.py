@@ -533,10 +533,13 @@ class VlcWatchHistoryMonitor:
             t.start()
 
     def _run(self):
+        from server.config import logger
+
         conn = None
         was_online = False
         last_resolved_key = None
         last_port = None
+        last_err_ts = 0.0
         try:
             while not runtime_state.shutdown_event.is_set():
                 try:
@@ -570,10 +573,18 @@ class VlcWatchHistoryMonitor:
                             last_resolved_key=last_resolved_key,
                         )
                         wait_s = 2.0 if was_online else 3.0
-                except Exception:
+                except Exception as exc:
+                    now_ts = time.monotonic()
+                    if (now_ts - last_err_ts) >= 60.0:
+                        logger.warning("[VLC History Monitor] Poll error: %s", exc)
+                        last_err_ts = now_ts
                     wait_s = 3.0
                 runtime_state.shutdown_event.wait(wait_s)
         finally:
+            try:
+                flush_pending_watch_history()
+            except Exception:
+                pass
             if conn is not None:
                 try:
                     conn.close()

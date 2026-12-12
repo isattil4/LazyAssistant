@@ -137,13 +137,29 @@ def get_user_data_dir(app_name="LazyAssistant", os_name=None, env=None, explicit
     return os.path.join(xdg_data, "lazy-assistant")
 
 
+def _is_dir_writable(path):
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe_fd, probe_path = tempfile.mkstemp(prefix=".write_probe_", dir=path)
+        os.close(probe_fd)
+        os.unlink(probe_path)
+        return True
+    except OSError:
+        return False
+
+
 def _resolve_writable_data_dir():
     candidate = get_user_data_dir(explicit_dir=getattr(cli_args, "data_dir", ""))
-    try:
-        os.makedirs(candidate, exist_ok=True)
+    if _is_dir_writable(candidate):
         return candidate
-    except OSError:
+    if _is_dir_writable(BASE_DIR):
         return BASE_DIR
+    temp_fallback = os.path.join(tempfile.gettempdir(), "LazyAssistant")
+    try:
+        os.makedirs(temp_fallback, exist_ok=True)
+    except OSError:
+        pass
+    return temp_fallback
 
 
 USER_DATA_DIR = _resolve_writable_data_dir()
