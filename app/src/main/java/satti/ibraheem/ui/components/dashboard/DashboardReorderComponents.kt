@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -37,14 +39,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.hypot
 import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.ui.theme.PulseBorder
@@ -60,6 +67,7 @@ fun SectionHeader(
     title: String,
     subtitle: String,
     isLocked: Boolean = false,
+    slotNumber: Int? = null,
     dragHandle: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -72,6 +80,26 @@ fun SectionHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (slotNumber != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = PulseCyan.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("slot_badge_$slotNumber")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dashboard_slot_badge, slotNumber),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = PulseCyan,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium.copy(
@@ -137,9 +165,31 @@ fun ReorderDragHandle(
     onCancelDrag: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
-    onResetOrder: () -> Unit
+    onResetOrder: () -> Unit,
+    isTwoColumnGrid: Boolean = false,
+    onDragOffset: (Offset) -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    val earlierIcon = if (isTwoColumnGrid) {
+        Icons.AutoMirrored.Filled.KeyboardArrowLeft
+    } else {
+        Icons.Default.KeyboardArrowUp
+    }
+    val laterIcon = if (isTwoColumnGrid) {
+        Icons.AutoMirrored.Filled.KeyboardArrowRight
+    } else {
+        Icons.Default.KeyboardArrowDown
+    }
+    val earlierCd = stringResource(
+        if (isTwoColumnGrid) R.string.dashboard_move_earlier_cd else R.string.dashboard_move_up_cd,
+        element.title
+    )
+    val laterCd = stringResource(
+        if (isTwoColumnGrid) R.string.dashboard_move_later_cd else R.string.dashboard_move_down_cd,
+        element.title
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -153,8 +203,8 @@ fun ReorderDragHandle(
                 .testTag("move_up_${element.id}")
         ) {
             Icon(
-                imageVector = Icons.Default.KeyboardArrowUp,
-                contentDescription = stringResource(R.string.dashboard_move_up_cd, element.title),
+                imageVector = earlierIcon,
+                contentDescription = earlierCd,
                 tint = if (!isFirst) PulseCyan else TextMutedDark.copy(alpha = 0.4f),
                 modifier = Modifier.size(20.dp)
             )
@@ -167,8 +217,8 @@ fun ReorderDragHandle(
                 .testTag("move_down_${element.id}")
         ) {
             Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = stringResource(R.string.dashboard_move_down_cd, element.title),
+                imageVector = laterIcon,
+                contentDescription = laterCd,
                 tint = if (!isLast) PulseCyan else TextMutedDark.copy(alpha = 0.4f),
                 modifier = Modifier.size(20.dp)
             )
@@ -182,16 +232,44 @@ fun ReorderDragHandle(
                     if (isBeingDragged) PulseCyan else PulseBorder
                 ),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(40.dp)
+                    .onGloballyPositioned { handleCoords = it }
                     .pointerInput(element.id) {
+                        var dragStartRoot: Offset? = null
+                        var fallbackOffset = Offset.Zero
                         detectDragGestures(
-                            onDragStart = { onStartDrag() },
+                            onDragStart = { startOffset ->
+                                val coords = handleCoords
+                                dragStartRoot = if (coords != null && coords.isAttached) {
+                                    coords.localToRoot(startOffset)
+                                } else {
+                                    null
+                                }
+                                fallbackOffset = Offset.Zero
+                                onStartDrag()
+                            },
                             onDrag = { change, dragAmount ->
                                 change.consume()
+                                val coords = handleCoords
+                                val startRoot = dragStartRoot
+                                val totalOffset = if (coords != null && coords.isAttached && startRoot != null) {
+                                    coords.localToRoot(change.position) - startRoot
+                                } else {
+                                    fallbackOffset += dragAmount
+                                    fallbackOffset
+                                }
+                                onDragOffset(totalOffset)
                                 onDragDelta(dragAmount.y)
                             },
-                            onDragEnd = { onEndDrag() },
-                            onDragCancel = { onCancelDrag() }
+                            onDragEnd = {
+                                dragStartRoot = null
+                                onEndDrag()
+                            },
+                            onDragCancel = {
+                                dragStartRoot = null
+                                onCancelDrag()
+                            }
                         )
                     }
                     .clickable { showMenu = true }
@@ -217,10 +295,15 @@ fun ReorderDragHandle(
             ) {
                 if (!isFirst) {
                     DropdownMenuItem(
-                        text = { Text("Move Up", color = TextPrimaryDark) },
+                        text = {
+                            Text(
+                                text = if (isTwoColumnGrid) stringResource(R.string.dashboard_move_earlier_menu) else "Move Up",
+                                color = TextPrimaryDark
+                            )
+                        },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
+                                imageVector = earlierIcon,
                                 contentDescription = null,
                                 tint = PulseCyan
                             )
@@ -233,10 +316,15 @@ fun ReorderDragHandle(
                 }
                 if (!isLast) {
                     DropdownMenuItem(
-                        text = { Text("Move Down", color = TextPrimaryDark) },
+                        text = {
+                            Text(
+                                text = if (isTwoColumnGrid) stringResource(R.string.dashboard_move_later_menu) else "Move Down",
+                                color = TextPrimaryDark
+                            )
+                        },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
+                                imageVector = laterIcon,
                                 contentDescription = null,
                                 tint = PulseCyan
                             )
@@ -414,3 +502,36 @@ internal fun computeDropIndex(
     return target.coerceIn(0, controlList.size - 1)
 }
 
+internal fun computeTwoColumnDropIndex(
+    controlList: List<DashboardControlElement>,
+    fromIndex: Int,
+    dragOffset: Offset,
+    slotBounds: Map<DashboardControlElement, Rect>
+): Int {
+    if (fromIndex !in controlList.indices) return fromIndex
+    if (hypot(dragOffset.x, dragOffset.y) < 12f) return fromIndex
+
+    val fromRect = slotBounds[controlList[fromIndex]] ?: return fromIndex
+    val draggedCenter = fromRect.center + dragOffset
+
+    controlList.forEachIndexed { index, element ->
+        val bounds = slotBounds[element]
+        if (bounds != null && bounds.contains(draggedCenter)) {
+            return index
+        }
+    }
+
+    var bestIndex = fromIndex
+    var bestDistSq = Float.MAX_VALUE
+    controlList.forEachIndexed { index, element ->
+        val bounds = slotBounds[element] ?: return@forEachIndexed
+        val dx = draggedCenter.x - bounds.center.x
+        val dy = draggedCenter.y - bounds.center.y
+        val distSq = dx * dx + dy * dy
+        if (distSq < bestDistSq) {
+            bestDistSq = distSq
+            bestIndex = index
+        }
+    }
+    return bestIndex.coerceIn(0, controlList.size - 1)
+}

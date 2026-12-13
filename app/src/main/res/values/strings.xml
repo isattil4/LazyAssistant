@@ -850,4 +850,10 @@
     <string name="vlc_media_badge_playing">Playing</string>
     <string name="dashboard_move_up_cd">Move %1$s up</string>
     <string name="dashboard_move_down_cd">Move %1$s down</string>
+    <string name="dashboard_move_earlier_cd">Move %1$s earlier</string>
+    <string name="dashboard_move_later_cd">Move %1$s later</string>
+    <string name="dashboard_move_earlier_menu">Move Earlier</string>
+    <string name="dashboard_move_later_menu">Move Later</string>
+    <string name="dashboard_slot_badge">#%1$d</string>
+    <string name="dashboard_edit_layout_hint">Drag handle or tap arrows to reorder controls</string>
 </resources>

@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -44,6 +45,7 @@ import satti.ibraheem.ui.components.dashboard.SectionHeader
 import satti.ibraheem.ui.components.dashboard.ShutdownTimerBanner
 import satti.ibraheem.ui.components.dashboard.UpdateBannerCard
 import satti.ibraheem.ui.components.dashboard.computeDropIndex
+import satti.ibraheem.ui.components.dashboard.computeTwoColumnDropIndex
 import satti.ibraheem.ui.components.dashboard.dashboardControlItems
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -63,9 +65,10 @@ fun DashboardScreen(
     var pendingConflictPowerDelay by rememberSaveable { mutableIntStateOf(0) }
     var isEditLayoutMode by rememberSaveable { mutableStateOf(false) }
     var draggedElement by remember { mutableStateOf<DashboardControlElement?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var targetDropIndex by remember { mutableIntStateOf(-1) }
     val itemHeights = remember { mutableStateMapOf<DashboardControlElement, Int>() }
+    val slotBounds = remember { mutableStateMapOf<DashboardControlElement, Rect>() }
     val density = LocalDensity.current
     val isDark = LocalLazyAssColors.current.isDark
     val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
@@ -73,7 +76,7 @@ fun DashboardScreen(
 
     val clearDragState = {
         draggedElement = null
-        dragOffsetY = 0f
+        dragOffset = Offset.Zero
         targetDropIndex = -1
     }
 
@@ -100,7 +103,10 @@ fun DashboardScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val useTwoColumns = maxWidth >= 680.dp && !isEditLayoutMode && !isGuestSystemControlsLocked
+        val useTwoColumns = maxWidth >= 680.dp && !isGuestSystemControlsLocked
+        LaunchedEffect(useTwoColumns) {
+            clearDragState()
+        }
         val pullToRefreshState = rememberPullToRefreshState()
 
         PullToRefreshBox(
@@ -268,27 +274,37 @@ fun DashboardScreen(
                         isEditLayoutMode = isEditLayoutMode,
                         draggedElement = draggedElement,
                         dragIndex = dragIndex,
-                        dragOffsetY = dragOffsetY,
+                        dragOffset = dragOffset,
                         targetDropIndex = targetDropIndex,
                         itemHeights = itemHeights,
+                        slotBounds = slotBounds,
                         density = density,
                         onStartDrag = { element, index ->
                             draggedElement = element
-                            dragOffsetY = 0f
+                            dragOffset = Offset.Zero
                             targetDropIndex = index
                         },
-                        onDragDelta = { delta ->
-                            dragOffsetY += delta
+                        onDragOffset = { totalOffset ->
+                            dragOffset = totalOffset
                             val currentDragIdx = controlList.indexOf(draggedElement)
                             if (currentDragIdx != -1) {
-                                targetDropIndex = computeDropIndex(
-                                    controlList = controlList,
-                                    fromIndex = currentDragIdx,
-                                    dragOffsetY = dragOffsetY,
-                                    itemHeights = itemHeights,
-                                    spacingPx = spacingPx,
-                                    defaultHeightPx = defaultSlotHeightPx
-                                )
+                                targetDropIndex = if (useTwoColumns) {
+                                    computeTwoColumnDropIndex(
+                                        controlList = controlList,
+                                        fromIndex = currentDragIdx,
+                                        dragOffset = dragOffset,
+                                        slotBounds = slotBounds
+                                    )
+                                } else {
+                                    computeDropIndex(
+                                        controlList = controlList,
+                                        fromIndex = currentDragIdx,
+                                        dragOffsetY = dragOffset.y,
+                                        itemHeights = itemHeights,
+                                        spacingPx = spacingPx,
+                                        defaultHeightPx = defaultSlotHeightPx
+                                    )
+                                }
                             }
                         },
                         onEndDrag = {
