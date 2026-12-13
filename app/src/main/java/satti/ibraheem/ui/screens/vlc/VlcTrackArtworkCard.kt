@@ -89,7 +89,8 @@ internal fun VlcTrackArtworkCard(
     onOpenPlaylist: () -> Unit,
     onOpenEndAction: () -> Unit,
     onOpenMediaBrowser: () -> Unit,
-    onOpenTools: () -> Unit
+    onOpenTools: () -> Unit,
+    showEndAction: Boolean = true
 ) {
     // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
     val shouldSpinVinyl = isPlaying && !isVideoMedia
@@ -111,178 +112,190 @@ internal fun VlcTrackArtworkCard(
                 .padding(if (isCompactHeight) 16.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(accent.copy(alpha = 0.14f))
-                    .border(
-                        1.dp,
-                        accent.copy(alpha = 0.35f),
-                        RoundedCornerShape(20.dp)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = stringResource(
-                        if (isVideoMedia) R.string.vlc_badge_video else R.string.vlc_badge_audio
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.8.sp
-                    )
-                )
-            }
+            VlcMediaTypePill(isVideoMedia = isVideoMedia, accent = accent)
 
             Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
 
-            val validArtwork = remember(artworkBitmap) {
-                artworkBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
-            }
-            val artworkShape = if (isVideoMedia && validArtwork != null) {
-                RoundedCornerShape(16.dp)
-            } else {
-                CircleShape
-            }
-            val mediaTitleForCd = vlc.title.ifBlank { stringResource(R.string.vlc_player_name) }
+                val validArtwork = remember(artworkBitmap) {
+                    artworkBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+                }
+                val artworkShape = if (isVideoMedia && validArtwork != null) {
+                    RoundedCornerShape(16.dp)
+                } else {
+                    CircleShape
+                }
+                val mediaTitleForCd = vlc.title.ifBlank { stringResource(R.string.vlc_player_name) }
 
-            Box(
-                modifier = Modifier
-                    .size(artworkSize)
-                    .clip(artworkShape)
-                    .background(PulseCardBgElevated)
-                    .border(
-                        2.dp,
-                        if (isPlaying) accent else PulseBorder,
-                        artworkShape
-                    )
-                    .graphicsLayer {
-                        rotationZ = if (shouldSpinVinyl) vinylRotationState.value else 0f
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (validArtwork != null) {
-                    Image(
-                        bitmap = validArtwork,
-                        contentDescription = stringResource(R.string.vlc_artwork_cd, mediaTitleForCd),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("vlc_artwork_image")
-                    )
-                    if (!isVideoMedia) {
-                        // Subtle vinyl spindle ring over album cover
+                Box(
+                    modifier = Modifier
+                        .size(artworkSize)
+                        .clip(artworkShape)
+                        .background(PulseCardBgElevated)
+                        .border(
+                            2.dp,
+                            if (isPlaying) accent else PulseBorder,
+                            artworkShape
+                        )
+                        .graphicsLayer {
+                            rotationZ = if (shouldSpinVinyl) vinylRotationState.value else 0f
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (validArtwork != null) {
+                        Image(
+                            bitmap = validArtwork,
+                            contentDescription = stringResource(R.string.vlc_artwork_cd, mediaTitleForCd),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("vlc_artwork_image")
+                        )
+                        if (!isVideoMedia) {
+                            // Subtle vinyl spindle ring over album cover
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(PulseCardBg.copy(alpha = 0.85f))
+                                    .border(1.5.dp, accent, CircleShape)
+                            )
+                        }
+                    } else {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(if (isCompactHeight) 44.dp else 52.dp)
                                 .clip(CircleShape)
-                                .background(PulseCardBg.copy(alpha = 0.85f))
-                                .border(1.5.dp, accent, CircleShape)
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(if (isCompactHeight) 44.dp else 52.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.2f))
-                            .border(1.dp, accent, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                isVideoMedia -> Icons.Default.Movie
-                                isPlaying -> Icons.Default.GraphicEq
-                                else -> Icons.Default.MusicNote
-                            },
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
-                        )
+                                .background(accent.copy(alpha = 0.2f))
+                                .border(1.dp, accent, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    isVideoMedia -> Icons.Default.Movie
+                                    isPlaying -> Icons.Default.GraphicEq
+                                    else -> Icons.Default.MusicNote
+                                },
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
 
-            Text(
-                text = vlc.title.ifBlank { stringResource(R.string.vlc_no_media_loaded) },
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimaryDark
-                ),
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("vlc_track_title")
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = when {
-                    vlc.artist.isNotBlank() -> vlc.artist
-                    vlc.album.isNotBlank() -> vlc.album
-                    else -> stringResource(R.string.vlc_player_name)
-                },
-                style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark),
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VlcQuickActionChip(
-                    icon = Icons.Default.Subtitles,
-                    label = stringResource(R.string.vlc_chip_subtitles),
-                    iconTint = PulseCyan,
-                    onClick = onOpenTracks,
-                    modifier = Modifier.testTag("vlc_subtitles_button")
+                Text(
+                    text = vlc.title.ifBlank { stringResource(R.string.vlc_no_media_loaded) },
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("vlc_track_title")
                 )
-
-                VlcQuickActionChip(
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    label = stringResource(R.string.vlc_chip_playlist),
-                    iconTint = PulseAmber,
-                    onClick = onOpenPlaylist
-                )
-
-                VlcQuickActionChip(
-                    icon = Icons.Default.Timer,
-                    label = if (vlc.endAction.armed) {
-                        val timerName = vlc.endAction.action?.title ?: stringResource(R.string.vlc_timer_fallback)
-                        stringResource(R.string.vlc_chip_timer_on, timerName)
-                    } else {
-                        stringResource(R.string.vlc_chip_on_finish)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        vlc.artist.isNotBlank() -> vlc.artist
+                        vlc.album.isNotBlank() -> vlc.album
+                        else -> stringResource(R.string.vlc_player_name)
                     },
-                    iconTint = PulseAmber,
-                    highlighted = vlc.endAction.armed,
-                    onClick = onOpenEndAction,
-                    modifier = Modifier.testTag("vlc_end_action_button")
+                    style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark),
+                    textAlign = TextAlign.Center
                 )
 
-                VlcQuickActionChip(
-                    icon = Icons.Default.FolderOpen,
-                    label = stringResource(R.string.vlc_chip_browse),
-                    iconTint = PulseCyan,
-                    onClick = onOpenMediaBrowser,
-                    modifier = Modifier.testTag("vlc_media_browser_button")
-                )
+                Spacer(modifier = Modifier.height(12.dp))
 
-                VlcQuickActionChip(
-                    icon = Icons.Default.Tune,
-                    label = stringResource(R.string.vlc_chip_tools),
-                    iconTint = PulseAmber,
-                    onClick = onOpenTools,
-                    modifier = Modifier.testTag("vlc_tools_button")
-                )
-            }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VlcQuickActionChip(
+                        icon = Icons.Default.Subtitles,
+                        label = stringResource(R.string.vlc_chip_subtitles),
+                        iconTint = PulseCyan,
+                        onClick = onOpenTracks,
+                        modifier = Modifier.testTag("vlc_subtitles_button")
+                    )
+
+                    VlcQuickActionChip(
+                        icon = Icons.AutoMirrored.Filled.QueueMusic,
+                        label = stringResource(R.string.vlc_chip_playlist),
+                        iconTint = PulseAmber,
+                        onClick = onOpenPlaylist
+                    )
+
+                    if (showEndAction) {
+                        VlcQuickActionChip(
+                            icon = Icons.Default.Timer,
+                            label = if (vlc.endAction.armed) {
+                                val timerName = vlc.endAction.action?.title ?: stringResource(R.string.vlc_timer_fallback)
+                                stringResource(R.string.vlc_chip_timer_on, timerName)
+                            } else {
+                                stringResource(R.string.vlc_chip_on_finish)
+                            },
+                            iconTint = PulseAmber,
+                            highlighted = vlc.endAction.armed,
+                            onClick = onOpenEndAction,
+                            modifier = Modifier.testTag("vlc_end_action_button")
+                        )
+                    }
+
+                    VlcQuickActionChip(
+                        icon = Icons.Default.FolderOpen,
+                        label = stringResource(R.string.vlc_chip_browse),
+                        iconTint = PulseCyan,
+                        onClick = onOpenMediaBrowser,
+                        modifier = Modifier.testTag("vlc_media_browser_button")
+                    )
+
+                    VlcQuickActionChip(
+                        icon = Icons.Default.Tune,
+                        label = stringResource(R.string.vlc_chip_tools),
+                        iconTint = PulseAmber,
+                        onClick = onOpenTools,
+                        modifier = Modifier.testTag("vlc_tools_button")
+                    )
+                }
         }
     }
 }
+
+@Composable
+private fun VlcMediaTypePill(
+    isVideoMedia: Boolean,
+    accent: Color
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .border(
+                1.dp,
+                accent.copy(alpha = 0.35f),
+                RoundedCornerShape(20.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 3.dp)
+            .testTag("vlc_media_type_pill")
+    ) {
+        Text(
+            text = stringResource(
+                if (isVideoMedia) R.string.vlc_badge_video else R.string.vlc_badge_audio
+            ),
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp
+            )
+        )
+    }
+}
+
 
 @Composable
 private fun rememberVinylRotationState(shouldSpin: Boolean): State<Float> {

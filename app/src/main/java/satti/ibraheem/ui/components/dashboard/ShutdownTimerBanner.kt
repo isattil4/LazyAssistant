@@ -48,7 +48,8 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 fun ShutdownTimerBanner(
     secondsRemaining: Int,
     action: PowerAction = PowerAction.SHUTDOWN,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    canCancel: Boolean = true
 ) {
     val mins = secondsRemaining / 60
     val secs = secondsRemaining % 60
@@ -75,6 +76,9 @@ fun ShutdownTimerBanner(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = if (canCancel) 12.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -110,25 +114,27 @@ fun ShutdownTimerBanner(
                 }
             }
 
-            Button(
-                onClick = onCancel,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCardBgElevated,
-                    contentColor = TextPrimaryDark
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("cancel_shutdown_button")
-            ) {
-                Icon(
-                    Icons.Default.Cancel,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.common_cancel), fontSize = 12.sp)
+            if (canCancel) {
+                Button(
+                    onClick = onCancel,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PulseCardBgElevated,
+                        contentColor = TextPrimaryDark
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_shutdown_button")
+                ) {
+                    Icon(
+                        Icons.Default.Cancel,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.common_cancel), fontSize = 12.sp)
+                }
             }
         }
     }

@@ -1,13 +1,11 @@
 # Signed latest.json release manifest verification, semantic version comparison, and offline-safe background update checker.
-import base64
-import hashlib
-import hmac
 import json
 import os
-import platform
 import re
 import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -22,267 +20,40 @@ from server.config import (
     runtime_state,
     save_settings,
 )
+from server.ed25519_pure import (  # noqa: F401
+    _ED25519_B,
+    _ED25519_L,
+    _decode_key_or_sig_bytes,
+    _ed25519_verify_pure,
+    _ed_encode_point,
+    _ed_scalarmult,
+    _load_ed25519_public_bytes,
+)
+from server.update_manifest import (  # noqa: F401
+    DEFAULT_RELEASES_REPO_URL,
+    _GITHUB_REPO_RE,
+    _SEMVER_RE,
+    _resolve_android_apk_url,
+    _resolve_release_asset_url,
+    _resolve_windows_exe_url,
+    canonical_manifest_bytes,
+    get_platform_artifact_key,
+    is_newer_version,
+    parse_semver,
+    verify_artifact_sha256,
+    verify_manifest_signature,
+)
 
 # Configurable default release feed & embedded Ed25519 verifying key.
 # Distributors shipping public builds should embed their release Ed25519 public key here
 # (or override via LAZY_ASSISTANT_UPDATE_URL / LAZY_ASSISTANT_UPDATE_PUBKEY / settings.json).
-DEFAULT_UPDATE_MANIFEST_URL = ""
-DEFAULT_UPDATE_PUBLIC_KEY_B64 = ""
+DEFAULT_UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/isattil4/LazyAssistant_Updates/main/latest.json"
+DEFAULT_UPDATE_PUBLIC_KEY_B64 = "Js1Au2lDjquldU9+N+42EcIvchEEax2cNjuSuUuuHiw="
 
 DEFAULT_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 4.0
 VALID_CHANNELS = ("stable", "beta")
 VALID_POLICIES = ("notify", "manual")
-
-_SEMVER_RE = re.compile(
-    r"^\s*v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"
-)
-
-
-def parse_semver(version_str):
-    """Parse a semantic version string into ((major, minor, patch), prerelease_tuple)."""
-    if not isinstance(version_str, str):
-        raise ValueError("Version must be a string")
-    match = _SEMVER_RE.match(version_str)
-    if not match:
-        raise ValueError(f"Invalid semantic version: {version_str!r}")
-    core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
-    pre_raw = match.group(4)
-    if not pre_raw:
-        return core, None
-    pre_parts = []
-    for part in pre_raw.split("."):
-        if part.isdigit():
-            pre_parts.append((0, int(part)))
-        else:
-            pre_parts.append((1, part.lower()))
-    return core, tuple(pre_parts)
-
-
-def is_newer_version(candidate_version, current_version=SERVER_VERSION):
-    """Return True strictly when candidate_version > current_version (rejects downgrades and equal builds)."""
-    cand_core, cand_pre = parse_semver(candidate_version)
-    curr_core, curr_pre = parse_semver(current_version)
-    if cand_core != curr_core:
-        return cand_core > curr_core
-    # Equal core: stable release (None) is newer than any pre-release.
-    if cand_pre is None and curr_pre is None:
-        return False
-    if cand_pre is None:
-        return True
-    if curr_pre is None:
-        return False
-    return cand_pre > curr_pre
-
-
-def canonical_manifest_bytes(manifest_dict):
-    """Serialize manifest deterministically excluding signature fields for Ed25519 signing/verification."""
-    if not isinstance(manifest_dict, dict):
-        raise ValueError("Manifest must be a JSON object")
-    stripped = {
-        k: v
-        for k, v in manifest_dict.items()
-        if k not in ("signature", "sig")
-    }
-    return json.dumps(stripped, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-def _decode_key_or_sig_bytes(raw_value):
-    if not raw_value or not isinstance(raw_value, str):
-        return b""
-    cleaned = raw_value.strip()
-    if re.fullmatch(r"[0-9a-fA-F]+", cleaned) and len(cleaned) % 2 == 0:
-        return bytes.fromhex(cleaned)
-    padded = cleaned + "=" * ((4 - len(cleaned) % 4) % 4)
-    try:
-        return base64.b64decode(padded, validate=True)
-    except Exception:
-        return base64.urlsafe_b64decode(padded)
-
-
-_ED25519_P = (1 << 255) - 19
-_ED25519_L = (1 << 252) + 27742317777372353535851937790883648493
-_ED25519_D = (-121665 * pow(121666, -1, _ED25519_P)) % _ED25519_P
-_ED25519_I = pow(2, (_ED25519_P - 1) // 4, _ED25519_P)
-
-
-def _ed_xrecover(y):
-    p = _ED25519_P
-    xx = ((y * y - 1) * pow((_ED25519_D * y * y + 1) % p, -1, p)) % p
-    x = pow(xx, (p + 3) // 8, p)
-    if (x * x - xx) % p != 0:
-        x = (x * _ED25519_I) % p
-    if (x * x - xx) % p != 0:
-        raise ValueError("Invalid Ed25519 point: not on curve")
-    if x % 2 != 0:
-        x = p - x
-    return x
-
-
-_ED25519_BY = (4 * pow(5, -1, _ED25519_P)) % _ED25519_P
-_ED25519_BX = _ed_xrecover(_ED25519_BY)
-_ED25519_B = (_ED25519_BX, _ED25519_BY, 1, (_ED25519_BX * _ED25519_BY) % _ED25519_P)
-_ED25519_ZERO = (0, 1, 1, 0)
-
-
-def _ed_add(pt1, pt2):
-    p = _ED25519_P
-    x1, y1, z1, t1 = pt1
-    x2, y2, z2, t2 = pt2
-    a = ((y1 - x1) * (y2 - x2)) % p
-    b = ((y1 + x1) * (y2 + x2)) % p
-    c = (t1 * 2 * _ED25519_D * t2) % p
-    d = (z1 * 2 * z2) % p
-    e = (b - a) % p
-    f = (d - c) % p
-    g = (d + c) % p
-    h = (b + a) % p
-    return ((e * f) % p, (g * h) % p, (f * g) % p, (e * h) % p)
-
-
-def _ed_scalarmult(pt, e):
-    res = _ED25519_ZERO
-    cur = pt
-    while e > 0:
-        if e & 1:
-            res = _ed_add(res, cur)
-        cur = _ed_add(cur, cur)
-        e >>= 1
-    return res
-
-
-def _ed_encode_point(pt):
-    p = _ED25519_P
-    x, y, z, _ = pt
-    inv_z = pow(z, -1, p)
-    xp = (x * inv_z) % p
-    yp = (y * inv_z) % p
-    bits = yp | ((xp & 1) << 255)
-    return bits.to_bytes(32, "little")
-
-
-def _ed_decode_point(raw_bytes):
-    if len(raw_bytes) != 32:
-        raise ValueError("Invalid Ed25519 point length")
-    p = _ED25519_P
-    bits = int.from_bytes(raw_bytes, "little")
-    y = bits & ((1 << 255) - 1)
-    if y >= p:
-        raise ValueError("Invalid Ed25519 y coordinate")
-    x_sign = (bits >> 255) & 1
-    x = _ed_xrecover(y)
-    if (x & 1) != x_sign:
-        if x == 0:
-            raise ValueError("Invalid Ed25519 negative zero x")
-        x = p - x
-    return (x, y, 1, (x * y) % p)
-
-
-def _ed25519_verify_pure(pub_bytes, sig_bytes, message_bytes):
-    if len(pub_bytes) != 32 or len(sig_bytes) != 64:
-        raise ValueError("Invalid Ed25519 key or signature length")
-    a_pt = _ed_decode_point(pub_bytes)
-    r_bytes = sig_bytes[:32]
-    r_pt = _ed_decode_point(r_bytes)
-    s = int.from_bytes(sig_bytes[32:], "little")
-    if s >= _ED25519_L:
-        raise ValueError("Ed25519 signature scalar out of range")
-    h = hashlib.sha512(r_bytes + pub_bytes + message_bytes).digest()
-    k = int.from_bytes(h, "little") % _ED25519_L
-    lhs = _ed_encode_point(_ed_scalarmult(_ED25519_B, s))
-    rhs = _ed_encode_point(_ed_add(r_pt, _ed_scalarmult(a_pt, k)))
-    if not hmac.compare_digest(lhs, rhs):
-        raise ValueError("Ed25519 signature mismatch")
-
-
-def _load_ed25519_public_bytes(public_key_str):
-    """Extract raw 32-byte Ed25519 public key from base64, hex, PEM, or DER."""
-    key_str = (public_key_str or "").strip()
-    if not key_str:
-        raise ValueError("Ed25519 public key is not configured")
-    try:
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-        if "BEGIN PUBLIC KEY" in key_str:
-            loaded = serialization.load_pem_public_key(key_str.encode("utf-8"))
-            if not isinstance(loaded, Ed25519PublicKey):
-                raise ValueError("Configured PEM public key is not Ed25519")
-            return loaded.public_bytes(
-                encoding=serialization.Encoding.Raw,
-                format=serialization.PublicFormat.Raw,
-            )
-    except ImportError:
-        if "BEGIN PUBLIC KEY" in key_str:
-            lines = [ln.strip() for ln in key_str.splitlines() if ln.strip() and "BEGIN PUBLIC KEY" not in ln and "END PUBLIC KEY" not in ln]
-            der = base64.b64decode("".join(lines), validate=True)
-            # X.509 SubjectPublicKeyInfo for Ed25519 is fixed 12-byte header + 32-byte raw key
-            if len(der) == 44 and der[:12] == bytes.fromhex("302a300506032b6570032100"):
-                return der[12:]
-            raise ValueError("Unsupported PEM Ed25519 key without cryptography package")
-
-    raw = _decode_key_or_sig_bytes(key_str)
-    if len(raw) == 32:
-        return raw
-    if len(raw) == 44 and raw[:12] == bytes.fromhex("302a300506032b6570032100"):
-        return raw[12:]
-    raise ValueError("Configured public key is not a valid 32-byte Ed25519 key")
-
-
-def verify_manifest_signature(manifest_dict, public_key_str):
-    """Verify Ed25519 signature over canonical_manifest_bytes(manifest_dict). Raises ValueError on failure."""
-    if not isinstance(manifest_dict, dict):
-        raise ValueError("Update manifest must be a JSON object")
-    sig_raw = manifest_dict.get("signature") or manifest_dict.get("sig") or ""
-    if not isinstance(sig_raw, str) or not sig_raw.strip():
-        raise ValueError("Update manifest missing required Ed25519 signature")
-
-    pub_bytes = _load_ed25519_public_bytes(public_key_str)
-    sig_bytes = _decode_key_or_sig_bytes(sig_raw)
-    if len(sig_bytes) != 64:
-        raise ValueError("Invalid Ed25519 signature length")
-
-    payload_bytes = canonical_manifest_bytes(manifest_dict)
-    try:
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-        pub_key = Ed25519PublicKey.from_public_bytes(pub_bytes)
-        pub_key.verify(sig_bytes, payload_bytes)
-    except ImportError:
-        try:
-            _ed25519_verify_pure(pub_bytes, sig_bytes, payload_bytes)
-        except Exception as exc:
-            raise ValueError(f"Manifest Ed25519 signature verification failed: {exc}") from exc
-    except Exception as exc:
-        raise ValueError(f"Manifest Ed25519 signature verification failed: {exc}") from exc
-
-
-def verify_artifact_sha256(file_path, expected_sha256_hex):
-    """Stream-hash a downloaded update archive/installer and verify it matches expected SHA-256 hex digest."""
-    expected = (expected_sha256_hex or "").strip().lower()
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise ValueError("Artifact metadata missing valid 64-char SHA-256 digest")
-    digest = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            digest.update(chunk)
-    actual = digest.hexdigest().lower()
-    if not hmac.compare_digest(actual, expected):
-        raise ValueError(f"SHA-256 mismatch: expected {expected}, got {actual}")
-    return actual
-
-
-def get_platform_artifact_key():
-    """Map runtime OS and CPU architecture to latest.json artifacts map key."""
-    if sys.platform.startswith("win"):
-        return "win-x64"
-    if sys.platform == "darwin":
-        machine = platform.machine().lower()
-        return "macos-arm64" if machine in ("arm64", "aarch64") else "macos-x64"
-    return "linux-x64"
 
 
 class UpdateChecker:
@@ -290,11 +61,14 @@ class UpdateChecker:
 
     def __init__(self, current_version=SERVER_VERSION):
         self._lock = threading.RLock()
+        self._install_lock = threading.Lock()
         self._current_version = current_version
         self._status = "unconfigured"
         self._last_checked_at = None
         self._available_update = None
         self._error = None
+        self._install_status = "idle"
+        self._install_error = None
         self._monitor_started = False
 
     def _resolve_config(self):
@@ -374,6 +148,8 @@ class UpdateChecker:
                 "update_available": self._available_update is not None,
                 "available_update": dict(self._available_update) if self._available_update else None,
                 "error": self._error,
+                "install_status": self._install_status,
+                "install_error": self._install_error,
             }
 
     def get_mobile_update_summary(self):
@@ -381,17 +157,20 @@ class UpdateChecker:
             if not self._available_update:
                 return None
             avail = self._available_update
+            android_url = avail.get("android_url") or ""
             return {
                 "version": avail["version"],
                 "channel": avail["channel"],
                 "published_at": avail.get("published_at", ""),
                 "release_notes": avail.get("release_notes", ""),
                 "min_android_version_code": avail.get("min_android_version_code"),
-                "url": avail.get("artifact_url", ""),
+                "url": android_url or avail.get("artifact_url", ""),
+                "android_url": android_url,
+                "exe_url": avail.get("artifact_url", "") if avail.get("platform_key") == "win-x64" else "",
             }
 
     def check_for_updates(self, force=False, timeout=DEFAULT_REQUEST_TIMEOUT_SECONDS, fetcher=None):
-        manifest_url, public_key, channel, policy = self._resolve_config()
+        manifest_url, public_key, channel, _policy = self._resolve_config()
         if not manifest_url or not public_key:
             with self._lock:
                 self._status = "unconfigured"
@@ -449,36 +228,36 @@ class UpdateChecker:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             return resp.read(512 * 1024)
 
+    def _set_up_to_date(self):
+        with self._lock:
+            self._status = "up_to_date"
+            self._last_checked_at = time.time()
+            self._available_update = None
+            self._error = None
+        return self.get_status()
+
     def _process_manifest(self, manifest, public_key, configured_channel):
         verify_manifest_signature(manifest, public_key)
 
         release_channel = str(manifest.get("channel", "stable") or "stable").strip().lower()
         if configured_channel == "stable" and release_channel != "stable":
-            with self._lock:
-                self._status = "up_to_date"
-                self._last_checked_at = time.time()
-                self._available_update = None
-                self._error = None
-            return self.get_status()
+            return self._set_up_to_date()
 
         candidate_version = str(manifest.get("version", "") or "").strip()
         if not candidate_version:
             raise ValueError("Update manifest missing 'version' field")
 
         if not is_newer_version(candidate_version, self._current_version):
-            with self._lock:
-                self._status = "up_to_date"
-                self._last_checked_at = time.time()
-                self._available_update = None
-                self._error = None
-            return self.get_status()
-
-        artifacts = manifest.get("artifacts")
-        if not isinstance(artifacts, dict):
-            raise ValueError("Update manifest missing 'artifacts' object")
+            return self._set_up_to_date()
 
         plat_key = get_platform_artifact_key()
-        artifact = artifacts.get(plat_key)
+        artifacts = manifest.get("artifacts")
+        if not isinstance(artifacts, dict):
+            if plat_key != "win-x64":
+                raise ValueError("Update manifest missing 'artifacts' object")
+            artifacts = {}
+
+        artifact = artifacts.get(plat_key) or (artifacts.get("windows") if plat_key == "win-x64" else None)
         artifact_url = ""
         artifact_sha256 = ""
         if isinstance(artifact, dict):
@@ -488,6 +267,12 @@ class UpdateChecker:
                 raise ValueError("Artifact download URL must use HTTPS")
             if artifact_sha256 and not re.fullmatch(r"[0-9a-f]{64}", artifact_sha256):
                 raise ValueError("Artifact sha256 must be a 64-char hex digest")
+        if plat_key == "win-x64":
+            artifact_url = _resolve_windows_exe_url(artifact_url, candidate_version)
+
+        android_obj = manifest.get("android") if isinstance(manifest.get("android"), dict) else {}
+        android_ver = str(android_obj.get("versionName", "") or candidate_version).strip()
+        android_url = _resolve_android_apk_url(android_obj.get("url", ""), android_ver)
 
         update_entry = {
             "version": candidate_version,
@@ -499,6 +284,7 @@ class UpdateChecker:
             "platform_key": plat_key,
             "artifact_url": artifact_url,
             "artifact_sha256": artifact_sha256,
+            "android_url": android_url,
         }
         with self._lock:
             self._status = "update_available"
@@ -528,6 +314,118 @@ class UpdateChecker:
                     break
 
         threading.Thread(target=_worker, daemon=True, name="UpdateCheckerMonitor").start()
+
+    @staticmethod
+    def _download_artifact_to_file(artifact_url, dest_path, timeout=30.0, max_bytes=268435456):
+        if not artifact_url.lower().startswith("https://"):
+            raise ValueError("Artifact download URL must use HTTPS")
+        req = urllib.request.Request(
+            artifact_url,
+            headers={"Accept": "application/octet-stream", "User-Agent": f"LazyAssistantServer/{SERVER_VERSION}"},
+        )
+        ctx = ssl.create_default_context()
+        total = 0
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp, open(dest_path, "wb") as out_f:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("Downloaded update artifact exceeds maximum allowed size")
+                out_f.write(chunk)
+        return dest_path
+
+    @staticmethod
+    def _launch_windows_installer(installer_path):
+        popen_kwargs = {
+            "shell": False,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+            )
+        else:
+            popen_kwargs["close_fds"] = True
+            popen_kwargs["start_new_session"] = True
+        return subprocess.Popen(
+            [installer_path, "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
+            **popen_kwargs,
+        )
+
+    def download_and_install_update(self, downloader=None, launcher=None, shutdown_cb=None, timeout=30.0):
+        """Download verified HTTPS release installer, validate SHA-256, launch installer, and trigger shutdown."""
+        if not self._install_lock.acquire(blocking=False):
+            raise RuntimeError("An update installation is already in progress.")
+
+        dest_path = ""
+        try:
+            with self._lock:
+                avail = dict(self._available_update) if self._available_update else None
+            if not avail:
+                raise ValueError("No verified update is currently available. Check for updates first.")
+
+            artifact_url = str(avail.get("artifact_url", "") or "").strip()
+            expected_sha = str(avail.get("artifact_sha256", "") or "").strip().lower()
+            ver = str(avail.get("version", "") or "").strip()
+            if not artifact_url or not artifact_url.lower().startswith("https://"):
+                raise ValueError("Update artifact download URL must use HTTPS.")
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+                raise ValueError("Update artifact cannot be auto-installed without a signed 64-char SHA-256 digest.")
+            if launcher is None and not sys.platform.startswith("win"):
+                raise RuntimeError("1-click installer is only supported on Windows; download the release artifact manually.")
+
+            safe_ver = re.sub(r"[^0-9A-Za-z._-]", "_", ver or "latest")
+            ext = ".exe" if artifact_url.split("?", 1)[0].lower().endswith(".exe") else ".bin"
+            fd, dest_path = tempfile.mkstemp(prefix=f"LazyAssistantSetup-{safe_ver}-", suffix=ext)
+            os.close(fd)
+
+            with self._lock:
+                self._install_status = "downloading"
+                self._install_error = None
+            notify_web_subscribers("update_status_changed", self.get_status())
+
+            dl_fn = downloader or self._download_artifact_to_file
+            dl_fn(artifact_url, dest_path, timeout=timeout)
+
+            with self._lock:
+                self._install_status = "verifying"
+            notify_web_subscribers("update_status_changed", self.get_status())
+            verify_artifact_sha256(dest_path, expected_sha)
+
+            with self._lock:
+                self._install_status = "launching"
+            notify_web_subscribers("update_status_changed", self.get_status())
+
+            launch_fn = launcher or self._launch_windows_installer
+            launch_fn(dest_path)
+            logger.info("[Updates] Verified installer launched for v%s (%s).", ver, dest_path)
+
+            if shutdown_cb is not None:
+                shutdown_cb()
+
+            return {
+                "status": "installing",
+                "version": ver,
+                "sha256": expected_sha,
+                "installer_path": dest_path,
+            }
+        except Exception as exc:
+            if dest_path and os.path.exists(dest_path):
+                try:
+                    os.unlink(dest_path)
+                except OSError:
+                    pass
+            with self._lock:
+                self._install_status = "error"
+                self._install_error = str(exc)
+            notify_web_subscribers("update_status_changed", self.get_status())
+            raise
+        finally:
+            self._install_lock.release()
 
 
 update_checker = UpdateChecker(current_version=SERVER_VERSION)

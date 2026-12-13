@@ -1,11 +1,16 @@
 # Unit and integration tests for server pairing, revocation, web security guards, SSE streams, and VLC proxy behavior.
 import copy
+import html
 import importlib.util
 import io
 import json
+import logging
 import os
+import pathlib
+import secrets
 import sys
 import tempfile
+import time
 import types
 import unittest
 import urllib.parse
@@ -49,21 +54,51 @@ def _install_flask_test_shim_if_missing():
                     return v
             return default
 
+    class _FakeArgs(dict):
+        def __init__(self, pairs=None):
+            super().__init__()
+            self._lists = {}
+            for k, v in (pairs or []):
+                self[k] = v
+                self._lists.setdefault(k, []).append(v)
+
+        def lists(self):
+            return list(self._lists.items())
+
     class _FakeRequest:
-        def __init__(self, method, path, headers=None, json_data=None, remote_addr="127.0.0.1", query_string=""):
+        def __init__(
+            self,
+            method,
+            path,
+            headers=None,
+            json_data=None,
+            remote_addr="127.0.0.1",
+            query_string="",
+            environ_base=None,
+        ):
             self.method = method.upper()
             self.path = path
             self.headers = _FakeHeaders(headers or {})
             self._json_data = json_data
             self._raw_body = json.dumps(json_data) if json_data is not None else ""
             self.remote_addr = remote_addr
-            self.host = f"{remote_addr}:5000"
-            self.args = {}
-            if query_string:
-                for pair in query_string.split("&"):
-                    if "=" in pair:
-                        k, v = pair.split("=", 1)
-                        self.args[k] = v
+            self.environ = dict(environ_base or {})
+            host_override = self.headers.get("Host")
+            if host_override:
+                self.host = host_override
+            elif ":" in str(remote_addr) and not str(remote_addr).startswith("["):
+                self.host = f"[{remote_addr}]:5000"
+            else:
+                self.host = f"{remote_addr}:5000"
+            self.scheme = (
+                "https"
+                if (self.environ.get("wsgi.url_scheme", "").lower() == "https" or self.environ.get("LAZYASS_TLS") == "1")
+                else "http"
+            )
+            self.is_secure = self.scheme == "https"
+            self.content_length = len(self._raw_body.encode("utf-8")) if self._raw_body else 0
+            pairs = urllib.parse.parse_qsl(query_string, keep_blank_values=True) if query_string else []
+            self.args = _FakeArgs(pairs)
             self.is_json = json_data is not None
 
         def get_json(self, silent=False):
@@ -129,6 +164,7 @@ def _install_flask_test_shim_if_missing():
                 json_data=json,
                 remote_addr=remote_addr,
                 query_string=query_string,
+                environ_base=environ_base,
             )
             request_proxy._set(req)
             try:
@@ -251,7 +287,6 @@ from server.config import (  # noqa: E402
     _web_subscribers_lock,
     config_store,
     get_user_data_dir,
-    migrate_legacy_user_files,
     runtime_state,
 )
 from server.network import TlsCertManager  # noqa: E402
@@ -265,6 +300,61 @@ class _FakeHttpResponse:
 
     def read(self):
         return self._buf.read()
+
+
+class _AutoSigningClient:
+    """Signs authenticated mobile test client requests using HMAC-SHA256 + timestamp + nonce."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def _with_hmac(self, method, path, kwargs):
+        from server.auth import canonical_query_string, compute_request_hmac
+
+        headers = dict(kwargs.get("headers") or {})
+        auth_val = headers.get("Authorization") or headers.get("authorization") or ""
+        custom_tok = headers.get("X-LazyAssistant-Token") or headers.get("X-LazyAss-Token") or ""
+        token = auth_val[7:].strip() if auth_val.startswith("Bearer ") else custom_tok.strip()
+
+        has_sig = any(k.lower() in ("x-lazyassistant-signature", "x-lazyass-signature") for k in headers)
+        if token and not has_sig:
+            clean_path, _, query_str = str(path).partition("?")
+            args_pairs = urllib.parse.parse_qsl(query_str, keep_blank_values=True) if query_str else []
+            args_map = {}
+            class _Q:
+                def __init__(self, p):
+                    self._p = p
+                def lists(self):
+                    grouped = {}
+                    for k, v in self._p:
+                        grouped.setdefault(k, []).append(v)
+                    return list(grouped.items())
+            cq = canonical_query_string(_Q(args_pairs)) if args_pairs else ""
+            canon_path = f"{clean_path}?{cq}" if cq else clean_path
+            ts = str(int(time.time() * 1000))
+            nonce = secrets.token_hex(12)
+            body_json = kwargs.get("json")
+            body_str = json.dumps(body_json) if body_json is not None else ""
+            sig = compute_request_hmac(token, ts, nonce, method.upper(), canon_path, body_str)
+            headers["X-LazyAssistant-Timestamp"] = ts
+            headers["X-LazyAssistant-Nonce"] = nonce
+            headers["X-LazyAssistant-Signature"] = sig
+            new_kwargs = dict(kwargs)
+            new_kwargs["headers"] = headers
+            return new_kwargs
+        return kwargs
+
+    def get(self, path, **kwargs):
+        return self._inner.get(path, **self._with_hmac("GET", path, kwargs))
+
+    def post(self, path, **kwargs):
+        return self._inner.post(path, **self._with_hmac("POST", path, kwargs))
+
+    def delete(self, path, **kwargs):
+        return self._inner.delete(path, **self._with_hmac("DELETE", path, kwargs))
+
+    def open(self, path, method="GET", **kwargs):
+        return self._inner.open(path, method=method, **self._with_hmac(method, path, kwargs))
 
 
 class ServerIntegrationTests(unittest.TestCase):
@@ -318,9 +408,22 @@ class ServerIntegrationTests(unittest.TestCase):
             }
         )
 
-        self.client = lazy_assistant_server.app.test_client()
+        from server.auth import reset_security_state_for_tests
+
+        reset_security_state_for_tests()
+        server_vlc.reset_watch_history_caches_for_tests()
+        self._orig_tls_serving = runtime_state.is_tls_serving()
+        runtime_state.set_tls_serving(False)
+
+        self.raw_client = lazy_assistant_server.app.test_client()
+        self.client = _AutoSigningClient(self.raw_client)
 
     def tearDown(self):
+        from server.auth import reset_security_state_for_tests
+
+        reset_security_state_for_tests()
+        server_vlc.reset_watch_history_caches_for_tests()
+        runtime_state.set_tls_serving(getattr(self, "_orig_tls_serving", False))
         with server_vlc_end_action._vlc_end_action_lock:
             server_vlc_end_action._vlc_end_countdown_gen += 1
             server_vlc_end_action._vlc_end_action_state.update(
@@ -379,14 +482,33 @@ class ServerIntegrationTests(unittest.TestCase):
         admin_token = admin_payload["token"]
         self.assertTrue(admin_token)
 
-        # 2. Pair Guest device with PIN "0000"
-        guest_pair_resp = self.client.post(
+        # 2. Unauthenticated PIN "0000" / role "guest" is rejected; valid Guest QR signature pairs Guest
+        denied_guest_resp = self.client.post(
             "/pair",
             json={
                 "pin": "0000",
+                "device_id": "guest-dev-unauth",
+                "device_name": "Unauthorized Guest",
+                "role": "guest",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.21"},
+        )
+        self.assertEqual(denied_guest_resp.status_code, 401)
+
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        guest_qr = json.loads(web_state["guest_qr"])
+        guest_pair_resp = self.client.post(
+            "/pair",
+            json={
+                "pin": "",
                 "device_id": "guest-dev-1",
                 "device_name": "Pixel Guest",
                 "role": "guest",
+                "host": guest_qr["host"],
+                "port": guest_qr["port"],
+                "ts": guest_qr["ts"],
+                "sig": guest_qr["sig"],
+                "cert_fp": guest_qr.get("cert_fp", ""),
             },
             environ_base={"REMOTE_ADDR": "192.168.1.21"},
         )
@@ -620,42 +742,6 @@ class ServerIntegrationTests(unittest.TestCase):
             env={"LAZY_ASSISTANT_DATA_DIR": "/custom/lazy_data", "XDG_DATA_HOME": "/ignored"},
         )
         self.assertEqual(env_override, os.path.abspath("/custom/lazy_data"))
-
-    def test_migrate_legacy_user_files_copies_and_preserves_existing(self):
-        with tempfile.TemporaryDirectory() as legacy_dir, tempfile.TemporaryDirectory() as target_dir:
-            with open(os.path.join(legacy_dir, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"vlc_port": 9090}, f)
-            with open(os.path.join(legacy_dir, "clients.json"), "w", encoding="utf-8") as f:
-                json.dump({"admin_pin": "1357", "devices": {}}, f)
-            with open(os.path.join(legacy_dir, "cert.pem"), "wb") as f:
-                f.write(b"LEGACY-CERT")
-            with open(os.path.join(legacy_dir, "key.pem"), "wb") as f:
-                f.write(b"LEGACY-KEY")
-
-            migrated = migrate_legacy_user_files(
-                legacy_dir=legacy_dir,
-                target_dir=target_dir,
-                remove_legacy=True,
-            )
-            self.assertEqual(set(migrated), {"settings.json", "clients.json", "cert.pem", "key.pem"})
-            for fname in ("settings.json", "clients.json", "cert.pem", "key.pem"):
-                self.assertTrue(os.path.isfile(os.path.join(target_dir, fname)))
-                self.assertFalse(os.path.exists(os.path.join(legacy_dir, fname)))
-
-            # Re-running when target already exists must NOT overwrite newer target data
-            with open(os.path.join(target_dir, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"vlc_port": 7070}, f)
-            with open(os.path.join(legacy_dir, "settings.json"), "w", encoding="utf-8") as f:
-                json.dump({"vlc_port": 5555}, f)
-
-            second = migrate_legacy_user_files(
-                legacy_dir=legacy_dir,
-                target_dir=target_dir,
-                remove_legacy=False,
-            )
-            self.assertEqual(second, [])
-            with open(os.path.join(target_dir, "settings.json"), "r", encoding="utf-8") as f:
-                self.assertEqual(json.load(f)["vlc_port"], 7070)
 
     def test_tls_cert_manager_resolves_default_paths_in_user_data_dir(self):
         cert_path, key_path = TlsCertManager._resolve_paths("cert.pem", "key.pem")
@@ -1086,14 +1172,26 @@ class ServerIntegrationTests(unittest.TestCase):
             sub_dir = os.path.join(media_root, "SciFi")
             os.makedirs(sub_dir, exist_ok=True)
             movie_path = os.path.join(sub_dir, "Arrival.mkv")
+            audio_path = os.path.join(sub_dir, "Soundtrack.flac")
+            playlist_path = os.path.join(sub_dir, "Queue.m3u8")
+            sub_path = os.path.join(sub_dir, "Arrival.en.srt")
             notes_path = os.path.join(sub_dir, "readme.txt")
             secret_path = os.path.join(forbidden_dir, "secret.mp4")
+            secret_sub_path = os.path.join(forbidden_dir, "secret.srt")
             with open(movie_path, "wb") as f:
                 f.write(b"fake-mkv")
+            with open(audio_path, "wb") as f:
+                f.write(b"fake-flac")
+            with open(playlist_path, "w", encoding="utf-8") as f:
+                f.write("#EXTM3U\n")
+            with open(sub_path, "w", encoding="utf-8") as f:
+                f.write("1\n00:00:01,000 --> 00:00:03,000\nHello\n")
             with open(notes_path, "w", encoding="utf-8") as f:
                 f.write("ignored")
             with open(secret_path, "wb") as f:
                 f.write(b"secret")
+            with open(secret_sub_path, "w", encoding="utf-8") as f:
+                f.write("1\n00:00:01,000 --> 00:00:02,000\nSecret\n")
 
             # Add allowlisted folder via web dashboard
             add_resp = self.client.post(
@@ -1112,7 +1210,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(root_resp.status_code, 200)
             self.assertEqual(len(root_resp.get_json()["folders"]), 1)
 
-            # Browse inside SciFi filters out .txt and returns Arrival.mkv
+            # Browse inside SciFi filters out .txt and classifies video, audio, subtitle, playlist
             sub_resp = self.client.get(
                 f"/vlc/media/browse?folder={urllib.parse.quote(sub_dir)}",
                 headers=mob_headers,
@@ -1120,7 +1218,217 @@ class ServerIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(sub_resp.status_code, 200)
             entries = sub_resp.get_json()["entries"]
-            self.assertEqual([e["name"] for e in entries], ["Arrival.mkv"])
+            self.assertEqual(
+                {e["name"]: e["media_kind"] for e in entries},
+                {
+                    "Arrival.en.srt": "subtitle",
+                    "Arrival.mkv": "video",
+                    "Queue.m3u8": "playlist",
+                    "Soundtrack.flac": "audio",
+                },
+            )
+
+            # Opening a subtitle via /vlc/open directly must be rejected cleanly
+            open_sub_resp = self.client.post(
+                "/vlc/open",
+                json={"path": sub_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(open_sub_resp.status_code, 400)
+
+            # Loading a subtitle outside allowlist is blocked with 403
+            forbidden_sub_resp = self.client.post(
+                "/vlc/subtitle/load",
+                json={"path": secret_sub_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(forbidden_sub_resp.status_code, 403)
+
+            # Loading a non-subtitle file on /vlc/subtitle/load is rejected with 400
+            bad_sub_ext = self.client.post(
+                "/vlc/subtitle/load",
+                json={"path": movie_path},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(bad_sub_ext.status_code, 400)
+
+            # Loading a subtitle when VLC is stopped / no media playing returns 409
+            with patch("server.vlc._fetch_vlc_http", return_value=({"state": "stopped"}, 200)):
+                no_media_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(no_media_resp.status_code, 409)
+            self.assertIn("no media playing", no_media_resp.get_json()["error"].lower())
+
+            # Simulate user having previously disabled subtitles (-1), then loading an external subtitle while playing
+            server_vlc._record_vlc_command(8080, {"command": "subtitle_track", "val": -1}, data={"state": "playing"})
+            initial_with_embedded_sub = {
+                "state": "playing",
+                "length": 120,
+                "information": {
+                    "category": {
+                        "Stream 3": {"Type": "Subtitle", "id": "3", "Language": "Spanish", "selected": "false"},
+                    }
+                },
+            }
+            poll_with_new_sub = {
+                "state": "playing",
+                "length": 120,
+                "information": {
+                    "category": {
+                        "Stream 3": {"Type": "Subtitle", "id": "3", "Language": "Spanish", "selected": "false"},
+                        "Stream 4": {"Type": "Subtitle", "id": "4", "Description": "Arrival.en.srt"},
+                    }
+                },
+            }
+            selected_sub_status = {
+                "state": "playing",
+                "length": 120,
+                "information": {
+                    "category": {
+                        "Stream 3": {"Type": "Subtitle", "id": "3", "Language": "Spanish", "selected": "false"},
+                        "Stream 4": {"Type": "Subtitle", "id": "4", "Description": "Arrival.en.srt"},
+                    }
+                },
+            }
+            with patch(
+                "server.vlc._fetch_vlc_http",
+                side_effect=[
+                    (initial_with_embedded_sub, 200),
+                    ({"state": "playing"}, 200),
+                    (poll_with_new_sub, 200),
+                    (selected_sub_status, 200),
+                ],
+            ) as mock_sub_http, patch.object(server_vlc.vlc_event_broker, "notify_command") as mock_notify:
+                load_sub_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(load_sub_resp.status_code, 200)
+            load_json = load_sub_resp.get_json()
+            self.assertEqual(load_json["loaded_subtitle"], "Arrival.en.srt")
+            self.assertEqual(load_json["loaded_subtitle_track_id"], 4)
+            self.assertEqual(load_json["subtitle_track"], 4)
+            self.assertEqual(load_json["information"]["category"]["Stream 4"]["selected"], "true")
+            self.assertEqual(load_json["information"]["category"]["Stream 3"]["selected"], "false")
+            addsub_call = mock_sub_http.call_args_list[1]
+            self.assertEqual(addsub_call.kwargs["params"]["command"], "addsubtitle")
+            self.assertEqual(addsub_call.kwargs["params"]["val"], os.path.realpath(sub_path))
+            select_call = mock_sub_http.call_args_list[3]
+            self.assertEqual(select_call.kwargs["params"], {"command": "subtitle_track", "val": "4"})
+            mock_notify.assert_called_once()
+
+            # Fallback: if native path yields no new track (e.g. VLC 4.x URI-only), retry with file:/// URI
+            with patch("server.vlc_media.time.sleep"), patch(
+                "server.vlc._fetch_vlc_http",
+                side_effect=[
+                    (initial_with_embedded_sub, 200),
+                    (initial_with_embedded_sub, 200),
+                    *([(initial_with_embedded_sub, 200)] * 8),
+                    (poll_with_new_sub, 200),
+                    (selected_sub_status, 200),
+                ],
+            ) as mock_fb_http:
+                fb_sub_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(fb_sub_resp.status_code, 200)
+            self.assertEqual(mock_fb_http.call_args_list[1].kwargs["params"]["val"], os.path.realpath(sub_path))
+            self.assertTrue(mock_fb_http.call_args_list[10].kwargs["params"]["val"].startswith("file:///"))
+
+            # VLC query builder must percent-encode spaces as %20 (not '+') and support multi-option params
+            from server.vlc_pool import _build_vlc_query
+
+            q_sub = _build_vlc_query({"command": "addsubtitle", "val": r"C:\My Movies\Arrival (2016).srt"})
+            self.assertIn("My%20Movies", q_sub)
+            self.assertNotIn("+", q_sub)
+            q_multi = _build_vlc_query({
+                "command": "in_play",
+                "input": "file:///C:/My%20Movies/film.mkv",
+                "option": ["sub-file=C:\\My Movies\\sub.srt", "start-time=42"],
+            })
+            self.assertIn("option=sub-file", q_multi)
+            self.assertIn("option=start-time%3D42", q_multi)
+            self.assertNotIn("+", q_multi)
+
+            # Fallback: if addsubtitle fails across all candidates (e.g. VLC 3.x make_uri bug), reload current playlist item with sub-file
+            playlist_with_current = {
+                "ro": "rw",
+                "children": [
+                    {
+                        "type": "node",
+                        "name": "Playlist",
+                        "children": [
+                            {
+                                "type": "leaf",
+                                "id": "5",
+                                "name": "Arrival.mkv",
+                                "uri": "file:///movies/Arrival.mkv",
+                                "current": "current",
+                            }
+                        ],
+                    }
+                ],
+            }
+            paused_before = dict(initial_with_embedded_sub, state="paused", time=125)
+            with patch("server.vlc_media.time.sleep"), patch(
+                "server.vlc._fetch_vlc_http",
+                side_effect=[
+                    (paused_before, 200),
+                    (paused_before, 200),
+                    *([(paused_before, 200)] * 8),
+                    (paused_before, 200),
+                    *([(paused_before, 200)] * 8),
+                    (playlist_with_current, 200),
+                    (poll_with_new_sub, 200),
+                    (poll_with_new_sub, 200),
+                    (selected_sub_status, 200),
+                ],
+            ) as mock_reload_http:
+                reload_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(reload_resp.status_code, 200)
+            in_play_call = mock_reload_http.call_args_list[20]
+            self.assertEqual(in_play_call.kwargs["params"]["command"], "in_play")
+            self.assertEqual(in_play_call.kwargs["params"]["input"], "file:///movies/Arrival.mkv")
+            self.assertEqual(
+                in_play_call.kwargs["params"]["option"],
+                [f"sub-file={os.path.realpath(sub_path)}", "start-time=125"],
+            )
+            self.assertEqual(mock_reload_http.call_args_list[21].kwargs["params"], {"command": "pl_forcepause"})
+            self.assertEqual(
+                mock_reload_http.call_args_list[22].kwargs["params"],
+                {"command": "subtitle_track", "val": "4"},
+            )
+
+            # Fail closed with 422 if VLC never adds a new subtitle stream (never claim false success)
+            with patch("server.vlc_media.time.sleep"), patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(initial_with_embedded_sub, 200),
+            ):
+                failed_sub_resp = self.client.post(
+                    "/vlc/subtitle/load",
+                    json={"path": sub_path},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(failed_sub_resp.status_code, 422)
+            self.assertIn("did not add subtitle", failed_sub_resp.get_json()["error"].lower())
 
             # Path traversal outside allowlist must be blocked with 403
             traversal = os.path.join(media_root, "..", os.path.basename(forbidden_dir))
@@ -1480,6 +1788,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(mock_crop_http.call_count, len(server_vlc._CROP_CYCLE_LABELS) - 2)
             for call in mock_crop_http.call_args_list:
                 self.assertEqual(call.kwargs["params"], {"command": "key", "val": "crop"})
+            self.assertEqual(server_vlc._CROP_CYCLE_LABELS[-3:], ("5:3", "5:4", "1:1"))
 
     def test_vlc_recent_media_cap_and_removal(self):
         cdata = config_store.load_clients()
@@ -2071,9 +2380,13 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(bad_url_resp.status_code, 400)
 
-        # 1. Valid signed 1.0.5 stable manifest succeeds
+        srv_parts = [int(p) for p in SERVER_VERSION.split("-")[0].split(".")]
+        next_ver = f"{srv_parts[0]}.{srv_parts[1]}.{srv_parts[2] + 1}"
+        split_ver = f"{srv_parts[0]}.{srv_parts[1]}.{srv_parts[2] + 2}"
+
+        # 1. Valid signed newer stable manifest succeeds
         signed_105 = _sign({
-            "version": "1.0.5",
+            "version": next_ver,
             "api_version": 1,
             "min_android_version_code": 4,
             "channel": "stable",
@@ -2100,7 +2413,7 @@ class ServerIntegrationTests(unittest.TestCase):
         up_state = chk_resp.get_json()["updates"]
         self.assertEqual(up_state["status"], "update_available")
         self.assertTrue(up_state["update_available"])
-        self.assertEqual(up_state["available_update"]["version"], "1.0.5")
+        self.assertEqual(up_state["available_update"]["version"], next_ver)
 
         # Paired mobile device sees update_available summary in /status
         cdata = config_store.load_clients()
@@ -2124,7 +2437,7 @@ class ServerIntegrationTests(unittest.TestCase):
             headers={"Authorization": "Bearer tok_upd_1", "X-LazyAssistant-Device-Id": "upd-dev-1"},
             environ_base={"REMOTE_ADDR": "192.168.1.40"},
         ).get_json()
-        self.assertEqual(mob_status["update_available"]["version"], "1.0.5")
+        self.assertEqual(mob_status["update_available"]["version"], next_ver)
 
         # Guest device cannot trigger POST /updates/check (403); admin device gets 200 summary
         guest_upd_resp = self.client.post(
@@ -2147,7 +2460,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(admin_upd_resp.status_code, 200)
         admin_upd_json = admin_upd_resp.get_json()
         self.assertEqual(admin_upd_json["status"], "update_available")
-        self.assertEqual(admin_upd_json["update_available"]["version"], "1.0.5")
+        self.assertEqual(admin_upd_json["update_available"]["version"], next_ver)
 
         # 2. Tampered manifest fails Ed25519 signature verification
         tampered = dict(signed_105)
@@ -2166,9 +2479,9 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertFalse(tamper_resp["update_available"])
         self.assertIn("signature verification failed", tamper_resp["error"])
 
-        # 3. Signed downgrade 1.0.3 is ignored (status=up_to_date)
+        # 3. Signed downgrade is ignored (status=up_to_date)
         signed_downgrade = _sign({
-            "version": "1.0.3",
+            "version": "0.0.1",
             "channel": "stable",
             "artifacts": {plat_key: {"url": "https://downloads.example.invalid/old.exe", "sha256": good_sha}},
         })
@@ -2197,6 +2510,51 @@ class ServerIntegrationTests(unittest.TestCase):
                 environ_base={"REMOTE_ADDR": "127.0.0.1"},
             ).get_json()["updates"]
         self.assertEqual(off_resp["status"], "offline")
+
+        # 5. Windows server artifact_url resolves to .exe while mobile summary URL resolves to .apk
+        signed_split = _sign({
+            "version": split_ver,
+            "api_version": 1,
+            "min_android_version_code": 9,
+            "channel": "stable",
+            "release_notes": "Split platform binaries.",
+            "artifacts": {
+                "win-x64": {
+                    "url": f"https://github.com/isattil4/LazyAssistant_Updates/releases/tag/v{split_ver}",
+                    "sha256": good_sha,
+                }
+            },
+            "android": {
+                "versionName": split_ver,
+                "versionCode": 9,
+                "url": f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistant-v{split_ver}.apk",
+                "sha256": good_sha,
+            },
+        })
+        with patch.object(server_updates, "get_platform_artifact_key", return_value="win-x64"):
+            with patch.object(
+                server_updates.UpdateChecker,
+                "_fetch_manifest_bytes",
+                return_value=json.dumps(signed_split).encode("utf-8"),
+            ):
+                win_resp = self.client.post(
+                    "/api/web/updates/check",
+                    headers=csrf_headers,
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                ).get_json()["updates"]
+        self.assertEqual(
+            win_resp["available_update"]["artifact_url"],
+            f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistantSetup.exe",
+        )
+        mobile_summary = server_updates.update_checker.get_mobile_update_summary()
+        self.assertEqual(
+            mobile_summary["url"],
+            f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistant-v{split_ver}.apk",
+        )
+        self.assertEqual(
+            mobile_summary["exe_url"],
+            f"https://github.com/isattil4/LazyAssistant_Updates/releases/download/v{split_ver}/LazyAssistantSetup.exe",
+        )
 
     def test_version_files_consistency_and_bump_script(self):
         import re
@@ -2427,6 +2785,2351 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.0))
         self.assertTrue(tight_limiter.allow("10.0.0.99", now=1000.1))
         self.assertFalse(tight_limiter.allow("10.0.0.99", now=1000.2))
+
+    def test_security_guest_autopair_blocked_and_admin_qr_excludes_master_token(self):
+        # 1. Guest auto-pair with pin "", "0000", "guest", or role="guest" without QR sig is blocked
+        for bad_body in (
+            {"pin": "", "role": "guest", "device_id": "rogue-1"},
+            {"pin": "0000", "role": "guest", "device_id": "rogue-2"},
+            {"pin": "guest", "role": "guest", "device_id": "rogue-3"},
+        ):
+            r = self.raw_client.post("/pair", json=bad_body, environ_base={"REMOTE_ADDR": "192.168.1.77"})
+            self.assertEqual(r.status_code, 401)
+
+        # 2. Admin QR does NOT embed master auth_token, but allows pairing via sig for a revocable device token
+        state_json = self.raw_client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        admin_qr = json.loads(state_json["admin_qr"])
+        self.assertNotIn("token", admin_qr)
+        self.assertTrue(admin_qr["sig"])
+
+        pair_res = self.raw_client.post(
+            "/pair",
+            json={
+                "device_id": "qr-admin-dev",
+                "device_name": "QR Admin",
+                "role": "admin",
+                "host": admin_qr["host"],
+                "port": admin_qr["port"],
+                "ts": admin_qr["ts"],
+                "sig": admin_qr["sig"],
+                "cert_fp": admin_qr.get("cert_fp", ""),
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.78"},
+        )
+        self.assertEqual(pair_res.status_code, 200)
+        paired = pair_res.get_json()
+        self.assertEqual(paired["role"], "admin")
+        self.assertNotEqual(paired["token"], runtime_state.auth_token)
+
+    def test_security_pair_rate_limiter_blocks_pin_bruteforce(self):
+        attacker_ip = "192.168.1.222"
+        for i in range(5):
+            r = self.raw_client.post(
+                "/pair",
+                json={"pin": f"999{i}", "device_id": f"bf-{i}"},
+                environ_base={"REMOTE_ADDR": attacker_ip},
+            )
+            self.assertEqual(r.status_code, 401)
+
+        # 6th attempt even with valid admin PIN is blocked with 429 during cooldown
+        blocked = self.raw_client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "bf-valid"},
+            environ_base={"REMOTE_ADDR": attacker_ip},
+        )
+        self.assertEqual(blocked.status_code, 429)
+        self.assertIn("Retry-After", blocked.headers)
+
+    def test_security_admin_pin_rejected_as_qr_hmac_secret_and_expired_qr_rejected(self):
+        from server.auth import compute_qr_hmac, verify_qr_signature
+
+        ts_ms = int(time.time() * 1000)
+        forged_with_pin = compute_qr_hmac("192.168.1.10", 5000, "admin", ts_ms, runtime_state.admin_pin)
+        self.assertFalse(verify_qr_signature("admin", ts_ms, forged_with_pin, "192.168.1.10", 5000))
+
+        # Expired QR timestamp (older than QR_MAX_AGE_SECONDS = 600s) is rejected even with valid master token
+        stale_ts_ms = int((time.time() - 700.0) * 1000)
+        stale_sig = compute_qr_hmac("192.168.1.10", 5000, "admin", stale_ts_ms, runtime_state.auth_token)
+        self.assertFalse(verify_qr_signature("admin", stale_ts_ms, stale_sig, "192.168.1.10", 5000))
+
+        # Bound cert_fp v=2 signature succeeds when matching and fails when mismatched
+        fp = "ab" * 32
+        sig_v2 = compute_qr_hmac("192.168.1.10", 5000, "admin", ts_ms, runtime_state.auth_token, cert_fp=fp)
+        self.assertTrue(verify_qr_signature("admin", ts_ms, sig_v2, "192.168.1.10", 5000, cert_fp=fp))
+        self.assertFalse(verify_qr_signature("admin", ts_ms, sig_v2, "192.168.1.10", 5000, cert_fp="cd" * 32))
+
+    def test_security_remote_tls_required_when_tls_serving(self):
+        runtime_state.set_tls_serving(True)
+
+        # Remote cleartext HTTP rejected with 426 on /health, /pair, and /status
+        r_health = self.raw_client.get(
+            "/health",
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_health.status_code, 426)
+
+        r_pair = self.raw_client.post(
+            "/pair",
+            json={"pin": "4242"},
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_pair.status_code, 426)
+
+        r_status = self.client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_status.status_code, 426)
+
+        # Remote HTTPS succeeds
+        r_https = self.client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+            environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "https", "LAZYASS_TLS": "1"},
+        )
+        self.assertEqual(r_https.status_code, 200)
+
+        # Localhost web dashboard remains accessible on HTTP
+        r_web = self.raw_client.get(
+            "/api/web/state",
+            environ_base={"REMOTE_ADDR": "127.0.0.1", "wsgi.url_scheme": "http"},
+        )
+        self.assertEqual(r_web.status_code, 200)
+
+        # Verify CustomWSGIRequestHandler.make_environ (used by Werkzeug) marks TLS connections as HTTPS
+        captured_server = {}
+
+        class _FakeBaseWSGIServer:
+            def __init__(self, host_arg, port_arg, app_arg, handler=None):
+                self.ssl_context = None
+                self._handler_cls = handler
+                captured_server["server"] = self
+
+            def serve_forever(self):
+                pass
+
+        class _FakeWerkzeugHandler:
+            def setup(self):
+                self.connection = self.request
+
+            def make_environ(self):
+                return {"wsgi.url_scheme": "http"}
+
+            def get_environ(self):
+                return {"wsgi.url_scheme": "http"}
+
+        fake_werkzeug = types.ModuleType("werkzeug")
+        fake_serving = types.ModuleType("werkzeug.serving")
+        fake_serving.ThreadedWSGIServer = _FakeBaseWSGIServer
+        fake_serving.WSGIRequestHandler = _FakeWerkzeugHandler
+        fake_werkzeug.serving = fake_serving
+
+        class _FakeTlsSocket:
+            def setsockopt(self, *args):
+                pass
+
+            def cipher(self):
+                return ("TLS_AES_256_GCM_SHA384", "TLSv1.3", 256)
+
+        class _FakePlainSocket:
+            def setsockopt(self, *args):
+                pass
+
+        with patch.dict(sys.modules, {"werkzeug": fake_werkzeug, "werkzeug.serving": fake_serving}):
+            import server.network as srv_net
+
+            srv_net.run_dual_server(srv_net.runtime_state, "127.0.0.1", 5000, ssl_ctx=object())
+
+        srv_inst = captured_server["server"]
+        handler_cls = srv_inst._handler_cls
+
+        tls_handler = handler_cls.__new__(handler_cls)
+        tls_handler.server = srv_inst
+        tls_handler.request = _FakeTlsSocket()
+        tls_handler.setup()
+        tls_env = tls_handler.make_environ()
+        self.assertEqual(tls_env["wsgi.url_scheme"], "https")
+        self.assertEqual(tls_env["LAZYASS_TLS"], "1")
+        self.assertEqual(tls_env["LAZYASS_TLS_REQUIRED"], "1")
+
+        plain_handler = handler_cls.__new__(handler_cls)
+        plain_handler.server = srv_inst
+        plain_handler.request = _FakePlainSocket()
+        plain_handler.setup()
+        plain_env = plain_handler.make_environ()
+        self.assertEqual(plain_env["wsgi.url_scheme"], "http")
+        self.assertEqual(plain_env["LAZYASS_TLS"], "0")
+        self.assertEqual(plain_env["LAZYASS_TLS_REQUIRED"], "1")
+
+        # Passing the exact Werkzeug make_environ fields into remote /health succeeds over TLS and rejects HTTP
+        runtime_state.set_tls_serving(True)
+        tls_env["REMOTE_ADDR"] = "192.168.100.32"
+        plain_env["REMOTE_ADDR"] = "192.168.100.32"
+        self.assertEqual(self.raw_client.get("/health", environ_base=tls_env).status_code, 200)
+        self.assertEqual(self.raw_client.get("/health", environ_base=plain_env).status_code, 426)
+
+    def test_security_vlc_ssrf_overrides_ignored_and_cli_password_omitted(self):
+        runtime_state.set_vlc_config(8080, "real_vlc_secret")
+        captured_calls = []
+
+        def fake_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            captured_calls.append((subpath, vlc_port, vlc_pass))
+            return {"state": "paused"}, 200
+
+        with patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_fetch):
+            res = self.client.get(
+                "/vlc/status?vlc_port=5000&vlc_password=attacker_pw",
+                headers={
+                    "Authorization": f"Bearer {runtime_state.auth_token}",
+                    "X-VLC-Port": "6379",
+                    "X-VLC-Password": "ssrf_pw",
+                },
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(captured_calls, [("status.json", 8080, "real_vlc_secret")])
+
+        # launch_vlc must configure vlcrc instead of passing --http-password= on CLI args
+        vlcrc_path = os.path.join(self._tmpdir.name, "vlcrc")
+        with patch("server.vlc_desktop.get_vlcrc_path", return_value=vlcrc_path), patch(
+            "server.vlc_desktop._find_vlc_executable", return_value=["/usr/bin/vlc"]
+        ), patch(
+            "server.vlc_desktop.subprocess.Popen", return_value=types.SimpleNamespace(pid=999)
+        ) as mock_popen, patch(
+            "server.vlc_desktop.check_vlc_http_running", return_value=True
+        ), patch(
+            "server.vlc_desktop.bring_vlc_window_to_front", return_value=True
+        ), patch.object(server_vlc.vlc_event_broker, "notify_command"):
+            launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="super_secret_vlc")
+        self.assertTrue(launch_res["launched"])
+        popen_args = mock_popen.call_args.args[0]
+        self.assertFalse(any("--http-password" in str(a) for a in popen_args))
+        with open(vlcrc_path, "r", encoding="utf-8") as vf:
+            self.assertIn("http-password=super_secret_vlc", vf.read())
+
+    def test_security_web_dashboard_dns_rebinding_rejected(self):
+        # Localhost request with spoofed Host header must be rejected with 403
+        r_index = self.raw_client.get(
+            "/",
+            headers={"Host": "evil.attacker.com:5000"},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_index.status_code, 403)
+
+        r_api = self.raw_client.get(
+            "/api/web/state",
+            headers={"Host": "rebind.local:5000"},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_api.status_code, 403)
+
+    def test_security_hmac_mandatory_nonce_replay_and_query_signing(self):
+        from server.auth import compute_request_hmac
+
+        tok = runtime_state.auth_token
+        # 1. Authenticated request without HMAC/Nonce headers is rejected with 403
+        r_unsigned = self.raw_client.get(
+            "/status",
+            headers={"Authorization": f"Bearer {tok}"},
+            environ_base={"REMOTE_ADDR": "192.168.1.33"},
+        )
+        self.assertEqual(r_unsigned.status_code, 403)
+
+        # 2. Signed request with query params in canonical order succeeds, and replay with same nonce fails
+        ts = str(int(time.time() * 1000))
+        nonce = "nonce-unique-1"
+        canon_path = "/vlc/command?command=pl_pause&val=1"
+        sig = compute_request_hmac(tok, ts, nonce, "GET", canon_path, "")
+        headers = {
+            "Authorization": f"Bearer {tok}",
+            "X-LazyAssistant-Timestamp": ts,
+            "X-LazyAssistant-Nonce": nonce,
+            "X-LazyAssistant-Signature": sig,
+        }
+        with patch("server.routes_mobile._fetch_vlc_http", return_value=({"state": "paused"}, 200)):
+            r_ok = self.raw_client.get(
+                "/vlc/command?val=1&command=pl_pause",
+                headers=headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.33"},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+
+            # Replaying exact same nonce must fail with 403
+            r_replay = self.raw_client.get(
+                "/vlc/command?val=1&command=pl_pause",
+                headers=headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.33"},
+            )
+            self.assertEqual(r_replay.status_code, 403)
+
+        # Tampered query param with unused nonce fails signature verification
+        headers_tampered = {
+            "Authorization": f"Bearer {tok}",
+            "X-LazyAssistant-Timestamp": ts,
+            "X-LazyAssistant-Nonce": "nonce-unique-2",
+            "X-LazyAssistant-Signature": sig,
+        }
+        r_tamper = self.raw_client.get(
+            "/vlc/command?command=volume&val=999",
+            headers=headers_tampered,
+            environ_base={"REMOTE_ADDR": "192.168.1.33"},
+        )
+        self.assertEqual(r_tamper.status_code, 403)
+
+    def test_security_settings_private_permissions_and_logs_redact_secrets(self):
+        settings_path = config_store.settings_file
+        config_store.save_settings({"master_token": "secret_master", "vlc_password": "secret_vlc_pw"})
+        if os.name == "posix":
+            mode = os.stat(settings_path).st_mode & 0o777
+            self.assertEqual(mode, 0o600)
+
+        captured_logs = []
+
+        class _MemHandler(logging.Handler):
+            def emit(self, record):
+                captured_logs.append(self.format(record))
+
+        from server.config import logger as srv_logger
+
+        mh = _MemHandler()
+        srv_logger.addHandler(mh)
+        try:
+            r_pin = self.raw_client.post(
+                "/api/web/pin/randomize",
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_pin.status_code, 200)
+            new_pin = r_pin.get_json()["pin"]
+
+            with patch("server.routes_web.autoconfig_vlc_lua_http", return_value=("vlc_secret_99", 8080, "/tmp/vlcrc", False)):
+                r_vlc = self.raw_client.post(
+                    "/api/web/vlc/autoconfig",
+                    json={"port": 8080},
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+            self.assertEqual(r_vlc.status_code, 200)
+
+            joined = "\n".join(captured_logs)
+            self.assertNotIn(new_pin, joined)
+            self.assertNotIn("vlc_secret_99", joined)
+        finally:
+            srv_logger.removeHandler(mh)
+
+    def test_security_vlc_command_allowlist_and_fail_closed_auth(self):
+        captured_calls = []
+
+        def fake_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            captured_calls.append((subpath, params))
+            return {"state": "playing"}, 200
+
+        with patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_fetch):
+            # 1. /vlc/status strips query params so VLC cannot execute commands via /vlc/status?command=...
+            r_status = self.client.get(
+                "/vlc/status?command=in_play&input=file:///etc/passwd",
+                headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_status.status_code, 200)
+            self.assertEqual(captured_calls[-1], ("status.json", None))
+
+            # 2. /vlc/command blocks media injection commands and disallowed hotkeys
+            for bad_url in (
+                "/vlc/command?command=in_play&input=file:///C:/secret.mp4",
+                "/vlc/command?command=in_enqueue&input=http://127.0.0.1:8080/internal",
+                "/vlc/command?command=addsubtitle&val=/etc/passwd",
+                "/vlc/command?command=pl_play&id=5&input=file:///C:/secret.mp4",
+                "/vlc/command?command=key&val=quit",
+            ):
+                r_bad = self.client.get(
+                    bad_url,
+                    headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_bad.status_code, 400, f"Expected 400 for {bad_url}")
+
+            # 3. Valid allowlisted playback command succeeds with stripped unexpected params
+            r_good = self.client.get(
+                "/vlc/command?command=pl_pause&extra=ignored",
+                headers={"Authorization": f"Bearer {runtime_state.auth_token}"},
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_good.status_code, 200)
+            self.assertEqual(captured_calls[-1], ("status.json", {"command": "pl_pause"}))
+
+        # 4. Unauthenticated /status and /events always fail closed with 401 even if auth_token were empty
+        orig_token = runtime_state.auth_token
+        try:
+            runtime_state.set_auth_token("")
+            r_unauth = self.raw_client.get(
+                "/status",
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_unauth.status_code, 401)
+        finally:
+            runtime_state.set_auth_token(orig_token)
+
+    def test_web_client_role_switch_and_persistent_rename(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["role-dev-1"] = {
+            "device_id": "role-dev-1",
+            "name": "Galaxy Old",
+            "role": "guest",
+            "token": "tok_role_dev_1",
+            "paired_at": 100.0,
+        }
+        config_store.save_clients(cdata)
+
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+        # Invalid role -> 400
+        r_bad_role = self.client.post(
+            "/api/web/clients/role",
+            json={"device_id": "role-dev-1", "role": "superuser"},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_bad_role.status_code, 400)
+
+        # Unknown device -> 404
+        r_missing = self.client.post(
+            "/api/web/clients/role",
+            json={"device_id": "does-not-exist", "role": "admin"},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_missing.status_code, 404)
+
+        gen_before = runtime_state.get_device_generation("role-dev-1")
+        # Switch guest -> admin
+        r_role = self.client.post(
+            "/api/web/clients/role",
+            json={"device_id": "role-dev-1", "role": "admin"},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_role.status_code, 200)
+        self.assertEqual(r_role.get_json()["client"]["role"], "admin")
+        self.assertGreater(runtime_state.get_device_generation("role-dev-1"), gen_before)
+
+        # Rename with blank -> 400
+        r_bad_name = self.client.post(
+            "/api/web/clients/rename",
+            json={"device_id": "role-dev-1", "name": "   "},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_bad_name.status_code, 400)
+
+        # Rename persistently
+        r_ren = self.client.post(
+            "/api/web/clients/rename",
+            json={"device_id": "role-dev-1", "name": "Living Room Phone"},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_ren.status_code, 200)
+        self.assertEqual(r_ren.get_json()["client"]["name"], "Living Room Phone")
+        self.assertTrue(r_ren.get_json()["client"]["custom_name"])
+
+        # Subsequent mobile request advertising a different X-LazyAssistant-Device-Name must NOT overwrite custom name
+        r_mob = self.client.get(
+            "/status",
+            headers={
+                "Authorization": "Bearer tok_role_dev_1",
+                "X-LazyAssistant-Device-Id": "role-dev-1",
+                "X-LazyAssistant-Device-Name": "SM-S928B",
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.55"},
+        )
+        self.assertEqual(r_mob.status_code, 200)
+        self.assertEqual(r_mob.get_json()["device_role"], "admin")
+        st_web = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        dev_entry = next(c for c in st_web["clients"] if c["device_id"] == "role-dev-1")
+        self.assertEqual(dev_entry["name"], "Living Room Phone")
+        self.assertTrue(dev_entry["custom_name"])
+
+    def test_guest_vlc_only_policy_toggle_and_enforcement(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["pol-admin-1"] = {
+            "device_id": "pol-admin-1",
+            "name": "AdminPhone",
+            "role": "admin",
+            "token": "tok_pol_admin",
+            "paired_at": 100.0,
+        }
+        cdata["devices"]["pol-guest-1"] = {
+            "device_id": "pol-guest-1",
+            "name": "GuestPhone",
+            "role": "guest",
+            "token": "tok_pol_guest",
+            "paired_at": 100.0,
+        }
+        config_store.save_clients(cdata)
+
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+        guest_headers = {"Authorization": "Bearer tok_pol_guest", "X-LazyAssistant-Device-Id": "pol-guest-1"}
+        admin_headers = {"Authorization": "Bearer tok_pol_admin", "X-LazyAssistant-Device-Id": "pol-admin-1"}
+
+        # Enable guest_vlc_only
+        r_pol = self.client.post(
+            "/api/web/security/guest-policy",
+            json={"guest_vlc_only": True},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_pol.status_code, 200)
+        self.assertTrue(r_pol.get_json()["guest_vlc_only"])
+
+        # Visible in web state & mobile /status
+        self.assertTrue(self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()["guest_vlc_only"])
+        mob_status = self.client.get("/status", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).get_json()
+        self.assertTrue(mob_status["guest_vlc_only"])
+
+        # Guest blocked from host audio, display brightness, and system media keys
+        with patch("server.routes_mobile.set_system_volume", return_value=50), patch(
+            "server.routes_mobile.set_system_mute", return_value=True
+        ), patch("server.routes_mobile.set_system_brightness"), patch("server.routes_mobile.send_system_media_key"):
+            self.assertEqual(
+                self.client.post("/audio/volume", json={"volume": 50}, headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post("/audio/mute", json={}, headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post("/display/brightness", json={"brightness": 60}, headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post("/media/play_pause", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).status_code,
+                403,
+            )
+            # Admin still allowed
+            self.assertEqual(
+                self.client.post("/audio/mute", json={}, headers=admin_headers, environ_base={"REMOTE_ADDR": "192.168.1.61"}).status_code,
+                200,
+            )
+
+        # Guest still retains VLC status/playback access
+        with patch("server.vlc._fetch_vlc_http", return_value=({"state": "playing"}, 200)):
+            self.assertEqual(
+                self.client.get("/vlc/status", headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).status_code,
+                200,
+            )
+
+        # Disable policy -> guest regains host mute access
+        self.client.post(
+            "/api/web/security/guest-policy",
+            json={"guest_vlc_only": False},
+            headers=csrf_headers,
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        with patch("server.routes_mobile.set_system_mute", return_value=True):
+            self.assertEqual(
+                self.client.post("/audio/mute", json={"muted": True}, headers=guest_headers, environ_base={"REMOTE_ADDR": "192.168.1.60"}).status_code,
+                200,
+            )
+
+    def test_power_timer_and_vlc_end_action_mutual_exclusion(self):
+        from server.power_controls import get_scheduled_power_state
+
+        headers = {"Authorization": f"Bearer {runtime_state.auth_token}"}
+        playing_snap = ({"state": "playing", "length": 120, "time": 10}, 200)
+        with patch("server.vlc._fetch_vlc_http", return_value=playing_snap), patch.object(
+            server_vlc.vlc_event_broker, "ensure_watching"
+        ):
+            r_arm = self.client.post(
+                "/vlc/end-action",
+                json={"action": "sleep", "mode": "after_track", "grace_seconds": 30},
+                headers=headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_arm.status_code, 200)
+            self.assertTrue(server_vlc.get_vlc_end_action_state()["armed"])
+
+        # Scheduling /power/shutdown cancels any armed VLC end-action
+        with patch("server.power_controls._sc_run_cmd"):
+            r_pwr = self.client.post(
+                "/power/shutdown",
+                json={"delay": 120},
+                headers=headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_pwr.status_code, 200)
+            self.assertIsNotNone(get_scheduled_power_state())
+            self.assertFalse(server_vlc.get_vlc_end_action_state()["armed"])
+
+            # Arming VLC end-action cancels active scheduled power timer
+            with patch("server.vlc._fetch_vlc_http", return_value=playing_snap), patch.object(
+                server_vlc.vlc_event_broker, "ensure_watching"
+            ):
+                r_arm2 = self.client.post(
+                    "/vlc/end-action",
+                    json={"action": "shutdown", "mode": "after_playlist", "grace_seconds": 25},
+                    headers=headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_arm2.status_code, 200)
+            self.assertTrue(server_vlc.get_vlc_end_action_state()["armed"])
+            self.assertIsNone(get_scheduled_power_state())
+        server_vlc.cancel_vlc_end_action(source_device_id="test_cleanup", quiet_if_idle=True)
+
+    def test_vlc_focus_http_and_close_extra_windows(self):
+        csrf_headers = {"X-CSRF-Token": runtime_state.dashboard_csrf_token}
+        # 1. Safety guard: refuse to kill VLC windows when http_owner_pid cannot be confirmed
+        with patch(
+            "server.vlc_desktop.get_vlc_instance_info",
+            return_value={
+                "vlc_instance_count": 2,
+                "vlc_port": 8080,
+                "vlc_http_reachable": True,
+                "http_owner_pid": None,
+                "vlc_instance_warning": "2 VLC windows",
+            },
+        ):
+            r_unsafe = self.client.post(
+                "/api/web/vlc/close-extra",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_unsafe.status_code, 409)
+
+        # 2. With http_owner_pid confirmed, only non-owner PID is terminated
+        terminated = []
+        fake_procs = [
+            types.SimpleNamespace(pid=101, terminate=lambda: terminated.append(101)),
+            types.SimpleNamespace(pid=202, terminate=lambda: terminated.append(202)),
+        ]
+        info_sequence = [
+            {
+                "vlc_instance_count": 2,
+                "vlc_port": 8080,
+                "vlc_http_reachable": True,
+                "http_owner_pid": 101,
+                "vlc_instance_warning": "2 VLC windows",
+            },
+            {
+                "vlc_instance_count": 1,
+                "vlc_port": 8080,
+                "vlc_http_reachable": True,
+                "http_owner_pid": 101,
+                "vlc_instance_warning": "",
+            },
+        ]
+        with patch("server.vlc_desktop.get_vlc_instance_info", side_effect=info_sequence), patch(
+            "server.vlc_desktop._iter_vlc_processes", return_value=fake_procs
+        ):
+            r_close = self.client.post(
+                "/api/web/vlc/close-extra",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_close.status_code, 200)
+            data = r_close.get_json()
+            self.assertEqual(data["closed_pids"], [202])
+            self.assertEqual(data["kept_pid"], 101)
+            self.assertEqual(terminated, [202])
+
+        # 3. Focus HTTP VLC targets owner PID; returns 404 when no VLC is running
+        with patch(
+            "server.vlc_desktop.get_vlc_instance_info",
+            return_value={
+                "vlc_instance_count": 1,
+                "vlc_port": 8080,
+                "vlc_http_reachable": True,
+                "http_owner_pid": 101,
+                "vlc_instance_warning": "",
+            },
+        ), patch("server.vlc_desktop.bring_vlc_window_to_front", return_value=True) as mock_front:
+            r_focus = self.client.post(
+                "/api/web/vlc/focus-http",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_focus.status_code, 200)
+            self.assertTrue(r_focus.get_json()["focused"])
+            mock_front.assert_called_once_with(preferred_pid=101, wait_timeout=1.0)
+
+        with patch(
+            "server.vlc_desktop.get_vlc_instance_info",
+            return_value={
+                "vlc_instance_count": 0,
+                "vlc_port": 8080,
+                "vlc_http_reachable": False,
+                "http_owner_pid": None,
+                "vlc_instance_warning": "",
+            },
+        ), patch("server.vlc_desktop.bring_vlc_window_to_front", return_value=False):
+            r_none = self.client.post(
+                "/api/web/vlc/focus-http",
+                headers=csrf_headers,
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_none.status_code, 404)
+
+    def test_web_logs_redaction_tail_and_download(self):
+        log_path = os.path.join(self._tmpdir.name, "test_server.log")
+        orig_pin = runtime_state.admin_pin
+        orig_vlc_port, orig_vlc_pass = runtime_state.get_vlc_config()
+        runtime_state.set_admin_pin("9182")
+        runtime_state.set_vlc_config(8080, "vlc_pw_secret_42")
+        try:
+            sample_lines = [f"2026-12-06 [INFO] Boot line {i}" for i in range(15)]
+            sample_lines.append(
+                f"2026-12-06 [DEBUG] token={runtime_state.auth_token} pin=9182 vlc=vlc_pw_secret_42"
+            )
+            with open(log_path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(sample_lines) + "\n")
+
+            with patch("server.routes_web.LOG_FILE", log_path):
+                r_json = self.client.get("/api/web/logs?tail=12", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+                self.assertEqual(r_json.status_code, 200)
+                payload = r_json.get_json()
+                self.assertEqual(payload["total_returned"], 12)
+                joined = "\n".join(payload["lines"])
+                self.assertNotIn(runtime_state.auth_token, joined)
+                self.assertNotIn("9182", joined)
+                self.assertNotIn("vlc_pw_secret_42", joined)
+                self.assertIn("[REDACTED]", joined)
+
+                r_dl = self.client.get("/api/web/logs?tail=20&download=1", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+                self.assertEqual(r_dl.status_code, 200)
+                self.assertIn("attachment;", r_dl.headers.get("Content-Disposition", ""))
+                body_txt = (
+                    r_dl.get_data(as_text=True)
+                    if hasattr(r_dl, "get_data")
+                    else b"".join(r_dl.response).decode("utf-8")
+                )
+                self.assertNotIn("vlc_pw_secret_42", body_txt)
+                self.assertIn("[REDACTED]", body_txt)
+        finally:
+            runtime_state.set_admin_pin(orig_pin)
+            runtime_state.set_vlc_config(orig_vlc_port, orig_vlc_pass)
+
+    def test_signed_update_download_verify_and_install(self):
+        import base64
+        import hashlib
+        from server import updates as server_updates
+
+        seed = secrets.token_bytes(32)
+        h_seed = hashlib.sha512(seed).digest()
+        a_scalar = int.from_bytes(h_seed[:32], "little")
+        a_scalar &= (1 << 254) - 8
+        a_scalar |= 1 << 254
+        prefix_bytes = h_seed[32:]
+        pub_bytes = server_updates._ed_encode_point(
+            server_updates._ed_scalarmult(server_updates._ED25519_B, a_scalar)
+        )
+        pub_b64 = base64.b64encode(pub_bytes).decode("ascii")
+
+        def _sign(manifest_obj):
+            payload = dict(manifest_obj)
+            msg = server_updates.canonical_manifest_bytes(payload)
+            r = int.from_bytes(hashlib.sha512(prefix_bytes + msg).digest(), "little") % server_updates._ED25519_L
+            r_bytes = server_updates._ed_encode_point(
+                server_updates._ed_scalarmult(server_updates._ED25519_B, r)
+            )
+            k = int.from_bytes(hashlib.sha512(r_bytes + pub_bytes + msg).digest(), "little") % server_updates._ED25519_L
+            s = (r + k * a_scalar) % server_updates._ED25519_L
+            sig = r_bytes + s.to_bytes(32, "little")
+            payload["signature"] = base64.b64encode(sig).decode("ascii")
+            return payload
+
+        installer_bytes = b"MZ-FAKE-SIGNED-INSTALLER-PAYLOAD-V105"
+        good_sha = hashlib.sha256(installer_bytes).hexdigest()
+        plat_key = server_updates.get_platform_artifact_key()
+
+        manifest = _sign(
+            {
+                "version": "1.0.5",
+                "api_version": 1,
+                "channel": "stable",
+                "published_at": "2026-12-01T10:00:00Z",
+                "release_notes": "1-click self updater test.",
+                "artifacts": {
+                    plat_key: {
+                        "url": "https://downloads.example.invalid/LazyAssistantSetup.exe",
+                        "sha256": good_sha,
+                    }
+                },
+            }
+        )
+
+        checker = server_updates.UpdateChecker(current_version="1.0.4")
+        checker.configure(
+            channel="stable",
+            policy="notify",
+            manifest_url="https://downloads.example.invalid/latest.json",
+            public_key=pub_b64,
+        )
+
+        # No update available yet -> ValueError
+        with self.assertRaises(ValueError):
+            checker.download_and_install_update()
+
+        snap = checker.check_for_updates(
+            force=True,
+            fetcher=lambda _u, _t: json.dumps(manifest).encode("utf-8"),
+        )
+        self.assertEqual(snap["status"], "update_available")
+
+        # Tampered artifact SHA-256 must fail and unlink temp installer
+        created_paths = []
+        launched = []
+        shut_down = []
+
+        def bad_downloader(_url, dest_path, timeout=30.0):
+            created_paths.append(dest_path)
+            with open(dest_path, "wb") as f:
+                f.write(b"TAMPERED_BYTES")
+
+        with self.assertRaises(ValueError):
+            checker.download_and_install_update(
+                downloader=bad_downloader,
+                launcher=lambda p: launched.append(p),
+                shutdown_cb=lambda: shut_down.append(True),
+            )
+        self.assertEqual(launched, [])
+        self.assertEqual(shut_down, [])
+        self.assertTrue(created_paths and not os.path.exists(created_paths[0]))
+
+        # Valid SHA-256 downloads, verifies, launches installer, and schedules shutdown
+        good_paths = []
+
+        def good_downloader(_url, dest_path, timeout=30.0):
+            good_paths.append(dest_path)
+            with open(dest_path, "wb") as f:
+                f.write(installer_bytes)
+
+        res = checker.download_and_install_update(
+            downloader=good_downloader,
+            launcher=lambda p: launched.append(p),
+            shutdown_cb=lambda: shut_down.append(True),
+        )
+        try:
+            self.assertEqual(res["status"], "installing")
+            self.assertEqual(res["version"], "1.0.5")
+            self.assertEqual(launched, good_paths)
+            self.assertEqual(shut_down, [True])
+        finally:
+            for p in good_paths:
+                if os.path.exists(p):
+                    os.unlink(p)
+
+        # Web endpoint returns 400 when update_checker has no available update
+        with patch.object(server_updates.update_checker, "download_and_install_update", side_effect=ValueError("No verified update")):
+            r_inst_err = self.client.post(
+                "/api/web/updates/install",
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_inst_err.status_code, 400)
+
+    def test_tray_visual_state_and_quick_actions(self):
+        ctrl = server_tray.TrayController(server_port=5000)
+        # Idle -> no badge
+        badge_idle, title_idle = ctrl._compute_visual_state()
+        self.assertIsNone(badge_idle)
+        self.assertIn("Port 5000", title_idle)
+
+        # Active client -> green badge
+        runtime_state.record_client_activity("tray-dev-1", "Pixel", "192.168.1.50")
+        badge_act, title_act = ctrl._compute_visual_state()
+        self.assertEqual(badge_act, (16, 185, 129, 255))
+        self.assertIn("1 client active", title_act)
+
+        # Armed VLC end-action -> amber badge
+        with patch("server.vlc.get_vlc_end_action_state", return_value={"armed": True, "action": "sleep"}):
+            badge_vlc, title_vlc = ctrl._compute_visual_state()
+            self.assertEqual(badge_vlc, (245, 158, 11, 255))
+            self.assertIn("VLC Finish Sleep Armed", title_vlc)
+
+        # Copy Admin PIN & Open Logs Folder actions
+        with patch("server.tray.copy_text_to_clipboard", return_value=True) as mock_clip, patch.object(
+            ctrl, "notify"
+        ) as mock_notify:
+            ctrl.copy_admin_pin()
+            mock_clip.assert_called_once_with(runtime_state.admin_pin)
+            self.assertTrue(mock_notify.called)
+
+        with patch("server.tray.open_folder_in_file_manager", return_value=True) as mock_open:
+            ctrl.open_logs_folder()
+            self.assertTrue(mock_open.called)
+
+    def test_perform_graceful_shutdown_sequence(self):
+        from server import routes_web
+
+        runtime_state.shutdown_event.clear()
+        with patch("server.routes_web.flush_client_persist_executor") as mock_flush, patch(
+            "server.routes_web.stop_active_tray"
+        ) as mock_tray_stop:
+            routes_web.perform_graceful_shutdown(reason="UnitTest", allow_hard_exit=False)
+            mock_flush.assert_called_once()
+            mock_tray_stop.assert_called_once()
+            self.assertTrue(runtime_state.shutdown_event.is_set())
+        runtime_state.shutdown_event.clear()
+
+    def test_dashboard_ui_new_elements_and_xss_hygiene(self):
+        from server.dashboard_ui import load_static_asset
+
+        html_resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(html_resp.status_code, 200)
+        html_txt = (
+            html_resp.get_data(as_text=True)
+            if hasattr(html_resp, "get_data")
+            else b"".join(html_resp.response).decode("utf-8")
+        )
+        for required_id in (
+            'id="sseStatusPill"',
+            'id="manualPairingBox"',
+            'id="btnInstallUpdate"',
+            'id="btnToggleGuestPolicy"',
+            'id="vlcInstanceWarningBox"',
+            'id="btnFocusHttpVlc"',
+            'id="btnCloseExtraVlc"',
+            'id="logsCard"',
+            'id="serverLogsPre"',
+            'id="confirmModal"',
+        ):
+            self.assertIn(required_id, html_txt)
+
+        js_txt, _ = load_static_asset("dashboard.js")
+        if isinstance(js_txt, bytes):
+            js_txt = js_txt.decode("utf-8")
+        self.assertNotIn("window.confirm(", js_txt)
+        self.assertNotIn("= confirm(", js_txt)
+        self.assertNotIn("document.body.innerHTML", js_txt)
+
+    def test_static_asset_etag_and_split_js_security(self):
+        from server.dashboard_ui import load_static_asset
+
+        for asset_name in (
+            "dashboard_modal_api.js",
+            "dashboard_clients.js",
+            "dashboard_vlc.js",
+            "dashboard.js",
+        ):
+            raw, _ = load_static_asset(asset_name)
+            self.assertIsNotNone(raw, f"Missing static asset {asset_name}")
+            txt = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            self.assertNotIn("window.confirm(", txt)
+            self.assertNotIn("= confirm(", txt)
+            self.assertNotIn("document.body.innerHTML", txt)
+
+        resp = self.client.get("/static/dashboard.js", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 200)
+        etag = resp.headers.get("ETag")
+        self.assertTrue(etag)
+
+        resp_304 = self.client.get(
+            "/static/dashboard.js",
+            headers={"If-None-Match": etag},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(resp_304.status_code, 304)
+
+    def test_read_sanitized_log_tail_eof_seek_and_redaction(self):
+        from server.web_helpers import read_sanitized_log_tail
+
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
+            tmp_path = tf.name
+            for i in range(400):
+                tf.write(f"line-{i:04d} padding={'x' * 40}\n")
+            tf.write("secret-line token=tok123 pass=vlcpass999 pin=987654\n")
+            tf.write("final-line ok\n")
+
+        try:
+            lines = read_sanitized_log_tail(
+                tmp_path,
+                tail_lines=10,
+                secrets_to_redact=("tok123", "vlcpass999", "987654"),
+            )
+            self.assertEqual(len(lines), 10)
+            self.assertEqual(lines[-1], "final-line ok")
+            joined = "\n".join(lines)
+            self.assertNotIn("tok123", joined)
+            self.assertNotIn("vlcpass999", joined)
+            self.assertNotIn("987654", joined)
+            self.assertEqual(joined.count("[REDACTED]"), 3)
+        finally:
+            os.unlink(tmp_path)
+
+    def test_brightness_cache_invalidation_and_tls_fp_cache(self):
+        from server import system_controls, tls_cert
+
+        system_controls.invalidate_brightness_cache()
+        fake_sbc = types.SimpleNamespace(
+            get_brightness=MagicMock(return_value=[{"name": "Monitor 1", "brightness": 72}])
+        )
+        with patch.dict(sys.modules, {"screen_brightness_control": fake_sbc}):
+            first = system_controls.get_monitors_brightness()
+            second = system_controls.get_monitors_brightness()
+            self.assertTrue(first["supported"])
+            self.assertEqual(first["brightness"], 72)
+            self.assertEqual(second["brightness"], 72)
+            self.assertEqual(fake_sbc.get_brightness.call_count, 1)
+
+            system_controls.invalidate_brightness_cache()
+            third = system_controls.get_monitors_brightness()
+            self.assertEqual(third["brightness"], 72)
+            self.assertEqual(fake_sbc.get_brightness.call_count, 2)
+
+        with tempfile.NamedTemporaryFile("wb", delete=False) as cf:
+            cert_path = cf.name
+            cf.write(b"first-cert-bytes")
+        try:
+            fake_ssl = types.SimpleNamespace(PEM_cert_to_DER_cert=lambda pem: pem.encode("utf-8"))
+            with patch.dict(sys.modules, {"ssl": fake_ssl}):
+                # Write PEM-like header/footer so extractor returns consistent payload
+                with open(cert_path, "wb") as fh:
+                    fh.write(b"-----BEGIN CERTIFICATE-----\nQUJDRA==\n-----END CERTIFICATE-----\n")
+                fp1 = tls_cert.get_cert_sha256_fingerprint(cert_path)
+                fp2 = tls_cert.get_cert_sha256_fingerprint(cert_path)
+                self.assertTrue(fp1)
+                self.assertEqual(fp1, fp2)
+
+                with open(cert_path, "wb") as fh:
+                    fh.write(b"-----BEGIN CERTIFICATE-----\nRVhUUlpa\n-----END CERTIFICATE-----\n")
+                fp3 = tls_cert.get_cert_sha256_fingerprint(cert_path)
+                self.assertTrue(fp3)
+                self.assertNotEqual(fp1, fp3)
+        finally:
+            os.unlink(cert_path)
+
+    def test_event_broker_subscribe_unsubscribe_helpers(self):
+        from server import event_broker
+
+        q_web = event_broker.subscribe_web(maxsize=4)
+        self.assertIn(q_web, event_broker._web_event_subscribers)
+        event_broker.unsubscribe_web(q_web)
+        self.assertNotIn(q_web, event_broker._web_event_subscribers)
+
+        q_sys = event_broker.subscribe_system(maxsize=4)
+        self.assertIn(q_sys, event_broker._system_event_subscribers)
+        event_broker.unsubscribe_system(q_sys)
+        self.assertNotIn(q_sys, event_broker._system_event_subscribers)
+
+    def test_vlc_fetch_resolver_respects_all_module_patches(self):
+        from server.routes_mobile_vlc import _fetch_via_routes_mobile
+
+        for target in (
+            "server.routes_mobile._fetch_vlc_http",
+            "server.vlc._fetch_vlc_http",
+            "server.vlc_state._fetch_vlc_http",
+        ):
+            with patch(target, return_value=({"patched_target": target}, 200)):
+                data, code = _fetch_via_routes_mobile("status.json", vlc_port=19999)
+                self.assertEqual(code, 200)
+                self.assertEqual(data["patched_target"], target)
+
+    def test_status_advertises_supports_repeat_mode(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "cap-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        resp = self.client.get(
+            "/status",
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertTrue(body.get("supports_repeat_mode"))
+
+    def test_vlc_repeat_mode_atomic_toggles_and_validation(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "repeat-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        state = {"loop": True, "repeat": False}
+        seen_commands = []
+
+        def fake_with_pool(_port, _pass, fn):
+            def send_req(params=None):
+                if params:
+                    cmd = params.get("command")
+                    seen_commands.append(cmd)
+                    if cmd == "pl_loop":
+                        state["loop"] = not state["loop"]
+                    elif cmd == "pl_repeat":
+                        state["repeat"] = not state["repeat"]
+                return {"state": "playing", "loop": state["loop"], "repeat": state["repeat"]}, 200
+
+            return fn(send_req)
+
+        with patch("server.vlc_state._with_pooled_vlc_conn", side_effect=fake_with_pool), patch(
+            "server.routes_mobile_vlc.vlc_event_broker.notify_command"
+        ) as mock_notify:
+            # queue -> one toggles both pl_loop (off) and pl_repeat (on) in one request
+            resp = self.client.get(
+                "/vlc/command?command=repeat_mode&val=one",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            payload = resp.get_json()
+            self.assertFalse(payload["loop"])
+            self.assertTrue(payload["repeat"])
+            self.assertEqual(seen_commands, ["pl_loop", "pl_repeat"])
+            self.assertEqual(mock_notify.call_count, 1)
+
+            # Idempotent one -> one issues zero VLC toggles
+            seen_commands.clear()
+            resp_same = self.client.get(
+                "/vlc/command?command=repeat_mode&val=one",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_same.status_code, 200)
+            self.assertEqual(seen_commands, [])
+
+            # Invalid value returns HTTP 400
+            resp_bad = self.client.get(
+                "/vlc/command?command=repeat_mode&val=invalid",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_bad.status_code, 400)
+
+    def test_status_advertises_resume_and_next_episode_capabilities(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "hist-cap-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        resp = self.client.get(
+            "/status",
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertTrue(body.get("supports_resume_history"))
+        self.assertTrue(body.get("supports_next_episode"))
+
+    def test_watch_history_resume_and_dismiss_flow(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "resume-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        vlc_payload = {
+            "state": "paused",
+            "time": 1245,
+            "length": 3600,
+            "audio_track": 2,
+            "subtitle_track": 5,
+            "information": {
+                "category": {
+                    "meta": {
+                        "filename": "Severance.S01E01.mkv",
+                        "title": "Good News About Hell",
+                    }
+                }
+            },
+        }
+
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(vlc_payload), 200)):
+            resp_save = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_save.status_code, 200)
+            self.assertNotIn("resume_state", resp_save.get_json())
+
+        # Reopening near the start preserves saved timestamp and returns resume_state
+        reopen_payload = {
+            "state": "playing",
+            "time": 4,
+            "length": 3600,
+            "audio_track": 1,
+            "subtitle_track": -1,
+            "information": {
+                "category": {
+                    "meta": {
+                        "filename": "Severance.S01E01.mkv",
+                        "title": "Good News About Hell",
+                    }
+                }
+            },
+        }
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(reopen_payload), 200)):
+            resp_reopen = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_reopen.status_code, 200)
+            body = resp_reopen.get_json()
+            rs = body.get("resume_state")
+            self.assertIsNotNone(rs)
+            self.assertEqual(rs["time_seconds"], 1245)
+            self.assertEqual(rs["audio_track_id"], 2)
+            self.assertEqual(rs["subtitle_track_id"], 5)
+
+        # POST /vlc/resume applies seek + audio_track + subtitle_track atomically
+        sent_cmds = []
+
+        def fake_pool(_port, _pass, fn):
+            def send_req(params=None):
+                sent_cmds.append(dict(params or {}))
+                return {
+                    "state": "playing",
+                    "time": 1245,
+                    "length": 3600,
+                    "audio_track": 2,
+                    "subtitle_track": 5,
+                    "information": reopen_payload["information"],
+                }, 200
+
+            return fn(send_req)
+
+        with patch("server.vlc_state._with_pooled_vlc_conn", side_effect=fake_pool):
+            resp_resume = self.client.post(
+                "/vlc/resume",
+                json={},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_resume.status_code, 200)
+            self.assertEqual(
+                sent_cmds,
+                [
+                    {"command": "seek", "val": "1245"},
+                    {"command": "audio_track", "val": "2"},
+                    {"command": "subtitle_track", "val": "5"},
+                ],
+            )
+            self.assertNotIn("resume_state", resp_resume.get_json())
+
+        # Reopen again cleanly -> test dismiss endpoint
+        server_vlc.reset_watch_history_caches_for_tests()
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(reopen_payload), 200)):
+            resp_reopen2 = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_reopen2.get_json()["resume_state"]["time_seconds"], 1245)
+
+        resp_dismiss = self.client.post(
+            "/vlc/resume/dismiss",
+            json={},
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(resp_dismiss.status_code, 200)
+        self.assertEqual(resp_dismiss.get_json().get("status"), "dismissed")
+
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(reopen_payload), 200)):
+            resp_after_dismiss = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertNotIn("resume_state", resp_after_dismiss.get_json())
+
+        # Completing >= 95% clears saved time_seconds while retaining tracks
+        complete_payload = dict(vlc_payload)
+        complete_payload["state"] = "paused"
+        complete_payload["time"] = 3500
+        server_vlc.record_watch_progress(8080, complete_payload, force_flush=True)
+        hist_path = os.path.join(self._tmpdir.name, "vlc_watch_history.json")
+        with open(hist_path, "r", encoding="utf-8") as fh:
+            saved_entries = json.load(fh)["entries"]
+        rec = saved_entries["severance.s01e01.mkv::3600"]
+        self.assertEqual(rec["time_seconds"], 0)
+        self.assertEqual(rec["audio_track_id"], 2)
+        self.assertEqual(rec["subtitle_track_id"], 5)
+
+    def test_next_episode_natural_order_eof_retention_and_browse_annotations(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "ep-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        series_dir = os.path.join(self._tmpdir.name, "Shows")
+        os.makedirs(series_dir, exist_ok=True)
+        ep1 = os.path.join(series_dir, "Dark S01E01.mkv")
+        ep2 = os.path.join(series_dir, "Dark S01E02.mkv")
+        ep10 = os.path.join(series_dir, "Dark S01E10.mkv")
+        for p in (ep10, ep1, ep2):
+            with open(p, "wb") as fh:
+                fh.write(b"video")
+
+        settings = config_store.load_settings()
+        settings["vlc_media_folders"] = [series_dir]
+        config_store.save_settings(settings)
+
+        # Natural sort must place E02 before E10 and return E02 after E01
+        playing_ep1 = {
+            "state": "playing",
+            "time": 1020,
+            "length": 1200,
+            "audio_track": 1,
+            "information": {
+                "category": {
+                    "meta": {"filename": "Dark S01E01.mkv", "title": "Secrets"}
+                }
+            },
+        }
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(playing_ep1), 200)):
+            resp_status = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_status.status_code, 200)
+            next_ep = resp_status.get_json().get("next_episode")
+            self.assertIsNotNone(next_ep)
+            self.assertEqual(next_ep["name"], "Dark S01E02.mkv")
+            self.assertEqual(next_ep["episode_label"], "S01E02")
+            self.assertFalse(next_ep["is_finished"])
+
+        # Transitioning to stopped at EOF retains finished next_episode
+        stopped_eof = {"state": "stopped", "time": 0, "length": 0}
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(stopped_eof), 200)):
+            resp_eof = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_eof.status_code, 200)
+            fin_ep = resp_eof.get_json().get("next_episode")
+            self.assertIsNotNone(fin_ep)
+            self.assertEqual(fin_ep["name"], "Dark S01E02.mkv")
+            self.assertTrue(fin_ep["is_finished"])
+
+        # Browsing folder returns E01, E02, E10 in natural order + resume badge + next_episode
+        resp_browse = self.client.get(
+            "/vlc/media/browse?folder=" + urllib.parse.quote(series_dir),
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(resp_browse.status_code, 200)
+        browse_body = resp_browse.get_json()
+        names = [e["name"] for e in browse_body["entries"]]
+        self.assertEqual(names, ["Dark S01E01.mkv", "Dark S01E02.mkv", "Dark S01E10.mkv"])
+        self.assertEqual(browse_body["entries"][0].get("resume_time_seconds"), 1020)
+        self.assertEqual(browse_body["next_episode"]["name"], "Dark S01E02.mkv")
+
+    def test_regular_show_direct_playback_mkv_and_deep_allowlist(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "reg-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        reg_files = [
+            "Regular Show S01E01 The Power.mkv",
+            "Regular Show S01E02 Just Set Up The Chairs.mkv",
+            "Regular Show S01E03 Caffeinated Concert Tickets.mkv",
+            "Regular Show S01E04 Death Punchies.mkv",
+            "Regular Show S01E05 Free Cake.mkv",
+            "Regular Show S01E06 Meat Your Maker.mkv",
+            "Regular Show S01E07 Grilled Cheese Deluxe.mkv",
+            "Regular Show S01E08 The Unicorns Have Got to Go.mkv",
+            "Regular Show S01E09 Prank Callers.mkv",
+            "Regular Show S01E10 Don.mkv",
+            "Regular Show S01E11 Rigby's Body.mkv",
+            "Regular Show S01E12 Mordecai and the Rigbys.mkv",
+        ]
+        # 1) Direct PC playback with ZERO allowlisted folders, MKV embedded title ("The Power"),
+        #    startup length=0, and playlist.json using `"current": ""` + URL-encoded file URI.
+        direct_dir = os.path.join(self._tmpdir.name, "DirectPC", "Regular Show")
+        forbidden_other = os.path.join(self._tmpdir.name, "PrivateOther")
+        os.makedirs(direct_dir, exist_ok=True)
+        os.makedirs(forbidden_other, exist_ok=True)
+        for fname in reg_files:
+            with open(os.path.join(direct_dir, fname), "wb") as fh:
+                fh.write(b"mkv")
+        unrelated_secret = os.path.join(forbidden_other, "secret.mp4")
+        with open(unrelated_secret, "wb") as fh:
+            fh.write(b"secret")
+
+        ep1_path = os.path.join(direct_dir, reg_files[0])
+        ep2_path = os.path.join(direct_dir, reg_files[1])
+        ep1_uri = pathlib.Path(ep1_path).as_uri()
+
+        status_mkv_startup = {
+            "state": "playing",
+            "time": 0,
+            "length": 0,
+            "information": {"category": {"meta": {"title": "The Power"}}},
+        }
+        playlist_empty_current = {
+            "ro": "rw",
+            "type": "node",
+            "children": [
+                {
+                    "type": "node",
+                    "name": "Playlist",
+                    "children": [
+                        {
+                            "type": "leaf",
+                            "id": "5",
+                            "name": "The Power",
+                            "current": "",
+                            "uri": ep1_uri,
+                        }
+                    ],
+                }
+            ],
+        }
+
+        def fake_vlc_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(playlist_empty_current), 200
+            if params and params.get("command") == "in_play":
+                return {
+                    "state": "playing",
+                    "time": 1,
+                    "length": 680,
+                    "information": {"category": {"meta": {"filename": reg_files[1]}}},
+                }, 200
+            return dict(status_mkv_startup), 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_vlc_fetch),
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+        ):
+            resp = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            next_ep = resp.get_json().get("next_episode")
+            self.assertIsNotNone(next_ep)
+            self.assertEqual(next_ep["name"], "Regular Show S01E02 Just Set Up The Chairs.mkv")
+            self.assertEqual(next_ep["episode_label"], "S01E02")
+            self.assertFalse(next_ep["is_finished"])
+
+            # Tapping Play Next Episode succeeds for the server-detected sibling S01E02
+            open_next = self.client.post(
+                "/vlc/open",
+                json={"path": next_ep["path"]},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(open_next.status_code, 200)
+
+            # Unrelated path outside allowlist MUST still be blocked with 403
+            open_forbidden = self.client.post(
+                "/vlc/open",
+                json={"path": unrelated_secret},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(open_forbidden.status_code, 403)
+
+        # 2) Deep nested folder (> 2 levels under allowlisted root) + URL-encoded meta.filename
+        server_vlc.reset_watch_history_caches_for_tests()
+        media_root = os.path.join(self._tmpdir.name, "MediaRoot")
+        deep_dir = os.path.join(media_root, "Cartoons", "Regular Show", "Season 1")
+        os.makedirs(deep_dir, exist_ok=True)
+        for fname in reg_files:
+            with open(os.path.join(deep_dir, fname), "wb") as fh:
+                fh.write(b"mkv")
+        settings = config_store.load_settings()
+        settings["vlc_media_folders"] = [media_root]
+        config_store.save_settings(settings)
+
+        encoded_name = urllib.parse.quote(reg_files[0])
+        status_encoded = {
+            "state": "playing",
+            "time": 12,
+            "length": 680,
+            "information": {"category": {"meta": {"filename": encoded_name, "title": "The Power"}}},
+        }
+        with patch("server.vlc._fetch_vlc_http", return_value=(dict(status_encoded), 200)):
+            resp_deep = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_deep.status_code, 200)
+            deep_next = resp_deep.get_json().get("next_episode")
+            self.assertIsNotNone(deep_next)
+            self.assertEqual(deep_next["name"], "Regular Show S01E02 Just Set Up The Chairs.mkv")
+            self.assertEqual(deep_next["episode_label"], "S01E02")
+
+        # 3) HTML-escaped playlist.json URI (e.g. &amp; / &#39; / [i_c]) + stripped meta.title only
+        server_vlc.reset_watch_history_caches_for_tests()
+        settings = config_store.load_settings()
+        settings["vlc_media_folders"] = []
+        config_store.save_settings(settings)
+
+        special_dir = os.path.join(self._tmpdir.name, "Shows & Clips [i_c]")
+        os.makedirs(special_dir, exist_ok=True)
+        ep11_path = os.path.join(special_dir, reg_files[10])  # Rigby's Body.mkv
+        ep12_path = os.path.join(special_dir, reg_files[11])  # Mordecai and the Rigbys.mkv
+        for p in (ep11_path, ep12_path):
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+        escaped_uri = html.escape(pathlib.Path(ep11_path).as_uri(), quote=True)
+        escaped_status = {
+            "state": "playing",
+            "time": 10,
+            "length": 680,
+            "information": {"category": {"meta": {"title": "Regular Show S01E11"}}},
+        }
+        escaped_playlist = {
+            "type": "node",
+            "children": [
+                {
+                    "type": "leaf",
+                    "name": html.escape("Regular Show S01E11 Rigby's Body.mkv", quote=True),
+                    "uri": escaped_uri,
+                }
+            ],
+        }
+
+        def fake_escaped_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(escaped_playlist), 200
+            return dict(escaped_status), 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_escaped_fetch),
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+        ):
+            resp_esc = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp_esc.status_code, 200)
+            esc_next = resp_esc.get_json().get("next_episode")
+            self.assertIsNotNone(esc_next)
+            self.assertEqual(esc_next["name"], "Regular Show S01E12 Mordecai and the Rigbys.mkv")
+            self.assertEqual(esc_next["episode_label"], "S01E12")
+
+    def test_resume_offer_survives_past_20s_stop_reopen_and_mkv_title_mismatch(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "resume-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+
+        show_dir = os.path.join(self._tmpdir.name, "DirectPC", "Regular Show")
+        os.makedirs(show_dir, exist_ok=True)
+        ep1_name = "Regular Show S01E01 The Power.mkv"
+        ep1_path = os.path.join(show_dir, ep1_name)
+        with open(ep1_path, "wb") as fh:
+            fh.write(b"mkv")
+
+        # 1) Save progress where track IDs are only exposed inside information.category["Stream N"]
+        mid_status = {
+            "state": "playing",
+            "time": 420,
+            "length": 682,
+            "information": {
+                "category": {
+                    "meta": {"filename": ep1_name, "title": "The Power"},
+                    "Stream 0": {"Type": "Video", "id": "0"},
+                    "Stream 1": {"Type": "Audio", "id": "2", "selected": "true"},
+                    "Stream 3": {"Type": "Subtitle", "id": "4", "selected": "true"},
+                }
+            },
+        }
+        server_vlc.record_watch_progress(8080, dict(mid_status))
+        server_vlc.flush_pending_watch_history()
+
+        # Stop VLC cleanly
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+
+        # 2) Reopen later with stripped MKV title only (no meta.filename) already at t=25s
+        reopen_status = {
+            "state": "playing",
+            "time": 25,
+            "length": 682,
+            "information": {"category": {"meta": {"title": "Regular Show S01E01"}}},
+        }
+        server_vlc.record_watch_progress(8080, dict(reopen_status))
+        offer = server_vlc.get_active_resume_state(8080, dict(reopen_status))
+        self.assertIsNotNone(offer)
+        self.assertEqual(offer["time_seconds"], 420)
+        self.assertEqual(offer["audio_track_id"], 2)
+        self.assertEqual(offer["subtitle_track_id"], 4)
+
+        # 3) Advance normal playback ticks past old 20s window (t=26 -> 34 -> 42 -> 50 -> 55); prompt must remain
+        #    active and saved 420s position on disk must NOT be clobbered by early ticks.
+        for tick in (26, 34, 42, 50, 55):
+            tick_status = {
+                "state": "playing",
+                "time": tick,
+                "length": 682,
+                "information": {"category": {"meta": {"title": "Regular Show S01E01"}}},
+            }
+            server_vlc.record_watch_progress(8080, tick_status)
+            still_offered = server_vlc.get_active_resume_state(8080, tick_status)
+            self.assertIsNotNone(still_offered, f"Resume disappeared prematurely at t={tick}")
+            self.assertEqual(still_offered["time_seconds"], 420)
+
+        # 4) Execute resume via /vlc/resume, then stop/go offline, and verify reopening offers Resume again
+        sent_cmds = []
+
+        def fake_pool(_port, _pass, fn):
+            def send_req(params=None):
+                sent_cmds.append(dict(params or {}))
+                return {
+                    "state": "playing",
+                    "time": 420,
+                    "length": 682,
+                    "audio_track": 2,
+                    "subtitle_track": 4,
+                    "information": reopen_status["information"],
+                }, 200
+
+            return fn(send_req)
+
+        with patch("server.vlc_state._with_pooled_vlc_conn", side_effect=fake_pool):
+            res = self.client.post(
+                "/vlc/resume",
+                json={},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(
+                sent_cmds,
+                [
+                    {"command": "seek", "val": "420"},
+                    {"command": "audio_track", "val": "2"},
+                    {"command": "subtitle_track", "val": "4"},
+                ],
+            )
+
+        self.assertIsNone(server_vlc.get_active_resume_state(8080, dict(reopen_status)))
+
+        # Offline or stopped clears active session so reopening the same file offers Resume again
+        offline_payload = {"vlc_offline": True}
+        server_vlc.attach_resume_and_next_metadata(8080, offline_payload, http_reachable=False)
+
+        reopen_again = {
+            "state": "playing",
+            "time": 5,
+            "length": 682,
+            "information": {"category": {"meta": {"filename": ep1_name}}},
+        }
+        server_vlc.record_watch_progress(8080, dict(reopen_again))
+        reoffered = server_vlc.get_active_resume_state(8080, dict(reopen_again))
+        self.assertIsNotNone(reoffered)
+        self.assertEqual(reoffered["time_seconds"], 420)
+
+    def test_poll_vlc_watch_history_once_saves_direct_pc_progress_and_flushes_offline(self):
+        server_vlc.reset_watch_history_caches_for_tests()
+        show_dir = os.path.join(self._tmpdir.name, "DirectPoll")
+        os.makedirs(show_dir, exist_ok=True)
+        ep_name = "Severance S01E02 Half Loop.mkv"
+        ep_path = os.path.join(show_dir, ep_name)
+        with open(ep_path, "wb") as fh:
+            fh.write(b"mkv")
+        ep_uri = pathlib.Path(ep_path).as_uri()
+
+        status_playing = {
+            "state": "playing",
+            "time": 315,
+            "length": 2400,
+            "information": {
+                "category": {
+                    "meta": {"title": "Half Loop"},
+                    "Stream 1": {"Type": "Audio", "id": "3", "selected": "true"},
+                }
+            },
+        }
+        playlist_payload = {
+            "type": "node",
+            "children": [{"type": "leaf", "name": "Half Loop", "current": "current", "uri": ep_uri}],
+        }
+
+        def fake_poll_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(playlist_payload), 200
+            return dict(status_playing), 200
+
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_poll_fetch),
+        ):
+            conn, was_online, resolved_key = server_vlc.poll_vlc_watch_history_once(
+                8080,
+                vlc_pass="",
+                conn=None,
+                was_online=False,
+                last_resolved_key=None,
+            )
+            self.assertTrue(was_online)
+            self.assertIsNotNone(resolved_key)
+            if conn is not None:
+                conn.close()
+
+        # Simulate VLC closing offline: dirty watch history must be flushed to disk
+        with patch("server.vlc.check_vlc_http_running", return_value=False):
+            conn2, was_online2, resolved_key2 = server_vlc.poll_vlc_watch_history_once(
+                8080,
+                vlc_pass="",
+                conn=None,
+                was_online=True,
+                last_resolved_key=resolved_key,
+            )
+            self.assertIsNone(conn2)
+            self.assertFalse(was_online2)
+            self.assertIsNone(resolved_key2)
+
+        # Reopening the episode on disk should find the persisted 315s resume state
+        reopen_early = {
+            "state": "playing",
+            "time": 4,
+            "length": 2400,
+            "information": {"category": {"meta": {"filename": ep_name}}},
+        }
+        server_vlc.record_watch_progress(8080, reopen_early)
+        resumed = server_vlc.get_active_resume_state(8080, reopen_early)
+        self.assertIsNotNone(resumed)
+        self.assertEqual(resumed["time_seconds"], 315)
+        self.assertEqual(resumed["audio_track_id"], 3)
+
+    def test_first_tick_title_only_mkv_resolves_playlist_and_single_instance_reopen(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "tick1-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        show_dir = os.path.join(self._tmpdir.name, "FirstTickShow")
+        os.makedirs(show_dir, exist_ok=True)
+        ep3_name = "Regular Show S01E03 Caffeinated Concert Tickets.mkv"
+        ep4_name = "Regular Show S01E04 Death Punchies.mkv"
+        ep3_path = os.path.join(show_dir, ep3_name)
+        ep4_path = os.path.join(show_dir, ep4_name)
+        for p in (ep3_path, ep4_path):
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+        ep3_uri = pathlib.Path(ep3_path).as_uri()
+
+        # Save progress under full filename + stripped S01E03 title
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 300,
+                "length": 683,
+                "information": {"category": {"meta": {"filename": ep3_name, "title": "Regular Show S01E03"}}},
+            },
+            force_flush=True,
+        )
+        # Transition through stopped twice at t=0 (verifies stopped->stopped session reset)
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 683})
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 683})
+
+        # Reopen directly on PC with a completely different embedded title ("Unrelated Tag") and no meta.filename;
+        # only playlist.json reveals the file path on Tick 1.
+        reopen_tick1 = {
+            "state": "playing",
+            "time": 1,
+            "length": 683,
+            "information": {"category": {"meta": {"title": "Unrelated Tag"}}},
+        }
+        playlist_payload = {
+            "type": "node",
+            "children": [{"type": "leaf", "name": "Unrelated Tag", "current": "current", "uri": ep3_uri}],
+        }
+
+        def fake_fetch(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            if subpath == "playlist.json":
+                return dict(playlist_payload), 200
+            return dict(reopen_tick1), 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_fetch),
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+        ):
+            resp = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(resp.status_code, 200)
+            body = resp.get_json()
+            self.assertIsNotNone(body.get("resume_state"))
+            self.assertEqual(body["resume_state"]["time_seconds"], 300)
+            self.assertIsNotNone(body.get("next_episode"))
+            self.assertEqual(body["next_episode"]["name"], ep4_name)
+
+        # Single-instance VLC reopen: dismiss/resume at t=300, then reopen straight to t=2 without stopped state
+        self.client.post(
+            "/vlc/resume/dismiss",
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 300,
+                "length": 683,
+                "information": {"category": {"meta": {"filename": ep3_name}}},
+            },
+        )
+        reopen_single_instance = {
+            "state": "playing",
+            "time": 2,
+            "length": 683,
+            "information": {"category": {"meta": {"filename": ep3_name}}},
+        }
+        server_vlc.record_watch_progress(8080, reopen_single_instance)
+        reoffered = server_vlc.get_active_resume_state(8080, reopen_single_instance)
+        self.assertIsNotNone(reoffered)
+        self.assertEqual(reoffered["time_seconds"], 300)
+
+    def test_mkv_extensionless_filename_stop_reopen_recents_and_browser_badges(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "reg-resume-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        settings = config_store.load_settings()
+        show_dir = os.path.join(self._tmpdir.name, "Regular Show Season 1")
+        os.makedirs(show_dir, exist_ok=True)
+        ep1_name = "Regular Show S01E01 The Power.mkv"
+        ep2_name = "Regular Show S01E02 Just Set Up The Chairs.mkv"
+        ep1_path = os.path.join(show_dir, ep1_name)
+        ep2_path = os.path.join(show_dir, ep2_name)
+        for p in (ep1_path, ep2_path):
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+        settings["vlc_media_folders"] = [show_dir]
+        settings["vlc_recent_media"] = []
+        config_store.save_settings(settings)
+
+        # Scenario A: Open from File Browser -> VLC immediately returns stopped/empty before MKV starts,
+        # then starts playing with stripped extensionless meta.filename ("Regular Show S01E01").
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=({"state": "stopped", "time": 0, "length": 0}, 200),
+            ),
+        ):
+            open_res = self.client.post(
+                "/vlc/open",
+                json={"path": ep1_path},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(open_res.status_code, 200)
+
+        # Play for ~3 minutes (180s), then press Stop
+        playing_180 = {
+            "state": "playing",
+            "time": 180,
+            "length": 682,
+            "information": {
+                "category": {
+                    "meta": {"title": "Regular Show S01E01", "filename": "Regular Show S01E01"},
+                    "Stream 1": {"Type": "Audio", "id": "1", "selected": "true"},
+                }
+            },
+        }
+        server_vlc.record_watch_progress(8080, playing_180)
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+
+        # Browse folder AND Recents tab: BOTH must show Resume 00:03:00 (180s) badge!
+        browse_url = f"/vlc/media/browse?folder={urllib.parse.quote(show_dir, safe='')}"
+        browse_res = self.client.get(
+            browse_url,
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(browse_res.status_code, 200)
+        browse_json = browse_res.get_json()
+        ep1_entry = next(e for e in browse_json["entries"] if e["name"] == ep1_name)
+        self.assertEqual(ep1_entry.get("resume_time_seconds"), 180)
+        recent_ep1 = next(r for r in browse_json["recent"] if r["name"] == ep1_name)
+        self.assertEqual(recent_ep1.get("resume_time_seconds"), 180)
+
+        # Scenario B: Reopen from Recents / File Browser while VLC emits transient stopped status,
+        # then first playing tick arrives with stripped extensionless meta.filename -> Resume banner MUST appear!
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=({"state": "stopped", "time": 0, "length": 0}, 200),
+            ),
+        ):
+            reopen_res = self.client.post(
+                "/vlc/open",
+                json={"path": ep1_path},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(reopen_res.status_code, 200)
+
+        reopen_tick = {
+            "state": "playing",
+            "time": 2,
+            "length": 682,
+            "information": {
+                "category": {
+                    "meta": {"title": "Regular Show S01E01", "filename": "Regular Show S01E01"}
+                }
+            },
+        }
+        server_vlc.record_watch_progress(8080, dict(reopen_tick))
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch("server.vlc._fetch_vlc_http", return_value=(dict(reopen_tick), 200)),
+        ):
+            status_res = self.client.get(
+                "/vlc/status",
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(status_res.status_code, 200)
+            status_json = status_res.get_json()
+            self.assertIsNotNone(status_json.get("resume_state"))
+            self.assertEqual(status_json["resume_state"]["time_seconds"], 180)
+            self.assertEqual(status_json["resume_state"]["audio_track_id"], 1)
+
+        # Scenario C: Even if history only had a pathless stripped record ("The Power") and an older 0s exact record,
+        # lookup and browse must both prefer the unfinished 180s progress.
+        server_vlc.reset_watch_history_caches_for_tests()
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 680,
+                "length": 682,
+                "information": {"category": {"meta": {"filename": ep1_name}}},
+            },
+            force_flush=True,
+        )
+        time.sleep(0.02)
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 185,
+                "length": 682,
+                "information": {"category": {"meta": {"title": "The Power", "filename": "The Power"}}},
+            },
+            force_flush=True,
+        )
+        server_vlc.record_watch_progress(8080, {"state": "stopped", "time": 0, "length": 0})
+
+        browse_stripped = self.client.get(
+            browse_url,
+            headers=auth_headers,
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        ).get_json()
+        ep1_stripped_entry = next(e for e in browse_stripped["entries"] if e["name"] == ep1_name)
+        self.assertEqual(ep1_stripped_entry.get("resume_time_seconds"), 185)
+
+    def test_seamless_file_switch_never_overwrites_first_file_path(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "switch-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        settings = config_store.load_settings()
+        show_dir = os.path.join(self._tmpdir.name, "SwitchShow")
+        os.makedirs(show_dir, exist_ok=True)
+        movie1_name = "Movie.mkv"
+        movie2_name = "Movie 2.mkv"
+        ep1_name = "Regular Show S01E01 The Power.mkv"
+        ep2_name = "Regular Show S01E02 Just Set Up The Chairs.mkv"
+        paths = {}
+        for name in (movie1_name, movie2_name, ep1_name, ep2_name):
+            p = os.path.join(show_dir, name)
+            with open(p, "wb") as fh:
+                fh.write(b"mkv")
+            paths[name] = os.path.realpath(p)
+        settings["vlc_media_folders"] = [show_dir]
+        config_store.save_settings(settings)
+
+        # 1. Play Movie.mkv via /vlc/open up to t=140s (no stop)
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 5400,
+                        "information": {"category": {"meta": {"filename": movie1_name}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            r1 = self.client.post(
+                "/vlc/open",
+                json={"path": paths[movie1_name]},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(r1.status_code, 200)
+
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 140,
+                "length": 5400,
+                "information": {"category": {"meta": {"filename": movie1_name, "title": "Movie"}}},
+            },
+            force_flush=True,
+        )
+
+        # 2. Switch directly to Movie 2.mkv WITHOUT stopping Movie.mkv first;
+        # simulate VLC returning Movie.mkv's status on the synchronous in_play response.
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 142,
+                        "length": 5400,
+                        "information": {"category": {"meta": {"filename": movie1_name, "title": "Movie"}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            r2 = self.client.post(
+                "/vlc/open",
+                json={"path": paths[movie2_name]},
+                headers=auth_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.30"},
+            )
+            self.assertEqual(r2.status_code, 200)
+
+        # Then Movie 2.mkv begins playing
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 65,
+                "length": 5401,
+                "information": {"category": {"meta": {"filename": movie2_name, "title": "Movie 2"}}},
+            },
+            force_flush=True,
+        )
+
+        # 3. Also switch directly between S01E01 (with extensionless title) -> S01E02 without stopping
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 682,
+                        "information": {"category": {"meta": {"filename": ep1_name, "title": "The Power"}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            self.assertEqual(
+                self.client.post(
+                    "/vlc/open",
+                    json={"path": paths[ep1_name]},
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                ).status_code,
+                200,
+            )
+
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 210,
+                "length": 682,
+                "information": {"category": {"meta": {"filename": "Regular Show S01E01", "title": "The Power"}}},
+            },
+            force_flush=True,
+        )
+
+        with (
+            patch("server.vlc.check_vlc_http_running", return_value=True),
+            patch(
+                "server.vlc._fetch_vlc_http",
+                return_value=(
+                    {
+                        "state": "playing",
+                        "time": 212,
+                        "length": 682,
+                        "information": {"category": {"meta": {"filename": "Regular Show S01E01", "title": "The Power"}}},
+                    },
+                    200,
+                ),
+            ),
+        ):
+            self.assertEqual(
+                self.client.post(
+                    "/vlc/open",
+                    json={"path": paths[ep2_name]},
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                ).status_code,
+                200,
+            )
+
+        server_vlc.record_watch_progress(
+            8080,
+            {
+                "state": "playing",
+                "time": 95,
+                "length": 685,
+                "information": {"category": {"meta": {"filename": ep2_name, "title": "Just Set Up The Chairs"}}},
+            },
+            force_flush=True,
+        )
+
+        hist_path = os.path.join(os.path.dirname(config_store.settings_file), "vlc_watch_history.json")
+        with open(hist_path, "r", encoding="utf-8") as fh:
+            entries = json.load(fh)["entries"]
+
+        self.assertEqual(entries[f"{movie1_name.lower()}::5400"]["path"], paths[movie1_name])
+        self.assertEqual(entries[f"{movie2_name.lower()}::5401"]["path"], paths[movie2_name])
+        self.assertEqual(entries[f"{ep1_name.lower()}::682"]["path"], paths[ep1_name])
+        self.assertEqual(entries[f"{ep2_name.lower()}::685"]["path"], paths[ep2_name])
+
+    def test_watch_history_300kb_size_limit_and_smart_pruning(self):
+        from server import vlc_history as vh
+
+        self.assertEqual(vh.MAX_WATCH_HISTORY_FILE_BYTES, 300 * 1024)
+        entries = {}
+        now = time.time()
+        long_dir = "/media/" + ("nested_archive_folder/" * 12)
+        # Create 850 completed entries and 50 active unfinished entries exceeding 300KB
+        for idx in range(850):
+            fname = f"Archive Completed Show S01E{idx:04d} Very Long Episode Subtitle_{idx:04d}.mkv"
+            entries[f"{fname.lower()}::1200"] = {
+                "filename": fname,
+                "title": f"Episode {idx}",
+                "length_seconds": 1200,
+                "time_seconds": 0,
+                "path": f"{long_dir}{fname}",
+                "updated_at": now - (10000 - idx),
+            }
+        for idx in range(50):
+            fname = f"Active Unfinished Show S02E{idx:03d} Ongoing Episode_{idx:03d}.mkv"
+            entries[f"{fname.lower()}::1500"] = {
+                "filename": fname,
+                "title": f"Ongoing {idx}",
+                "length_seconds": 1500,
+                "time_seconds": 420 + idx,
+                "path": f"{long_dir}{fname}",
+                "updated_at": now - (500 - idx),
+            }
+
+        raw_bytes = len(json.dumps({"version": 1, "entries": entries}, indent=2).encode("utf-8"))
+        self.assertGreater(raw_bytes, vh.MAX_WATCH_HISTORY_FILE_BYTES)
+
+        pruned = vh._prune_entries_to_size_limit(entries)
+        pruned_bytes = len(json.dumps({"version": 1, "entries": pruned}, indent=2).encode("utf-8"))
+        self.assertLessEqual(pruned_bytes, vh.MAX_WATCH_HISTORY_FILE_BYTES)
+        # Active unfinished entries must be preserved before completed ones are dropped
+        active_remaining = [k for k in pruned if k.startswith("active unfinished show")]
+        self.assertEqual(len(active_remaining), 50)
+
+    def test_new_media_selection_resets_067x_rate_to_1x(self):
+        cdata = config_store.load_clients()
+        cdata["devices"]["mob-rate"] = {
+            "device_id": "mob-rate",
+            "name": "RatePhone",
+            "role": "admin",
+            "token": "mob_tok_rate",
+            "paired_at": 1.0,
+        }
+        config_store.save_clients(cdata)
+        mob_headers = {
+            "Authorization": "Bearer mob_tok_rate",
+            "X-LazyAssistant-Device-Id": "mob-rate",
+            "X-LazyAssistant-Device-Name": "RatePhone",
+        }
+
+        with server_vlc._vlc_runtime_lock:
+            server_vlc._vlc_runtime_state.clear()
+
+        # 1. launch_vlc always includes --rate=1.0
+        with (
+            patch("server.vlc_desktop._find_vlc_executable", return_value=["/usr/bin/vlc"]),
+            patch("server.vlc_desktop.subprocess.Popen", return_value=types.SimpleNamespace(pid=777)) as mock_popen,
+            patch("server.vlc_desktop.check_vlc_http_running", return_value=True),
+            patch("server.vlc_desktop.bring_vlc_window_to_front", return_value=True),
+            patch.object(server_vlc.vlc_event_broker, "notify_command"),
+        ):
+            launch_res = server_vlc.launch_vlc(vlc_port=8080, vlc_pass="pw")
+        self.assertTrue(launch_res["launched"])
+        self.assertIn("--rate=1.0", mock_popen.call_args.args[0])
+
+        # 2. /vlc/open resets immediate 0.67x rate to 1.0x via VLC command=rate&val=1
+        with tempfile.TemporaryDirectory() as media_dir:
+            ep1 = os.path.join(media_dir, "Show.S01E01.mkv")
+            ep2 = os.path.join(media_dir, "Show.S01E02.mkv")
+            with open(ep1, "wb") as f1, open(ep2, "wb") as f2:
+                f1.write(b"mkv1")
+                f2.write(b"mkv2")
+            st = config_store.load_settings()
+            st["vlc_media_folders"] = [media_dir]
+            config_store.save_settings(st)
+
+            seen_cmds = []
+
+            def fake_open_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+                cmd = (params or {}).get("command")
+                if cmd:
+                    seen_cmds.append((cmd, (params or {}).get("val")))
+                if cmd == "in_play":
+                    return {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 600,
+                        "rate": 0.67,
+                        "information": {"category": {"meta": {"filename": "Show.S01E01.mkv"}}},
+                    }, 200
+                if cmd == "rate":
+                    return {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 600,
+                        "rate": 1,
+                        "information": {"category": {"meta": {"filename": "Show.S01E01.mkv"}}},
+                    }, 200
+                return {"state": "playing", "rate": 1}, 200
+
+            with (
+                patch("server.vlc.check_vlc_http_running", return_value=True),
+                patch("server.vlc._fetch_vlc_http", side_effect=fake_open_http),
+                patch.object(server_vlc.vlc_event_broker, "notify_command"),
+            ):
+                r_open = self.client.post(
+                    "/vlc/open",
+                    json={"path": ep1},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+            self.assertEqual(r_open.status_code, 200)
+            self.assertEqual(r_open.get_json()["rate"], 1)
+            self.assertIn(("rate", "1"), seen_cmds)
+
+            # 3. Delayed 0.67x when VLC initializes new input after in_play is caught by follow-up status poll
+            seen_cmds.clear()
+
+            def fake_delayed_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+                cmd = (params or {}).get("command")
+                if cmd:
+                    seen_cmds.append((cmd, (params or {}).get("val")))
+                if cmd == "in_play":
+                    return {"state": "stopped", "time": 0, "length": 0, "rate": 1}, 200
+                if cmd == "rate":
+                    return {
+                        "state": "playing",
+                        "time": 1,
+                        "length": 650,
+                        "rate": 1,
+                        "information": {"category": {"meta": {"filename": "Show.S01E02.mkv"}}},
+                    }, 200
+                return {
+                    "state": "playing",
+                    "time": 1,
+                    "length": 650,
+                    "rate": 0.67,
+                    "information": {"category": {"meta": {"filename": "Show.S01E02.mkv"}}},
+                }, 200
+
+            with (
+                patch("server.vlc.check_vlc_http_running", return_value=True),
+                patch("server.vlc._fetch_vlc_http", side_effect=fake_delayed_http),
+                patch.object(server_vlc.vlc_event_broker, "notify_command"),
+            ):
+                r_open2 = self.client.post(
+                    "/vlc/open",
+                    json={"path": ep2},
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_open2.status_code, 200)
+                self.assertNotIn(("rate", "1"), seen_cmds)
+
+                r_status = self.client.get(
+                    "/vlc/status",
+                    headers=mob_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.40"},
+                )
+                self.assertEqual(r_status.status_code, 200)
+                self.assertEqual(r_status.get_json()["rate"], 1)
+                self.assertIn(("rate", "1"), seen_cmds)
+
+        # 4. Playlist item selection (pl_play) resets 0.67x to 1.0x, while explicit user rate command is preserved
+        seen_pl_cmds = []
+
+        def fake_pl_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+            cmd = (params or {}).get("command")
+            if cmd:
+                seen_pl_cmds.append((cmd, (params or {}).get("val")))
+            if cmd == "pl_play":
+                return {
+                    "state": "playing",
+                    "time": 0,
+                    "length": 500,
+                    "rate": 0.67,
+                    "information": {"category": {"meta": {"filename": "Track2.mkv"}}},
+                }, 200
+            if cmd == "rate":
+                val = float((params or {}).get("val") or 1)
+                return {
+                    "state": "playing",
+                    "time": 10,
+                    "length": 500,
+                    "rate": val,
+                    "information": {"category": {"meta": {"filename": "Track2.mkv"}}},
+                }, 200
+            return {"state": "playing", "rate": 0.5}, 200
+
+        with (
+            patch("server.vlc._fetch_vlc_http", side_effect=fake_pl_http),
+            patch.object(server_vlc.vlc_event_broker, "notify_command"),
+        ):
+            r_pl = self.client.post(
+                "/vlc/command",
+                json={"command": "pl_play", "id": "4"},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_pl.status_code, 200)
+            self.assertEqual(r_pl.get_json()["rate"], 1)
+            self.assertIn(("rate", "1"), seen_pl_cmds)
+
+            seen_pl_cmds.clear()
+            r_user_rate = self.client.post(
+                "/vlc/command",
+                json={"command": "rate", "val": "0.5"},
+                headers=mob_headers,
+                environ_base={"REMOTE_ADDR": "192.168.1.40"},
+            )
+            self.assertEqual(r_user_rate.status_code, 200)
+            self.assertEqual(r_user_rate.get_json()["rate"], 0.5)
+            self.assertEqual(seen_pl_cmds, [("rate", "0.5")])
 
 
 if __name__ == "__main__":

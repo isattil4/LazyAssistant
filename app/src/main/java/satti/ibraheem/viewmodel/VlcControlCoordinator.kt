@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import satti.ibraheem.data.DemoSimulationDefaults
+import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
@@ -15,6 +17,7 @@ internal class VlcControlCoordinator(
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<LazyAssUiState>,
     private val vlcPlaybackRepo: VlcPlaybackRepository,
+    private val powerScheduleRepo: PowerScheduleRepository,
     private val onTriggerClickHaptic: () -> Unit,
     private val onTriggerSliderTickHaptic: () -> Unit,
     private val onTriggerPowerHaptic: () -> Unit,
@@ -36,6 +39,14 @@ internal class VlcControlCoordinator(
                 .distinctUntilChanged()
                 .collect { (profile, simulated) ->
                     vlcPlaybackRepo.setActiveProfile(profile, simulated)
+                }
+        }
+        scope.launch {
+            uiState
+                .map { it.deviceRole.equals("admin", ignoreCase = true) }
+                .distinctUntilChanged()
+                .collect { isAdmin ->
+                    vlcPlaybackRepo.setCanCancelEndAction(isAdmin)
                 }
         }
         scope.launch {
@@ -273,6 +284,11 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
+    fun loadSubtitlePath(path: String) {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.loadSubtitle(path = path, onResult = ::notifyOperationResult)
+    }
+
     fun openStreamUrl(url: String, enqueue: Boolean = false) {
         val cleaned = url.trim()
         if (cleaned.isBlank()) {
@@ -283,9 +299,34 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
+    fun resumePlayback() {
+        onTriggerClickHaptic()
+        val rs = uiState.value.vlcStatus.resumeState
+        if (rs != null) {
+            uiState.update { current ->
+                current.copy(
+                    selectedAudioTrackId = rs.audioTrackId ?: current.selectedAudioTrackId,
+                    selectedSubtitleTrackId = rs.subtitleTrackId ?: current.selectedSubtitleTrackId
+                )
+            }
+        }
+        vlcPlaybackRepo.resumeSavedPlayback(::notifyOperationResult)
+    }
+
+    fun dismissResumePrompt() {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.dismissResumePrompt()
+    }
+
+    fun playNextEpisode(path: String) {
+        val cleaned = path.trim()
+        if (cleaned.isBlank()) return
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.openMedia(path = cleaned, enqueue = false, onResult = ::notifyOperationResult)
+    }
+
     fun armEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        val state = uiState.value
-        if (!state.isSimulatedMode && !state.deviceRole.equals("admin", ignoreCase = true)) {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
             onTriggerErrorHaptic()
             onShowNotification("Admin role required to schedule PC power actions.", true)
             return
@@ -294,7 +335,44 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.armEndAction(action, mode, onResult = ::notifyOperationResult)
     }
 
+    fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to schedule PC power actions.", true)
+            return
+        }
+        if (powerScheduleRepo.scheduledState.value.secondsRemaining == null) {
+            armEndAction(action, mode)
+            return
+        }
+        val isSimulated = uiState.value.isSimulatedMode
+        val profile = uiState.value.selectedProfile
+            ?: if (isSimulated) DemoSimulationDefaults.demoProfile else null
+
+        scope.launch {
+            val cancelRes = powerScheduleRepo.cancelFromUi(
+                profile = profile,
+                isSimulated = isSimulated,
+                canCancel = true
+            )
+            if (cancelRes.isFailure) {
+                onTriggerErrorHaptic()
+                val msg = cancelRes.exceptionOrNull()?.message
+                    ?: "Failed to cancel scheduled power action"
+                onHandleRejectionError(msg)
+                onShowNotification(msg, true)
+                return@launch
+            }
+            armEndAction(action, mode)
+        }
+    }
+
     fun cancelEndAction() {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to cancel VLC finish actions.", true)
+            return
+        }
         onTriggerClickHaptic()
         vlcPlaybackRepo.cancelEndAction(::notifyOperationResult)
     }

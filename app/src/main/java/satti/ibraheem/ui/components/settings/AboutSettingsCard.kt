@@ -3,6 +3,7 @@ package satti.ibraheem.ui.components.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
@@ -36,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -59,10 +58,10 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 @Composable
 internal fun AboutSettingsSection(
     state: LazyAssUiState,
-    onCheckCompanionUpdate: () -> Unit = {}
+    onCheckCompanionUpdate: () -> Unit = {},
+    onCheckAppUpdate: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
     SectionHeaderLabel(title = stringResource(R.string.about_section_title), icon = Icons.Default.Info)
 
     SettingsCard(modifier = Modifier.testTag("about_settings_card")) {
@@ -136,6 +135,99 @@ internal fun AboutSettingsSection(
             )
         }
 
+        val appUpdate = state.appUpdateAvailable
+        if (appUpdate != null) {
+            ReleaseUpdateBanner(
+                title = stringResource(
+                    R.string.about_app_update_available,
+                    appUpdate.versionName,
+                    appUpdate.channel
+                ),
+                releaseNotes = appUpdate.releaseNotes,
+                releaseUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                    rawUrl = appUpdate.url,
+                    versionName = appUpdate.versionName,
+                    allowHttp = false,
+                    fallbackToDefaultWhenBlank = true
+                ),
+                bannerTestTag = "about_app_update_banner",
+                buttonTestTag = "about_app_view_release_button"
+            )
+        }
+
+        OutlinedButton(
+            onClick = onCheckAppUpdate,
+            enabled = !state.isCheckingAppUpdate,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("about_check_app_update_button")
+        ) {
+            if (state.isCheckingAppUpdate) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = PulseCyan
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.SystemUpdateAlt,
+                    contentDescription = null,
+                    tint = PulseCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (state.isCheckingAppUpdate) {
+                    stringResource(R.string.about_checking_app_updates)
+                } else {
+                    stringResource(R.string.about_check_app_update)
+                },
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = TextPrimaryDark,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
+
+        val appStatusNote = state.lastAppUpdateCheckStatus
+        if (!appStatusNote.isNullOrBlank()) {
+            Text(
+                text = appStatusNote,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_status")
+            )
+        } else if (state.lastAppUpdateCheckMs > 0L) {
+            val relativeTime = DateUtils.getRelativeTimeSpanString(
+                state.lastAppUpdateCheckMs,
+                System.currentTimeMillis(),
+                DateUtils.MINUTE_IN_MILLIS
+            ).toString()
+            Text(
+                text = stringResource(R.string.about_app_last_checked, relativeTime),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_status")
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.about_check_app_update_hint),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextMutedDark,
+                    fontSize = 11.sp
+                ),
+                modifier = Modifier.testTag("about_check_app_update_hint")
+            )
+        }
+
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         val serverVer = state.companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
@@ -183,107 +275,28 @@ internal fun AboutSettingsSection(
 
         val availableUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
         if (availableUpdate != null) {
-            val releaseUrl = availableUpdate.url.trim().takeIf {
-                it.startsWith("https://", ignoreCase = true) ||
-                    it.startsWith("http://", ignoreCase = true)
-            }
-            val openErrorMsg = stringResource(R.string.about_unable_open_release)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PulseEmerald.copy(alpha = 0.1f))
-                    .border(0.8.dp, PulseEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .testTag("about_companion_update_banner"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdateAlt,
-                        contentDescription = null,
-                        tint = PulseEmerald,
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(15.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(
-                                R.string.about_update_available,
-                                availableUpdate.version,
-                                availableUpdate.channel
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = PulseEmerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                        if (availableUpdate.releaseNotes.isNotBlank()) {
-                            Text(
-                                text = availableUpdate.releaseNotes.trim(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondaryDark,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp
-                                ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (availableUpdate.minAndroidVersionCode != null &&
-                            availableUpdate.minAndroidVersionCode > BuildConfig.VERSION_CODE
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.about_requires_android_build,
-                                    availableUpdate.minAndroidVersionCode
-                                ),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PulseAmber,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp
-                                )
-                            )
-                        }
-                    }
-                }
-                if (releaseUrl != null) {
-                    TextButton(
-                        onClick = {
-                            runCatching { uriHandler.openUri(releaseUrl) }.onFailure {
-                                AppToast.show(context, openErrorMsg, isError = true)
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .heightIn(min = 48.dp)
-                            .testTag("about_view_release_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_view_release),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                color = PulseEmerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = PulseEmerald,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
+            val minBuild = availableUpdate.minAndroidVersionCode
+                ?.takeIf { it > BuildConfig.VERSION_CODE }
+            ReleaseUpdateBanner(
+                title = stringResource(
+                    R.string.about_update_available,
+                    availableUpdate.version,
+                    availableUpdate.channel
+                ),
+                releaseNotes = availableUpdate.releaseNotes,
+                warningText = minBuild?.let { stringResource(R.string.about_requires_android_build, it) },
+                releaseUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                    rawUrl = availableUpdate.url,
+                    versionName = availableUpdate.version,
+                    allowHttp = true,
+                    fallbackToDefaultWhenBlank = false
+                ),
+                bannerTestTag = "about_companion_update_banner",
+                buttonTestTag = "about_view_release_button"
+            )
         }
 
-        if (isVersionMismatch && serverVer != null) {
+        if (isVersionMismatch) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -316,11 +329,10 @@ internal fun AboutSettingsSection(
             }
         }
 
-        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
-
         val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
         val canCheckUpdate = !state.isCheckingCompanionUpdate &&
-            (state.isSimulatedMode || (state.isCompanionOnline && isAdmin))
+            isAdmin &&
+            (state.isSimulatedMode || state.isCompanionOnline)
 
         OutlinedButton(
             onClick = onCheckCompanionUpdate,
@@ -370,9 +382,9 @@ internal fun AboutSettingsSection(
                 ),
                 modifier = Modifier.testTag("about_check_update_status")
             )
-        } else if (!state.isSimulatedMode && (!state.isCompanionOnline || !isAdmin)) {
+        } else if (!isAdmin || (!state.isSimulatedMode && !state.isCompanionOnline)) {
             Text(
-                text = if (!state.isCompanionOnline) {
+                text = if (!state.isSimulatedMode && !state.isCompanionOnline) {
                     stringResource(R.string.about_check_update_connect_hint)
                 } else {
                     stringResource(R.string.about_check_update_admin_hint)
@@ -384,6 +396,8 @@ internal fun AboutSettingsSection(
                 modifier = Modifier.testTag("about_check_update_hint")
             )
         }
+
+        HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
         val diagnosticsLabel = stringResource(R.string.about_diagnostics_label)
         val diagnosticsCopiedMsg = stringResource(R.string.about_diagnostics_copied)
@@ -423,25 +437,4 @@ internal fun AboutSettingsSection(
             )
         }
     }
-}
-
-internal fun buildDiagnosticsSummary(state: LazyAssUiState): String {
-    val profile = state.effectiveProfile
-    val serverVer = state.companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
-    val pcLine = when {
-        state.isCompanionOnline && serverVer != null -> "v$serverVer"
-        state.isCompanionOnline -> "Connected (version unknown)"
-        else -> "Not connected"
-    }
-    return buildString {
-        appendLine("Lazy Assistant Diagnostics")
-        appendLine("App Version: ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
-        appendLine("Target PC: ${profile?.let { "${it.name} (${it.host}:${it.agentPort})" } ?: "None"}")
-        appendLine("PC Companion: $pcLine")
-        state.companionApiVersion?.let { appendLine("API Version: v$it") }
-        appendLine("VLC Status: ${if (state.isVlcOnline) "Connected" else "Offline"}")
-        state.companionUpdateAvailable?.let { upd ->
-            appendLine("PC Update Available: v${upd.version} (${upd.channel})")
-        }
-    }.trim()
 }

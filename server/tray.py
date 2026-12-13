@@ -1,82 +1,31 @@
 # Desktop system tray icon, quick actions menu, desktop notifications, and server lifecycle coordinator.
-import importlib.util
 import os
 import threading
 import time
 import webbrowser
 
 from server.autostart import is_autostart_enabled, is_autostart_supported, set_autostart_enabled
-from server.config import OS_NAME, cli_args, get_active_clients, logger, runtime_state
+from server.config import LOG_FILE, OS_NAME, cli_args, get_active_clients, logger, runtime_state
+from server.tray_utils import (  # noqa: F401
+    _create_fallback_tray_icon_image,
+    _preload_tray_freeze_hints,
+    _safe_find_spec,
+    copy_text_to_clipboard,
+    create_tray_icon_image,
+    get_missing_tray_dependencies as _get_missing_tray_deps_impl,
+    is_tray_dependencies_available as _is_tray_deps_available_impl,
+    open_folder_in_file_manager,
+)
 
 _active_tray_lock = threading.Lock()
 _active_tray_controller = None
 
 
-def _preload_tray_freeze_hints():
-    """Explicitly import dynamic pystray backends and Pillow plugins so PyInstaller bundles them."""
-    try:
-        import PIL  # noqa: F401
-        import PIL.BmpImagePlugin  # noqa: F401
-        import PIL.IcoImagePlugin  # noqa: F401
-        import PIL.Image  # noqa: F401
-        import PIL.ImageDraw  # noqa: F401
-        import PIL.PngImagePlugin  # noqa: F401
-        import pystray  # noqa: F401
-        import pystray._base  # noqa: F401
-        import pystray._util  # noqa: F401
-    except Exception:
-        pass
-
-    if "windows" in OS_NAME:
-        try:
-            import pystray._util.win32  # noqa: F401
-            import pystray._win32  # noqa: F401
-        except Exception:
-            pass
-    elif "darwin" in OS_NAME:
-        try:
-            import pystray._darwin  # noqa: F401
-        except Exception:
-            pass
-    else:
-        for _linux_mod in ("pystray._appindicator", "pystray._xorg", "pystray._gtk"):
-            try:
-                importlib.import_module(_linux_mod)
-            except Exception:
-                pass
-
-
-def _safe_find_spec(module_name):
-    try:
-        return importlib.util.find_spec(module_name) is not None
-    except Exception:
-        return False
-
-
 def get_missing_tray_dependencies(os_name=None):
-    """Return missing pystray/Pillow packages or OS backend submodules."""
-    missing = []
-    has_pystray = _safe_find_spec("pystray")
-    has_pil = _safe_find_spec("PIL")
-    if not has_pystray:
-        missing.append("pystray")
-    if not has_pil:
-        missing.append("PIL")
-
-    plat = (OS_NAME if os_name is None else os_name).lower()
-    if has_pystray and "windows" in plat:
-        for mod in ("pystray._win32", "pystray._util.win32"):
-            if not _safe_find_spec(mod):
-                missing.append(mod)
-    if has_pil:
-        for mod in ("PIL.Image", "PIL.ImageDraw", "PIL.IcoImagePlugin"):
-            if not _safe_find_spec(mod):
-                missing.append(mod)
-    return missing
+    return _get_missing_tray_deps_impl(os_name=os_name, find_spec_fn=_safe_find_spec)
 
 
 def is_tray_dependencies_available(os_name=None):
-    """Return True if optional pystray, Pillow, and required platform backends are installed."""
     return len(get_missing_tray_dependencies(os_name=os_name)) == 0
 
 
@@ -92,90 +41,20 @@ def should_run_tray(args=None, os_name=None, env=None):
     return is_tray_dependencies_available(os_name=plat)
 
 
-def _create_fallback_tray_icon_image(size=64):
-    """Fallback lightning-bolt icon rendered via Pillow if app_icon.ico is unavailable."""
-    from PIL import Image, ImageDraw  # type: ignore
-
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    radius = max(4, int(size * 0.25))
-    bg = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    bg_draw = ImageDraw.Draw(bg)
-    for y in range(size):
-        ratio = y / max(1, size - 1)
-        r = int(6 + (59 - 6) * ratio)
-        g = int(182 + (130 - 182) * ratio)
-        b = int(212 + (246 - 212) * ratio)
-        bg_draw.line([(0, y), (size, y)], fill=(r, g, b, 255))
-
-    mask = Image.new("L", (size, size), 0)
-    mask_draw = ImageDraw.Draw(mask)
-    mask_draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
-    img.paste(bg, (0, 0), mask)
-
-    s = size / 64.0
-    bolt = [
-        (36 * s, 12 * s),
-        (18 * s, 36 * s),
-        (31 * s, 36 * s),
-        (28 * s, 52 * s),
-        (46 * s, 28 * s),
-        (33 * s, 28 * s),
-    ]
-    draw.polygon(bolt, fill=(255, 255, 255, 255))
-    return img
-
-
-def create_tray_icon_image(size=64, badge_color=None):
-    """Load the Lazy Assistant system tray icon from app_icon.ico (with Pillow fallback)."""
-    from PIL import Image, ImageDraw  # type: ignore
-
-    from server.dashboard_ui import resolve_app_icon_path
-
-    img = None
-    icon_path = resolve_app_icon_path()
-    if icon_path:
-        try:
-            with Image.open(icon_path) as ico_img:
-                target_size = (size, size)
-                ico_container = getattr(ico_img, "ico", None)
-                if ico_container is not None and target_size in ico_container.sizes():
-                    img = ico_container.getimage(target_size).convert("RGBA")
-                else:
-                    rgba = ico_img.convert("RGBA")
-                    if rgba.size != target_size:
-                        resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
-                        img = rgba.resize(target_size, resampling)
-                    else:
-                        img = rgba.copy()
-        except Exception as exc:
-            logger.warning("[Tray] Could not load %s (%s); using fallback icon.", icon_path, exc)
-            img = None
-
-    if img is None:
-        img = _create_fallback_tray_icon_image(size=size)
-
-    if badge_color:
-        draw = ImageDraw.Draw(img)
-        dot_r = max(4, int(size * 0.14))
-        pad = max(2, int(size * 0.05))
-        cx, cy = size - dot_r - pad, size - dot_r - pad
-        draw.ellipse(
-            [cx - dot_r - 1, cy - dot_r - 1, cx + dot_r + 1, cy + dot_r + 1],
-            fill=(15, 23, 42, 255),
-        )
-        draw.ellipse([cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r], fill=badge_color)
-
-    return img
-
-
 def notify_tray(title, message):
     """Send a desktop notification via the active tray icon when available (no-op if headless)."""
     with _active_tray_lock:
         ctrl = _active_tray_controller
     if ctrl is not None:
         ctrl.notify(title, message)
+
+
+def stop_active_tray():
+    """Stop the active system tray icon cleanly during dashboard/CLI shutdown without recursion."""
+    with _active_tray_lock:
+        ctrl = _active_tray_controller
+    if ctrl is not None:
+        ctrl.stop_icon()
 
 
 class TrayController:
@@ -186,6 +65,8 @@ class TrayController:
         self.shutdown_callback = shutdown_callback or runtime_state.request_server_shutdown
         self._icon = None
         self._stopping = False
+        self._icon_image_cache = {}
+        self._last_visual_state = None
 
     def _status_header(self, _item=None):
         net = runtime_state.get_network_snapshot()
@@ -270,6 +151,22 @@ class TrayController:
             f"Host: {ip}:{self.server_port} | Admin PIN: {pin}",
         )
 
+    def copy_admin_pin(self, _icon=None, _item=None):
+        with runtime_state._lock:
+            pin = runtime_state.admin_pin or ""
+        if copy_text_to_clipboard(pin):
+            self.notify("Admin PIN Copied", f"PIN {pin} copied to clipboard.")
+        else:
+            self.notify("Admin PIN", f"Current Admin PIN: {pin or '----'}")
+
+    def open_logs_folder(self, _icon=None, _item=None):
+        try:
+            log_dir = os.path.dirname(LOG_FILE)
+            open_folder_in_file_manager(log_dir)
+        except Exception as e:
+            logger.warning("[Tray] Could not open logs folder: %s", e)
+            self.notify("Open Logs Folder Failed", str(e))
+
     def autoconfig_vlc(self, _icon=None, _item=None):
         from server.vlc import autoconfig_vlc_lua_http
 
@@ -306,13 +203,22 @@ class TrayController:
             logger.warning("[Tray] Autostart toggle failed: %s", e)
             self.notify("Launch at Login Error", str(e))
 
+    def stop_icon(self):
+        self._stopping = True
+        target_icon = self._icon
+        if target_icon is not None and hasattr(target_icon, "stop"):
+            try:
+                target_icon.stop()
+            except Exception:
+                pass
+
     def quit_app(self, icon=None, _item=None):
         if self._stopping:
             return
         self._stopping = True
         logger.info("[Tray] Quit requested from system tray. Shutting down safely...")
         target_icon = icon or self._icon
-        if target_icon is not None:
+        if target_icon is not None and hasattr(target_icon, "stop"):
             try:
                 target_icon.stop()
             except Exception:
@@ -357,6 +263,8 @@ class TrayController:
             ),
             Item("Open Dashboard", self.open_dashboard, default=True),
             Item("Show QR & PIN", self.show_qr_and_pin),
+            Item("Copy Admin PIN", self.copy_admin_pin),
+            Item("Open Logs Folder", self.open_logs_folder),
             Item("VLC Status", vlc_submenu),
         ]
         if is_autostart_supported():
@@ -374,6 +282,59 @@ class TrayController:
             ]
         )
         return pystray.Menu(*items)
+
+    def _compute_visual_state(self):
+        from server.system_controls import get_scheduled_power_state
+        from server.vlc import get_vlc_end_action_state
+
+        power_st = get_scheduled_power_state()
+        vlc_end = get_vlc_end_action_state()
+        active_cnt = len(get_active_clients())
+
+        if power_st is not None:
+            act = str(power_st.get("action") or "timer").capitalize()
+            return (245, 158, 11, 255), f"Lazy Assistant • {act} Scheduled"
+        if vlc_end.get("armed"):
+            act = str(vlc_end.get("action") or "timer").capitalize()
+            return (245, 158, 11, 255), f"Lazy Assistant • VLC Finish {act} Armed"
+        if active_cnt > 0:
+            suffix = "client" if active_cnt == 1 else "clients"
+            return (16, 185, 129, 255), f"Lazy Assistant • {active_cnt} {suffix} active"
+        return None, f"Lazy Assistant Companion (Port {self.server_port})"
+
+    def _get_cached_icon_image(self, badge_color):
+        if badge_color not in self._icon_image_cache:
+            self._icon_image_cache[badge_color] = create_tray_icon_image(size=64, badge_color=badge_color)
+        return self._icon_image_cache[badge_color]
+
+    def _refresh_visual_state(self):
+        icon = self._icon
+        if icon is None or self._stopping:
+            return
+        state = self._compute_visual_state()
+        if state == self._last_visual_state:
+            return
+        self._last_visual_state = state
+        badge_color, title = state
+        try:
+            icon.icon = self._get_cached_icon_image(badge_color)
+            icon.title = title
+            if hasattr(icon, "update_menu"):
+                icon.update_menu()
+        except Exception:
+            pass
+
+    def _start_visual_monitor(self):
+        def _worker():
+            while not self._stopping and not runtime_state.shutdown_event.wait(timeout=2.0):
+                if self._icon is None:
+                    break
+                try:
+                    self._refresh_visual_state()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True, name="TrayStatusMonitor").start()
 
     def _on_tray_setup(self, icon):
         for attempt in range(5):
@@ -397,18 +358,22 @@ class TrayController:
         import pystray  # type: ignore
 
         logger.info("[Tray] Initializing system tray icon...")
-        image = create_tray_icon_image(size=64)
+        badge_color, title = self._compute_visual_state()
+        self._last_visual_state = (badge_color, title)
+        image = self._get_cached_icon_image(badge_color)
         self._icon = pystray.Icon(
             "LazyAssistantCompanion",
             image,
-            f"Lazy Assistant Companion (Port {self.server_port})",
+            title,
             menu=self._build_menu(),
         )
         with _active_tray_lock:
             _active_tray_controller = self
+        self._start_visual_monitor()
         try:
             self._icon.run(setup=self._on_tray_setup)
         finally:
+            self._stopping = True
             with _active_tray_lock:
                 if _active_tray_controller is self:
                     _active_tray_controller = None

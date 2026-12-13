@@ -86,14 +86,18 @@ VSVersionInfo(
 ## 4. Build the Tray `.exe` with PyInstaller
 
 ### Option A: Directory Build (`--onedir` — Recommended for Inno Setup & Low AV Friction)
-`--onedir` avoids extracting binaries into `%TEMP%` on every launch and pairs directly with `installer.iss`. Use `--windowed` (equivalent to `--noconsole`) because the companion now lives cleanly in the system tray. Include `--collect-submodules pystray` and `--collect-submodules PIL` so PyInstaller bundles `pystray`'s dynamic Win32 backend (`pystray._win32`) and Pillow's ICO encoder (`PIL.IcoImagePlugin`):
+`--onedir` avoids extracting binaries into `%TEMP%` on every launch and pairs directly with `installer.iss`. Use `--windowed` (equivalent to `--noconsole`) because the companion now lives cleanly in the system tray. Include `--collect-submodules server`, `--collect-submodules pystray`, and `--collect-submodules PIL` so PyInstaller bundles lazy imports inside `server/` (such as `server.vlc_history`, `server.vlc_library`, and `server.vlc_pool`), `pystray`'s dynamic Win32 backend (`pystray._win32`), and Pillow's ICO encoder (`PIL.IcoImagePlugin`):
 ```powershell
+# Remove stale build/spec artifacts first if rebuilding over an older version
+Remove-Item -Recurse -Force build, dist, LazyAssistantServer.spec -ErrorAction SilentlyContinue
+
 python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
   --add-data "server/static;server/static" `
   --add-data "version.json;." `
   --add-data "app_icon.ico;." `
+  --collect-submodules server `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
@@ -102,12 +106,15 @@ python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
 
 ### Option B: Standalone Single-File Build (`--onefile`)
 ```powershell
+Remove-Item -Recurse -Force build, dist, LazyAssistantServer.spec -ErrorAction SilentlyContinue
+
 python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
   --icon=app_icon.ico `
   --version-file=version_info.txt `
   --add-data "server/static;server/static" `
   --add-data "version.json;." `
   --add-data "app_icon.ico;." `
+  --collect-submodules server `
   --collect-submodules pystray `
   --collect-submodules PIL `
   --name LazyAssistantServer `
@@ -116,8 +123,9 @@ python -m PyInstaller --noconfirm --clean --noupx --onefile --windowed `
 > *Note*: On macOS/Linux PyInstaller builds, use a colon separator instead of a semicolon: `--add-data "server/static:server/static" --add-data "version.json:." --add-data "app_icon.ico:."`.
 
 > **Important Flags & CLI Options:**
-> - Using `python -m PyInstaller` guarantees PyInstaller uses the **same** Python environment/venv where `pystray` and `pillow` were installed via `pip`.
-> - Always include `--collect-submodules pystray --collect-submodules PIL` so dynamic tray backends (`pystray._win32`) and `.ico` encoders (`PIL.IcoImagePlugin`) are never stripped in `--windowed` builds.
+> - Using `python -m PyInstaller` guarantees PyInstaller uses the **same** Python environment/venv where `flask`, `psutil`, `pycaw`, `pystray`, and `pillow` were installed via `pip`.
+> - Always include `--collect-submodules server --collect-submodules pystray --collect-submodules PIL` so lazy-imported `server.*` modules (`vlc_history`, `vlc_library`, `vlc_pool`, `vlc_window`), dynamic tray backends (`pystray._win32`), and `.ico` encoders (`PIL.IcoImagePlugin`) are **never** omitted in frozen `.exe` builds.
+> - Delete any old `LazyAssistantServer.spec` / `build/` / `dist/` before rebuilding so stale module graphs from earlier versions are not reused.
 > - Always include `--noupx`. UPX compression modifies PE section entropy and frequently triggers SmartScreen and Windows Defender heuristics even on signed executables.
 > - Use `--windowed` so no black console window stays open while the system tray icon runs.
 > - Runtime CLI flags supported by the `.exe`:
@@ -264,7 +272,20 @@ You can also right-click either `.exe` -> **Properties** -> **Digital Signatures
    - Windows Explorer runs non-elevated at sign-in and silently skips `HKCU\...\Run` entries for `.exe` files marked *Run as administrator* (Compatibility tab). Leave administrator elevation unchecked.
 
 ### Dashboard Still Shows Old Behavior or Existing Tray Instance Exits Immediately
-- `lazy_assistant_server.py` enforces a single running instance via both a Windows named mutex (`LazyAssistantSingleInstanceMutex`) and port check (`5000` by default). If a previous `.exe` process is still running in the tray, launching the new `.exe` detects the open port, opens the **existing** server's dashboard, and exits.
-- Right-click the Lazy Assistant tray icon -> **Quit** (or click **Shut Down** in the dashboard header) **before** launching a newly built `.exe`.
-- Mutable data files (`settings.json`, `clients.json`, `cert.pem`, `key.pem`, `lazy_assistant_server.log`) are stored in the OS user data directory (`%LOCALAPPDATA%\LazyAssistant\` on Windows, `~/Library/Application Support/LazyAssistant/` on macOS, `~/.local/share/lazy-assistant/` on Linux), and legacy sidecar files in the `.exe` folder are migrated automatically on startup. If an older `settings.json` has an unwanted `selected_adapter_ip`, select your Wi-Fi adapter in the dashboard and click **Apply**.
+- `lazy_assistant_server.py` enforces a single running instance via both a Windows named mutex (`LazyAssistantSingleInstanceMutex`) and port check (`5000` by default). If a previous `.exe` process (for example, an older installed version started at login) is still running in the tray, launching the new `.exe` detects the open port, opens the **existing** server's dashboard, and exits immediately without starting your new `.exe`.
+- Always stop the existing tray instance first (right-click tray icon -> **Quit**, click **Shut Down** in the web dashboard, or run `taskkill /IM LazyAssistantServer.exe /F`) **before** testing a newly built `.exe`.
+- Mutable data files (`settings.json`, `clients.json`, `vlc_watch_history.json`, `cert.pem`, `key.pem`, `lazy_assistant_server.log`) are stored in `%LOCALAPPDATA%\LazyAssistant\` on Windows (or `~/Library/Application Support/LazyAssistant/` on macOS, `~/.local/share/lazy-assistant/` on Linux), ensuring non-admin `.exe` runs in `C:\Program Files\Lazy Assistant` have full write permissions. `vlc_watch_history.json` is automatically capped at **300 KB** (pruning oldest completed entries first while keeping active unfinished timestamps).
+
+### Watch History & Resume Work in Python Script, Not in Compiled `.exe`
+1. **Verify you are actually running the new `.exe` (not an old background instance):**
+   - Check `%LOCALAPPDATA%\LazyAssistant\lazy_assistant_server.log` right after launching the `.exe`. You should see:
+     - `Watch History: C:\Users\<you>\AppData\Local\LazyAssistant\vlc_watch_history.json (max 300 KB)`
+   - If you previously enabled **Launch at Login** or installed an older `.exe`, that older `.exe` may already own port `5000`. Kill `LazyAssistantServer.exe` and `python.exe` / `pythonw.exe`, then launch the newly compiled `.exe`.
+2. **Rebuild with a clean spec & `--collect-submodules server`:**
+   - Modules like `server.vlc_history`, `server.vlc_library`, and `server.vlc_pool` use lazy imports. Running `PyInstaller` from an older `.spec` file or without `--collect-submodules server` can omit them inside the `.exe` (`ModuleNotFoundError` in `lazy_assistant_server.log`).
+   - Run the clean rebuild command in Section 4 (`Remove-Item -Recurse -Force build, dist, LazyAssistantServer.spec` followed by `python -m PyInstaller ... --collect-submodules server ...`).
+3. **Ensure the `.exe` is NOT running under a different Windows account / elevated UAC context:**
+   - Running the `.exe` *As Administrator* or under another user changes `%LOCALAPPDATA%` (or locks `vlc_watch_history.json` ACLs) and prevents **Launch at Login** from running as the normal desktop user. Run `LazyAssistantServer.exe` normally without elevation so both script and `.exe` share the exact same `%LOCALAPPDATA%\LazyAssistant\vlc_watch_history.json`.
+4. **Update Windows Defender / SmartScreen exclusion during local builds (if `.exe` writes are blocked):**
+   - Some antivirus tools sandbox temporary writes (`os.replace` on `.tmp_hist_*.json`) from unsigned local `.exe` builds in `%LOCALAPPDATA%`. Check `%LOCALAPPDATA%\LazyAssistant\lazy_assistant_server.log` for `[VLC History Monitor] Poll error:` if writes are blocked, or sign the `.exe` per Section 6.
 

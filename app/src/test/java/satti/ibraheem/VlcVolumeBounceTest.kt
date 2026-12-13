@@ -121,7 +121,7 @@ class VlcVolumeBounceTest {
         awaitCondition {
             recordedRequests.count {
                 it.url.encodedPath == "/vlc/command" && it.url.queryParameter("command") == "volume"
-            } == 1
+            } == 1 && !playbackRepo.isVolumeDispatchPending()
         }
         val sentCmd = recordedRequests.single {
             it.url.encodedPath == "/vlc/command" && it.url.queryParameter("command") == "volume"

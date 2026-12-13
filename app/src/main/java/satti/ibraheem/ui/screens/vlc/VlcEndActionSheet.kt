@@ -71,7 +71,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private data class EndPowerChoice(
     val action: PowerAction,
-    @StringRes val labelRes: Int,
+    @param:StringRes val labelRes: Int,
     val icon: ImageVector
 )
 
@@ -102,7 +102,9 @@ fun VlcEndActionSheet(
         mutableStateOf(vlc.endAction.action ?: PowerAction.SLEEP)
     }
 
-    val canSchedule = isAdmin || isSimulatedMode
+    @Suppress("UNUSED_VARIABLE")
+    val simulatedUnused = isSimulatedMode
+    val canSchedule = isAdmin
     val repeatOneWarn = stringResource(R.string.vlc_end_sheet_repeat_one_warn)
     val repeatLoopWarn = stringResource(R.string.vlc_end_sheet_repeat_loop_warn)
     val repeatLoopWarning = when {
@@ -364,7 +366,7 @@ fun VlcEndActionSheet(
                 )
             }
 
-            if (vlc.endAction.armed) {
+            if (vlc.endAction.armed && canSchedule) {
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = {

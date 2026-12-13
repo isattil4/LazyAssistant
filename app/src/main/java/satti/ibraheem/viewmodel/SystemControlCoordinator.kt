@@ -5,11 +5,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.PowerScheduleRepository
+import satti.ibraheem.data.VlcPlaybackRepository
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.SystemMediaAction
@@ -19,6 +22,7 @@ internal class SystemControlCoordinator(
     private val uiState: MutableStateFlow<LazyAssUiState>,
     private val systemRepo: PcSystemRepository,
     private val powerScheduleRepo: PowerScheduleRepository,
+    private val vlcPlaybackRepo: VlcPlaybackRepository,
     private val onIncrementStateVersion: () -> Unit,
     private val onHandleRejectionError: (String?) -> Unit,
     private val onTriggerClickHaptic: () -> Unit,
@@ -43,6 +47,22 @@ internal class SystemControlCoordinator(
                 }
             }
         }
+        scope.launch {
+            uiState.map { it.deviceRole.equals("admin", ignoreCase = true) }
+                .distinctUntilChanged()
+                .collectLatest { isAdmin ->
+                    powerScheduleRepo.setCanCancel(isAdmin)
+                }
+        }
+    }
+
+    private fun isAdminRole(): Boolean = uiState.value.deviceRole.equals("admin", ignoreCase = true)
+
+    private fun rejectIfGuestVlcOnly(): Boolean {
+        if (!uiState.value.isGuestSystemControlsLocked) return false
+        onTriggerErrorHaptic()
+        onShowNotification("Restricted: Guest access is limited to VLC controls by the PC admin", true)
+        return true
     }
 
     private fun resolveEffectiveProfile(): PcProfile? {
@@ -51,6 +71,11 @@ internal class SystemControlCoordinator(
     }
 
     fun executePowerAction(action: PowerAction, delayMinutes: Int = 0) {
+        if (!isAdminRole()) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin permission required to execute PC power actions", true)
+            return
+        }
         val profile = resolveEffectiveProfile() ?: return
         val delaySec = delayMinutes * 60
         onTriggerPowerHaptic()
@@ -89,13 +114,68 @@ internal class SystemControlCoordinator(
         }
     }
 
+    fun replaceWithPowerAction(action: PowerAction, delayMinutes: Int = 0) {
+        if (!isAdminRole()) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin permission required to execute PC power actions", true)
+            return
+        }
+        val profile = resolveEffectiveProfile() ?: return
+        val isSimulated = uiState.value.isSimulatedMode
+        val shouldCancelVlcEnd = vlcPlaybackRepo.vlcStatus.value.endAction.armed
+        val shouldCancelScheduled = powerScheduleRepo.scheduledState.value.secondsRemaining != null
+
+        if (!shouldCancelVlcEnd && !shouldCancelScheduled) {
+            executePowerAction(action, delayMinutes)
+            return
+        }
+
+        scope.launch {
+            uiState.update { it.copy(isExecutingAction = true) }
+            if (shouldCancelVlcEnd) {
+                val vlcCancelRes = vlcPlaybackRepo.cancelEndActionAndAwait()
+                if (vlcCancelRes.isFailure) {
+                    uiState.update { it.copy(isExecutingAction = false) }
+                    onTriggerErrorHaptic()
+                    val msg = vlcCancelRes.exceptionOrNull()?.message
+                        ?: "Failed to cancel armed VLC finish action"
+                    onHandleRejectionError(msg)
+                    onShowNotification(msg, true)
+                    return@launch
+                }
+            }
+            if (shouldCancelScheduled) {
+                val schedCancelRes = powerScheduleRepo.cancelFromUi(
+                    profile = profile,
+                    isSimulated = isSimulated,
+                    canCancel = true
+                )
+                if (schedCancelRes.isFailure) {
+                    uiState.update { it.copy(isExecutingAction = false) }
+                    onTriggerErrorHaptic()
+                    val msg = schedCancelRes.exceptionOrNull()?.message
+                        ?: "Failed to cancel scheduled power action"
+                    onHandleRejectionError(msg)
+                    onShowNotification(msg, true)
+                    return@launch
+                }
+            }
+            executePowerAction(action, delayMinutes)
+        }
+    }
+
     fun cancelScheduledShutdown() {
+        if (!isAdminRole()) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin permission required to cancel scheduled power actions", true)
+            return
+        }
         val profile = resolveEffectiveProfile() ?: return
         val isSimulated = uiState.value.isSimulatedMode
         onTriggerClickHaptic()
 
         scope.launch {
-            val res = powerScheduleRepo.cancelFromUi(profile, isSimulated)
+            val res = powerScheduleRepo.cancelFromUi(profile, isSimulated, canCancel = true)
             res.onSuccess { msg ->
                 onTriggerSuccessHaptic()
                 onShowNotification(msg, false)
@@ -108,8 +188,26 @@ internal class SystemControlCoordinator(
     }
 
     fun syncScheduledTimerFromSse(action: PowerAction, delaySeconds: Int) {
-        if (delaySeconds <= 0) return
-        startShutdownTimer(action, delaySeconds)
+        if (delaySeconds <= 0) {
+            if (!uiState.value.isSimulatedMode) {
+                powerScheduleRepo.clearRemoteTimerIfActive()
+            }
+            return
+        }
+        if (uiState.value.isSimulatedMode) {
+            startShutdownTimer(action, delaySeconds)
+        } else {
+            powerScheduleRepo.reconcileRemoteTimer(
+                action = action,
+                secondsRemaining = delaySeconds,
+                profile = resolveEffectiveProfile(),
+                canCancel = isAdminRole()
+            )
+        }
+    }
+
+    fun clearRemoteTimer() {
+        powerScheduleRepo.clearRemoteTimerIfActive()
     }
 
     fun clearLocalTimer() {
@@ -119,15 +217,22 @@ internal class SystemControlCoordinator(
     private fun startShutdownTimer(action: PowerAction, initialSeconds: Int) {
         val profile = resolveEffectiveProfile()
         val isSimulated = uiState.value.isSimulatedMode
+        val canCancel = isAdminRole()
         powerScheduleRepo.startScheduledTimer(
             action = action,
             initialSeconds = initialSeconds,
             profile = profile,
             isSimulated = isSimulated,
+            canCancel = canCancel,
             onPreExpirationWarning = {
                 scope.launch {
                     onTriggerPowerHaptic()
-                    onShowNotification("${action.title} in 1 minute — tap Cancel to abort", true)
+                    val warningMsg = if (isAdminRole()) {
+                        "${action.title} in 1 minute — tap Cancel to abort"
+                    } else {
+                        "${action.title} in 1 minute"
+                    }
+                    onShowNotification(warningMsg, true)
                 }
             },
             onExpired = {
@@ -145,6 +250,7 @@ internal class SystemControlCoordinator(
     }
 
     fun setSystemVolume(newVolume: Int, triggerHaptic: Boolean = true) {
+        if (rejectIfGuestVlcOnly()) return
         val clamped = newVolume.coerceIn(0, 100)
         onIncrementStateVersion()
         if (triggerHaptic) {
@@ -171,6 +277,7 @@ internal class SystemControlCoordinator(
     }
 
     fun toggleSystemMute() {
+        if (rejectIfGuestVlcOnly()) return
         onTriggerClickHaptic()
         onIncrementStateVersion()
         val newMute = !uiState.value.systemAudio.isMuted
@@ -200,6 +307,7 @@ internal class SystemControlCoordinator(
     }
 
     fun setDisplayBrightness(newBrightness: Int) {
+        if (rejectIfGuestVlcOnly()) return
         val clamped = newBrightness.coerceIn(0, 100)
         onIncrementStateVersion()
         onTriggerSliderTickHaptic()
@@ -238,6 +346,7 @@ internal class SystemControlCoordinator(
     }
 
     fun stepDisplayBrightness(delta: Int) {
+        if (rejectIfGuestVlcOnly()) return
         onTriggerClickHaptic()
         val currentVal = uiState.value.displayBrightnessState.effectiveBrightness
         setDisplayBrightness(currentVal + delta)
@@ -288,6 +397,7 @@ internal class SystemControlCoordinator(
     }
 
     fun executeSystemMediaAction(action: SystemMediaAction) {
+        if (rejectIfGuestVlcOnly()) return
         val profile = uiState.value.selectedProfile
         onTriggerClickHaptic()
 

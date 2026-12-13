@@ -1,8 +1,6 @@
 package satti.ibraheem.network
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import satti.ibraheem.model.ConnectedClient
@@ -37,7 +35,9 @@ data class CompanionStatusResult(
     val availableUpdate: CompanionUpdateInfo? = null,
     val serverId: String = "",
     val peerCertFingerprint: String? = null,
-    val discoveryKey: String = ""
+    val discoveryKey: String = "",
+    val guestVlcOnly: Boolean = false,
+    val supportsRepeatMode: Boolean = false
 )
 
 data class CompanionUpdateInfo(
@@ -112,20 +112,16 @@ class PcCompanionClient(
         deviceId: String,
         deviceName: String,
         logFailures: Boolean
-    ): CompanionStatusResult = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
-            client = httpClient,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/status",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        ) { response, elapsed ->
-            val body = response.body?.string() ?: ""
-            val peerFp = (response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate)
-                ?.let { TofuCertStore.sha256Fingerprint(it) }
+    ): CompanionStatusResult = CompanionHttpHelper.executeProfileGet(
+        client = httpClient,
+        profile = profile,
+        path = "/status",
+        deviceId = deviceId,
+        deviceName = deviceName
+    ) { response, elapsed ->
+        val body = response.body?.string() ?: ""
+        val peerFp = (response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate)
+            ?.let { TofuCertStore.sha256Fingerprint(it) }
             val result = CompanionJsonParser.parseStatusResult(
                 body = body,
                 elapsed = elapsed,
@@ -169,22 +165,12 @@ class PcCompanionClient(
                 }
             }
         )
-    }
 
-
-    suspend fun getSystemAudio(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<SystemAudioStatus> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
+    suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> =
+        CompanionHttpHelper.executeProfileGet(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
-            path = "/audio/status",
-            authToken = authToken
+            profile = profile,
+            path = "/audio/status"
         ) { response, _ ->
             val body = response.body?.string() ?: throw IllegalStateException("Empty body")
             val json = JSONObject(body)
@@ -194,129 +180,61 @@ class PcCompanionClient(
                 isConnected = true
             )
         }
-    }
 
-    suspend fun getSystemAudio(profile: PcProfile): Result<SystemAudioStatus> =
-        getSystemAudio(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
-
-    suspend fun setSystemVolume(
-        host: String,
-        port: Int,
-        volume: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun setSystemVolume(profile: PcProfile, volume: Int): Result<Int> {
         val clamped = volume.coerceIn(0, 100)
         val payload = JSONObject().put("volume", clamped).toString()
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            profile = profile,
             path = "/audio/volume",
-            jsonBody = payload,
-            authToken = authToken
+            jsonBody = payload
         ) { clamped }
     }
 
-    suspend fun setSystemVolume(profile: PcProfile, volume: Int): Result<Int> =
-        setSystemVolume(profile.host, profile.agentPort, volume, profile.authToken, profile.useHttps)
-
-    suspend fun toggleMute(
-        host: String,
-        port: Int,
-        mute: Boolean,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun toggleMute(profile: PcProfile, mute: Boolean): Result<Boolean> {
         val payload = JSONObject().put("muted", mute).toString()
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            profile = profile,
             path = "/audio/mute",
-            jsonBody = payload,
-            authToken = authToken
+            jsonBody = payload
         ) { mute }
     }
 
-    suspend fun toggleMute(profile: PcProfile, mute: Boolean): Result<Boolean> =
-        toggleMute(profile.host, profile.agentPort, mute, profile.authToken, profile.useHttps)
-
-    suspend fun toggleMute(profile: PcProfile): Result<Boolean> {
-        val currentAudio = getSystemAudio(profile).getOrNull()
-        val targetMute = !(currentAudio?.isMuted ?: false)
-        return toggleMute(profile, targetMute)
-    }
-
-    suspend fun getDisplayBrightnessStatus(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<DisplayBrightnessState> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
+    suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<DisplayBrightnessState> =
+        CompanionHttpHelper.executeProfileGet(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
-            path = "/display/brightness",
-            authToken = authToken
+            profile = profile,
+            path = "/display/brightness"
         ) { response, _ ->
             val body = response.body?.string() ?: throw IllegalStateException("Empty body")
             CompanionJsonParser.parseDisplayBrightnessState(body)
         }
-    }
-
-    suspend fun getDisplayBrightnessStatus(profile: PcProfile): Result<DisplayBrightnessState> =
-        getDisplayBrightnessStatus(profile.host, profile.agentPort, profile.authToken, profile.useHttps)
-
-    suspend fun setDisplayBrightness(
-        host: String,
-        port: Int,
-        brightness: Int,
-        displayId: String? = null,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<Int> = withContext(Dispatchers.IO) {
-        val clamped = brightness.coerceIn(0, 100)
-        val payload = JSONObject().apply {
-            put("brightness", clamped)
-            if (displayId != null) put("display", displayId)
-        }.toString()
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
-            path = "/display/brightness",
-            jsonBody = payload,
-            authToken = authToken
-        ) { clamped }
-    }
 
     suspend fun setDisplayBrightness(
         profile: PcProfile,
         brightness: Int,
         displayId: String? = null
-    ): Result<Int> = setDisplayBrightness(
-        host = profile.host,
-        port = profile.agentPort,
-        brightness = brightness,
-        displayId = displayId,
-        authToken = profile.authToken,
-        useHttps = profile.useHttps
-    )
+    ): Result<Int> {
+        val clamped = brightness.coerceIn(0, 100)
+        val payload = JSONObject().apply {
+            put("brightness", clamped)
+            if (displayId != null) put("display", displayId)
+        }.toString()
+        return CompanionHttpHelper.executeProfilePost(
+            client = client,
+            profile = profile,
+            path = "/display/brightness",
+            jsonBody = payload
+        ) { clamped }
+    }
 
     suspend fun executePowerAction(
-        host: String,
-        port: Int,
+        profile: PcProfile,
         action: PowerAction,
-        delaySeconds: Int = 0,
-        authToken: String = "",
-        useHttps: Boolean = true
-    ): Result<String> = withContext(Dispatchers.IO) {
+        delaySeconds: Int = 0
+    ): Result<String> {
         val endpoint = when (action) {
             PowerAction.SHUTDOWN -> "shutdown"
             PowerAction.HIBERNATE -> "hibernate"
@@ -329,69 +247,36 @@ class PcCompanionClient(
             if (delaySeconds > 0) put("delay", delaySeconds)
         }.toString()
 
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            profile = profile,
             path = "/power/$endpoint",
-            jsonBody = payload,
-            authToken = authToken
+            jsonBody = payload
         ) {
-            if (delaySeconds > 0) "${action.title} scheduled in ${formatDelayLabel(delaySeconds)}"
+            if (delaySeconds > 0) "${action.title} scheduled in ${CompanionJsonParser.formatDelayLabel(delaySeconds)}"
             else "${action.title} executed successfully"
         }
     }
 
-    suspend fun executePowerAction(
-        profile: PcProfile,
-        action: PowerAction,
-        delaySeconds: Int = 0
-    ): Result<String> = executePowerAction(
-        host = profile.host,
-        port = profile.agentPort,
-        action = action,
-        delaySeconds = delaySeconds,
-        authToken = profile.authToken,
-        useHttps = profile.useHttps
-    )
-
-    suspend fun cancelScheduledShutdown(
-        host: String,
-        port: Int,
-        authToken: String = "",
-        useHttps: Boolean = true,
-        action: PowerAction? = null
-    ): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun cancelScheduledShutdown(profile: PcProfile, action: PowerAction? = null): Result<String> {
         val label = action?.title?.lowercase() ?: "power timer"
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = host,
-            port = port,
-            useHttps = useHttps,
+            profile = profile,
             path = "/power/cancel",
-            jsonBody = "{}",
-            authToken = authToken
+            jsonBody = "{}"
         ) { "Scheduled $label cancelled" }
     }
-
-    suspend fun cancelScheduledShutdown(profile: PcProfile, action: PowerAction? = null): Result<String> =
-        cancelScheduledShutdown(profile.host, profile.agentPort, profile.authToken, profile.useHttps, action)
 
     suspend fun executeSystemMediaAction(
         profile: PcProfile,
         action: SystemMediaAction
-    ): Result<String> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/media/${action.endpoint}",
-            jsonBody = "{}",
-            authToken = profile.authToken
-        ) { "Media: ${action.displayName}" }
-    }
+    ): Result<String> = CompanionHttpHelper.executeProfilePost(
+        client = client,
+        profile = profile,
+        path = "/media/${action.endpoint}",
+        jsonBody = "{}"
+    ) { "Media: ${action.displayName}" }
 
     suspend fun pairDevice(
         profile: PcProfile,
@@ -400,8 +285,9 @@ class PcCompanionClient(
         deviceName: String,
         role: String = "",
         sig: String = "",
-        ts: Long = 0L
-    ): Result<PairResult> = withContext(Dispatchers.IO) {
+        ts: Long = 0L,
+        certFp: String = ""
+    ): Result<PairResult> {
         val payload = JSONObject().apply {
             put("pin", pin)
             put("device_id", deviceId)
@@ -409,18 +295,16 @@ class PcCompanionClient(
             if (role.isNotBlank()) put("role", role)
             if (sig.isNotBlank()) put("sig", sig)
             if (ts > 0L) put("ts", ts)
+            if (certFp.isNotBlank()) put("cert_fp", certFp.trim().lowercase())
             if (profile.host.isNotBlank()) put("host", profile.host)
             put("port", profile.agentPort)
         }.toString()
 
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/pair",
             jsonBody = payload,
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { response ->
@@ -436,19 +320,14 @@ class PcCompanionClient(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<List<ConnectedClient>> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executeGet(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/clients",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        ) { response, _ ->
-            CompanionJsonParser.parseClientsList(response.body?.string().orEmpty())
-        }
+    ): Result<List<ConnectedClient>> = CompanionHttpHelper.executeProfileGet(
+        client = client,
+        profile = profile,
+        path = "/clients",
+        deviceId = deviceId,
+        deviceName = deviceName
+    ) { response, _ ->
+        CompanionJsonParser.parseClientsList(response.body?.string().orEmpty())
     }
 
     suspend fun revokeClient(
@@ -456,16 +335,13 @@ class PcCompanionClient(
         targetDeviceId: String,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
+    ): Result<Boolean> {
         val payload = JSONObject().put("device_id", targetDeviceId).toString()
-        CompanionHttpHelper.executePost(
+        return CompanionHttpHelper.executeProfilePost(
             client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
+            profile = profile,
             path = "/clients/revoke",
             jsonBody = payload,
-            authToken = profile.authToken,
             deviceId = deviceId,
             deviceName = deviceName
         ) { true }
@@ -503,30 +379,15 @@ class PcCompanionClient(
         profile: PcProfile,
         deviceId: String = "",
         deviceName: String = ""
-    ): Result<CompanionUpdateCheckResult> = withContext(Dispatchers.IO) {
-        CompanionHttpHelper.executePost(
-            client = client,
-            host = profile.host,
-            port = profile.agentPort,
-            useHttps = profile.useHttps,
-            path = "/updates/check",
-            jsonBody = "{}",
-            authToken = profile.authToken,
-            deviceId = deviceId,
-            deviceName = deviceName
-        ) { response ->
-            CompanionJsonParser.parseCompanionUpdateCheckResult(response.body?.string().orEmpty())
-        }
+    ): Result<CompanionUpdateCheckResult> = CompanionHttpHelper.executeProfilePost(
+        client = client,
+        profile = profile,
+        path = "/updates/check",
+        jsonBody = "{}",
+        deviceId = deviceId,
+        deviceName = deviceName
+    ) { response ->
+        CompanionJsonParser.parseCompanionUpdateCheckResult(response.body?.string().orEmpty())
     }
 
-    companion object {
-        internal fun parseCompanionUpdateInfo(upd: JSONObject?): CompanionUpdateInfo? =
-            CompanionJsonParser.parseCompanionUpdateInfo(upd)
-
-        internal fun parseScheduledPowerAction(raw: String?): PowerAction? =
-            CompanionJsonParser.parseScheduledPowerAction(raw)
-
-        internal fun formatDelayLabel(delaySeconds: Int): String =
-            CompanionJsonParser.formatDelayLabel(delaySeconds)
-    }
 }

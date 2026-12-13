@@ -28,10 +28,25 @@ import android.media.session.PlaybackState as AndroidPlaybackState
 object VlcMediaNotificationManager {
 
     private const val CHANNEL_ID = "vlc_media_playback_channel"
+    private const val GROUP_KEY_VLC_MEDIA = "satti.ibraheem.GROUP_VLC_MEDIA"
     private const val NOTIFICATION_ID = 2001
+    internal const val CUSTOM_ACTION_SEEK_BACK = "satti.ibraheem.custom.VLC_SEEK_BACK"
+    internal const val CUSTOM_ACTION_SEEK_FWD = "satti.ibraheem.custom.VLC_SEEK_FWD"
 
     @Volatile
     private var mediaSession: MediaSession? = null
+
+    @Volatile
+    private var lastConfiguredSeekSeconds: Int = 10
+
+    @Volatile
+    private var lastPlaybackStateForTests: AndroidPlaybackState? = null
+
+    @Volatile
+    private var lastCallbackForTests: MediaSession.Callback? = null
+
+    internal fun currentPlaybackStateForTests(): AndroidPlaybackState? = lastPlaybackStateForTests
+    internal fun currentSessionCallbackForTests(): MediaSession.Callback? = lastCallbackForTests
 
     private fun getOrCreateSession(context: Context): MediaSession {
         mediaSession?.let { return it }
@@ -57,11 +72,26 @@ object VlcMediaNotificationManager {
                         }
 
                         override fun onFastForward() {
-                            triggerAction(context, VlcMediaReceiver.ACTION_SEEK_FWD)
+                            triggerAction(context, VlcMediaReceiver.ACTION_SEEK_FWD, lastConfiguredSeekSeconds)
                         }
 
                         override fun onRewind() {
-                            triggerAction(context, VlcMediaReceiver.ACTION_SEEK_BACK)
+                            triggerAction(context, VlcMediaReceiver.ACTION_SEEK_BACK, lastConfiguredSeekSeconds)
+                        }
+
+                        override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                            when (action) {
+                                CUSTOM_ACTION_SEEK_BACK -> triggerAction(
+                                    context,
+                                    VlcMediaReceiver.ACTION_SEEK_BACK,
+                                    lastConfiguredSeekSeconds
+                                )
+                                CUSTOM_ACTION_SEEK_FWD -> triggerAction(
+                                    context,
+                                    VlcMediaReceiver.ACTION_SEEK_FWD,
+                                    lastConfiguredSeekSeconds
+                                )
+                            }
                         }
 
                         override fun onSeekTo(pos: Long) {
@@ -69,6 +99,7 @@ object VlcMediaNotificationManager {
                             VlcPlaybackRepository.getInstance(context.applicationContext).seekToSeconds(sec)
                         }
                     }
+                    lastCallbackForTests = callback
                     setCallback(callback, Handler(Looper.getMainLooper()))
                     isActive = true
                 }
@@ -77,9 +108,10 @@ object VlcMediaNotificationManager {
         }
     }
 
-    private fun triggerAction(context: Context, action: String) {
+    private fun triggerAction(context: Context, action: String, seekSec: Int = lastConfiguredSeekSeconds) {
         val intent = Intent(context, VlcMediaReceiver::class.java).apply {
             this.action = action
+            putExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, seekSec.coerceIn(1, 300))
         }
         context.sendBroadcast(intent)
     }
@@ -109,6 +141,8 @@ object VlcMediaNotificationManager {
         seekSeconds: Int,
         artwork: Bitmap? = null
     ) {
+        val clampedSeek = seekSeconds.coerceIn(1, 300)
+        lastConfiguredSeekSeconds = clampedSeek
         val runnable = Runnable {
             try {
                 val nm =
@@ -132,6 +166,9 @@ object VlcMediaNotificationManager {
                 ensureChannel(context)
                 val session = getOrCreateSession(context)
                 val isPlaying = vlcStatus.state == PlaybackState.PLAYING
+
+                val rewindLabel = context.getString(R.string.vlc_notif_rewind_seconds, clampedSeek)
+                val forwardLabel = context.getString(R.string.vlc_notif_forward_seconds, clampedSeek)
 
                 val title = vlcStatus.title.ifBlank { "VLC Media Player" }
                 val artist = when {
@@ -176,7 +213,22 @@ object VlcMediaNotificationManager {
                         positionMs,
                         if (isPlaying) vlcStatus.playbackRate else 0f
                     )
+                    .addCustomAction(
+                        AndroidPlaybackState.CustomAction.Builder(
+                            CUSTOM_ACTION_SEEK_BACK,
+                            rewindLabel,
+                            R.drawable.ic_notif_rewind
+                        ).build()
+                    )
+                    .addCustomAction(
+                        AndroidPlaybackState.CustomAction.Builder(
+                            CUSTOM_ACTION_SEEK_FWD,
+                            forwardLabel,
+                            R.drawable.ic_notif_forward
+                        ).build()
+                    )
                     .build()
+                lastPlaybackStateForTests = playbackState
                 session.setPlaybackState(playbackState)
 
                 // Launch app into VLC tab when user taps the notification
@@ -193,7 +245,7 @@ object VlcMediaNotificationManager {
                 fun createActionPendingIntent(action: String, requestCode: Int): PendingIntent {
                     val intent = Intent(context, VlcMediaReceiver::class.java).apply {
                         this.action = action
-                        putExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, seekSeconds)
+                        putExtra(VlcMediaReceiver.EXTRA_SEEK_SECONDS, clampedSeek)
                     }
                     return PendingIntent.getBroadcast(
                         context,
@@ -208,7 +260,7 @@ object VlcMediaNotificationManager {
                         context,
                         R.drawable.ic_notif_rewind
                     ),
-                    "-${seekSeconds}s",
+                    rewindLabel,
                     createActionPendingIntent(VlcMediaReceiver.ACTION_SEEK_BACK, 201)
                 ).build()
 
@@ -244,20 +296,21 @@ object VlcMediaNotificationManager {
                         context,
                         R.drawable.ic_notif_forward
                     ),
-                    "+${seekSeconds}s",
+                    forwardLabel,
                     createActionPendingIntent(VlcMediaReceiver.ACTION_SEEK_FWD, 205)
                 ).build()
 
                 val mediaStyle = Notification.MediaStyle()
                     .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(1, 2, 3) // Compact view: Prev, Play/Pause, Next
+                    .setShowActionsInCompactView(0, 2, 4) // Compact view: Rewind Xs, Play/Pause, Forward Xs
 
-                val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val notification = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     Notification.Builder(context, CHANNEL_ID)
+                        .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 } else {
                     @Suppress("DEPRECATION")
                     Notification.Builder(context)
-                }.apply {
+                }).apply {
                     setStyle(mediaStyle)
                     setSmallIcon(R.drawable.ic_vlc_notification)
                     if (validArtwork != null) {
@@ -266,6 +319,7 @@ object VlcMediaNotificationManager {
                     setContentTitle(title)
                     setContentText(artist)
                     setContentIntent(contentIntent)
+                    setGroup(GROUP_KEY_VLC_MEDIA)
                     setOngoing(isPlaying)
                     setVisibility(Notification.VISIBILITY_PUBLIC)
                     addAction(actionRewind)

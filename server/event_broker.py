@@ -32,6 +32,32 @@ def _next_version():
     return provider()
 
 
+def subscribe_web(maxsize=32):
+    sub_queue = queue.Queue(maxsize=maxsize)
+    with _web_subscribers_lock:
+        _web_event_subscribers.append(sub_queue)
+    return sub_queue
+
+
+def unsubscribe_web(sub_queue):
+    with _web_subscribers_lock:
+        if sub_queue in _web_event_subscribers:
+            _web_event_subscribers.remove(sub_queue)
+
+
+def subscribe_system(maxsize=50):
+    client_queue = queue.Queue(maxsize=maxsize)
+    with _subscribers_lock:
+        _system_event_subscribers.append(client_queue)
+    return client_queue
+
+
+def unsubscribe_system(client_queue):
+    with _subscribers_lock:
+        if client_queue in _system_event_subscribers:
+            _system_event_subscribers.remove(client_queue)
+
+
 def notify_web_subscribers(event_type="state_changed", payload=None):
     msg_text = json.dumps(
         {
@@ -80,6 +106,13 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
         for sq in stale:
             if sq in _system_event_subscribers:
                 _system_event_subscribers.remove(sq)
-    if event_type in ("client_paired", "client_revoked", "token_rotated"):
+    if event_type in (
+        "client_paired",
+        "client_revoked",
+        "client_role_changed",
+        "client_renamed",
+        "guest_policy_changed",
+        "token_rotated",
+    ):
         notify_web_subscribers(event_type, payload)
     return version

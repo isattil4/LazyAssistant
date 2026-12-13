@@ -55,6 +55,7 @@ internal class DemoTelemetryCoordinator(
                 vlcLatencyMs = if (vlcConnected) 10L else null,
                 isSseConnected = true,
                 deviceRole = role,
+                guestVlcOnly = if (forceDefaults) false else state.guestVlcOnly,
                 connectedClients = nextClients,
                 displayBrightnessState = nextBrightness,
                 displayBrightness = nextBrightness.effectiveBrightness,
@@ -80,6 +81,7 @@ internal class DemoTelemetryCoordinator(
                 isVlcOnline = false,
                 vlcLatencyMs = null,
                 isSseConnected = false,
+                guestVlcOnly = false,
                 connectedClients = emptyList(),
                 displayBrightnessState = DisplayBrightnessState(),
                 lastCheckedTimestamp = null,
@@ -109,6 +111,33 @@ internal class DemoTelemetryCoordinator(
                 "Demo switched to GUEST role (power actions locked)"
             } else {
                 "Demo switched to ADMIN role (full control unlocked)"
+            },
+            false
+        )
+    }
+
+    fun toggleDemoGuestPolicy() {
+        if (!uiState.value.isSimulatedMode) return
+        onTriggerClickHaptic()
+        val nextRestricted = !uiState.value.guestVlcOnly
+        val nextRole = if (nextRestricted) "guest" else uiState.value.deviceRole
+        val version = nextStateVersion()
+        uiState.update { state ->
+            val updatedClients = state.connectedClients.map { client ->
+                if (client.deviceId == state.deviceId) client.copy(role = nextRole) else client
+            }
+            state.copy(
+                guestVlcOnly = nextRestricted,
+                deviceRole = nextRole,
+                connectedClients = updatedClients,
+                stateVersion = version
+            )
+        }
+        onShowNotification(
+            if (nextRestricted) {
+                "Demo Guest policy: VLC-Only (Host audio, media & brightness hidden)"
+            } else {
+                "Demo Guest policy: Standard Guest (Volume, media & display unlocked)"
             },
             false
         )

@@ -106,15 +106,60 @@ object CryptoUtil {
     }
 
     /**
-     * Creates standard signing payload string from timestamp, method, path, and body.
+     * Creates nonce-bound signing payload string matching server v2 canonicalization.
      */
     fun buildSignaturePayload(
         timestampMs: Long,
+        nonce: String,
         method: String,
         path: String,
         body: String
     ): String {
-        return "$timestampMs\n${method.uppercase()}\n$path\n$body"
+        return "$timestampMs\n$nonce\n${method.uppercase()}\n$path\n$body"
+    }
+
+    /**
+     * Generates a cryptographically strong per-request nonce (32 hex chars = 128-bit entropy).
+     */
+    fun generateRequestNonce(): String = generateRandomToken()
+
+    /**
+     * Percent-encodes UTF-8 bytes keeping only unreserved characters [A-Za-z0-9_.-~] unencoded
+     * to match Python `urllib.parse.quote(value, safe="")` for HMAC query canonicalization.
+     */
+    fun percentEncodeRfc3986(value: String): String {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val out = StringBuilder(bytes.size)
+        val hex = "0123456789ABCDEF"
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            val isUnreserved = (c in 'A'.code..'Z'.code) ||
+                (c in 'a'.code..'z'.code) ||
+                (c in '0'.code..'9'.code) ||
+                c == '-'.code || c == '.'.code || c == '_'.code || c == '~'.code
+            if (isUnreserved) {
+                out.append(c.toChar())
+            } else {
+                out.append('%')
+                out.append(hex[(c ushr 4) and 0x0F])
+                out.append(hex[c and 0x0F])
+            }
+        }
+        return out.toString()
+    }
+
+    fun canonicalizeQueryParams(queryParams: Map<String, String>): String {
+        if (queryParams.isEmpty()) return ""
+        return queryParams.entries
+            .sortedWith(compareBy<Map.Entry<String, String>>({ it.key }, { it.value }))
+            .joinToString("&") { (k, v) ->
+                "${percentEncodeRfc3986(k)}=${percentEncodeRfc3986(v)}"
+            }
+    }
+
+    fun canonicalPathWithQuery(path: String, queryParams: Map<String, String> = emptyMap()): String {
+        val canonicalQuery = canonicalizeQueryParams(queryParams)
+        return if (canonicalQuery.isEmpty()) path else "$path?$canonicalQuery"
     }
 
     /**

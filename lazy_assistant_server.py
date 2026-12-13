@@ -158,8 +158,11 @@ from server.vlc import (  # noqa: F401
     _apply_vlc_runtime_state,
     _execute_vlc_subtitle_scale,
     _fetch_vlc_http,
+    flush_pending_watch_history,
     vlc_event_broker,
+    vlc_watch_history_monitor,
 )
+from server.vlc_history import MAX_WATCH_HISTORY_FILE_BYTES, _history_file_path  # noqa: F401
 
 _WINDOWS_MUTEX_HANDLE = None
 
@@ -197,22 +200,6 @@ def main():
     except Exception:
         pass
     _acquire_windows_app_mutex()
-
-    try:
-        import comtypes
-
-        original_bootstrap = threading.Thread._bootstrap
-
-        def patched_bootstrap(self):
-            comtypes.CoInitialize()
-            try:
-                original_bootstrap(self)
-            finally:
-                comtypes.CoUninitialize()
-
-        threading.Thread._bootstrap = patched_bootstrap
-    except ImportError:
-        pass
 
     server_port = runtime_state.port
 
@@ -264,7 +251,7 @@ def main():
     logger.info(" OS: %s | Host: %s", OS_NAME.capitalize(), platform.node())
     logger.info(" Transport Protocol: [%s]", "HTTPS (TLS Enabled by Default)" if runtime_state.active_use_https else "HTTP")
     logger.info(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
-    logger.info(" Multi-Device Pairing: Active | 4-Digit Admin PIN: [ %s ]", runtime_state.admin_pin)
+    logger.info(" Multi-Device Pairing: Active | 4-Digit Admin PIN configured (view on localhost dashboard)")
     logger.info(" Multi-Client Sync: SSE Pub/Sub broker enabled at %s://0.0.0.0:%s/events", protocol_str, server_port)
     vlc_auth_str = "password configured" if vlc_pass else "no password"
     logger.info(" VLC Proxying: Active on %s://0.0.0.0:%s/vlc/ (VLC port %s, %s)", protocol_str, server_port, vlc_port, vlc_auth_str)
@@ -276,6 +263,7 @@ def main():
     logger.info(" Web Dashboard: http://localhost:%s (Localhost Only)", server_port)
     logger.info(" Mobile API Gateway: %s://0.0.0.0:%s", protocol_str, server_port)
     logger.info(" User Data Dir: %s", USER_DATA_DIR)
+    logger.info(" Watch History: %s (max %d KB)", _history_file_path(), MAX_WATCH_HISTORY_FILE_BYTES // 1024)
     try:
         as_status = get_autostart_status()
         if as_status.get("enabled"):
@@ -291,12 +279,19 @@ def main():
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
     update_checker.start_background_monitor()
+    vlc_watch_history_monitor.start()
     auto_open_browser(server_port)
 
-    start_tray_or_serve(
-        lambda: run_dual_server(app, "0.0.0.0", server_port, ssl_context),
-        server_port,
-    )
+    try:
+        start_tray_or_serve(
+            lambda: run_dual_server(app, "0.0.0.0", server_port, ssl_context),
+            server_port,
+        )
+    finally:
+        try:
+            flush_pending_watch_history()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

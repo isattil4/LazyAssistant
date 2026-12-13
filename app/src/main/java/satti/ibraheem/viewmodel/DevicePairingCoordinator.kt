@@ -48,7 +48,7 @@ internal class DevicePairingCoordinator(
             !profile.role.equals("guest", ignoreCase = true)
         ) {
             val cleared = profile.copy(authToken = "", discoveryKey = "", role = "guest")
-            dao.updateProfile(PcProfileEntity.fromDomain(cleared))
+            dao.updateProfile(PcProfileEntity.fromDomainEncrypted(cleared))
             cleared
         } else {
             profile
@@ -66,6 +66,7 @@ internal class DevicePairingCoordinator(
                 isVlcOnline = false,
                 isSseConnected = false,
                 deviceRole = "guest",
+                guestVlcOnly = false,
                 connectedClients = emptyList(),
                 modeMismatchWarning = msg,
                 connectionError = msg
@@ -75,7 +76,13 @@ internal class DevicePairingCoordinator(
         onShowNotification("⚠️ $msg", true)
     }
 
-    fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) {
+    fun pairDevice(
+        pin: String,
+        requestedRole: String = "",
+        sig: String = "",
+        ts: Long = 0L,
+        certFp: String = ""
+    ) {
         if (uiState.value.isSimulatedMode) {
             demoCoordinator.pairDemoDevice(pin)
             return
@@ -86,8 +93,13 @@ internal class DevicePairingCoordinator(
         scope.launch {
             val devId = prefsRepo.getDeviceId()
             val devName = prefsRepo.getDeviceName()
+            val resolvedCertFp = certFp.trim().lowercase().ifBlank {
+                TofuCertStore.getServerFingerprint(profile.serverId)
+                    ?: TofuCertStore.getPinnedFingerprint(profile.host)
+                    ?: ""
+            }
             uiState.update { it.copy(isExecutingAction = true) }
-            val res = systemRepo.pairDevice(profile, pin, devId, devName, requestedRole, sig, ts)
+            val res = systemRepo.pairDevice(profile, pin, devId, devName, requestedRole, sig, ts, resolvedCertFp)
             uiState.update { it.copy(isExecutingAction = false) }
             res.onSuccess { pairRes ->
                 onTriggerSuccessHaptic()
@@ -107,7 +119,7 @@ internal class DevicePairingCoordinator(
                     serverId = resolvedServerId,
                     discoveryKey = resolvedDiscoveryKey
                 )
-                dao.updateProfile(PcProfileEntity.fromDomain(updatedProfile))
+                dao.updateProfile(PcProfileEntity.fromDomainEncrypted(updatedProfile))
                 uiState.update {
                     it.copy(
                         selectedProfile = updatedProfile,
@@ -129,7 +141,15 @@ internal class DevicePairingCoordinator(
     fun connectFromQrPayload(payload: QrConnectionPayload) {
         scope.launch {
             onTriggerSuccessHaptic()
-            TofuCertStore.clearPin(payload.host)
+            val cleanQrFp = payload.certFingerprint.trim().lowercase()
+            if (cleanQrFp.isNotBlank()) {
+                TofuCertStore.replaceHostPin(payload.host, cleanQrFp)
+                if (payload.serverId.isNotBlank()) {
+                    TofuCertStore.recordServerFingerprint(payload.serverId, cleanQrFp)
+                }
+            } else {
+                TofuCertStore.clearPin(payload.host)
+            }
 
             val existingList = dao.getAllProfiles().first()
             val baseDomain = payload.toDomainProfile()
@@ -138,21 +158,22 @@ internal class DevicePairingCoordinator(
             } else null
 
             val (finalProfile, statusToast) = if (existingByServerId != null) {
-                val merged = existingByServerId.toDomain().copy(
-                    name = baseDomain.name.ifBlank { existingByServerId.name },
+                val existingDomain = existingByServerId.toDomain()
+                val merged = existingDomain.copy(
+                    name = baseDomain.name.ifBlank { existingDomain.name },
                     host = baseDomain.host,
                     agentPort = baseDomain.agentPort,
-                    vlcPort = if (payload.vlcPort > 0) payload.vlcPort else existingByServerId.vlcPort,
+                    vlcPort = if (payload.vlcPort > 0) payload.vlcPort else existingDomain.vlcPort,
                     useHttps = payload.useHttps,
-                    authToken = payload.token.ifBlank { existingByServerId.authToken },
-                    macAddress = payload.macAddress.ifBlank { existingByServerId.macAddress },
-                    isWolEnabled = payload.macAddress.isNotBlank() || existingByServerId.isWolEnabled,
+                    authToken = payload.token.ifBlank { existingDomain.authToken },
+                    macAddress = payload.macAddress.ifBlank { existingDomain.macAddress },
+                    isWolEnabled = payload.macAddress.isNotBlank() || existingDomain.isWolEnabled,
                     osType = baseDomain.osType,
                     role = payload.role,
                     subnetPrefixLength = baseDomain.subnetPrefixLength,
                     serverId = payload.serverId
                 )
-                dao.updateProfile(PcProfileEntity.fromDomain(merged))
+                dao.updateProfile(PcProfileEntity.fromDomainEncrypted(merged))
                 merged to "Updated & connected to ${merged.name} as ${payload.role.uppercase()}"
             } else {
                 val nameCount = existingList.count { it.name.startsWith(baseDomain.name) }
@@ -168,7 +189,7 @@ internal class DevicePairingCoordinator(
                     useHttps = payload.useHttps,
                     role = payload.role
                 )
-                val newId = dao.insertProfile(PcProfileEntity.fromDomain(profileToSave))
+                val newId = dao.insertProfile(PcProfileEntity.fromDomainEncrypted(profileToSave))
                 val inserted = profileToSave.copy(id = newId)
                 inserted to "Added & connected to ${inserted.name} as ${payload.role.uppercase()}"
             }
@@ -196,7 +217,13 @@ internal class DevicePairingCoordinator(
 
             val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
             if (payload.token.isBlank() || payload.pin.isNotBlank() || payload.sig.isNotBlank()) {
-                pairDevice(pairPin, requestedRole = payload.role, sig = payload.sig, ts = payload.ts)
+                pairDevice(
+                    pin = pairPin,
+                    requestedRole = payload.role,
+                    sig = payload.sig,
+                    ts = payload.ts,
+                    certFp = cleanQrFp
+                )
             } else {
                 onRefreshConnectionStatus(true)
             }
@@ -204,6 +231,11 @@ internal class DevicePairingCoordinator(
     }
 
     fun revokeClient(targetDeviceId: String) {
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            onTriggerErrorHaptic()
+            onShowNotification("Admin role required to revoke devices.", true)
+            return
+        }
         if (uiState.value.isSimulatedMode) {
             demoCoordinator.revokeDemoClient(targetDeviceId)
             return

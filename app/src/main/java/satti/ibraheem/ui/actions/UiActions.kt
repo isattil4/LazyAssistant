@@ -14,6 +14,7 @@ import satti.ibraheem.util.QrConnectionPayload
 @Immutable
 data class DashboardActions(
     val onExecutePowerAction: (PowerAction, Int) -> Unit,
+    val onReplaceWithPowerAction: (PowerAction, Int) -> Unit = onExecutePowerAction,
     val onCancelShutdown: () -> Unit,
     val onSetVolume: (Int) -> Unit,
     val onStepVolume: (Int) -> Unit,
@@ -26,6 +27,9 @@ data class DashboardActions(
     val onVlcNext: () -> Unit,
     val onVlcPrevious: () -> Unit,
     val onVlcSeekDelta: (Int) -> Unit,
+    val onVlcResumePlayback: () -> Unit = {},
+    val onVlcDismissResumePrompt: () -> Unit = {},
+    val onVlcPlayNextEpisode: (String) -> Unit = {},
     val onSystemMediaAction: (SystemMediaAction) -> Unit = {},
     val onSendWakeOnLan: () -> Unit,
     val onRefreshConnection: () -> Unit,
@@ -39,12 +43,14 @@ data class DashboardActions(
     val onTryDemo: () -> Unit = {},
     val onExitDemo: () -> Unit = {},
     val onToggleDemoRole: () -> Unit = {},
+    val onToggleDemoGuestPolicy: () -> Unit = {},
     val onToggleDemoPcOnline: () -> Unit = {},
     val onCycleDemoVlc: () -> Unit = {},
     val onToggleDemoBrightnessSupported: () -> Unit = {},
     val onTriggerDemoTimer: () -> Unit = {},
     val onResetDemoSession: () -> Unit = {},
-    val onFindMovedPc: () -> Unit = {}
+    val onFindMovedPc: () -> Unit = {},
+    val onDismissUpdateBanner: () -> Unit = {}
 )
 
 @Immutable
@@ -80,10 +86,15 @@ data class VlcActions(
     val onRemoveRecentMedia: (String, String) -> Unit = { _, _ -> },
     val onClearRecentMedia: () -> Unit = {},
     val onOpenMediaPath: (String, Boolean) -> Unit = { _, _ -> },
+    val onLoadSubtitlePath: (String) -> Unit = {},
     val onOpenStreamUrl: (String, Boolean) -> Unit = { _, _ -> },
+    val onResumePlayback: () -> Unit = {},
+    val onDismissResumePrompt: () -> Unit = {},
+    val onPlayNextEpisode: (String) -> Unit = {},
     val onRefreshConnection: () -> Unit,
     val onSetSeekSeconds: ((Int) -> Unit)? = null,
     val onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit = { _, _ -> },
+    val onReplaceWithVlcEndAction: (PowerAction, VlcEndActionMode) -> Unit = onArmEndAction,
     val onCancelEndAction: () -> Unit = {},
     val onCycleDemoVlc: () -> Unit = {},
     val onExitDemo: () -> Unit = {},
@@ -130,5 +141,6 @@ data class SettingsActions(
     val onToggleDebugMode: (Boolean) -> Unit = {},
     val onSetLogLevel: (LogLevel) -> Unit = {},
     val onClearLogs: () -> Unit = {},
-    val onCheckCompanionUpdate: () -> Unit = {}
+    val onCheckCompanionUpdate: () -> Unit = {},
+    val onCheckAppUpdate: () -> Unit = {}
 )

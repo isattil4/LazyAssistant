@@ -16,6 +16,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -347,6 +349,75 @@ class VlcTrackSelectorSheetTest {
     }
 
     @Test
+    fun vlcMediaBrowserSheet_displaysMediaTypeBadgesAndLoadsSubtitleOnTap() {
+        val loadedSubtitles = mutableListOf<String>()
+        val openedFiles = mutableListOf<Pair<String, Boolean>>()
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = VlcMediaBrowseResult(
+                        currentFolder = "D:/Media",
+                        rootFolder = "D:/Media",
+                        parentFolder = null,
+                        folders = listOf(VlcMediaFolder("Media", "D:/Media")),
+                        entries = listOf(
+                            VlcMediaEntry("Movie.mkv", "D:/Media/Movie.mkv", isDirectory = false, sizeBytes = 4096L, extension = "mkv", mediaKind = "video"),
+                            VlcMediaEntry("Track.flac", "D:/Media/Track.flac", isDirectory = false, sizeBytes = 2048L, extension = "flac", mediaKind = "audio"),
+                            VlcMediaEntry("Movie.en.srt", "D:/Media/Movie.en.srt", isDirectory = false, sizeBytes = 512L, extension = "srt", mediaKind = "subtitle"),
+                            VlcMediaEntry("Queue.m3u8", "D:/Media/Queue.m3u8", isDirectory = false, sizeBytes = 256L, extension = "m3u8", mediaKind = "playlist")
+                        )
+                    ),
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = {},
+                    onOpenMediaPath = { path, enqueue -> openedFiles.add(path to enqueue) },
+                    onOpenStreamUrl = { _, _ -> },
+                    onLoadSubtitlePath = { loadedSubtitles.add(it) },
+                    vlc = VlcStatus(
+                        isConnected = true,
+                        state = PlaybackState.PLAYING,
+                        title = "Movie",
+                        lengthSeconds = 120L,
+                        subtitleTracks = listOf(VlcTrackInfo(id = 4, name = "Movie.en.srt", isSelected = true)),
+                        currentSubtitleTrackId = 4,
+                        hasReportedSubtitleTrack = true,
+                        activeExternalSubtitle = "Movie.en.srt"
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_media_active_subtitle_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_entry_Movie.mkv").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Movie.mkv", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Video", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Track.flac").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Track.flac", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Audio", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Movie.en.srt").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Movie.en.srt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_active_badge_Movie.en.srt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Subtitle", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vlc_media_entry_Queue.m3u8").performScrollTo()
+        composeRule.onNodeWithTag("vlc_media_type_badge_Queue.m3u8", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Playlist", useUnmergedTree = true).assertIsDisplayed()
+
+        // Subtitle entry should not show the queue button; tapping it invokes onLoadSubtitlePath
+        composeRule.onNodeWithTag("vlc_media_enqueue_Movie.en.srt").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_media_entry_Movie.en.srt").performScrollTo().performClick()
+
+        assertEquals(listOf("D:/Media/Movie.en.srt"), loadedSubtitles)
+        assertTrue(openedFiles.isEmpty())
+    }
+
+    @Test
     fun vlcMediaBrowserSheet_limitsRecentTo4AndInvokesRemoveAndClearAll() {
         val removedItems = mutableListOf<Pair<String, String>>()
         var clearedAll = false
@@ -672,6 +743,78 @@ class VlcTrackSelectorSheetTest {
         composeRule.onNodeWithText("Executing in 15:00").assertIsDisplayed()
         composeRule.onNodeWithTag("cancel_shutdown_button").performClick()
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun shutdownTimerBanner_whenCanCancelFalse_hidesCancelButton() {
+        composeRule.setContent {
+            LazyAssTheme {
+                ShutdownTimerBanner(
+                    secondsRemaining = 300,
+                    action = PowerAction.SHUTDOWN,
+                    onCancel = {},
+                    canCancel = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shutdown_timer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Shutdown Scheduled").assertIsDisplayed()
+        composeRule.onNodeWithText("Executing in 05:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_shutdown_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun dashboardScreen_guestModeShowsCountdownBannerWithoutCancelButton_forShutdownAndRestart() {
+        val profile = PcProfile(
+            id = 1L,
+            name = "Media PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            role = "guest"
+        )
+        val actions = DashboardActions(
+            onExecutePowerAction = { _, _ -> },
+            onCancelShutdown = {},
+            onSetVolume = {},
+            onStepVolume = {},
+            onToggleMute = {},
+            onSetBrightness = {},
+            onStepBrightness = {},
+            onVlcTogglePlayPause = {},
+            onVlcStop = {},
+            onVlcNext = {},
+            onVlcPrevious = {},
+            onVlcSeekDelta = {},
+            onSendWakeOnLan = {},
+            onRefreshConnection = {},
+            onOpenConnectionDetails = {},
+            onNavigateToVlc = {},
+            onNavigateToProfiles = {}
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                DashboardScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        deviceRole = "guest",
+                        isCompanionOnline = true,
+                        scheduledShutdownSecondsRemaining = 420,
+                        scheduledPowerAction = PowerAction.RESTART
+                    ),
+                    actions = actions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shutdown_timer_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Restart Scheduled").assertIsDisplayed()
+        composeRule.onNodeWithText("Executing in 07:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("cancel_shutdown_button").assertDoesNotExist()
     }
 
     @Test
@@ -1081,5 +1224,330 @@ class VlcTrackSelectorSheetTest {
         assertEquals(listOf(30), restartDelays)
         assertEquals(listOf(30, 15), seekSeconds)
         assertEquals(listOf(10, 4), heartbeatIntervals)
+    }
+
+    @Test
+    fun vlcEndActionBanner_whenCanCancelFalse_hidesCancelButtonAndDisablesSheetOpen() {
+        var openCalls = 0
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcEndActionBanner(
+                    endAction = VlcEndActionState(
+                        armed = true,
+                        action = PowerAction.SHUTDOWN,
+                        mode = VlcEndActionMode.AFTER_TRACK,
+                        countdownSecondsRemaining = 18
+                    ),
+                    onOpenSheet = { openCalls++ },
+                    onCancel = {},
+                    canCancel = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_banner").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Shutdown in 18s").assertIsDisplayed()
+        composeRule.onNodeWithText("Playback finished (After Current Track).").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_cancel_button").assertDoesNotExist()
+        assertEquals(0, openCalls)
+    }
+
+    @Test
+    fun vlcScreen_guestMode_removesOnFinishChipAndShowsBannerWithoutCancel() {
+        val profile = PcProfile(
+            id = 1L,
+            name = "Media PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            role = "guest"
+        )
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        deviceRole = "guest",
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        vlcStatus = VlcStatus(
+                            isConnected = true,
+                            state = PlaybackState.PLAYING,
+                            title = "Sample Movie",
+                            endAction = VlcEndActionState(
+                                armed = true,
+                                action = PowerAction.SHUTDOWN,
+                                mode = VlcEndActionMode.AFTER_TRACK,
+                                graceSeconds = 30
+                            )
+                        )
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_banner").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("On Finish: Shutdown Armed").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_cancel_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_end_action_admin_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_end_action_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun vlcScreen_adminMode_showsOnFinishChipAndBannerCancelButton() {
+        val profile = PcProfile(
+            id = 1L,
+            name = "Media PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            role = "admin"
+        )
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        deviceRole = "admin",
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        vlcStatus = VlcStatus(
+                            isConnected = true,
+                            state = PlaybackState.PLAYING,
+                            title = "Sample Movie",
+                            endAction = VlcEndActionState(
+                                armed = true,
+                                action = PowerAction.SHUTDOWN,
+                                mode = VlcEndActionMode.AFTER_TRACK,
+                                graceSeconds = 30
+                            )
+                        )
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_cancel_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun vlcEndActionSheet_demoGuestMode_disablesArmAndHidesCancelButton() {
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcEndActionSheet(
+                    show = true,
+                    vlc = VlcStatus(
+                        isConnected = true,
+                        endAction = VlcEndActionState(
+                            armed = true,
+                            action = PowerAction.SHUTDOWN,
+                            mode = VlcEndActionMode.AFTER_TRACK,
+                            graceSeconds = 30
+                        )
+                    ),
+                    isAdmin = false,
+                    isSimulatedMode = true,
+                    onDismiss = {},
+                    onArmEndAction = { _, _ -> },
+                    onCancelEndAction = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_admin_notice").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_end_action_arm_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("vlc_end_action_sheet_cancel_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun dashboardScreen_powerActionWhileVlcEndArmed_showsConflictDialogAndReplacesOnConfirm() {
+        var executedNormal = false
+        var replacedWith: Pair<PowerAction, Int>? = null
+        val profile = PcProfile(
+            id = 1L,
+            name = "Media PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            role = "admin"
+        )
+        val actions = DashboardActions(
+            onExecutePowerAction = { _, _ -> executedNormal = true },
+            onReplaceWithPowerAction = { action, delay -> replacedWith = action to delay },
+            onCancelShutdown = {},
+            onSetVolume = {},
+            onStepVolume = {},
+            onToggleMute = {},
+            onSetBrightness = {},
+            onStepBrightness = {},
+            onVlcTogglePlayPause = {},
+            onVlcStop = {},
+            onVlcNext = {},
+            onVlcPrevious = {},
+            onVlcSeekDelta = {},
+            onSendWakeOnLan = {},
+            onRefreshConnection = {},
+            onOpenConnectionDetails = {},
+            onNavigateToVlc = {},
+            onNavigateToProfiles = {}
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                DashboardScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        deviceRole = "admin",
+                        isCompanionOnline = true,
+                        vlcStatus = VlcStatus(
+                            isConnected = true,
+                            endAction = VlcEndActionState(
+                                armed = true,
+                                action = PowerAction.SLEEP,
+                                mode = VlcEndActionMode.AFTER_PLAYLIST,
+                                graceSeconds = 30
+                            )
+                        )
+                    ),
+                    actions = actions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("power_shutdown_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_timer_option_15").performClick()
+        composeRule.onNodeWithTag("confirm_power_action_button").performClick()
+        composeRule.waitForIdle()
+
+        // Conflict confirmation dialog must appear instead of running both actions
+        composeRule.onNodeWithTag("action_conflict_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("VLC On Finish: Sleep (After Playlist Ends)").assertIsDisplayed()
+        composeRule.onNodeWithText("Shutdown in 15 min").assertIsDisplayed()
+        assertFalse(executedNormal)
+        assertNull(replacedWith)
+
+        // Dismiss preserves existing action
+        composeRule.onNodeWithTag("action_conflict_dismiss_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_conflict_dialog").assertDoesNotExist()
+        assertNull(replacedWith)
+
+        // Trigger again and confirm replacement
+        composeRule.onNodeWithTag("power_shutdown_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("power_timer_option_15").performClick()
+        composeRule.onNodeWithTag("confirm_power_action_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_conflict_confirm_button").performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(executedNormal)
+        assertEquals(PowerAction.SHUTDOWN to 15, replacedWith)
+    }
+
+    @Test
+    fun vlcScreen_armEndActionWhileShutdownScheduled_showsConflictDialogAndReplacesOnConfirm() {
+        var armedNormal = false
+        var replacedWith: Pair<PowerAction, VlcEndActionMode>? = null
+        val profile = PcProfile(
+            id = 1L,
+            name = "Media PC",
+            host = "192.168.1.50",
+            agentPort = 5000,
+            role = "admin"
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        profiles = listOf(profile),
+                        selectedProfile = profile,
+                        deviceRole = "admin",
+                        isVlcOnline = true,
+                        scheduledShutdownSecondsRemaining = 900,
+                        scheduledPowerAction = PowerAction.SHUTDOWN,
+                        vlcStatus = VlcStatus(
+                            isConnected = true,
+                            state = PlaybackState.PLAYING,
+                            title = "Sample Movie"
+                        )
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onRefreshConnection = {},
+                        onArmEndAction = { _, _ -> armedNormal = true },
+                        onReplaceWithVlcEndAction = { action, mode -> replacedWith = action to mode }
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_end_action_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_end_action_arm_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Conflict dialog must prompt user before cancelling scheduled shutdown
+        composeRule.onNodeWithTag("action_conflict_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Scheduled Shutdown (15m 00s remaining)").assertIsDisplayed()
+        assertFalse(armedNormal)
+        assertNull(replacedWith)
+
+        composeRule.onNodeWithTag("action_conflict_confirm_button").performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(armedNormal)
+        assertEquals(PowerAction.SLEEP to VlcEndActionMode.AFTER_PLAYLIST, replacedWith)
     }
 }

@@ -37,9 +37,9 @@ class ExampleUnitTest {
         assertFalse(PowerAction.LOCK.confirmationRequired)
         assertFalse(PowerAction.LOCK.supportsTimer)
         assertFalse(LazyAssUiState().isManualRefreshing)
-        assertEquals("30s", satti.ibraheem.network.PcCompanionClient.formatDelayLabel(30))
-        assertEquals("15m", satti.ibraheem.network.PcCompanionClient.formatDelayLabel(900))
-        assertEquals("1m 35s", satti.ibraheem.network.PcCompanionClient.formatDelayLabel(95))
+        assertEquals("30s", satti.ibraheem.network.CompanionJsonParser.formatDelayLabel(30))
+        assertEquals("15m", satti.ibraheem.network.CompanionJsonParser.formatDelayLabel(900))
+        assertEquals("1m 35s", satti.ibraheem.network.CompanionJsonParser.formatDelayLabel(95))
     }
 
     @Test

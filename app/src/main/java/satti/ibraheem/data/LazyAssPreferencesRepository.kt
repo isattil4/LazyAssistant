@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.map
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.util.HapticIntensity
+import satti.ibraheem.util.LocalSecretBox
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
@@ -51,6 +53,15 @@ private val KEY_PROFILES_INITIALIZED = booleanPreferencesKey("profiles_initializ
 private val KEY_DEBUG_MODE = booleanPreferencesKey("debug_mode")
 private val KEY_LOG_LEVEL = stringPreferencesKey("log_level")
 private val KEY_VOLUME_KEYS_REMOTE = booleanPreferencesKey("volume_keys_control_remote")
+private val KEY_LAST_APP_UPDATE_CHECK_MS = longPreferencesKey("last_app_update_check_ms")
+private val KEY_DISMISSED_APP_UPDATE_CODE = intPreferencesKey("dismissed_app_update_code")
+private val KEY_DISMISSED_COMPANION_UPDATE_VER = stringPreferencesKey("dismissed_companion_update_version")
+private val KEY_CACHED_APP_UPD_VER = stringPreferencesKey("cached_app_update_version")
+private val KEY_CACHED_APP_UPD_CODE = intPreferencesKey("cached_app_update_code")
+private val KEY_CACHED_APP_UPD_CHANNEL = stringPreferencesKey("cached_app_update_channel")
+private val KEY_CACHED_APP_UPD_NOTES = stringPreferencesKey("cached_app_update_notes")
+private val KEY_CACHED_APP_UPD_URL = stringPreferencesKey("cached_app_update_url")
+private val KEY_CACHED_APP_UPD_PUBLISHED = stringPreferencesKey("cached_app_update_published")
 
 data class UserSettings(
     val hapticEnabled: Boolean = true,
@@ -66,7 +77,7 @@ data class UserSettings(
     val isAmoledDark: Boolean = false,
     val isDynamicColor: Boolean = false,
     val isPortraitLocked: Boolean = false,
-    val quickTilesRequireUnlock: Boolean = false,
+    val quickTilesRequireUnlock: Boolean = true,
     val quickTilesShutdownDelaySeconds: Int = 0,
     val quickTilesRestartDelaySeconds: Int = 0,
     val controlOrder: List<DashboardControlElement> = DashboardControlElement.DEFAULT_REORDERABLE_CONTROLS,
@@ -76,7 +87,11 @@ data class UserSettings(
     val deviceToken: String = "",
     val isDebugMode: Boolean = false,
     val logLevel: satti.ibraheem.model.LogLevel = satti.ibraheem.model.LogLevel.DEBUG,
-    val volumeKeysControlRemote: Boolean = false
+    val volumeKeysControlRemote: Boolean = false,
+    val lastAppUpdateCheckMs: Long = 0L,
+    val dismissedAppUpdateCode: Int = 0,
+    val dismissedCompanionUpdateVersion: String = "",
+    val cachedAppUpdate: satti.ibraheem.network.AppUpdateInfo? = null
 )
 
 class LazyAssPreferencesRepository private constructor(private val context: Context) {
@@ -112,6 +127,19 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
             val logLevelStr = prefs[KEY_LOG_LEVEL] ?: satti.ibraheem.model.LogLevel.DEBUG.name
             val logLevel = satti.ibraheem.model.LogLevel.fromString(logLevelStr)
 
+            val cachedCode = prefs[KEY_CACHED_APP_UPD_CODE] ?: 0
+            val cachedVer = prefs[KEY_CACHED_APP_UPD_VER].orEmpty()
+            val cachedUpdate = if (cachedCode > 0 && cachedVer.isNotBlank()) {
+                satti.ibraheem.network.AppUpdateInfo(
+                    versionName = cachedVer,
+                    versionCode = cachedCode,
+                    channel = prefs[KEY_CACHED_APP_UPD_CHANNEL].orEmpty().ifBlank { "stable" },
+                    publishedAt = prefs[KEY_CACHED_APP_UPD_PUBLISHED].orEmpty(),
+                    releaseNotes = prefs[KEY_CACHED_APP_UPD_NOTES].orEmpty(),
+                    url = prefs[KEY_CACHED_APP_UPD_URL].orEmpty()
+                )
+            } else null
+
             UserSettings(
                 hapticEnabled = prefs[KEY_HAPTIC_ENABLED] ?: true,
                 hapticIntensity = hapticIntensity,
@@ -126,17 +154,21 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
                 isAmoledDark = prefs[KEY_AMOLED_DARK] ?: false,
                 isDynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
                 isPortraitLocked = prefs[KEY_PORTRAIT_LOCKED] ?: false,
-                quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: false,
+                quickTilesRequireUnlock = prefs[KEY_QUICK_TILES_REQUIRE_UNLOCK] ?: true,
                 quickTilesShutdownDelaySeconds = prefs[KEY_QUICK_TILES_SHUTDOWN_DELAY] ?: 0,
                 quickTilesRestartDelaySeconds = prefs[KEY_QUICK_TILES_RESTART_DELAY] ?: 0,
                 controlOrder = controlOrder,
                 deviceId = prefs[KEY_DEVICE_ID] ?: "",
                 deviceName = prefs[KEY_DEVICE_NAME] ?: "",
                 deviceRole = prefs[KEY_DEVICE_ROLE] ?: "admin",
-                deviceToken = prefs[KEY_DEVICE_TOKEN] ?: "",
+                deviceToken = LocalSecretBox.decrypt(prefs[KEY_DEVICE_TOKEN] ?: ""),
                 isDebugMode = prefs[KEY_DEBUG_MODE] ?: false,
                 logLevel = logLevel,
-                volumeKeysControlRemote = prefs[KEY_VOLUME_KEYS_REMOTE] ?: false
+                volumeKeysControlRemote = prefs[KEY_VOLUME_KEYS_REMOTE] ?: false,
+                lastAppUpdateCheckMs = prefs[KEY_LAST_APP_UPDATE_CHECK_MS] ?: 0L,
+                dismissedAppUpdateCode = prefs[KEY_DISMISSED_APP_UPDATE_CODE] ?: 0,
+                dismissedCompanionUpdateVersion = prefs[KEY_DISMISSED_COMPANION_UPDATE_VER].orEmpty(),
+                cachedAppUpdate = cachedUpdate
             )
         }
 
@@ -244,7 +276,8 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun setDeviceToken(token: String) {
-        dataStore.edit { it[KEY_DEVICE_TOKEN] = token }
+        val stored = if (token.isBlank()) "" else LocalSecretBox.encrypt(token)
+        dataStore.edit { it[KEY_DEVICE_TOKEN] = stored }
     }
 
     suspend fun hasInitializedProfiles(): Boolean {
@@ -265,6 +298,41 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
 
     suspend fun setVolumeKeysControlRemote(enabled: Boolean) {
         dataStore.edit { it[KEY_VOLUME_KEYS_REMOTE] = enabled }
+    }
+
+    suspend fun saveAppUpdateCheckResult(
+        checkedAtMs: Long,
+        availableUpdate: satti.ibraheem.network.AppUpdateInfo?
+    ) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LAST_APP_UPDATE_CHECK_MS] = checkedAtMs
+            if (availableUpdate != null) {
+                prefs[KEY_CACHED_APP_UPD_VER] = availableUpdate.versionName
+                prefs[KEY_CACHED_APP_UPD_CODE] = availableUpdate.versionCode
+                prefs[KEY_CACHED_APP_UPD_CHANNEL] = availableUpdate.channel
+                prefs[KEY_CACHED_APP_UPD_NOTES] = availableUpdate.releaseNotes
+                prefs[KEY_CACHED_APP_UPD_URL] = availableUpdate.url
+                prefs[KEY_CACHED_APP_UPD_PUBLISHED] = availableUpdate.publishedAt
+            } else {
+                prefs.remove(KEY_CACHED_APP_UPD_VER)
+                prefs.remove(KEY_CACHED_APP_UPD_CODE)
+                prefs.remove(KEY_CACHED_APP_UPD_CHANNEL)
+                prefs.remove(KEY_CACHED_APP_UPD_NOTES)
+                prefs.remove(KEY_CACHED_APP_UPD_URL)
+                prefs.remove(KEY_CACHED_APP_UPD_PUBLISHED)
+            }
+        }
+    }
+
+    suspend fun setDismissedUpdates(appVersionCode: Int?, companionVersion: String?) {
+        dataStore.edit { prefs ->
+            if (appVersionCode != null && appVersionCode > 0) {
+                prefs[KEY_DISMISSED_APP_UPDATE_CODE] = appVersionCode
+            }
+            if (!companionVersion.isNullOrBlank()) {
+                prefs[KEY_DISMISSED_COMPANION_UPDATE_VER] = companionVersion
+            }
+        }
     }
 
     companion object {

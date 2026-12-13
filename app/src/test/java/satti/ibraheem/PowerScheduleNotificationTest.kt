@@ -335,4 +335,202 @@ class PowerScheduleNotificationTest {
         assertEquals(0, shortWarningCount)
         assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING))
     }
+
+    @Test
+    fun scheduledPowerNotification_whenGuestCannotCancel_omitsCancelActionAndPreservesTimer() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+
+        PowerScheduleNotificationManager.showScheduledPowerNotification(
+            context = app,
+            action = PowerAction.RESTART,
+            secondsRemaining = 600,
+            pcName = "Living Room PC",
+            canCancel = false
+        )
+        PowerScheduleNotificationManager.showPreExpirationWarningNotification(
+            context = app,
+            action = PowerAction.RESTART,
+            secondsRemaining = 60,
+            pcName = "Living Room PC",
+            canCancel = false
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val timerNotif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER)
+        assertNotNull(timerNotif)
+        assertEquals("Restart Scheduled", timerNotif!!.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        val timerText = timerNotif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        assertFalse("Guest timer notification should not mention Cancel: $timerText", timerText.contains("Cancel"))
+        assertTrue("Guest timer notification should have no action buttons", timerNotif.actions.isNullOrEmpty())
+
+        val warnNotif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_WARNING)
+        assertNotNull(warnNotif)
+        val warnText = warnNotif!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        assertFalse("Guest warning notification should not mention Cancel: $warnText", warnText.contains("Cancel"))
+        assertTrue("Guest warning notification should have no action buttons", warnNotif.actions.isNullOrEmpty())
+
+        val guestProfile = PcProfile(
+            id = 2L,
+            name = "Media PC",
+            host = "192.168.1.40",
+            agentPort = 5000,
+            authToken = "guest_tok",
+            role = "guest",
+            useHttps = false
+        )
+        val repo = PowerScheduleRepository(app, PcSystemRepository())
+        repo.startScheduledTimer(PowerAction.SHUTDOWN, 300, guestProfile, isSimulated = false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(repo.scheduledState.value.canCancel)
+        var callbackInvoked = false
+        repo.cancelFromNotification { callbackInvoked = true }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(callbackInvoked)
+        assertNotNull("Guest cancel attempt must not clear local timer", repo.scheduledState.value.secondsRemaining)
+        repo.clearLocalTimer()
+    }
+
+    @Test
+    fun vlcEndActionNotification_whenGuestCannotCancel_omitsCancelActionAndPreservesArmedState() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+
+        PowerScheduleNotificationManager.syncVlcEndActionNotification(
+            context = app,
+            endAction = VlcEndActionState(
+                armed = true,
+                action = PowerAction.SHUTDOWN,
+                mode = VlcEndActionMode.AFTER_TRACK,
+                countdownSecondsRemaining = 19
+            ),
+            pcName = "Living Room PC",
+            canCancel = false
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val notif = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_VLC_END_ACTION)
+        assertNotNull(notif)
+        val bodyText = notif!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        assertFalse("Guest VLC notification must not mention Cancel: $bodyText", bodyText.contains("Cancel"))
+        assertTrue("Guest VLC notification must omit action buttons", notif.actions.isNullOrEmpty())
+
+        val paths = CopyOnWriteArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                paths.add(req.url.encodedPath)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val guestProfile = PcProfile(
+            id = 9L,
+            name = "Media PC",
+            host = "192.168.1.40",
+            agentPort = 5000,
+            authToken = "guest_tok",
+            role = "guest",
+            useHttps = false
+        )
+        val vlcRepo = VlcPlaybackRepository(app, VlcMediaRepository(VlcClient(client, client)))
+        vlcRepo.setActiveProfile(guestProfile, simulated = false)
+        vlcRepo.updateEndActionFromSystemEvent(
+            VlcEndActionState(
+                armed = true,
+                action = PowerAction.SHUTDOWN,
+                mode = VlcEndActionMode.AFTER_TRACK,
+                graceSeconds = 30
+            )
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(vlcRepo.canCancelEndAction)
+        var callbackInvoked = false
+        vlcRepo.cancelEndActionFromNotification { callbackInvoked = true }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(callbackInvoked)
+        assertTrue("Guest cancel attempt must not clear armed VLC end action", vlcRepo.vlcStatus.value.endAction.armed)
+        assertFalse("Guest cancel attempt must not call /vlc/end-action/cancel", paths.contains("/vlc/end-action/cancel"))
+    }
+
+    @Test
+    fun consolidatedNotifications_postGroupSummaryWithLazyAssIcon_andDismissSummaryWhenSingleRemains() {
+        val shadowNm = Shadows.shadowOf(notificationManager)
+
+        PowerScheduleNotificationManager.showScheduledPowerNotification(
+            context = app,
+            action = PowerAction.SHUTDOWN,
+            secondsRemaining = 900,
+            pcName = "IT09"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Single notification does not need a group summary
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY))
+
+        // Posting a second notification in the same group triggers explicit summary with ic_notif_lazyass
+        PowerScheduleNotificationManager.showPreExpirationWarningNotification(
+            context = app,
+            action = PowerAction.SHUTDOWN,
+            secondsRemaining = 60,
+            pcName = "IT09"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val summary = shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY)
+        assertNotNull("Expected consolidated group summary notification", summary)
+        assertEquals(R.drawable.ic_notif_lazyass, summary!!.smallIcon.resId)
+        assertEquals(PowerScheduleNotificationManager.GROUP_KEY_POWER_SCHEDULE, summary.group)
+        assertTrue((summary.flags and Notification.FLAG_GROUP_SUMMARY) != 0)
+        assertEquals("2 active timers & alerts", summary.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+
+        // Cancelling scheduled notifications removes summary as well
+        PowerScheduleNotificationManager.cancelScheduledPowerNotification(app)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_GROUP_SUMMARY))
+    }
+
+    @Test
+    fun adaptiveIcon_monochromeIsVectorDrawable_andReconcileRemoteTimerClearsStaleNotification() {
+        val launcherDrawable = app.getDrawable(R.mipmap.ic_launcher) as? android.graphics.drawable.AdaptiveIconDrawable
+        val roundDrawable = app.getDrawable(R.mipmap.ic_launcher_round) as? android.graphics.drawable.AdaptiveIconDrawable
+        assertNotNull("Expected AdaptiveIconDrawable for ic_launcher", launcherDrawable)
+        assertNotNull("Expected AdaptiveIconDrawable for ic_launcher_round", roundDrawable)
+        assertTrue(
+            "Monochrome layer must be a transparent VectorDrawable so consolidated status-bar icons are not opaque rectangles",
+            launcherDrawable!!.monochrome is android.graphics.drawable.VectorDrawable
+        )
+        assertTrue(
+            "Round monochrome layer must be a VectorDrawable",
+            roundDrawable!!.monochrome is android.graphics.drawable.VectorDrawable
+        )
+
+        val shadowNm = Shadows.shadowOf(notificationManager)
+        val profile = PcProfile(id = 4L, name = "Desk PC", host = "192.168.1.44", agentPort = 5000, useHttps = false)
+        val repo = PowerScheduleRepository(app, PcSystemRepository())
+
+        repo.reconcileRemoteTimer(PowerAction.SHUTDOWN, 900, profile, canCancel = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(900, repo.scheduledState.value.secondsRemaining)
+        assertNotNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER))
+
+        // Within +/-3s drift for the same action preserves timer cleanly
+        repo.reconcileRemoteTimer(PowerAction.SHUTDOWN, 898, profile, canCancel = false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(900, repo.scheduledState.value.secondsRemaining)
+        assertFalse(repo.scheduledState.value.canCancel)
+
+        // Null from server /status clears stale local timer & notification
+        repo.reconcileRemoteTimer(null, null, profile, canCancel = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(repo.scheduledState.value.secondsRemaining)
+        assertNull(shadowNm.getNotification(PowerScheduleNotificationManager.NOTIFICATION_ID_POWER_TIMER))
+    }
 }

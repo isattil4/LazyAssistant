@@ -15,8 +15,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,16 +22,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,25 +46,49 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.ui.actions.rememberLazyAssUiActionBundle
-import satti.ibraheem.ui.components.ConnectionStatusDialog
+import satti.ibraheem.ui.components.DashboardPageHost
+import satti.ibraheem.ui.components.DialogOverlayHost
 import satti.ibraheem.ui.components.LazyAssBottomNav
 import satti.ibraheem.ui.components.LazyAssNavRail
 import satti.ibraheem.ui.components.LazyAssNavTab
-import satti.ibraheem.ui.components.LazyAssTopBar
-import satti.ibraheem.ui.components.QrScanDialog
-import satti.ibraheem.ui.components.SettingsDialog
-import satti.ibraheem.ui.screens.DashboardScreen
+import satti.ibraheem.ui.components.ProfilesPageHost
+import satti.ibraheem.ui.components.TopBarHost
+import satti.ibraheem.ui.components.VlcPageHost
 import satti.ibraheem.ui.screens.GuideScreen
-import satti.ibraheem.ui.screens.ProfilesScreen
-import satti.ibraheem.ui.screens.VlcScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.util.AppToast
 import satti.ibraheem.util.RemoteVolumeKeyAction
 import satti.ibraheem.util.RemoteVolumeKeySession
+import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.LazyAssViewModel
+import satti.ibraheem.viewmodel.UiNotification
+import kotlin.math.abs
+
+@Immutable
+private data class MainShellUiState(
+    val themeMode: AppThemeMode,
+    val isAmoledDark: Boolean,
+    val isDynamicColor: Boolean,
+    val isPortraitLocked: Boolean,
+    val currentTabName: String,
+    val showDevicesBadge: Boolean,
+    val lastNotification: UiNotification?
+)
+
+private fun LazyAssUiState.toMainShellUiState(): MainShellUiState = MainShellUiState(
+    themeMode = themeMode,
+    isAmoledDark = isAmoledDark,
+    isDynamicColor = isDynamicColor,
+    isPortraitLocked = isPortraitLocked,
+    currentTabName = currentTabName,
+    showDevicesBadge = profiles.isEmpty() && !isSimulatedMode,
+    lastNotification = lastNotification
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -106,7 +133,8 @@ class MainActivity : ComponentActivity() {
             isEnabled = state.volumeKeysControlRemote,
             currentTabName = state.currentTabName,
             hasBlockingOverlay = isModalOverlayOpen,
-            hasActiveTarget = state.effectiveProfile != null || state.isSimulatedMode
+            hasActiveTarget = state.effectiveProfile != null || state.isSimulatedMode,
+            allowSystemVolume = !state.isGuestSystemControlsLocked
         )
         return when (decision.action) {
             RemoteVolumeKeyAction.STEP_SYSTEM_UP,
@@ -147,9 +175,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val shellState by remember(viewModel) {
+                viewModel.uiState
+                    .map { it.toMainShellUiState() }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toMainShellUiState())
+
             val systemInDark = isSystemInDarkTheme()
-            val isDarkTheme = when (state.themeMode) {
+            val isDarkTheme = when (shellState.themeMode) {
                 AppThemeMode.SYSTEM -> systemInDark
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.DARK -> true
@@ -189,12 +222,42 @@ class MainActivity : ComponentActivity() {
 
             LazyAssTheme(
                 darkTheme = isDarkTheme,
-                amoledDark = state.isAmoledDark,
-                dynamicColor = state.isDynamicColor
+                amoledDark = shellState.isAmoledDark,
+                dynamicColor = shellState.isDynamicColor
             ) {
-                val currentTab = LazyAssNavTab.entries.find { it.name == state.currentTabName }
+                val tabs = LazyAssNavTab.entries
+                val currentTab = tabs.find { it.name == shellState.currentTabName }
                     ?: LazyAssNavTab.DASHBOARD
+                val currentPageIndex = tabs.indexOf(currentTab).coerceAtLeast(0)
+                val pagerState = rememberPagerState(
+                    initialPage = currentPageIndex,
+                    pageCount = { tabs.size }
+                )
 
+                // 1. Sync external tab changes -> Pager (jump directly across distant tabs, animate adjacent)
+                LaunchedEffect(currentPageIndex) {
+                    if (pagerState.currentPage != currentPageIndex) {
+                        if (abs(pagerState.currentPage - currentPageIndex) > 1) {
+                            pagerState.scrollToPage(currentPageIndex)
+                        } else {
+                            pagerState.animateScrollToPage(currentPageIndex)
+                        }
+                    }
+                }
+
+                // 2. Sync user swipes -> ViewModel state without tab-switch vibration
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.settledPage }
+                        .distinctUntilChanged()
+                        .collect { page ->
+                            val settledTab = tabs[page]
+                            if (viewModel.uiState.value.currentTabName != settledTab.name) {
+                                viewModel.setCurrentTabName(settledTab.name)
+                            }
+                        }
+                }
+
+                var isDashboardReorderActive by rememberSaveable { mutableStateOf(false) }
                 var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
                 var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
                 var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
@@ -213,7 +276,6 @@ class MainActivity : ComponentActivity() {
                     onOpenDashboardQrScan = { showDashboardQrScan = true }
                 )
 
-                // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
                 val context = LocalContext.current
                 val notificationPermissionLauncher =
                     rememberLauncherForActivityResult(
@@ -232,7 +294,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Automatically switch to VLC or Dashboard tab when opened via notification
                 LaunchedEffect(pendingNavigateToVlc.value) {
                     if (pendingNavigateToVlc.value) {
                         viewModel.setCurrentTabName(LazyAssNavTab.VLC.name)
@@ -246,162 +307,147 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Handle back press if user is on sub-screens
                 BackHandler(enabled = currentTab != LazyAssNavTab.DASHBOARD) {
                     viewModel.setCurrentTabName(LazyAssNavTab.DASHBOARD.name)
                 }
 
-                // Dynamically lock/unlock portrait orientation
-                LaunchedEffect(state.isPortraitLocked) {
-                    requestedOrientation = if (state.isPortraitLocked) {
+                LaunchedEffect(shellState.isPortraitLocked) {
+                    requestedOrientation = if (shellState.isPortraitLocked) {
                         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     }
                 }
 
-                // Show toast notifications on top of any active activity, dialog, or overlay
-                LaunchedEffect(state.lastNotification) {
-                    state.lastNotification?.let { notif ->
+                LaunchedEffect(shellState.lastNotification) {
+                    shellState.lastNotification?.let { notif ->
                         AppToast.show(context, notif.message, isError = notif.isError)
                         viewModel.clearNotification()
                     }
                 }
 
-                val showDevicesBadge = state.profiles.isEmpty() && !state.isSimulatedMode
                 val tabStateHolder = rememberSaveableStateHolder()
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val useNavRail = maxWidth >= 600.dp
 
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (useNavRail) {
-                            LazyAssNavRail(
-                                currentTab = currentTab,
-                                showDevicesBadge = showDevicesBadge,
-                                onSelectTab = {
-                                    viewModel.triggerClickHaptic()
-                                    viewModel.setCurrentTabName(it.name)
-                                }
-                            )
-                        }
-
-                        Scaffold(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize(),
-                            topBar = {
-                                LazyAssTopBar(
-                                    state = state,
-                                    onSelectProfile = { viewModel.selectProfile(it) },
-                                    onOpenConnectionStatus = {
-                                        viewModel.triggerClickHaptic()
-                                        showConnectionDialog = true
-                                    },
-                                    onOpenSettings = {
-                                        viewModel.triggerClickHaptic()
-                                        showSettingsDialog = true
-                                    },
-                                    onOpenProfiles = {
-                                        viewModel.triggerClickHaptic()
-                                        viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
-                                    }
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (useNavRail) {
+                                LazyAssNavRail(
+                                    currentTab = currentTab,
+                                    showDevicesBadge = shellState.showDevicesBadge,
+                                    onSelectTab = { viewModel.setCurrentTabName(it.name) }
                                 )
-                            },
-                            bottomBar = {
-                                if (!useNavRail) {
-                                    LazyAssBottomNav(
-                                        currentTab = currentTab,
-                                        showDevicesBadge = showDevicesBadge,
-                                        onSelectTab = {
+                            }
+
+                            Scaffold(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize(),
+                                topBar = {
+                                    TopBarHost(
+                                        viewModel = viewModel,
+                                        onOpenConnectionStatus = {
                                             viewModel.triggerClickHaptic()
-                                            viewModel.setCurrentTabName(it.name)
+                                            showConnectionDialog = true
+                                        },
+                                        onOpenSettings = {
+                                            viewModel.triggerClickHaptic()
+                                            showSettingsDialog = true
+                                        },
+                                        onOpenProfiles = {
+                                            viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
                                         }
                                     )
-                                }
-                            },
-                            containerColor = MaterialTheme.colorScheme.background
-                        ) { innerPadding ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(innerPadding),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                val contentModifier = Modifier
-                                    .widthIn(max = 840.dp)
-                                    .fillMaxSize()
+                                },
+                                bottomBar = {
+                                    if (!useNavRail) {
+                                        LazyAssBottomNav(
+                                            currentTab = currentTab,
+                                            showDevicesBadge = shellState.showDevicesBadge,
+                                            onSelectTab = { viewModel.setCurrentTabName(it.name) }
+                                        )
+                                    }
+                                },
+                                containerColor = MaterialTheme.colorScheme.background
+                            ) { innerPadding ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(innerPadding),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    val contentModifier = Modifier
+                                        .widthIn(max = 840.dp)
+                                        .fillMaxSize()
 
-                                Crossfade(
-                                    targetState = currentTab,
-                                    animationSpec = tween(durationMillis = 180),
-                                    label = "nav_tab_crossfade"
-                                ) { tab ->
-                                    tabStateHolder.SaveableStateProvider(key = tab.name) {
-                                        when (tab) {
-                                            LazyAssNavTab.DASHBOARD -> DashboardScreen(
-                                                state = state,
-                                                actions = uiActions.dashboard,
-                                                modifier = contentModifier
-                                            )
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        beyondViewportPageCount = 1,
+                                        userScrollEnabled = !(isDashboardReorderActive && currentTab == LazyAssNavTab.DASHBOARD)
+                                    ) { page ->
+                                        val tab = tabs[page]
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.TopCenter
+                                        ) {
+                                            tabStateHolder.SaveableStateProvider(key = tab.name) {
+                                                when (tab) {
+                                                    LazyAssNavTab.DASHBOARD -> DashboardPageHost(
+                                                        viewModel = viewModel,
+                                                        actions = uiActions.dashboard,
+                                                        modifier = contentModifier,
+                                                        onEditLayoutModeChange = { isDashboardReorderActive = it }
+                                                    )
 
-                                            LazyAssNavTab.VLC -> VlcScreen(
-                                                state = state,
-                                                actions = uiActions.vlc,
-                                                modifier = contentModifier
-                                            )
+                                                    LazyAssNavTab.VLC -> VlcPageHost(
+                                                        viewModel = viewModel,
+                                                        actions = uiActions.vlc,
+                                                        modifier = contentModifier
+                                                    )
 
-                                            LazyAssNavTab.PROFILES -> ProfilesScreen(
-                                                state = state,
-                                                actions = uiActions.profiles,
-                                                modifier = contentModifier
-                                            )
+                                                    LazyAssNavTab.PROFILES -> ProfilesPageHost(
+                                                        viewModel = viewModel,
+                                                        actions = uiActions.profiles,
+                                                        modifier = contentModifier
+                                                    )
 
-                                            LazyAssNavTab.GUIDE -> GuideScreen(modifier = contentModifier)
+                                                    LazyAssNavTab.GUIDE -> GuideScreen(
+                                                        modifier = contentModifier,
+                                                        onOpenQrScan = {
+                                                            viewModel.triggerClickHaptic()
+                                                            showDashboardQrScan = true
+                                                        },
+                                                        onOpenDevices = {
+                                                            viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
+                                                        },
+                                                        onOpenSettings = {
+                                                            viewModel.triggerClickHaptic()
+                                                            showSettingsDialog = true
+                                                        }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Connection Status Dialog
-                if (showConnectionDialog) {
-                    ConnectionStatusDialog(
-                        state = state,
-                        onRefresh = { viewModel.refreshConnectionStatus(isManual = true) },
-                        onOpenGuide = {
-                            viewModel.setCurrentTabName(LazyAssNavTab.GUIDE.name)
-                            showConnectionDialog = false
-                        },
-                        onRetrustCert = { viewModel.retrustCurrentHostCert() },
-                        onFindMovedPc = { viewModel.findMovedPc() },
-                        onDismiss = { showConnectionDialog = false }
-                    )
-                }
-
-                // Settings & Haptics Dialog
-                if (showSettingsDialog) {
-                    SettingsDialog(
-                        state = state,
+                    DialogOverlayHost(
+                        viewModel = viewModel,
+                        uiActions = uiActions,
                         isDarkTheme = isDarkTheme,
-                        actions = uiActions.settings,
-                        onDismiss = { showSettingsDialog = false }
+                        showConnectionDialog = showConnectionDialog,
+                        onDismissConnectionDialog = { showConnectionDialog = false },
+                        showSettingsDialog = showSettingsDialog,
+                        onDismissSettingsDialog = { showSettingsDialog = false },
+                        showDashboardQrScan = showDashboardQrScan,
+                        onDismissDashboardQrScan = { showDashboardQrScan = false }
                     )
-                }
-
-                // Quick QR Scan Dialog launched from Dashboard onboarding
-                if (showDashboardQrScan) {
-                    QrScanDialog(
-                        onQrScanned = { payload ->
-                            showDashboardQrScan = false
-                            viewModel.connectFromQrPayload(payload)
-                        },
-                        onDismiss = { showDashboardQrScan = false }
-                    )
-                }
                 }
             }
         }

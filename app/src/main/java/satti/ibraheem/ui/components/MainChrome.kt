@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -26,14 +27,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.OndemandVideo
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -55,12 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
@@ -79,7 +81,7 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
 enum class LazyAssNavTab(
-    @StringRes val titleRes: Int,
+    @param:StringRes val titleRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
@@ -102,9 +104,36 @@ fun LazyAssTopBar(
     onOpenSettings: () -> Unit,
     onOpenProfiles: () -> Unit
 ) {
+    LazyAssTopBarContent(
+        effectiveProfileName = state.effectiveProfile?.name,
+        profiles = state.profiles,
+        overallStatus = state.overallStatus,
+        primaryLatencyMs = state.primaryLatencyMs,
+        hasAvailableUpdateBadge = state.hasAvailableUpdateBadge,
+        onSelectProfile = onSelectProfile,
+        onOpenConnectionStatus = onOpenConnectionStatus,
+        onOpenSettings = onOpenSettings,
+        onOpenProfiles = onOpenProfiles
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LazyAssTopBarContent(
+    effectiveProfileName: String?,
+    profiles: List<PcProfile>,
+    overallStatus: OverallConnectionStatus,
+    primaryLatencyMs: Long?,
+    hasAvailableUpdateBadge: Boolean,
+    onSelectProfile: (PcProfile) -> Unit,
+    onOpenConnectionStatus: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenProfiles: () -> Unit
+) {
     var expandedDropdown by rememberSaveable { mutableStateOf(false) }
 
-    TopAppBar(
+    Column {
+        TopAppBar(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -145,7 +174,7 @@ fun LazyAssTopBar(
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.effectiveProfile?.name ?: stringResource(R.string.topbar_select_pc),
+                                text = effectiveProfileName ?: stringResource(R.string.topbar_select_pc),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold
@@ -165,7 +194,7 @@ fun LazyAssTopBar(
                             onDismissRequest = { expandedDropdown = false },
                             modifier = Modifier.background(PulseCardBgElevated)
                         ) {
-                            state.profiles.forEach { profile ->
+                            profiles.forEach { profile ->
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -206,11 +235,11 @@ fun LazyAssTopBar(
             }
         },
         actions = {
-            val (statusColor, statusText) = when (state.overallStatus) {
+            val (statusColor, statusText) = when (overallStatus) {
                 OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, stringResource(R.string.common_demo))
                 OverallConnectionStatus.ONLINE -> Pair(
                     PulseEmerald,
-                    stringResource(R.string.topbar_latency_ms, state.primaryLatencyMs ?: 8)
+                    stringResource(R.string.topbar_latency_ms, primaryLatencyMs ?: 8)
                 )
                 OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, stringResource(R.string.common_partial))
                 OverallConnectionStatus.OFFLINE -> Pair(PulseRose, stringResource(R.string.common_offline))
@@ -260,11 +289,20 @@ fun LazyAssTopBar(
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("top_bar_settings_button")
             ) {
-                Icon(
+                val settingsCd = stringResource(
+                    if (hasAvailableUpdateBadge) {
+                        R.string.topbar_settings_update_cd
+                    } else {
+                        R.string.topbar_settings_cd
+                    }
+                )
+                CornerDotIcon(
                     imageVector = Icons.Default.Settings,
-                    contentDescription = stringResource(R.string.topbar_settings_cd),
+                    contentDescription = settingsCd,
                     tint = TextSecondaryDark,
-                    modifier = Modifier.size(22.dp)
+                    dotColor = if (hasAvailableUpdateBadge) PulseEmerald else null,
+                    dotSize = 8.dp,
+                    dotTestTag = "top_bar_settings_update_badge"
                 )
             }
         },
@@ -273,6 +311,47 @@ fun LazyAssTopBar(
             titleContentColor = TextPrimaryDark
         )
     )
+        HorizontalDivider(color = PulseBorder, thickness = 1.dp)
+    }
+}
+
+@Composable
+private fun CornerDotIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tint: Color = LocalContentColor.current,
+    dotColor: Color?,
+    dotSize: Dp = 8.dp,
+    dotTestTag: String? = null
+) {
+    if (dotColor == null) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        return
+    }
+
+    Box(contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 2.dp, y = 2.dp)
+                .size(dotSize + 2.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+                .border(1.dp, PulseCardBg, CircleShape)
+                .let { base -> if (dotTestTag != null) base.testTag(dotTestTag) else base }
+        )
+    }
 }
 
 @Composable
@@ -281,32 +360,14 @@ private fun NavTabIconWithBadge(
     isSelected: Boolean,
     showDevicesBadge: Boolean
 ) {
-    val badgeColor = when (tab) {
-        LazyAssNavTab.PROFILES -> if (showDevicesBadge) PulseCyan else null
-        else -> null
-    }
-    val iconComposable: @Composable () -> Unit = {
-        Icon(
-            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-            contentDescription = stringResource(tab.titleRes),
-            modifier = Modifier.size(22.dp)
-        )
-    }
-
-    if (badgeColor != null) {
-        BadgedBox(
-            badge = {
-                Badge(
-                    containerColor = badgeColor,
-                    modifier = Modifier.size(7.dp)
-                )
-            }
-        ) {
-            iconComposable()
-        }
-    } else {
-        iconComposable()
-    }
+    val showDot = tab == LazyAssNavTab.PROFILES && showDevicesBadge
+    CornerDotIcon(
+        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+        contentDescription = stringResource(tab.titleRes),
+        dotColor = if (showDot) PulseCyan else null,
+        dotSize = 7.dp,
+        dotTestTag = if (showDot) "nav_tab_devices_badge" else null
+    )
 }
 
 @Composable

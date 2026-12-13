@@ -12,6 +12,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -26,17 +27,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.network.VlcArtworkRepository
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VLC_VIDEO_EXTENSIONS
-import satti.ibraheem.ui.screens.vlc.VlcEndActionSheet
-import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
-import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
+import satti.ibraheem.ui.screens.vlc.VlcSheetsHost
 import satti.ibraheem.ui.screens.vlc.VlcTimelineScrubber
-import satti.ibraheem.ui.screens.vlc.VlcToolsSheet
 import satti.ibraheem.ui.screens.vlc.VlcTrackArtworkCard
-import satti.ibraheem.ui.screens.vlc.VlcTrackSelectorSheet
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.viewmodel.LazyAssUiState
@@ -49,17 +48,33 @@ fun VlcScreen(
     modifier: Modifier = Modifier
 ) {
     val vlc = state.vlcStatus
-    val isPlaying = vlc.state == PlaybackState.PLAYING
+    // Strip 1s playback ticks so artwork card, controls, and sheets skip recomposing every second
+    val staticVlcKey = vlc.copy(timeSeconds = 0L, positionPercent = 0f)
+    val staticVlc = remember(staticVlcKey) { staticVlcKey }
+    val isPlaying = staticVlc.state == PlaybackState.PLAYING
+    val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
 
     var showPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showTracksSheet by rememberSaveable { mutableStateOf(false) }
     var showEndActionSheet by rememberSaveable { mutableStateOf(false) }
     var showMediaBrowserSheet by rememberSaveable { mutableStateOf(false) }
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingConflictEndAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
+    var pendingConflictEndMode by rememberSaveable { mutableStateOf<VlcEndActionMode?>(null) }
 
-    val isVideoMedia = remember(vlc.filename, vlc.subtitleTracks, vlc.isFullscreen) {
-        val lower = vlc.filename.lowercase()
-        vlc.isFullscreen || vlc.subtitleTracks.isNotEmpty() || VLC_VIDEO_EXTENSIONS.any { lower.endsWith(it) }
+    LaunchedEffect(isAdmin) {
+        if (!isAdmin) {
+            showEndActionSheet = false
+            pendingConflictEndAction = null
+            pendingConflictEndMode = null
+        }
+    }
+
+    val isVideoMedia = remember(staticVlc.filename, staticVlc.subtitleTracks, staticVlc.isFullscreen) {
+        val lower = staticVlc.filename.lowercase()
+        staticVlc.isFullscreen ||
+            staticVlc.subtitleTracks.isNotEmpty() ||
+            VLC_VIDEO_EXTENSIONS.any { lower.endsWith(it) }
     }
 
     val context = LocalContext.current
@@ -67,15 +82,15 @@ fun VlcScreen(
     val artworkBitmap by produceState<Bitmap?>(
         initialValue = null,
         state.effectiveProfile?.id,
-        vlc.artworkMediaKey,
+        staticVlc.artworkMediaKey,
         state.isSimulatedMode
     ) {
-        value = if (vlc.artworkMediaKey.isBlank()) {
+        value = if (staticVlc.artworkMediaKey.isBlank()) {
             null
         } else {
             artworkRepository.loadArtwork(
                 profile = state.effectiveProfile,
-                vlcStatus = vlc,
+                vlcStatus = staticVlc,
                 isSimulatedMode = state.isSimulatedMode,
                 deviceId = state.deviceId,
                 deviceName = state.deviceName
@@ -112,203 +127,186 @@ fun VlcScreen(
                 contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 16.dp)
             ) {
-        // Target Header Card
-        item(key = "vlc_target_header") {
-            val profile = state.effectiveProfile
-            VlcTargetHeader(
-                profileLabel = profile?.name ?: (profile?.host ?: "127.0.0.1"),
-                isOnline = state.isVlcOnline,
-                latencyMs = state.vlcLatencyMs,
-                isCheckingConnection = state.isCheckingConnection,
-                onOpenDetails = actions.onOpenConnectionDetails,
-                onRefresh = actions.onRefreshConnection
-            )
-        }
-
-        // Compact Interactive Demo Switcher Strip
-        if (state.isSimulatedMode) {
-            item(key = "vlc_demo_strip") {
-                VlcDemoShowcaseStrip(
-                    vlc = vlc,
-                    onCycleSample = actions.onCycleDemoVlc,
-                    onExitDemo = actions.onExitDemo
-                )
-            }
-        }
-
-        // Controlled Exponential Backoff Reconnection Banner
-        if (state.reconnectionState.isReconnecting || state.reconnectionState.hasExhaustedRetries) {
-            item(key = "vlc_reconnection_banner") {
-                VlcReconnectionBanner(
-                    reconnectionState = state.reconnectionState,
-                    onRefresh = actions.onRefreshConnection
-                )
-            }
-        }
-
-        // Multiple VLC Windows / Orphaned HTTP Diagnostic Banner
-        if (!vlc.vlcInstanceWarning.isNullOrBlank() || vlc.vlcInstanceCount > 1) {
-            item(key = "vlc_instance_warning") {
-                val fallbackMsg = if (vlc.isConnected) {
-                    stringResource(
-                        R.string.vlc_fallback_multi_online,
-                        vlc.vlcInstanceCount,
-                        vlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080
+                item(key = "vlc_target_header") {
+                    val profile = state.effectiveProfile
+                    VlcTargetHeader(
+                        profileLabel = profile?.name ?: (profile?.host ?: "127.0.0.1"),
+                        isOnline = state.isVlcOnline,
+                        latencyMs = state.vlcLatencyMs,
+                        isCheckingConnection = state.isCheckingConnection,
+                        onOpenDetails = actions.onOpenConnectionDetails,
+                        onRefresh = actions.onRefreshConnection
                     )
-                } else {
-                    stringResource(R.string.vlc_fallback_multi_offline, vlc.vlcInstanceCount)
                 }
-                VlcInstanceWarningBanner(
-                    instanceCount = vlc.vlcInstanceCount,
-                    isVlcHttpConnected = vlc.isConnected,
-                    message = vlc.vlcInstanceWarning ?: fallbackMsg,
-                    onRefresh = actions.onRefreshConnection
-                )
+
+                if (state.isSimulatedMode) {
+                    item(key = "vlc_demo_strip") {
+                        VlcDemoShowcaseStrip(
+                            vlc = staticVlc,
+                            onCycleSample = actions.onCycleDemoVlc,
+                            onExitDemo = actions.onExitDemo
+                        )
+                    }
+                }
+
+                if (state.reconnectionState.isReconnecting || state.reconnectionState.hasExhaustedRetries) {
+                    item(key = "vlc_reconnection_banner") {
+                        VlcReconnectionBanner(
+                            reconnectionState = state.reconnectionState,
+                            onRefresh = actions.onRefreshConnection
+                        )
+                    }
+                }
+
+                if (!staticVlc.vlcInstanceWarning.isNullOrBlank() || staticVlc.vlcInstanceCount > 1) {
+                    item(key = "vlc_instance_warning") {
+                        val fallbackMsg = if (staticVlc.isConnected) {
+                            stringResource(
+                                R.string.vlc_fallback_multi_online,
+                                staticVlc.vlcInstanceCount,
+                                staticVlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080
+                            )
+                        } else {
+                            stringResource(R.string.vlc_fallback_multi_offline, staticVlc.vlcInstanceCount)
+                        }
+                        VlcInstanceWarningBanner(
+                            instanceCount = staticVlc.vlcInstanceCount,
+                            isVlcHttpConnected = staticVlc.isConnected,
+                            message = staticVlc.vlcInstanceWarning ?: fallbackMsg,
+                            onRefresh = actions.onRefreshConnection
+                        )
+                    }
+                }
+
+                if (staticVlc.endAction.armed) {
+                    item(key = "vlc_end_action_banner") {
+                        VlcEndActionBanner(
+                            endAction = staticVlc.endAction,
+                            onOpenSheet = { showEndActionSheet = true },
+                            onCancel = actions.onCancelEndAction,
+                            canCancel = isAdmin
+                        )
+                    }
+                }
+
+                if (!staticVlc.isConnected) {
+                    item(key = "vlc_offline_launch") {
+                        VlcOfflineLaunchCard(
+                            vlcInstalled = staticVlc.vlcInstalled,
+                            isLaunching = state.isLaunchingVlc,
+                            hasSelectedProfile = state.effectiveProfile != null,
+                            onLaunchVlc = actions.onLaunchVlc,
+                            onOpenMediaBrowser = {
+                                actions.onBrowseMedia(null)
+                                showMediaBrowserSheet = true
+                            },
+                            isCompanionOnline = state.isCompanionOnline || state.isSimulatedMode,
+                            isSearchingMovedPc = state.isSearchingMovedPc,
+                            onFindMovedPc = actions.onFindMovedPc
+                        )
+                    }
+                }
+
+                val resumeState = staticVlc.resumeState
+                if (resumeState != null) {
+                    item(key = "vlc_resume_banner") {
+                        VlcResumeBanner(
+                            resumeState = resumeState,
+                            audioTracks = staticVlc.audioTracks,
+                            subtitleTracks = staticVlc.subtitleTracks,
+                            onResume = actions.onResumePlayback,
+                            onDismiss = actions.onDismissResumePrompt
+                        )
+                    }
+                }
+
+                val highlightNextEpisode = resumeState == null && vlc.shouldHighlightNextEpisodeBanner
+                val nextEpisode = vlc.nextEpisode
+                if (highlightNextEpisode && nextEpisode != null) {
+                    item(key = "vlc_next_episode_banner") {
+                        VlcNextEpisodeBanner(
+                            nextEpisode = nextEpisode,
+                            onPlayNextEpisode = actions.onPlayNextEpisode
+                        )
+                    }
+                }
+
+                item(key = "vlc_track_artwork") {
+                    VlcTrackArtworkCard(
+                        vlc = staticVlc,
+                        isPlaying = isPlaying,
+                        isVideoMedia = isVideoMedia,
+                        isCompactHeight = isCompactHeight,
+                        artworkSize = artworkSize,
+                        artworkBitmap = artworkBitmap,
+                        onOpenTracks = { showTracksSheet = true },
+                        onOpenPlaylist = {
+                            actions.onFetchPlaylist()
+                            showPlaylistSheet = true
+                        },
+                        onOpenEndAction = { showEndActionSheet = true },
+                        onOpenMediaBrowser = {
+                            actions.onBrowseMedia(null)
+                            showMediaBrowserSheet = true
+                        },
+                        onOpenTools = { showToolsSheet = true },
+                        showEndAction = isAdmin
+                    )
+                }
+
+                item(key = "vlc_timeline_scrubber") {
+                    VlcTimelineScrubber(
+                        vlc = vlc,
+                        onSeekPosition = actions.onSeekPosition
+                    )
+                }
+
+                item(key = "vlc_player_controls") {
+                    VlcPlayerControls(
+                        vlc = staticVlc,
+                        vlcSeekSeconds = state.vlcSeekSeconds,
+                        onTogglePlayPause = actions.onTogglePlayPause,
+                        onStop = actions.onStop,
+                        onNext = actions.onNext,
+                        onPrevious = actions.onPrevious,
+                        onSeekDelta = actions.onSeekDelta,
+                        onSetVlcVolume = actions.onSetVlcVolume,
+                        onVlcVolumeSliderTick = actions.onVlcVolumeSliderTick,
+                        onToggleFullscreen = actions.onToggleFullscreen,
+                        onToggleShuffle = actions.onToggleShuffle,
+                        onCycleRepeatMode = actions.onCycleRepeatMode,
+                        onSetPlaybackRate = actions.onSetPlaybackRate,
+                        onSetSeekSeconds = actions.onSetSeekSeconds
+                    )
+                }
             }
-        }
-
-        // VLC End-of-Playback Sleep/Shutdown Banner
-        if (vlc.endAction.armed) {
-            item(key = "vlc_end_action_banner") {
-                VlcEndActionBanner(
-                    endAction = vlc.endAction,
-                    onOpenSheet = { showEndActionSheet = true },
-                    onCancel = actions.onCancelEndAction
-                )
-            }
-        }
-
-        // Launch VLC & Media Quick-Launch Card when VLC is Offline
-        if (!vlc.isConnected) {
-            item(key = "vlc_offline_launch") {
-                VlcOfflineLaunchCard(
-                    vlcInstalled = vlc.vlcInstalled,
-                    isLaunching = state.isLaunchingVlc,
-                    hasSelectedProfile = state.effectiveProfile != null,
-                    onLaunchVlc = actions.onLaunchVlc,
-                    onOpenMediaBrowser = {
-                        actions.onBrowseMedia(null)
-                        showMediaBrowserSheet = true
-                    },
-                    isCompanionOnline = state.isCompanionOnline || state.isSimulatedMode,
-                    isSearchingMovedPc = state.isSearchingMovedPc,
-                    onFindMovedPc = actions.onFindMovedPc
-                )
-            }
-        }
-
-        // Animated Media Artwork & Track Info Card
-        item(key = "vlc_track_artwork") {
-            VlcTrackArtworkCard(
-                vlc = vlc,
-                isPlaying = isPlaying,
-                isVideoMedia = isVideoMedia,
-                isCompactHeight = isCompactHeight,
-                artworkSize = artworkSize,
-                artworkBitmap = artworkBitmap,
-                onOpenTracks = { showTracksSheet = true },
-                onOpenPlaylist = {
-                    actions.onFetchPlaylist()
-                    showPlaylistSheet = true
-                },
-                onOpenEndAction = { showEndActionSheet = true },
-                onOpenMediaBrowser = {
-                    actions.onBrowseMedia(null)
-                    showMediaBrowserSheet = true
-                },
-                onOpenTools = { showToolsSheet = true }
-            )
-        }
-
-        // Timeline Scrubber Component
-        item(key = "vlc_timeline_scrubber") {
-            VlcTimelineScrubber(
-                vlc = vlc,
-                onSeekPosition = actions.onSeekPosition
-            )
-        }
-
-        // Transport Controls, Volume, Speed, and Seek Steps
-        item(key = "vlc_player_controls") {
-            VlcPlayerControls(
-                vlc = vlc,
-                vlcSeekSeconds = state.vlcSeekSeconds,
-                onTogglePlayPause = actions.onTogglePlayPause,
-                onStop = actions.onStop,
-                onNext = actions.onNext,
-                onPrevious = actions.onPrevious,
-                onSeekDelta = actions.onSeekDelta,
-                onSetVlcVolume = actions.onSetVlcVolume,
-                onVlcVolumeSliderTick = actions.onVlcVolumeSliderTick,
-                onToggleFullscreen = actions.onToggleFullscreen,
-                onToggleShuffle = actions.onToggleShuffle,
-                onCycleRepeatMode = actions.onCycleRepeatMode,
-                onSetPlaybackRate = actions.onSetPlaybackRate,
-                onSetSeekSeconds = actions.onSetSeekSeconds
-            )
         }
     }
-        }
-    }
 
-    // Playlist Bottom Sheet
-    VlcPlaylistSheet(
-        show = showPlaylistSheet,
-        playlist = state.vlcPlaylist,
-        isLoading = state.isLoadingPlaylist,
-        onDismiss = { showPlaylistSheet = false },
-        onRefresh = actions.onFetchPlaylist,
-        onPlayItem = actions.onPlayPlaylistItem,
-        onRemoveItem = actions.onRemovePlaylistItem,
-        onClearPlaylist = actions.onClearPlaylist
-    )
-
-    // Subtitles & Audio Bottom Sheet
-    VlcTrackSelectorSheet(
-        show = showTracksSheet,
-        vlc = vlc,
-        onDismiss = { showTracksSheet = false },
-        onSetAudioTrack = actions.onSetAudioTrack,
-        onSetSubtitleTrack = actions.onSetSubtitleTrack,
-        onSetSubtitleScale = actions.onSetSubtitleScale,
-        onStepSubtitleScale = actions.onStepSubtitleScale,
-        onResetSubtitleScale = actions.onResetSubtitleScale
-    )
-
-    // Sleep / Shutdown on VLC Finish Bottom Sheet
-    VlcEndActionSheet(
-        show = showEndActionSheet,
-        vlc = vlc,
-        isAdmin = state.deviceRole.equals("admin", ignoreCase = true),
-        isSimulatedMode = state.isSimulatedMode,
-        onDismiss = { showEndActionSheet = false },
-        onArmEndAction = actions.onArmEndAction,
-        onCancelEndAction = actions.onCancelEndAction
-    )
-
-    // Media Folder, Recent & Stream Browser Bottom Sheet
-    VlcMediaBrowserSheet(
-        show = showMediaBrowserSheet,
-        browse = state.vlcMediaBrowse,
-        isLoading = state.isBrowsingVlcMedia,
-        onDismiss = { showMediaBrowserSheet = false },
-        onBrowse = actions.onBrowseMedia,
-        onOpenMediaPath = actions.onOpenMediaPath,
-        onOpenStreamUrl = actions.onOpenStreamUrl,
-        onRemoveRecent = actions.onRemoveRecentMedia,
-        onClearRecent = actions.onClearRecentMedia
-    )
-
-    // Aspect Ratio & Crop Tools Bottom Sheet
-    VlcToolsSheet(
-        show = showToolsSheet,
-        vlc = vlc,
-        onDismiss = { showToolsSheet = false },
-        onSetAspectRatio = actions.onSetAspectRatio,
-        onCycleAspectRatio = actions.onCycleAspectRatio,
-        onCycleCrop = actions.onCycleCrop,
-        onResetCrop = actions.onResetCrop
+    VlcSheetsHost(
+        state = state,
+        staticVlc = staticVlc,
+        isAdmin = isAdmin,
+        actions = actions,
+        showPlaylistSheet = showPlaylistSheet,
+        onDismissPlaylistSheet = { showPlaylistSheet = false },
+        showTracksSheet = showTracksSheet,
+        onDismissTracksSheet = { showTracksSheet = false },
+        showEndActionSheet = showEndActionSheet,
+        onDismissEndActionSheet = { showEndActionSheet = false },
+        pendingConflictEndAction = pendingConflictEndAction,
+        pendingConflictEndMode = pendingConflictEndMode,
+        onRequestEndActionConflict = { act, mode ->
+            pendingConflictEndAction = act
+            pendingConflictEndMode = mode
+        },
+        onClearEndActionConflict = {
+            pendingConflictEndAction = null
+            pendingConflictEndMode = null
+        },
+        showMediaBrowserSheet = showMediaBrowserSheet,
+        onDismissMediaBrowserSheet = { showMediaBrowserSheet = false },
+        showToolsSheet = showToolsSheet,
+        onDismissToolsSheet = { showToolsSheet = false }
     )
 }
-
-

@@ -140,7 +140,7 @@ class MediaArtworkAndControlsTest {
             }
         """.trimIndent()
 
-        val status = client.parseVlcStatusJson(raw)
+        val status = satti.ibraheem.network.VlcJsonParser.parseVlcStatusJson(raw)
         assertTrue(status.shuffleEnabled)
         assertFalse(status.repeatEnabled)
         assertTrue(status.loopEnabled)
@@ -261,6 +261,152 @@ class MediaArtworkAndControlsTest {
         assertTrue(serverRandom)
         assertFalse(serverLoop)
         assertFalse(serverRepeat)
+    }
+
+    @Test
+    fun cycleRepeatMode_loopQueueToLoopOne_ignoresStaleIntermediateRepeatOffSnapshot() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val recordedCommands = CopyOnWriteArrayList<String>()
+        var serverRepeat = false
+        var serverLoop = true
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/command") {
+                    val cmd = req.url.queryParameter("command").orEmpty()
+                    recordedCommands.add(cmd)
+                    when (cmd) {
+                        "pl_repeat" -> serverRepeat = !serverRepeat
+                        "pl_loop" -> serverLoop = !serverLoop
+                    }
+                }
+                val jsonBody = """{"state":"playing","random":false,"repeat":$serverRepeat,"loop":$serverLoop}"""
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 43L,
+            name = "HTPC",
+            host = "192.168.1.43",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-43", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = true,
+                repeatEnabled = false
+            )
+        )
+        assertEquals(VlcRepeatMode.LOOP_QUEUE, playbackRepo.vlcStatus.value.repeatMode)
+
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+        awaitCondition { recordedCommands == listOf("pl_loop", "pl_repeat") }
+
+        // Simulate stale SSE snapshot emitted right after pl_loop (loop=false, repeat=false -> OFF)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = false,
+                repeatEnabled = false
+            )
+        )
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+        assertTrue(playbackRepo.vlcStatus.value.repeatEnabled)
+        assertFalse(playbackRepo.vlcStatus.value.loopEnabled)
+
+        // Final SSE snapshot from pl_repeat arrives and settles cleanly
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = false,
+                repeatEnabled = true
+            )
+        )
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+    }
+
+    @Test
+    fun startStream_loopQueueToLoopOne_neverEmitsUnmergedRepeatOffToOnStatusCallback() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val emittedModes = CopyOnWriteArrayList<VlcRepeatMode>()
+        val ssePayload = buildString {
+            append("""data: {"state":"playing","title":"Movie","random":false,"repeat":false,"loop":false}""").append("\n\n")
+            append("""data: {"state":"playing","title":"Movie","random":false,"repeat":true,"loop":false}""").append("\n\n")
+        }
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val (mediaType, bodyText) = when (req.url.encodedPath) {
+                    "/vlc/events" -> "text/event-stream".toMediaType() to ssePayload
+                    else -> "application/json".toMediaType() to """{"state":"playing","title":"Movie","random":false,"repeat":true,"loop":false}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(bodyText.toResponseBody(mediaType))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 44L,
+            name = "HTPC",
+            host = "192.168.1.44",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-44", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = true,
+                repeatEnabled = false
+            )
+        )
+
+        playbackRepo.cycleRepeatMode()
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
+
+        playbackRepo.startStream(
+            profile = profile,
+            onStatus = { status -> emittedModes.add(status.repeatMode) },
+            onError = {}
+        )
+        awaitCondition { emittedModes.size >= 2 }
+        playbackRepo.stopStream()
+
+        assertTrue(emittedModes.all { it == VlcRepeatMode.LOOP_ONE })
+        assertEquals(VlcRepeatMode.LOOP_ONE, playbackRepo.vlcStatus.value.repeatMode)
     }
 
     @Test
@@ -976,5 +1122,252 @@ class MediaArtworkAndControlsTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("save_profile_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun cycleRepeatMode_usesAtomicCommand_whenCompanionAdvertisesSupport() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val recordedCommands = CopyOnWriteArrayList<Pair<String, String>>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/command") {
+                    val cmd = req.url.queryParameter("command").orEmpty()
+                    val v = req.url.queryParameter("val").orEmpty()
+                    recordedCommands.add(cmd to v)
+                }
+                val jsonBody = """{"state":"playing","title":"Movie","random":false,"repeat":false,"loop":false}"""
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo)
+        val profile = PcProfile(
+            id = 51L,
+            name = "HTPC",
+            host = "192.168.1.51",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-51", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.setSupportsAtomicRepeatMode(true)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                loopEnabled = false,
+                repeatEnabled = false
+            )
+        )
+
+        playbackRepo.cycleRepeatMode()
+        playbackRepo.cycleRepeatMode()
+        playbackRepo.cycleRepeatMode()
+
+        awaitCondition { recordedCommands.size == 3 }
+        assertEquals(
+            listOf("repeat_mode" to "queue", "repeat_mode" to "one", "repeat_mode" to "off"),
+            recordedCommands.toList()
+        )
+    }
+
+    @Test
+    fun stepSubtitleScale_rapidTaps_coalesceToSingleSubtitleScaleCommandAndHonorCooldown() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val nowMs = java.util.concurrent.atomic.AtomicLong(10_000L)
+        val recordedCommands = CopyOnWriteArrayList<Pair<String, String>>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/command") {
+                    recordedCommands.add(
+                        req.url.queryParameter("command").orEmpty() to req.url.queryParameter("val").orEmpty()
+                    )
+                }
+                val jsonBody = """{"state":"playing","title":"Movie","sub_text_scale":140,"has_reported_sub_scale":true}"""
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo, clockMs = { nowMs.get() })
+        val profile = PcProfile(
+            id = 52L,
+            name = "HTPC",
+            host = "192.168.1.52",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-52", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                subtitleScalePercent = 100,
+                hasReportedSubtitleScale = true
+            )
+        )
+
+        repeat(4) { playbackRepo.stepSubtitleScale(10) }
+        assertEquals(140, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        awaitCondition { recordedCommands.isNotEmpty() }
+        assertEquals(listOf("subtitle_scale" to "140"), recordedCommands.toList())
+
+        // Stale snapshot within cooldown keeps optimistic 140%
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                subtitleScalePercent = 100,
+                hasReportedSubtitleScale = true
+            )
+        )
+        assertEquals(140, playbackRepo.vlcStatus.value.subtitleScalePercent)
+
+        // Past cooldown accepts server snapshot once in-flight HTTP coroutine completes
+        nowMs.addAndGet(1500L)
+        awaitCondition {
+            playbackRepo.updateStatus(
+                VlcStatus(
+                    isConnected = true,
+                    state = PlaybackState.PLAYING,
+                    title = "Movie",
+                    subtitleScalePercent = 120,
+                    hasReportedSubtitleScale = true
+                )
+            )
+            playbackRepo.vlcStatus.value.subtitleScalePercent == 120
+        }
+        assertEquals(120, playbackRepo.vlcStatus.value.subtitleScalePercent)
+    }
+
+    @Test
+    fun videoToolsAndTransport_cooldownSuppressesStaleIncomingSnapshots_untilElapsed() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val nowMs = java.util.concurrent.atomic.AtomicLong(20_000L)
+        val completedRequests = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath == "/vlc/command") {
+                    completedRequests.incrementAndGet()
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"state":"playing","length":200,"information":{"category":{"meta":{"title":"Movie"}}}}"""
+                            .toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+
+        val mediaRepo = VlcMediaRepository(VlcClient(client = client, sseClient = client))
+        val playbackRepo = VlcPlaybackRepository(app, mediaRepo, clockMs = { nowMs.get() })
+        val profile = PcProfile(
+            id = 53L,
+            name = "HTPC",
+            host = "192.168.1.53",
+            agentPort = 5000,
+            vlcPort = 8080,
+            authToken = "tok",
+            useHttps = false
+        )
+        playbackRepo.setDeviceIdentity("dev-53", "Pixel")
+        playbackRepo.setActiveProfile(profile, simulated = false)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                lengthSeconds = 200L,
+                timeSeconds = 50L,
+                isFullscreen = false,
+                playbackRate = 1.0f,
+                aspectRatio = "default",
+                cropRatio = "Default"
+            )
+        )
+
+        playbackRepo.togglePlayPause()
+        playbackRepo.seekDelta(25)
+        playbackRepo.toggleFullscreen()
+        playbackRepo.setPlaybackRate(1.5f)
+        playbackRepo.setAspectRatio("16:9")
+        playbackRepo.cycleCrop()
+
+        awaitCondition { completedRequests.get() >= 6 }
+
+        // Stale incoming snapshot arrives right after optimistic actions (within 850ms)
+        nowMs.addAndGet(100L)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                lengthSeconds = 200L,
+                timeSeconds = 50L,
+                isFullscreen = false,
+                playbackRate = 1.0f,
+                aspectRatio = "default",
+                cropRatio = "Default"
+            )
+        )
+        val duringCooldown = playbackRepo.vlcStatus.value
+        assertEquals(PlaybackState.PAUSED, duringCooldown.state)
+        assertEquals(75L, duringCooldown.timeSeconds)
+        assertTrue(duringCooldown.isFullscreen)
+        assertEquals(1.5f, duringCooldown.playbackRate)
+        assertEquals("16:9", duringCooldown.aspectRatio)
+        assertEquals("16:10", duringCooldown.cropRatio)
+
+        // Once cooldown elapses, server values apply normally
+        nowMs.addAndGet(1500L)
+        playbackRepo.updateStatus(
+            VlcStatus(
+                isConnected = true,
+                state = PlaybackState.PLAYING,
+                title = "Movie",
+                lengthSeconds = 200L,
+                timeSeconds = 90L,
+                isFullscreen = false,
+                playbackRate = 1.25f,
+                aspectRatio = "4:3",
+                cropRatio = "16:9"
+            )
+        )
+        val afterCooldown = playbackRepo.vlcStatus.value
+        assertEquals(PlaybackState.PLAYING, afterCooldown.state)
+        assertEquals(90L, afterCooldown.timeSeconds)
+        assertFalse(afterCooldown.isFullscreen)
+        assertEquals(1.25f, afterCooldown.playbackRate)
+        assertEquals("4:3", afterCooldown.aspectRatio)
+        assertEquals("16:9", afterCooldown.cropRatio)
     }
 }

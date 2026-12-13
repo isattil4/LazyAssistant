@@ -116,6 +116,7 @@ internal fun HapticsSettingsSection(
                                     onTestHaptic(intensity)
                                 }
                             )
+                            .testTag("haptic_intensity_${intensity.name.lowercase()}")
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {

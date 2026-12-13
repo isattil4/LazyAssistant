@@ -33,7 +33,8 @@ object RemoteVolumeKeyHandler {
         isEnabled: Boolean,
         currentTabName: String,
         hasBlockingOverlay: Boolean,
-        hasActiveTarget: Boolean
+        hasActiveTarget: Boolean,
+        allowSystemVolume: Boolean = true
     ): RemoteVolumeKeyDecision {
         val isVolumeUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP
         val isVolumeDown = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
@@ -47,7 +48,7 @@ object RemoteVolumeKeyHandler {
 
         val isDashboard = currentTabName == "DASHBOARD"
         val isVlc = currentTabName == "VLC"
-        if (!isDashboard && !isVlc) {
+        if ((!isDashboard && !isVlc) || (isDashboard && !allowSystemVolume)) {
             return RemoteVolumeKeyDecision(RemoteVolumeKeyAction.PASS_THROUGH, consumeEvent = false)
         }
 
@@ -111,7 +112,8 @@ class RemoteVolumeKeySession {
         isEnabled: Boolean,
         currentTabName: String,
         hasBlockingOverlay: Boolean,
-        hasActiveTarget: Boolean
+        hasActiveTarget: Boolean,
+        allowSystemVolume: Boolean = true
     ): RemoteVolumeKeyDecision {
         val decision = RemoteVolumeKeyHandler.evaluate(
             keyCode = keyCode,
@@ -120,7 +122,8 @@ class RemoteVolumeKeySession {
             isEnabled = isEnabled,
             currentTabName = currentTabName,
             hasBlockingOverlay = hasBlockingOverlay,
-            hasActiveTarget = hasActiveTarget
+            hasActiveTarget = hasActiveTarget,
+            allowSystemVolume = allowSystemVolume
         )
 
         if (decision.action == RemoteVolumeKeyAction.PASS_THROUGH) {

@@ -47,7 +47,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
-enum class GuideTab(@StringRes val titleRes: Int, val icon: ImageVector) {
+enum class GuideTab(@param:StringRes val titleRes: Int, val icon: ImageVector) {
     START(R.string.guide_tab_start, Icons.Default.PlayArrow),
     VLC(R.string.guide_tab_vlc, Icons.Default.OndemandVideo),
     SHORTCUTS(R.string.guide_tab_shortcuts, Icons.Default.Bolt),
@@ -71,16 +71,16 @@ internal fun GuideAccent.toColor(): Color = when (this) {
 @Immutable
 internal data class GuideStepSpec(
     val number: String,
-    @StringRes val titleRes: Int,
-    @StringRes val descRes: Int
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descRes: Int
 )
 
 @Immutable
 internal data class GuideBadgeSpec(
-    @StringRes val badgeRes: Int,
+    @param:StringRes val badgeRes: Int,
     val accent: GuideAccent,
-    @StringRes val titleRes: Int,
-    @StringRes val descRes: Int
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descRes: Int
 )
 
 @Composable

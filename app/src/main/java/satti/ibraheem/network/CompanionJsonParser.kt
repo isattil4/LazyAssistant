@@ -43,6 +43,8 @@ internal object CompanionJsonParser {
         val availableUpdate = parseCompanionUpdateInfo(json.optJSONObject("update_available"))
         val serverId = json.optString("server_id", "").trim()
         val discoveryKey = json.optString("discovery_key", "").trim()
+        val guestVlcOnly = json.optBoolean("guest_vlc_only", false)
+        val supportsRepeatMode = json.optBoolean("supports_repeat_mode", false)
 
         val mismatch = if (isAuth && profile.authToken.isBlank()) {
             "Server requires an Auth Token, but none is configured in your app profile."
@@ -67,7 +69,9 @@ internal object CompanionJsonParser {
             availableUpdate = availableUpdate,
             serverId = serverId,
             peerCertFingerprint = peerFp,
-            discoveryKey = discoveryKey
+            discoveryKey = discoveryKey,
+            guestVlcOnly = guestVlcOnly,
+            supportsRepeatMode = supportsRepeatMode
         )
     }
 
@@ -164,7 +168,9 @@ internal object CompanionJsonParser {
             powerDelaySeconds = parsedPowerDelay,
             vlcEndAction = endActionObj?.let { VlcJsonParser.parseEndActionState(it) },
             sourceDeviceId = json.optString("source_device_id", ""),
-            targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() }
+            targetDeviceId = dataObj?.optString("device_id")?.takeIf { it.isNotBlank() },
+            guestVlcOnly = if (dataObj?.has("guest_vlc_only") == true) dataObj.optBoolean("guest_vlc_only") else null,
+            targetRole = dataObj?.optString("role")?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -193,13 +199,22 @@ internal object CompanionJsonParser {
         val minBuild = if (upd.has("min_android_version_code") && !upd.isNull("min_android_version_code")) {
             upd.optInt("min_android_version_code", -1).takeIf { it > 0 }
         } else null
+        val rawUrl = upd.optString("android_url", "")
+            .ifBlank { upd.optString("url", "") }
+            .trim()
+        val resolvedUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+            rawUrl = rawUrl,
+            versionName = ver,
+            allowHttp = true,
+            fallbackToDefaultWhenBlank = false
+        ).orEmpty()
         return CompanionUpdateInfo(
             version = ver,
             channel = upd.optString("channel", "stable").ifBlank { "stable" },
             publishedAt = upd.optString("published_at", ""),
             releaseNotes = upd.optString("release_notes", ""),
             minAndroidVersionCode = minBuild,
-            url = upd.optString("url", "")
+            url = resolvedUrl
         )
     }
 

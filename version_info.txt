@@ -3,8 +3,8 @@
 # Windows PE version resource used by PyInstaller (--version-file=version_info.txt)
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 4, 0),
-    prodvers=(1, 0, 4, 0),
+    filevers=(1, 2, 0, 0),
+    prodvers=(1, 2, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -19,11 +19,11 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Lazy Assistant'),
           StringStruct('FileDescription', 'Lazy Assistant PC Companion Server'),
-          StringStruct('FileVersion', '1.0.4.0'),
+          StringStruct('FileVersion', '1.2.0.0'),
           StringStruct('InternalName', 'LazyAssistantServer'),
           StringStruct('OriginalFilename', 'LazyAssistantServer.exe'),
           StringStruct('ProductName', 'Lazy Assistant Companion'),
-          StringStruct('ProductVersion', '1.0.4.0')
+          StringStruct('ProductVersion', '1.2.0.0')
         ]
       )
     ]),

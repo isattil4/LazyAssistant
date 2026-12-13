@@ -48,7 +48,12 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 @Composable
-fun GuideScreen(modifier: Modifier = Modifier) {
+fun GuideScreen(
+    modifier: Modifier = Modifier,
+    onOpenQrScan: (() -> Unit)? = null,
+    onOpenDevices: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null
+) {
     var selectedTab by rememberSaveable { mutableStateOf(GuideTab.START) }
 
     LazyColumn(
@@ -139,7 +144,11 @@ fun GuideScreen(modifier: Modifier = Modifier) {
         }
 
         when (selectedTab) {
-            GuideTab.START -> guideServerItems()
+            GuideTab.START -> guideServerItems(
+                onOpenQrScan = onOpenQrScan,
+                onOpenDevices = onOpenDevices,
+                onOpenSettings = onOpenSettings
+            )
             GuideTab.VLC -> guideVlcItems()
             GuideTab.SHORTCUTS -> guideFeaturesItems()
             GuideTab.HELP -> guideSecurityItems()

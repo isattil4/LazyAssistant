@@ -87,13 +87,24 @@ internal class ProfileCoordinator(
 
                     val repoOutOfSync = vlcPlaybackRepo.activeProfile != selected ||
                         vlcPlaybackRepo.isSimulatedMode != isSimulated
+                    val roleSyncTarget = if (!isSimulated && selected != null &&
+                        (profileChanged || selected.role != currentSelected?.role)
+                    ) {
+                        selected.role
+                    } else {
+                        null
+                    }
 
                     uiState.update {
                         it.copy(
                             profiles = domainProfiles,
                             selectedProfile = selected,
-                            isSimulatedMode = isSimulated
+                            isSimulatedMode = isSimulated,
+                            deviceRole = roleSyncTarget ?: it.deviceRole
                         )
+                    }
+                    if (roleSyncTarget != null) {
+                        prefsRepo.setDeviceRole(roleSyncTarget)
                     }
 
                     if (profileChanged || repoOutOfSync) {
@@ -111,7 +122,8 @@ internal class ProfileCoordinator(
         }
     }
 
-    fun exportProfilesJson(): String = ProfileBackupUtil.exportToJson(uiState.value.profiles)
+    fun exportProfilesJson(): String =
+        ProfileBackupUtil.exportToJson(uiState.value.profiles, includeSecrets = false)
 
     fun importProfiles(imported: List<PcProfile>, replaceExisting: Boolean) {
         scope.launch(Dispatchers.IO) {
@@ -127,7 +139,7 @@ internal class ProfileCoordinator(
                     } else {
                         false
                     }
-                    PcProfileEntity.fromDomain(p.copy(id = 0, isDefault = makeDefault))
+                    PcProfileEntity.fromDomainEncrypted(p.copy(id = 0, isDefault = makeDefault))
                 }
                 dao.insertAll(entities)
                 onTriggerSuccessHaptic()
@@ -145,7 +157,7 @@ internal class ProfileCoordinator(
     fun saveProfile(profile: PcProfile) {
         onTriggerClickHaptic()
         scope.launch {
-            val entity = PcProfileEntity.fromDomain(profile)
+            val entity = PcProfileEntity.fromDomainEncrypted(profile)
             if (profile.id == 0L) {
                 val newId = dao.insertProfile(entity)
                 if (profile.isDefault) {

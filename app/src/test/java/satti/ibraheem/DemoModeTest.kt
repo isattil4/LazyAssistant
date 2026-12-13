@@ -7,6 +7,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.LazyAssPreferencesRepository
@@ -57,6 +61,7 @@ class DemoModeTest {
     private lateinit var prefsRepo: LazyAssPreferencesRepository
     private lateinit var powerScheduleRepo: PowerScheduleRepository
     private lateinit var vlcPlaybackRepo: VlcPlaybackRepository
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: LazyAssViewModel
 
     @Before
@@ -72,31 +77,45 @@ class DemoModeTest {
         runBlocking {
             prefsRepo.setDemoModeExplicit(false)
         }
-        viewModel = LazyAssViewModel(
-            application = app,
-            prefsRepo = prefsRepo,
-            systemRepo = PcSystemRepository(),
-            vlcPlaybackRepo = vlcPlaybackRepo,
-            vlcMediaRepo = VlcMediaRepository(),
-            hapticManager = HapticFeedbackManager(app),
-            dao = dao,
-            powerScheduleRepo = powerScheduleRepo
-        )
+        viewModelStore = ViewModelStore()
+        viewModel = ViewModelProvider(
+            viewModelStore,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return LazyAssViewModel(
+                        application = app,
+                        prefsRepo = prefsRepo,
+                        systemRepo = PcSystemRepository(),
+                        vlcPlaybackRepo = vlcPlaybackRepo,
+                        vlcMediaRepo = VlcMediaRepository(),
+                        hapticManager = HapticFeedbackManager(app),
+                        dao = dao,
+                        powerScheduleRepo = powerScheduleRepo
+                    ) as T
+                }
+            }
+        )[LazyAssViewModel::class.java]
     }
 
     @After
     fun tearDown() {
+        if (::viewModelStore.isInitialized) {
+            viewModelStore.clear()
+        }
         powerScheduleRepo.clearLocalTimer()
         vlcPlaybackRepo.setActiveProfile(null, false)
+        vlcPlaybackRepo.setCanCancelEndAction(true)
         runBlocking { prefsRepo.setDemoModeExplicit(false) }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
         db.close()
     }
 
     private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + maxWaitMs
         while (!condition() && System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(25)
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(25, TimeUnit.MILLISECONDS)
+            Thread.sleep(10)
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
@@ -162,6 +181,24 @@ class DemoModeTest {
         val beforeCount = viewModel.uiState.value.connectedClients.size
         viewModel.revokeClient("demo-ipad-living-room")
         awaitCondition { viewModel.uiState.value.connectedClients.size == beforeCount - 1 }
+
+        // 5. Guest role cannot cancel an active timer, while Admin can
+        viewModel.triggerDemoScheduledTimer()
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining != null }
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "guest" }
+        assertFalse(powerScheduleRepo.scheduledState.value.canCancel)
+
+        viewModel.cancelScheduledShutdown()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
+
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "admin" }
+        assertTrue(powerScheduleRepo.scheduledState.value.canCancel)
+
+        viewModel.cancelScheduledShutdown()
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining == null }
     }
 
     @Test
@@ -336,5 +373,83 @@ class DemoModeTest {
         composeRule.onNodeWithTag("demo_pin_hint").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_share_qr_button").assertIsDisplayed()
         composeRule.onNodeWithText("Demo PINs: 4242 (Admin) · 0000 (Guest)").assertIsDisplayed()
+    }
+
+    @Test
+    fun demoGuestRole_blocksAdminPowerVlcEndActionRevokeAndCompanionUpdateCheck() {
+        awaitCondition { viewModel.uiState.value.deviceId.isNotBlank() }
+        viewModel.setDemoModeEnabled(true)
+        awaitCondition { viewModel.uiState.value.isCompanionOnline && viewModel.uiState.value.vlcStatus.isConnected }
+
+        // Arm VLC end action as Admin first, then switch to Guest
+        viewModel.armVlcEndAction(PowerAction.SHUTDOWN, VlcEndActionMode.AFTER_TRACK)
+        awaitCondition { viewModel.uiState.value.vlcStatus.endAction.armed && vlcPlaybackRepo.canCancelEndAction }
+
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "guest" && !vlcPlaybackRepo.canCancelEndAction }
+
+        // Guest cannot cancel existing VLC end action
+        viewModel.cancelVlcEndAction()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(viewModel.uiState.value.vlcStatus.endAction.armed)
+
+        // Guest cannot execute power actions or schedule shutdown
+        viewModel.executePowerAction(PowerAction.SHUTDOWN, delayMinutes = 15)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
+
+        // Guest cannot revoke clients
+        val clientsBefore = viewModel.uiState.value.connectedClients.size
+        viewModel.revokeClient("demo-ipad-living-room")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(clientsBefore, viewModel.uiState.value.connectedClients.size)
+
+        // Guest cannot trigger companion update check even in demo mode
+        viewModel.checkForCompanionUpdate()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(viewModel.uiState.value.lastCompanionUpdateCheckStatus)
+        assertTrue(viewModel.uiState.value.lastNotification?.isError == true)
+
+        // Admin can cancel again, then Guest cannot re-arm
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "admin" && vlcPlaybackRepo.canCancelEndAction }
+        viewModel.cancelVlcEndAction()
+        awaitCondition { !viewModel.uiState.value.vlcStatus.endAction.armed }
+
+        viewModel.toggleDemoRole()
+        awaitCondition { viewModel.uiState.value.deviceRole == "guest" }
+        viewModel.armVlcEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_PLAYLIST)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(viewModel.uiState.value.vlcStatus.endAction.armed)
+    }
+
+    @Test
+    fun replaceWithPowerAction_andReplaceWithVlcEndAction_enforceSingleActiveAction() {
+        awaitCondition { viewModel.uiState.value.deviceId.isNotBlank() }
+        viewModel.setDemoModeEnabled(true)
+        awaitCondition { viewModel.uiState.value.isCompanionOnline && viewModel.uiState.value.vlcStatus.isConnected }
+
+        // 1. Schedule a shutdown first, then replace it with a VLC On-Finish action
+        viewModel.executePowerAction(PowerAction.SHUTDOWN, delayMinutes = 15)
+        awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining != null }
+
+        viewModel.replaceWithVlcEndAction(PowerAction.SLEEP, VlcEndActionMode.AFTER_TRACK)
+        awaitCondition {
+            viewModel.uiState.value.scheduledShutdownSecondsRemaining == null &&
+                viewModel.uiState.value.vlcStatus.endAction.armed
+        }
+        assertNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
+        assertTrue(viewModel.uiState.value.vlcStatus.endAction.armed)
+        assertEquals(PowerAction.SLEEP, viewModel.uiState.value.vlcStatus.endAction.action)
+
+        // 2. Replace the armed VLC On-Finish action with a scheduled restart
+        viewModel.replaceWithPowerAction(PowerAction.RESTART, delayMinutes = 30)
+        awaitCondition {
+            !viewModel.uiState.value.vlcStatus.endAction.armed &&
+                viewModel.uiState.value.scheduledShutdownSecondsRemaining != null
+        }
+        assertFalse(viewModel.uiState.value.vlcStatus.endAction.armed)
+        assertEquals(PowerAction.RESTART, viewModel.uiState.value.scheduledPowerAction)
+        assertNotNull(viewModel.uiState.value.scheduledShutdownSecondsRemaining)
     }
 }

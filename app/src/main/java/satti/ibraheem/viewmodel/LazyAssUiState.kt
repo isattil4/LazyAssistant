@@ -12,6 +12,7 @@ import satti.ibraheem.model.SystemAudioStatus
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.network.AppUpdateInfo
 import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.util.HapticIntensity
 
@@ -38,6 +39,12 @@ data class LazyAssUiState(
     val companionUpdateAvailable: CompanionUpdateInfo? = null,
     val isCheckingCompanionUpdate: Boolean = false,
     val lastCompanionUpdateCheckStatus: String? = null,
+    val appUpdateAvailable: AppUpdateInfo? = null,
+    val isCheckingAppUpdate: Boolean = false,
+    val lastAppUpdateCheckStatus: String? = null,
+    val lastAppUpdateCheckMs: Long = 0L,
+    val dismissedAppUpdateCode: Int = 0,
+    val dismissedCompanionUpdateVersion: String = "",
     val isVlcOnline: Boolean = false,
     val vlcLatencyMs: Long? = null,
     val isCheckingConnection: Boolean = false,
@@ -82,7 +89,7 @@ data class LazyAssUiState(
     // Screen Orientation
     val isPortraitLocked: Boolean = false,
     // Quick Settings Tiles Preferences
-    val quickTilesRequireUnlock: Boolean = false,
+    val quickTilesRequireUnlock: Boolean = true,
     val quickTilesShutdownDelaySeconds: Int = 0,
     val quickTilesRestartDelaySeconds: Int = 0,
     // Reorderable standard dashboard controls (Power Control is static and excluded)
@@ -91,6 +98,7 @@ data class LazyAssUiState(
     val deviceId: String = "",
     val deviceName: String = "",
     val deviceRole: String = "admin", // "admin" or "guest"
+    val guestVlcOnly: Boolean = false,
     val connectedClients: List<ConnectedClient> = emptyList(),
     val stateVersion: Long = 0L,
     val isSseConnected: Boolean = false,
@@ -115,4 +123,23 @@ data class LazyAssUiState(
 
     val effectiveProfile: PcProfile?
         get() = selectedProfile ?: if (isSimulatedMode) DemoSimulationDefaults.demoProfile else null
+
+    val activeCompanionUpdate: CompanionUpdateInfo?
+        get() = if (isCompanionOnline) companionUpdateAvailable else null
+
+    val hasAvailableUpdateBadge: Boolean
+        get() = appUpdateAvailable != null || activeCompanionUpdate != null
+
+    val isAppUpdateBannerVisible: Boolean
+        get() = appUpdateAvailable != null && appUpdateAvailable.versionCode > dismissedAppUpdateCode
+
+    val isCompanionUpdateBannerVisible: Boolean
+        get() = activeCompanionUpdate != null &&
+            !activeCompanionUpdate!!.version.equals(dismissedCompanionUpdateVersion, ignoreCase = true)
+
+    val showDashboardUpdateBanner: Boolean
+        get() = isAppUpdateBannerVisible || isCompanionUpdateBannerVisible
+
+    val isGuestSystemControlsLocked: Boolean
+        get() = !deviceRole.equals("admin", ignoreCase = true) && guestVlcOnly
 }

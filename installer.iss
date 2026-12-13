@@ -1,10 +1,11 @@
 ; Lazy Assistant Companion Server — Inno Setup 6 Installer Script
 ; Prerequisites:
-;   1. Build the --onedir distribution with PyInstaller:
+;   1. Clean old artifacts and build the --onedir distribution with PyInstaller:
+;        Remove-Item -Recurse -Force build, dist, LazyAssistantServer.spec -ErrorAction SilentlyContinue
 ;        python -m PyInstaller --noconfirm --clean --noupx --onedir --windowed `
 ;          --icon=app_icon.ico --version-file=version_info.txt `
 ;          --add-data "server/static;server/static" --add-data "version.json;." --add-data "app_icon.ico;." `
-;          --collect-submodules pystray --collect-submodules PIL `
+;          --collect-submodules server --collect-submodules pystray --collect-submodules PIL `
 ;          --name LazyAssistantServer lazy_assistant_server.py
 ;   2. (Optional / Recommended) Sign dist\LazyAssistantServer\LazyAssistantServer.exe with signtool.exe.
 ;   3. Compile this script with Inno Setup 6 (ISCC.exe installer.iss or ISCC.exe /DMyAppVersion=x.y.z installer.iss).
@@ -12,7 +13,7 @@
 
 #define MyAppName "Lazy Assistant Companion"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.4"
+  #define MyAppVersion "1.2.0"
 #endif
 #define MyAppPublisher "Lazy Assistant"
 #define MyAppExeName "LazyAssistantServer.exe"

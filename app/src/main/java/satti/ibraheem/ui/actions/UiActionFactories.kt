@@ -25,6 +25,9 @@ internal fun rememberLazyAssUiActionBundle(
             onExecutePowerAction = { action, delayMins ->
                 viewModel.executePowerAction(action, delayMins)
             },
+            onReplaceWithPowerAction = { action, delayMins ->
+                viewModel.replaceWithPowerAction(action, delayMins)
+            },
             onCancelShutdown = { viewModel.cancelScheduledShutdown() },
             onSetVolume = { viewModel.setSystemVolume(it) },
             onStepVolume = { viewModel.stepSystemVolume(it) },
@@ -37,6 +40,9 @@ internal fun rememberLazyAssUiActionBundle(
             onVlcNext = { viewModel.vlcNext() },
             onVlcPrevious = { viewModel.vlcPrevious() },
             onVlcSeekDelta = { viewModel.vlcSeekDelta(it) },
+            onVlcResumePlayback = { viewModel.resumeVlcPlayback() },
+            onVlcDismissResumePrompt = { viewModel.dismissVlcResumePrompt() },
+            onVlcPlayNextEpisode = { viewModel.playNextVlcEpisode(it) },
             onSystemMediaAction = { viewModel.executeSystemMediaAction(it) },
             onSendWakeOnLan = { viewModel.sendWakeOnLan() },
             onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
@@ -50,12 +56,14 @@ internal fun rememberLazyAssUiActionBundle(
             onTryDemo = { viewModel.setDemoModeEnabled(true) },
             onExitDemo = { viewModel.setDemoModeEnabled(false) },
             onToggleDemoRole = { viewModel.toggleDemoRole() },
+            onToggleDemoGuestPolicy = { viewModel.toggleDemoGuestPolicy() },
             onToggleDemoPcOnline = { viewModel.toggleDemoPcOnline() },
             onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
             onToggleDemoBrightnessSupported = { viewModel.toggleDemoBrightnessSupported() },
             onTriggerDemoTimer = { viewModel.triggerDemoScheduledTimer() },
             onResetDemoSession = { viewModel.resetDemoSession() },
-            onFindMovedPc = { viewModel.findMovedPc() }
+            onFindMovedPc = { viewModel.findMovedPc() },
+            onDismissUpdateBanner = { viewModel.dismissUpdateBanner() }
         )
 
         val vlc = VlcActions(
@@ -92,10 +100,17 @@ internal fun rememberLazyAssUiActionBundle(
             },
             onClearRecentMedia = { viewModel.clearVlcRecentMedia() },
             onOpenMediaPath = { path, enqueue -> viewModel.openVlcMediaPath(path, enqueue) },
+            onLoadSubtitlePath = { path -> viewModel.loadVlcSubtitlePath(path) },
             onOpenStreamUrl = { url, enqueue -> viewModel.openVlcStreamUrl(url, enqueue) },
+            onResumePlayback = { viewModel.resumeVlcPlayback() },
+            onDismissResumePrompt = { viewModel.dismissVlcResumePrompt() },
+            onPlayNextEpisode = { path -> viewModel.playNextVlcEpisode(path) },
             onRefreshConnection = { viewModel.refreshConnectionStatus(isManual = true) },
             onSetSeekSeconds = { viewModel.setVlcSeekSeconds(it) },
             onArmEndAction = { action, mode -> viewModel.armVlcEndAction(action, mode) },
+            onReplaceWithVlcEndAction = { action, mode ->
+                viewModel.replaceWithVlcEndAction(action, mode)
+            },
             onCancelEndAction = { viewModel.cancelVlcEndAction() },
             onCycleDemoVlc = { viewModel.cycleDemoVlcShowcase() },
             onExitDemo = { viewModel.setDemoModeEnabled(false) },
@@ -149,7 +164,8 @@ internal fun rememberLazyAssUiActionBundle(
             onToggleDebugMode = { viewModel.setDebugMode(it) },
             onSetLogLevel = { viewModel.setLogLevel(it) },
             onClearLogs = { viewModel.clearLogs() },
-            onCheckCompanionUpdate = { viewModel.checkForCompanionUpdate() }
+            onCheckCompanionUpdate = { viewModel.checkForCompanionUpdate() },
+            onCheckAppUpdate = { viewModel.checkForAppUpdate() }
         )
 
         LazyAssUiActionBundle(

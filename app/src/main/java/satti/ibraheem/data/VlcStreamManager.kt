@@ -1,7 +1,6 @@
 package satti.ibraheem.data
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,12 +14,7 @@ import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcStatus
 
 internal class VlcStreamManager(
-    private val scope: CoroutineScope,
-    private val mediaRepo: VlcMediaRepository,
-    private val ensureDeviceIdentity: suspend () -> Pair<String, String>,
-    private val currentStatus: () -> VlcStatus,
-    private val updateStatus: (VlcStatus) -> Unit,
-    private val onEmitCommandError: (String) -> Unit
+    private val host: VlcSessionHost
 ) {
     private val _reconnectionState = MutableStateFlow(ReconnectionState())
     val reconnectionState: StateFlow<ReconnectionState> = _reconnectionState.asStateFlow()
@@ -51,8 +45,8 @@ internal class VlcStreamManager(
             return
         }
 
-        streamJob = scope.launch {
-            val (devId, devName) = ensureDeviceIdentity()
+        streamJob = host.scope.launch {
+            val (devId, devName) = host.ensureDeviceIdentity()
             var attempt = 0
 
             while (isActive) {
@@ -60,24 +54,24 @@ internal class VlcStreamManager(
                 var failureReason = "VLC stream disconnected"
 
                 try {
-                    mediaRepo.streamVlcEvents(profile, devId, devName).collect { newStatus ->
+                    host.mediaRepo.streamVlcEvents(profile, devId, devName).collect { newStatus ->
                         if (newStatus.isSseTransportError) {
                             streamFailed = true
                             failureReason = newStatus.errorMessage ?: "VLC stream disconnected"
-                            updateStatus(currentStatus().copy(isConnected = false))
+                            host.updateStatus(host.currentStatus.copy(isConnected = false))
                             return@collect
                         } else {
                             attempt = 0
                             _reconnectionState.value = ReconnectionState()
-                            updateStatus(newStatus)
-                            onStatus(newStatus)
+                            host.updateStatus(newStatus)
+                            onStatus(host.currentStatus)
                         }
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     streamFailed = true
                     failureReason = e.localizedMessage ?: "VLC event stream disconnected"
-                    updateStatus(currentStatus().copy(isConnected = false))
+                    host.updateStatus(host.currentStatus.copy(isConnected = false))
                 }
 
                 if (!isActive || !streamFailed) break
@@ -91,7 +85,7 @@ internal class VlcStreamManager(
                         hasExhaustedRetries = true,
                         lastError = failureReason
                     )
-                    onEmitCommandError(failureReason)
+                    host.emitCommandError(failureReason)
                     onError(failureReason)
                     break
                 }
