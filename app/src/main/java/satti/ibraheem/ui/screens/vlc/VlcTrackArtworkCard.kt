@@ -85,6 +85,7 @@ internal fun VlcTrackArtworkCard(
     isCompactHeight: Boolean,
     artworkSize: Dp,
     artworkBitmap: Bitmap? = null,
+    playlistCount: Int = 0,
     onOpenTracks: () -> Unit,
     onOpenPlaylist: () -> Unit,
     onOpenEndAction: () -> Unit,
@@ -209,6 +210,10 @@ internal fun VlcTrackArtworkCard(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val hasActiveSub = vlc.hasActiveMedia && vlc.currentSubtitleTrackId != -1
+                val hasCustomTools = vlc.aspectRatio != "default" ||
+                    !vlc.cropRatio.equals("Default", ignoreCase = true)
+
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -218,6 +223,7 @@ internal fun VlcTrackArtworkCard(
                         icon = Icons.Default.Subtitles,
                         label = stringResource(R.string.vlc_chip_subtitles),
                         iconTint = PulseCyan,
+                        hasActiveDot = hasActiveSub,
                         onClick = onOpenTracks,
                         modifier = Modifier.testTag("vlc_subtitles_button")
                     )
@@ -226,6 +232,7 @@ internal fun VlcTrackArtworkCard(
                         icon = Icons.AutoMirrored.Filled.QueueMusic,
                         label = stringResource(R.string.vlc_chip_playlist),
                         iconTint = PulseAmber,
+                        badgeCount = playlistCount,
                         onClick = onOpenPlaylist
                     )
 
@@ -257,6 +264,7 @@ internal fun VlcTrackArtworkCard(
                         icon = Icons.Default.Tune,
                         label = stringResource(R.string.vlc_chip_tools),
                         iconTint = PulseAmber,
+                        hasActiveDot = hasCustomTools,
                         onClick = onOpenTools,
                         modifier = Modifier.testTag("vlc_tools_button")
                     )
@@ -321,7 +329,9 @@ private fun VlcQuickActionChip(
     iconTint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    hasActiveDot: Boolean = false,
+    badgeCount: Int = 0
 ) {
     FilledTonalButton(
         onClick = onClick,
@@ -348,5 +358,31 @@ private fun VlcQuickActionChip(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
         )
+        if (badgeCount > 0) {
+            Spacer(modifier = Modifier.size(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(iconTint.copy(alpha = 0.2f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = badgeCount.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = iconTint,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                )
+            }
+        } else if (hasActiveDot) {
+            Spacer(modifier = Modifier.size(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(iconTint)
+            )
+        }
     }
 }

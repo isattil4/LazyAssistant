@@ -4,11 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.model.VlcMediaKind
@@ -47,13 +51,13 @@ import satti.ibraheem.ui.theme.PulsePurple
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MediaEntryRow(
     entry: VlcMediaEntry,
     isActiveSubtitle: Boolean = false,
+    isCurrentlyPlaying: Boolean = false,
     onClick: () -> Unit,
     onEnqueue: () -> Unit
 ) {
@@ -93,88 +97,124 @@ internal fun MediaEntryRow(
         extClean.isNotEmpty() -> extClean.uppercase(Locale.US)
         else -> stringResource(R.string.vlc_media_file_type)
     }
+    val progressFraction = remember(entry.isDirectory, entry.resumeTimeSeconds, entry.lengthSeconds) {
+        if (!entry.isDirectory && entry.resumeTimeSeconds >= 10L && entry.lengthSeconds > 0L) {
+            (entry.resumeTimeSeconds.toFloat() / entry.lengthSeconds.toFloat()).coerceIn(0.02f, 1f)
+        } else {
+            null
+        }
+    }
+    val borderColor = when {
+        isCurrentlyPlaying -> PulseAmber
+        isActiveSubtitle -> PulseCyan
+        else -> PulseBorder
+    }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(PulseCardBgElevated)
-            .border(
-                1.dp,
-                if (isActiveSubtitle) PulseCyan else PulseBorder,
-                RoundedCornerShape(12.dp)
-            )
+            .background(if (isCurrentlyPlaying) PulseAmber.copy(alpha = 0.08f) else PulseCardBgElevated)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("vlc_media_entry_${entry.name}")
-            .padding(start = 14.dp, end = if (showEnqueue) 4.dp else 14.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(22.dp)
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = if (showEnqueue) 4.dp else 14.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = entry.name,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    color = TextPrimaryDark,
-                    fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isCurrentlyPlaying) PulseAmber else accentColor,
+                modifier = Modifier.size(22.dp)
             )
-            FlowRow(
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (badgeLabel != null) {
-                    MediaTypeBadge(
-                        label = badgeLabel,
-                        color = accentColor,
-                        modifier = Modifier.testTag("vlc_media_type_badge_${entry.name}")
-                    )
-                }
-                if (isActiveSubtitle) {
-                    MediaTypeBadge(
-                        label = stringResource(R.string.vlc_media_badge_active),
-                        color = PulseCyan,
-                        modifier = Modifier.testTag("vlc_media_active_badge_${entry.name}")
-                    )
-                }
-                if (entry.formattedResumeTime.isNotBlank()) {
-                    MediaTypeBadge(
-                        label = stringResource(R.string.vlc_browser_resume_badge, entry.formattedResumeTime),
-                        color = PulseAmber,
-                        modifier = Modifier.testTag("vlc_media_resume_badge_${entry.name}")
-                    )
-                }
                 Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.CenterVertically)
+                    text = entry.name,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = TextPrimaryDark,
+                        fontWeight = if (entry.isDirectory || isCurrentlyPlaying) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
+                FlowRow(
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isCurrentlyPlaying) {
+                        MediaTypeBadge(
+                            label = stringResource(R.string.vlc_media_badge_playing),
+                            color = PulseAmber,
+                            modifier = Modifier.testTag("vlc_media_playing_badge_${entry.name}")
+                        )
+                    }
+                    if (badgeLabel != null) {
+                        MediaTypeBadge(
+                            label = badgeLabel,
+                            color = accentColor,
+                            modifier = Modifier.testTag("vlc_media_type_badge_${entry.name}")
+                        )
+                    }
+                    if (isActiveSubtitle) {
+                        MediaTypeBadge(
+                            label = stringResource(R.string.vlc_media_badge_active),
+                            color = PulseCyan,
+                            modifier = Modifier.testTag("vlc_media_active_badge_${entry.name}")
+                        )
+                    }
+                    if (entry.formattedResumeTime.isNotBlank()) {
+                        MediaTypeBadge(
+                            label = stringResource(R.string.vlc_browser_resume_badge, entry.formattedResumeTime),
+                            color = PulseAmber,
+                            modifier = Modifier.testTag("vlc_media_resume_badge_${entry.name}")
+                        )
+                    }
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                }
+            }
+            if (showEnqueue) {
+                IconButton(
+                    onClick = onEnqueue,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vlc_media_enqueue_${entry.name}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                        contentDescription = stringResource(R.string.vlc_media_queue_cd, entry.name),
+                        tint = PulseAmber
+                    )
+                }
             }
         }
-        if (showEnqueue) {
-            IconButton(
-                onClick = onEnqueue,
+        if (progressFraction != null) {
+            Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("vlc_media_enqueue_${entry.name}")
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(PulseBorder.copy(alpha = 0.4f))
+                    .testTag("vlc_media_progress_${entry.name}")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                    contentDescription = stringResource(R.string.vlc_media_queue_cd, entry.name),
-                    tint = PulseAmber
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progressFraction)
+                        .fillMaxHeight()
+                        .background(PulseAmber)
                 )
             }
         }

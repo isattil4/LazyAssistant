@@ -132,6 +132,16 @@ internal fun LazyAssTopBarContent(
 ) {
     var expandedDropdown by rememberSaveable { mutableStateOf(false) }
 
+    val (statusColor, statusText) = when (overallStatus) {
+        OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, stringResource(R.string.common_demo))
+        OverallConnectionStatus.ONLINE -> Pair(
+            PulseEmerald,
+            stringResource(R.string.topbar_latency_ms, primaryLatencyMs ?: 8)
+        )
+        OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, stringResource(R.string.common_partial))
+        OverallConnectionStatus.OFFLINE -> Pair(PulseRose, stringResource(R.string.common_offline))
+    }
+
     Column {
         TopAppBar(
         title = {
@@ -173,13 +183,23 @@ internal fun LazyAssTopBarContent(
                     )
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
+                            Spacer(modifier = Modifier.size(5.dp))
                             Text(
                                 text = effectiveProfileName ?: stringResource(R.string.topbar_select_pc),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = PulseCyan,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
@@ -235,15 +255,6 @@ internal fun LazyAssTopBarContent(
             }
         },
         actions = {
-            val (statusColor, statusText) = when (overallStatus) {
-                OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, stringResource(R.string.common_demo))
-                OverallConnectionStatus.ONLINE -> Pair(
-                    PulseEmerald,
-                    stringResource(R.string.topbar_latency_ms, primaryLatencyMs ?: 8)
-                )
-                OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, stringResource(R.string.common_partial))
-                OverallConnectionStatus.OFFLINE -> Pair(PulseRose, stringResource(R.string.common_offline))
-            }
 
             Box(
                 modifier = Modifier

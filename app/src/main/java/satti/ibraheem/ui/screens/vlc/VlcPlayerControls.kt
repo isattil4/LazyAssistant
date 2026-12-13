@@ -52,7 +52,6 @@ import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
-private val VLC_SEEK_INTERVAL_PRESETS = listOf(5, 10, 15, 30, 60)
 private val INLINE_MODE_CHIPS_MIN_WIDTH = 620.dp
 
 @Composable
@@ -71,7 +70,9 @@ fun VlcPlayerControls(
     onCycleRepeatMode: () -> Unit = {},
     onSetPlaybackRate: (Float) -> Unit,
     onSetSeekSeconds: ((Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSecondaryControls: Boolean = true,
+    compactTuningByDefault: Boolean = false
 ) {
     val isPlaying = vlc.state == PlaybackState.PLAYING
     val repeatMode = vlc.repeatMode
@@ -228,49 +229,47 @@ fun VlcPlayerControls(
             }
         }
 
-        // Quick Seek Step Selector Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.vlc_ctrl_seek_interval),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = TextMutedDark,
-                    fontWeight = FontWeight.SemiBold
-                )
+        if (showSecondaryControls) {
+            VlcSecondaryControlsSection(
+                vlc = vlc,
+                vlcSeekSeconds = vlcSeekSeconds,
+                onSetVlcVolume = onSetVlcVolume,
+                onVlcVolumeSliderTick = onVlcVolumeSliderTick,
+                onSetPlaybackRate = onSetPlaybackRate,
+                onSetSeekSeconds = onSetSeekSeconds,
+                compactTuningByDefault = compactTuningByDefault
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                VLC_SEEK_INTERVAL_PRESETS.forEach { sec ->
-                    VlcControlChip(
-                        label = stringResource(R.string.common_seconds_short, sec),
-                        isSelected = vlcSeekSeconds == sec,
-                        selectedContainerColor = PulseAmber.copy(alpha = 0.25f),
-                        selectedContentColor = PulseAmber,
-                        unselectedContentColor = TextSecondaryDark,
-                        shape = RoundedCornerShape(6.dp),
-                        showSelectedBorder = true,
-                        horizontalPadding = 10.dp,
-                        fontSize = 11.sp,
-                        selectableRole = Role.Tab,
-                        onClick = { onSetSeekSeconds?.invoke(sec) }
-                    )
-                }
-            }
         }
+    }
+}
 
+@Composable
+internal fun VlcSecondaryControlsSection(
+    vlc: VlcStatus,
+    vlcSeekSeconds: Int,
+    onSetVlcVolume: (Int) -> Unit,
+    onVlcVolumeSliderTick: () -> Unit = {},
+    onSetPlaybackRate: (Float) -> Unit,
+    onSetSeekSeconds: ((Int) -> Unit)? = null,
+    compactTuningByDefault: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
         VlcVolumeControlCard(
             volumePercent = vlc.volumePercent,
             onSetVlcVolume = onSetVlcVolume,
             onVolumeDragTick = onVlcVolumeSliderTick
         )
 
-        VlcPlaybackSpeedCard(
+        VlcPlaybackTuningCard(
+            vlcSeekSeconds = vlcSeekSeconds,
             playbackRate = vlc.playbackRate,
-            onSetPlaybackRate = onSetPlaybackRate
+            onSetSeekSeconds = onSetSeekSeconds,
+            onSetPlaybackRate = onSetPlaybackRate,
+            collapsedByDefault = compactTuningByDefault
         )
     }
 }

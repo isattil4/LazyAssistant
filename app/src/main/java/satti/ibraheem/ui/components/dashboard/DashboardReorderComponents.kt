@@ -24,9 +24,11 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,9 +41,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -137,94 +141,127 @@ fun ReorderDragHandle(
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    Box {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (isBeingDragged) PulseCyan else PulseCardBgElevated,
-            border = BorderStroke(
-                1.dp,
-                if (isBeingDragged) PulseCyan else PulseBorder
-            ),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        IconButton(
+            onClick = onMoveUp,
+            enabled = !isFirst,
             modifier = Modifier
-                .size(36.dp)
-                .pointerInput(element.id) {
-                    detectDragGestures(
-                        onDragStart = { onStartDrag() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            onDragDelta(dragAmount.y)
-                        },
-                        onDragEnd = { onEndDrag() },
-                        onDragCancel = { onCancelDrag() }
-                    )
-                }
-                .clickable { showMenu = true }
-                .testTag("drag_handle_${element.id}")
+                .minimumInteractiveComponentSize()
+                .testTag("move_up_${element.id}")
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DragHandle,
-                    contentDescription = "Drag to reorder ${element.title}",
-                    tint = if (isBeingDragged) PulseOnCyan else PulseCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        DropdownMenu(
-            expanded = showMenu,
-            onDismissRequest = { showMenu = false },
-            modifier = Modifier.background(PulseCardBgElevated)
-        ) {
-            if (!isFirst) {
-                DropdownMenuItem(
-                    text = { Text("Move Up", color = TextPrimaryDark) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowUp,
-                            contentDescription = null,
-                            tint = PulseCyan
-                        )
-                    },
-                    onClick = {
-                        onMoveUp()
-                        showMenu = false
-                    }
-                )
-            }
-            if (!isLast) {
-                DropdownMenuItem(
-                    text = { Text("Move Down", color = TextPrimaryDark) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = PulseCyan
-                        )
-                    },
-                    onClick = {
-                        onMoveDown()
-                        showMenu = false
-                    }
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("Reset Order", color = TextSecondaryDark) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.RestartAlt,
-                        contentDescription = null,
-                        tint = TextSecondaryDark
-                    )
-                },
-                onClick = {
-                    onResetOrder()
-                    showMenu = false
-                }
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowUp,
+                contentDescription = stringResource(R.string.dashboard_move_up_cd, element.title),
+                tint = if (!isFirst) PulseCyan else TextMutedDark.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp)
             )
+        }
+        IconButton(
+            onClick = onMoveDown,
+            enabled = !isLast,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("move_down_${element.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.dashboard_move_down_cd, element.title),
+                tint = if (!isLast) PulseCyan else TextMutedDark.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Box {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isBeingDragged) PulseCyan else PulseCardBgElevated,
+                border = BorderStroke(
+                    1.dp,
+                    if (isBeingDragged) PulseCyan else PulseBorder
+                ),
+                modifier = Modifier
+                    .size(40.dp)
+                    .pointerInput(element.id) {
+                        detectDragGestures(
+                            onDragStart = { onStartDrag() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragDelta(dragAmount.y)
+                            },
+                            onDragEnd = { onEndDrag() },
+                            onDragCancel = { onCancelDrag() }
+                        )
+                    }
+                    .clickable { showMenu = true }
+                    .testTag("drag_handle_${element.id}")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = "Drag to reorder ${element.title}",
+                        tint = if (isBeingDragged) PulseOnCyan else PulseCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+                modifier = Modifier.background(PulseCardBgElevated)
+            ) {
+                if (!isFirst) {
+                    DropdownMenuItem(
+                        text = { Text("Move Up", color = TextPrimaryDark) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowUp,
+                                contentDescription = null,
+                                tint = PulseCyan
+                            )
+                        },
+                        onClick = {
+                            onMoveUp()
+                            showMenu = false
+                        }
+                    )
+                }
+                if (!isLast) {
+                    DropdownMenuItem(
+                        text = { Text("Move Down", color = TextPrimaryDark) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = PulseCyan
+                            )
+                        },
+                        onClick = {
+                            onMoveDown()
+                            showMenu = false
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Reset Order", color = TextSecondaryDark) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = null,
+                            tint = TextSecondaryDark
+                        )
+                    },
+                    onClick = {
+                        onResetOrder()
+                        showMenu = false
+                    }
+                )
+            }
         }
     }
 }

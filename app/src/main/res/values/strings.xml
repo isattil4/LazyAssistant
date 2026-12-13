@@ -830,4 +830,24 @@
     <string name="vlc_next_episode_play_cta">Play Next Episode</string>
     <string name="vlc_next_episode_chip">Next Episode</string>
     <string name="vlc_next_episode_browser_title">Next Episode</string>
+
+    <!-- VLC UX Polish: Timeline Preview, Collapsible Tuning, Mini-Player & Browser Filters -->
+    <string name="vlc_timeline_seeking_to">Seeking to %1$s</string>
+    <string name="vlc_timeline_remaining">-%1$s</string>
+    <string name="vlc_timeline_toggle_remaining_cd">Toggle remaining or total duration</string>
+    <string name="vlc_tuning_title">Playback Tuning</string>
+    <string name="vlc_tuning_summary">Seek ±%1$ds • Speed %2$s</string>
+    <string name="vlc_tuning_expand_cd">Toggle playback speed and seek interval controls</string>
+    <string name="vlc_mini_player_jump_top_cd">Scroll to player card</string>
+    <string name="vlc_media_search_placeholder">Filter files &amp; folders…</string>
+    <string name="vlc_media_search_clear_cd">Clear search filter</string>
+    <string name="vlc_media_search_empty">No items match your filter in this folder.</string>
+    <string name="vlc_media_filter_all">All</string>
+    <string name="vlc_media_filter_videos">Videos</string>
+    <string name="vlc_media_filter_music">Music</string>
+    <string name="vlc_media_filter_subs">Subs</string>
+    <string name="vlc_media_search_toggle_cd">Toggle folder filter</string>
+    <string name="vlc_media_badge_playing">Playing</string>
+    <string name="dashboard_move_up_cd">Move %1$s up</string>
+    <string name="dashboard_move_down_cd">Move %1$s down</string>
 </resources>
