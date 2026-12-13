@@ -408,10 +408,18 @@ class ServerIntegrationTests(unittest.TestCase):
             }
         )
 
+        from server import updates as server_updates
         from server.auth import reset_security_state_for_tests
 
         reset_security_state_for_tests()
         server_vlc.reset_watch_history_caches_for_tests()
+        with server_updates.update_checker._lock:
+            server_updates.update_checker._status = "unconfigured"
+            server_updates.update_checker._last_checked_at = None
+            server_updates.update_checker._available_update = None
+            server_updates.update_checker._error = None
+            server_updates.update_checker._install_status = "idle"
+            server_updates.update_checker._install_error = None
         self._orig_tls_serving = runtime_state.is_tls_serving()
         runtime_state.set_tls_serving(False)
 
@@ -5130,6 +5138,106 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(r_user_rate.status_code, 200)
             self.assertEqual(r_user_rate.get_json()["rate"], 0.5)
             self.assertEqual(seen_pl_cmds, [("rate", "0.5")])
+
+    def test_web_state_qr_expiry_folder_status_and_open_logs_folder(self):
+        with tempfile.TemporaryDirectory() as existing_dir:
+            missing_dir = os.path.join(existing_dir, "missing_drive_folder")
+            st = config_store.load_settings()
+            orig_folders = list(st.get("vlc_media_folders") or [])
+            st["vlc_media_folders"] = [existing_dir, missing_dir]
+            config_store.save_settings(st)
+            try:
+                resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+                self.assertEqual(resp.status_code, 200)
+                data = resp.get_json()
+                self.assertIn("qr_issued_at", data)
+                self.assertIn("qr_expires_at", data)
+                self.assertGreater(data["qr_expires_at"], data["qr_issued_at"])
+                self.assertEqual(data["qr_ttl_seconds"], 600)
+                self.assertGreaterEqual(data["qr_expires_in_sec"], 0)
+                self.assertLessEqual(data["qr_expires_in_sec"], 600)
+                self.assertIn("log_dir", data)
+
+                self.assertEqual(data["vlc_media_folders"], [os.path.realpath(existing_dir)])
+                status_map = {item["path"]: item["exists"] for item in data["vlc_media_folders_status"]}
+                self.assertTrue(status_map[os.path.realpath(existing_dir)])
+                self.assertFalse(status_map[os.path.realpath(missing_dir)])
+            finally:
+                st_restore = config_store.load_settings()
+                st_restore["vlc_media_folders"] = orig_folders
+                config_store.save_settings(st_restore)
+
+        log_path = os.path.join(self._tmpdir.name, "sub", "test_server.log")
+        with patch("server.routes_web.LOG_FILE", log_path), patch(
+            "server.routes_web_system.open_folder_in_file_manager", return_value=True
+        ) as mock_open_dir:
+            r_open = self.client.post(
+                "/api/web/logs/open-folder",
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_open.status_code, 200)
+            self.assertEqual(r_open.get_json()["log_dir"], os.path.dirname(os.path.abspath(log_path)))
+            mock_open_dir.assert_called_once_with(os.path.dirname(os.path.abspath(log_path)))
+
+    def test_dashboard_ux_navigation_countdown_logs_theme_and_tray_updates(self):
+        from server import updates as server_updates
+
+        html_resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(html_resp.status_code, 200)
+        html_txt = (
+            html_resp.get_data(as_text=True)
+            if hasattr(html_resp, "get_data")
+            else b"".join(html_resp.response).decode("utf-8")
+        )
+        for expected in (
+            'id="quickNav"',
+            'id="statsStrip"',
+            'id="qrExpiryBadge"',
+            'id="logsSearchInput"',
+            'id="logsAutoRefreshToggle"',
+            'id="btnOpenLogsFolder"',
+            'id="themeSwitcher"',
+            'id="serverPowerFooter"',
+            'id="btnShutdownServer"',
+            'role="tablist"',
+            'role="tab"',
+            'aria-selected="true"',
+        ):
+            self.assertIn(expected, html_txt)
+
+        header_segment = html_txt.split("</header>", 1)[0]
+        self.assertNotIn("shutdownServer()", header_segment)
+        vlc_banner_segment = html_txt.split('id="vlcAlertBanner"', 1)[1].split('<div class="grid">', 1)[0]
+        self.assertNotIn("shutdownServer()", vlc_banner_segment)
+
+        # Tray update check & visual state indicator
+        ctrl = server_tray.TrayController(server_port=5000)
+        fake_upd_avail = {
+            "status": "update_available",
+            "current_version": "1.2.0",
+            "update_available": True,
+            "available_update": {"version": "9.9.9"},
+        }
+        with patch.object(server_updates.update_checker, "get_status", return_value=fake_upd_avail):
+            self.assertIn("v9.9.9", ctrl._updates_menu_label())
+            # No active clients -> blue update badge
+            with patch("server.tray.get_active_clients", return_value=[]):
+                badge_upd, title_upd = ctrl._compute_visual_state()
+                self.assertEqual(badge_upd, (59, 130, 246, 255))
+                self.assertIn("Update v9.9.9 available", title_upd)
+            # Active clients -> green badge + update note in tooltip
+            with patch("server.tray.get_active_clients", return_value=[{"device_id": "d1"}]):
+                badge_act_upd, title_act_upd = ctrl._compute_visual_state()
+                self.assertEqual(badge_act_upd, (16, 185, 129, 255))
+                self.assertIn("Update v9.9.9 ready", title_act_upd)
+
+        with patch.object(server_updates.update_checker, "check_for_updates", return_value=fake_upd_avail), patch.object(
+            ctrl, "notify"
+        ) as mock_notify:
+            ctrl._run_update_check_sync()
+            mock_notify.assert_called_once()
+            self.assertIn("v9.9.9", mock_notify.call_args.args[1])
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ from server.vlc_library import (  # noqa: F401
     add_allowed_media_folder,
     classify_media_kind,
     get_allowed_media_folders,
+    get_allowed_media_folders_status,
     get_recent_media,
     normalize_stream_url,
     record_recent_media,

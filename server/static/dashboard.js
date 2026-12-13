@@ -113,8 +113,52 @@ async function shutdownServer() {
   showShutdownCompletedScreen();
 }
 
+function stopLogsAutoRefreshTimer() {
+  if (logsAutoRefreshTimer) {
+    clearInterval(logsAutoRefreshTimer);
+    logsAutoRefreshTimer = null;
+  }
+}
+
+function toggleLogsAutoRefresh(enabled) {
+  stopLogsAutoRefreshTimer();
+  if (!enabled) return;
+  const details = document.getElementById('logsCardDetails');
+  if (details && details.open) {
+    loadServerLogs();
+  }
+  logsAutoRefreshTimer = setInterval(() => {
+    const det = document.getElementById('logsCardDetails');
+    if (!document.hidden && det && det.open) {
+      loadServerLogs();
+    }
+  }, 3000);
+}
+
 function onLogsToggle(isOpen) {
-  if (isOpen) loadServerLogs();
+  if (isOpen) {
+    loadServerLogs();
+    const toggle = document.getElementById('logsAutoRefreshToggle');
+    if (toggle && toggle.checked) {
+      toggleLogsAutoRefresh(true);
+    }
+  } else {
+    stopLogsAutoRefreshTimer();
+  }
+}
+
+function applyLogsFilter() {
+  renderLogsOutput(lastLogsLines);
+}
+
+function setLogsSeverityFilter(level) {
+  logsSeverityFilter = (level === 'warn' || level === 'error') ? level : 'all';
+  document.querySelectorAll('.level-pill').forEach(btn => {
+    const active = btn.getAttribute('data-log-level') === logsSeverityFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  applyLogsFilter();
 }
 
 async function loadServerLogs() {
@@ -127,10 +171,21 @@ async function loadServerLogs() {
       return;
     }
     const data = await res.json();
+    const dirEl = document.getElementById('logsDirPath');
+    if (dirEl && data.log_dir) {
+      dirEl.textContent = data.log_dir;
+    }
     lastLogsLines = Array.isArray(data.lines) ? data.lines : [];
     renderLogsOutput(lastLogsLines);
   } catch (e) {
     showToast('Error loading logs: ' + e, true);
+  }
+}
+
+async function openLogsFolder() {
+  const result = await postJsonAction('/api/web/logs/open-folder', {}, 'Failed to open logs folder.');
+  if (result) {
+    showToast('Opened logs folder on PC.');
   }
 }
 
@@ -139,7 +194,9 @@ function copyServerLogs() {
     showToast('Load logs first before copying.', true);
     return;
   }
-  copyTextWithFallback(lastLogsLines.join('\n'), 'Server logs');
+  const filtered = typeof getFilteredLogLines === 'function' ? getFilteredLogLines(lastLogsLines) : lastLogsLines;
+  const targetLines = filtered.length ? filtered : lastLogsLines;
+  copyTextWithFallback(targetLines.join('\n'), 'Server logs');
 }
 
 function downloadServerLogs() {
@@ -173,6 +230,40 @@ async function cancelWebPowerTimer() {
   }
 }
 
+function initDashboardAccessibilityAndNav() {
+  const qrTabs = Array.from(document.querySelectorAll('.qr-tab[role="tab"]'));
+  qrTabs.forEach((tab, idx) => {
+    tab.addEventListener('keydown', ev => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'Home' && ev.key !== 'End') return;
+      ev.preventDefault();
+      let nextIdx = idx;
+      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % qrTabs.length;
+      if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + qrTabs.length) % qrTabs.length;
+      if (ev.key === 'Home') nextIdx = 0;
+      if (ev.key === 'End') nextIdx = qrTabs.length - 1;
+      const targetTab = qrTabs[nextIdx];
+      if (!targetTab) return;
+      setQrRole(targetTab.id === 'tabGuest' ? 'guest' : 'admin');
+      targetTab.focus();
+    });
+  });
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    const sections = ['pairingCard', 'adapterCard', 'updatesCard', 'securityCard', 'vlcCard', 'devicesCard', 'logsCard']
+      .map(id => document.getElementById(id))
+      .filter(Boolean);
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries
+        .filter(e => e.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+      if (visible.length > 0 && visible[0].target && visible[0].target.id) {
+        setActiveQuickNav(visible[0].target.id);
+      }
+    }, { rootMargin: '-18% 0px -65% 0px', threshold: [0.1, 0.35] });
+    sections.forEach(sec => observer.observe(sec));
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) fetchState();
 });
@@ -180,12 +271,15 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('hashchange', highlightPairingCardFromHash);
 
 window.addEventListener('beforeunload', () => {
+  stopLogsAutoRefreshTimer();
   if (webEventSource) {
     try { webEventSource.close(); } catch (_) {}
     webEventSource = null;
   }
 });
 
+initThemePreference();
+initDashboardAccessibilityAndNav();
 fetchState();
 startWebEventStream();
 startPolling();

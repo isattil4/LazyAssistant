@@ -1,13 +1,80 @@
 function setQrRole(role) {
   currentRole = role;
-  document.getElementById('tabAdmin').className = 'qr-tab' + (role === 'admin' ? ' active' : '');
-  document.getElementById('tabGuest').className = 'qr-tab' + (role === 'guest' ? ' active' : '');
+  const tabAdmin = document.getElementById('tabAdmin');
+  const tabGuest = document.getElementById('tabGuest');
+  const qrPanel = document.getElementById('qrPanel');
+  const isAdmin = role === 'admin';
+  if (tabAdmin) {
+    tabAdmin.className = 'qr-tab' + (isAdmin ? ' active' : '');
+    tabAdmin.setAttribute('aria-selected', isAdmin ? 'true' : 'false');
+    tabAdmin.setAttribute('tabindex', isAdmin ? '0' : '-1');
+  }
+  if (tabGuest) {
+    tabGuest.className = 'qr-tab' + (!isAdmin ? ' active' : '');
+    tabGuest.setAttribute('aria-selected', !isAdmin ? 'true' : 'false');
+    tabGuest.setAttribute('tabindex', !isAdmin ? '0' : '-1');
+  }
+  if (qrPanel) {
+    qrPanel.setAttribute('aria-labelledby', isAdmin ? 'tabAdmin' : 'tabGuest');
+  }
   renderQrCode();
 }
 
 function refreshQrCode() {
   fetchState(true);
   showToast('Pairing QR signature refreshed.');
+}
+
+function setActiveQuickNav(targetId) {
+  document.querySelectorAll('.quick-nav-link').forEach(btn => {
+    const active = btn.getAttribute('data-jump-target') === targetId;
+    btn.classList.toggle('active', active);
+    if (active) {
+      btn.setAttribute('aria-current', 'location');
+    } else {
+      btn.removeAttribute('aria-current');
+    }
+  });
+}
+
+function jumpToSection(targetId) {
+  const el = document.getElementById(targetId);
+  if (!el) return;
+  if (targetId === 'logsCard') {
+    const details = document.getElementById('logsCardDetails');
+    if (details && !details.open) {
+      details.open = true;
+    }
+  }
+  setActiveQuickNav(targetId);
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.classList.add('card-highlight');
+  setTimeout(() => el.classList.remove('card-highlight'), 2000);
+}
+
+function setThemePreference(pref, persist = true) {
+  const normalized = (pref === 'light' || pref === 'system') ? pref : 'dark';
+  document.documentElement.setAttribute('data-theme', normalized);
+  const colorMeta = document.querySelector('meta[name="color-scheme"]');
+  if (colorMeta) {
+    colorMeta.setAttribute('content', normalized === 'light' ? 'light' : (normalized === 'dark' ? 'dark' : 'dark light'));
+  }
+  document.querySelectorAll('.theme-btn').forEach(btn => {
+    const active = btn.getAttribute('data-theme-choice') === normalized;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  if (persist) {
+    try { localStorage.setItem('lazy_assistant_theme', normalized); } catch (_) {}
+  }
+}
+
+function initThemePreference() {
+  let saved = 'dark';
+  try {
+    saved = localStorage.getItem('lazy_assistant_theme') || 'dark';
+  } catch (_) {}
+  setThemePreference(saved, false);
 }
 
 async function rotateToken() {
@@ -48,7 +115,7 @@ async function applyAdapter() {
 
 async function dismissIpAlert() {
   const result = await postJsonAction('/api/web/dismiss-ip-alert', null, 'Failed to dismiss IP alert.');
-  if (result) document.getElementById('ipAlertBanner').style.display = 'none';
+  if (result) setElementVisible(document.getElementById('ipAlertBanner'), false);
 }
 
 async function revokeClient(devId, devName) {
@@ -129,9 +196,5 @@ async function toggleGuestVlcOnly() {
 
 function highlightPairingCardFromHash() {
   if (window.location.hash !== '#pairing') return;
-  const card = document.getElementById('pairingCard');
-  if (!card) return;
-  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  card.classList.add('card-highlight');
-  setTimeout(() => card.classList.remove('card-highlight'), 2400);
+  jumpToSection('pairingCard');
 }

@@ -67,6 +67,8 @@ class TrayController:
         self._stopping = False
         self._icon_image_cache = {}
         self._last_visual_state = None
+        self._update_check_lock = threading.Lock()
+        self._update_checking = False
 
     def _status_header(self, _item=None):
         net = runtime_state.get_network_snapshot()
@@ -155,9 +157,9 @@ class TrayController:
         with runtime_state._lock:
             pin = runtime_state.admin_pin or ""
         if copy_text_to_clipboard(pin):
-            self.notify("Admin PIN Copied", f"PIN {pin} copied to clipboard.")
+            self.notify("Admin PIN Copied", f"Admin PIN {pin} copied to clipboard.")
         else:
-            self.notify("Admin PIN", f"Current Admin PIN: {pin or '----'}")
+            self.notify("Admin PIN", f"Clipboard unavailable — Admin PIN: {pin or '----'}")
 
     def open_logs_folder(self, _icon=None, _item=None):
         try:
@@ -192,6 +194,57 @@ class TrayController:
 
         _dispatch_power_action("cancel", source_device_id="pc_tray")
         self.notify("Lazy Assistant", "Scheduled power timer cancelled.")
+
+    def _updates_menu_label(self, _item=None):
+        from server.updates import update_checker
+
+        st = update_checker.get_status()
+        if self._update_checking or st.get("status") == "checking":
+            return "Checking for Updates..."
+        avail = st.get("available_update") if st.get("update_available") else None
+        if avail and avail.get("version"):
+            return f"Update Ready: v{avail['version']} (Recheck)"
+        return "Check for Updates"
+
+    def _run_update_check_sync(self):
+        from server.updates import update_checker
+
+        with self._update_check_lock:
+            if self._update_checking:
+                return None
+            self._update_checking = True
+        self._refresh_visual_state()
+        try:
+            snap = update_checker.check_for_updates(force=True)
+            status = snap.get("status")
+            avail = snap.get("available_update") if snap.get("update_available") else None
+            if status == "update_available" and avail and avail.get("version"):
+                self.notify(
+                    "Update Available",
+                    f"Lazy Assistant v{avail['version']} is ready. Open Dashboard to install.",
+                )
+            elif status == "up_to_date":
+                cur = snap.get("current_version") or ""
+                self.notify("Up to Date", f"Running latest version v{cur}.")
+            elif status == "unconfigured":
+                self.notify("Updates", "Configure manifest URL and Ed25519 key in the Dashboard.")
+            elif snap.get("error"):
+                self.notify("Update Check", str(snap["error"]))
+            return snap
+        except Exception as exc:
+            logger.warning("[Tray] Update check failed: %s", exc)
+            self.notify("Update Check Failed", str(exc))
+            return None
+        finally:
+            with self._update_check_lock:
+                self._update_checking = False
+            self._refresh_visual_state()
+
+    def check_for_updates(self, _icon=None, _item=None):
+        with self._update_check_lock:
+            if self._update_checking:
+                return
+        threading.Thread(target=self._run_update_check_sync, daemon=True, name="TrayUpdateCheck").start()
 
     def toggle_autostart(self, _icon=None, _item=None):
         try:
@@ -266,6 +319,7 @@ class TrayController:
             Item("Copy Admin PIN", self.copy_admin_pin),
             Item("Open Logs Folder", self.open_logs_folder),
             Item("VLC Status", vlc_submenu),
+            Item(self._updates_menu_label, self.check_for_updates),
         ]
         if is_autostart_supported():
             items.append(
@@ -285,11 +339,15 @@ class TrayController:
 
     def _compute_visual_state(self):
         from server.system_controls import get_scheduled_power_state
+        from server.updates import update_checker
         from server.vlc import get_vlc_end_action_state
 
         power_st = get_scheduled_power_state()
         vlc_end = get_vlc_end_action_state()
         active_cnt = len(get_active_clients())
+        upd = update_checker.get_status()
+        avail = upd.get("available_update") if upd.get("update_available") else None
+        avail_ver = str((avail or {}).get("version") or "").strip()
 
         if power_st is not None:
             act = str(power_st.get("action") or "timer").capitalize()
@@ -299,7 +357,10 @@ class TrayController:
             return (245, 158, 11, 255), f"Lazy Assistant • VLC Finish {act} Armed"
         if active_cnt > 0:
             suffix = "client" if active_cnt == 1 else "clients"
-            return (16, 185, 129, 255), f"Lazy Assistant • {active_cnt} {suffix} active"
+            upd_note = f" • Update v{avail_ver} ready" if avail_ver else ""
+            return (16, 185, 129, 255), f"Lazy Assistant • {active_cnt} {suffix} active{upd_note}"
+        if avail_ver:
+            return (59, 130, 246, 255), f"Lazy Assistant • Update v{avail_ver} available"
         return None, f"Lazy Assistant Companion (Port {self.server_port})"
 
     def _get_cached_icon_image(self, badge_color):

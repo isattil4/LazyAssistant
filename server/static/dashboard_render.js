@@ -1,3 +1,13 @@
+function setElementVisible(el, visible, displayValue = '') {
+  if (!el) return;
+  el.classList.toggle('is-hidden', !visible);
+  if (visible && displayValue) {
+    el.style.display = displayValue;
+  } else if (!visible) {
+    el.style.display = '';
+  }
+}
+
 function showToast(message, isError = false) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
@@ -44,19 +54,65 @@ function renderQrCode() {
   if (!currentState) return;
   const payloadStr = currentRole === 'admin' ? currentState.admin_qr : currentState.guest_qr;
   const qrDiv = document.getElementById('qrcode');
+  if (!qrDiv) return;
   qrDiv.innerHTML = '';
   try {
     const qr = qrcode(0, 'M');
     qr.addData(payloadStr, 'Byte');
     qr.make();
     let svgTag = qr.createSvgTag({ cellSize: 8, margin: 4, scalable: true });
-    svgTag = svgTag.replace('<svg ', '<svg shape-rendering="crispEdges" ');
+    svgTag = svgTag.replace('<svg ', '<svg shape-rendering="crispEdges" role="img" aria-label="Lazy Assistant pairing QR code" ');
     qrDiv.innerHTML = svgTag;
     qrInstance = qr;
   } catch (e) {
     console.error('QR render error:', e);
     qrDiv.textContent = 'Failed to generate QR code';
   }
+}
+
+function renderQrCountdownNow() {
+  const badge = document.getElementById('qrExpiryBadge');
+  const textEl = document.getElementById('qrExpiryText');
+  if (!badge || !textEl) return;
+
+  if (!qrExpiresAtLocalMs) {
+    textEl.textContent = '--:--';
+    badge.classList.remove('is-warning', 'is-expired');
+    return;
+  }
+
+  const remainingSec = Math.max(0, Math.ceil((qrExpiresAtLocalMs - Date.now()) / 1000));
+  if (remainingSec <= 0) {
+    textEl.textContent = 'Refreshing…';
+    badge.classList.remove('is-warning');
+    badge.classList.add('is-expired');
+    if (!qrAutoRefreshTriggered && !document.hidden) {
+      qrAutoRefreshTriggered = true;
+      fetchState(true);
+    }
+    return;
+  }
+
+  textEl.textContent = formatCountdownMmSs(remainingSec);
+  badge.classList.remove('is-expired');
+  badge.classList.toggle('is-warning', remainingSec <= 60);
+}
+
+function updateQrCountdown(expiresInSec) {
+  if (qrCountdownInterval) {
+    clearInterval(qrCountdownInterval);
+    qrCountdownInterval = null;
+  }
+  if (expiresInSec === undefined || expiresInSec === null) {
+    qrExpiresAtLocalMs = 0;
+    renderQrCountdownNow();
+    return;
+  }
+  const sec = Math.max(0, Number(expiresInSec) || 0);
+  qrExpiresAtLocalMs = Date.now() + sec * 1000;
+  qrAutoRefreshTriggered = false;
+  renderQrCountdownNow();
+  qrCountdownInterval = setInterval(renderQrCountdownNow, 1000);
 }
 
 function renderVlcSection(vlc) {
@@ -69,17 +125,21 @@ function renderVlcSection(vlc) {
   const closeBtn = document.getElementById('btnCloseExtraVlc');
 
   if (!vlc.installed && !vlc.skipped) {
-    vlcBanner.style.display = 'flex';
-    vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
-    vlcSubtitle.style.color = 'var(--rose)';
+    setElementVisible(vlcBanner, true);
+    if (vlcSubtitle) {
+      vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
+      vlcSubtitle.style.color = 'var(--rose-text)';
+    }
     if (metricVlc) metricVlc.textContent = 'Not Installed';
-    if (warnBox) warnBox.style.display = 'none';
+    setElementVisible(warnBox, false);
     return;
   }
-  vlcBanner.style.display = 'none';
+  setElementVisible(vlcBanner, false);
   if (vlc.instance_warning) {
-    vlcSubtitle.textContent = vlc.instance_warning;
-    vlcSubtitle.style.color = 'var(--amber)';
+    if (vlcSubtitle) {
+      vlcSubtitle.textContent = vlc.instance_warning;
+      vlcSubtitle.style.color = 'var(--amber-text)';
+    }
     if (metricVlc) {
       metricVlc.textContent = vlc.running
         ? `${vlc.instance_count || 1} Windows :${vlc.port}`
@@ -87,26 +147,30 @@ function renderVlcSection(vlc) {
     }
     if (warnBox && warnText) {
       warnText.textContent = vlc.instance_warning;
-      warnBox.style.display = 'flex';
-      if (focusBtn) focusBtn.style.display = vlc.running ? 'inline-flex' : 'none';
-      if (closeBtn) {
-        const canCloseExtra = Boolean(vlc.running && Number(vlc.instance_count || 0) > 1 && vlc.http_owner_pid);
-        closeBtn.style.display = canCloseExtra ? 'inline-flex' : 'none';
-      }
+      setElementVisible(warnBox, true);
+      setElementVisible(focusBtn, Boolean(vlc.running));
+      const canCloseExtra = Boolean(vlc.running && Number(vlc.instance_count || 0) > 1 && vlc.http_owner_pid);
+      setElementVisible(closeBtn, canCloseExtra);
     }
   } else {
-    if (warnBox) warnBox.style.display = 'none';
+    setElementVisible(warnBox, false);
     if (vlc.running) {
-      vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${vlc.port}`;
-      vlcSubtitle.style.color = 'var(--emerald)';
+      if (vlcSubtitle) {
+        vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${vlc.port}`;
+        vlcSubtitle.style.color = 'var(--emerald-text)';
+      }
       if (metricVlc) metricVlc.textContent = `Active :${vlc.port}`;
     } else if (vlc.installed) {
-      vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${vlc.port}`;
-      vlcSubtitle.style.color = 'var(--amber)';
+      if (vlcSubtitle) {
+        vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${vlc.port}`;
+        vlcSubtitle.style.color = 'var(--amber-text)';
+      }
       if (metricVlc) metricVlc.textContent = `Idle :${vlc.port}`;
     } else {
-      vlcSubtitle.textContent = 'VLC Setup Skipped';
-      vlcSubtitle.style.color = 'var(--text-muted)';
+      if (vlcSubtitle) {
+        vlcSubtitle.textContent = 'VLC Setup Skipped';
+        vlcSubtitle.style.color = 'var(--text-muted)';
+      }
       if (metricVlc) metricVlc.textContent = 'Skipped';
     }
   }
@@ -118,7 +182,7 @@ function renderVlcEndActionBanner(endAct) {
   const textEl = document.getElementById('vlcEndActionText');
   if (!banner) return;
   if (!endAct || !endAct.armed) {
-    banner.style.display = 'none';
+    setElementVisible(banner, false);
     return;
   }
   const actionMap = { sleep: 'Sleep', shutdown: 'Shutdown', hibernate: 'Hibernate', lock: 'Lock PC' };
@@ -134,7 +198,7 @@ function renderVlcEndActionBanner(endAct) {
       ? `${modeLabel} — ${endAct.warning}`
       : `Waiting for ${modeLabel.toLowerCase()} (${endAct.grace_seconds || 30}s grace timer).`;
   }
-  banner.style.display = 'flex';
+  setElementVisible(banner, true);
 }
 
 function renderAutostartSection(autostart) {
@@ -175,6 +239,7 @@ function renderGuestPolicySection(guestVlcOnly) {
 
 function renderAdapterOptions(adapters, activeIp) {
   const select = document.getElementById('adapterSelect');
+  if (!select) return;
   const adapterList = adapters || [];
   const adapterSig = adapterList.map(a => `${a.ip}/${a.subnet_prefix || 24}`).join(',') + '|' + (activeIp || '');
   if (select.dataset.adapterSig === adapterSig) return;
@@ -250,7 +315,7 @@ function renderUpdateSection(updates) {
 
   const avail = updates.available_update;
   if (availBox && updates.update_available && avail) {
-    availBox.style.display = 'block';
+    setElementVisible(availBox, true);
     if (availTitle) availTitle.textContent = `Update v${avail.version} available (${avail.channel || 'stable'})`;
     if (notesEl) notesEl.textContent = avail.release_notes || 'Signed release ready.';
     if (shaEl) shaEl.textContent = avail.artifact_sha256 ? `SHA-256: ${avail.artifact_sha256}` : 'Manifest signature verified';
@@ -258,7 +323,7 @@ function renderUpdateSection(updates) {
       avail.platform_key === 'win-x64' && avail.artifact_url && avail.artifact_sha256
     );
     if (installBtn) {
-      installBtn.style.display = canOneClick ? 'inline-flex' : 'none';
+      setElementVisible(installBtn, canOneClick);
       const instSt = updates.install_status || 'idle';
       if (instSt === 'downloading') {
         installBtn.disabled = true;
@@ -279,22 +344,33 @@ function renderUpdateSection(updates) {
         dlLink.href = avail.artifact_url;
         dlLink.textContent = avail.platform_key === 'win-x64' ? 'Download (.exe)' : 'Download Update';
         dlLink.className = canOneClick ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
-        dlLink.style.display = 'inline-flex';
+        setElementVisible(dlLink, true);
       } else {
-        dlLink.style.display = 'none';
+        setElementVisible(dlLink, false);
       }
     }
   } else if (availBox) {
-    availBox.style.display = 'none';
+    setElementVisible(availBox, false);
   }
+}
+
+function formatRelativeSeen(tsSeconds) {
+  const ts = Number(tsSeconds || 0);
+  if (!ts || ts <= 0) return '';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diffSec < 45) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
 function renderClients(clients) {
   const tbody = document.getElementById('devicesTableBody');
+  if (!tbody) return;
   const clientList = clients || [];
   const clientsSig = clientList.length === 0
     ? 'empty'
-    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}`).join(';');
+    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}|${Math.floor((Number(c.last_seen) || 0) / 30)}`).join(';');
   if (tbody.dataset.clientsSig === clientsSig) return;
   tbody.dataset.clientsSig = clientsSig;
   tbody.innerHTML = '';
@@ -311,26 +387,37 @@ function renderClients(clients) {
 
   clientList.forEach(c => {
     const tr = document.createElement('tr');
+    const displayName = c.name || c.device_id || 'Device';
 
     const tdName = document.createElement('td');
+    tdName.setAttribute('data-label', 'Device');
     const nameWrap = document.createElement('div');
     nameWrap.className = 'device-name-wrap';
     const strong = document.createElement('strong');
-    strong.textContent = c.name || c.device_id || 'Device';
+    strong.textContent = displayName;
     const renameBtn = document.createElement('button');
     renameBtn.type = 'button';
     renameBtn.className = 'btn-ghost-xs';
     renameBtn.textContent = 'Rename';
-    renameBtn.title = 'Rename device';
-    renameBtn.addEventListener('click', () => renameClientPrompt(c.device_id, c.name || c.device_id));
+    renameBtn.title = `Rename ${displayName}`;
+    renameBtn.setAttribute('aria-label', `Rename ${displayName}`);
+    renameBtn.addEventListener('click', () => renameClientPrompt(c.device_id, displayName));
     nameWrap.append(strong, renameBtn);
     tdName.appendChild(nameWrap);
+    if (c.device_id && c.device_id !== displayName) {
+      const idSub = document.createElement('div');
+      idSub.className = 'device-submeta mono';
+      idSub.textContent = c.device_id.length > 22 ? `${c.device_id.slice(0, 19)}…` : c.device_id;
+      idSub.title = `Device ID: ${c.device_id}`;
+      tdName.appendChild(idSub);
+    }
 
     const tdRole = document.createElement('td');
+    tdRole.setAttribute('data-label', 'Role');
     const roleSelect = document.createElement('select');
     const normalizedRole = c.role === 'admin' ? 'admin' : 'guest';
     roleSelect.className = 'role-select ' + (normalizedRole === 'admin' ? 'role-admin' : 'role-guest');
-    roleSelect.setAttribute('aria-label', `Role for ${c.name || c.device_id}`);
+    roleSelect.setAttribute('aria-label', `Role for ${displayName}`);
     const optAdmin = document.createElement('option');
     optAdmin.value = 'admin';
     optAdmin.textContent = 'Admin';
@@ -343,22 +430,37 @@ function renderClients(clients) {
     tdRole.appendChild(roleSelect);
 
     const tdIp = document.createElement('td');
+    tdIp.setAttribute('data-label', 'IP Address');
     const ipSpan = document.createElement('span');
     ipSpan.className = 'mono';
     ipSpan.textContent = c.last_ip || '-';
     tdIp.appendChild(ipSpan);
 
     const tdStatus = document.createElement('td');
+    tdStatus.setAttribute('data-label', 'Status');
     const stSpan = document.createElement('span');
+    const relSeen = formatRelativeSeen(c.last_seen);
     stSpan.className = c.is_active ? 'text-success' : 'text-muted';
-    stSpan.textContent = c.is_active ? '\u25CF Active' : 'Idle';
+    stSpan.textContent = c.is_active ? '\u25CF Active' : (relSeen ? `Idle • ${relSeen}` : 'Idle');
+    const tipParts = [];
+    if (c.last_seen) tipParts.push(`Last seen: ${new Date(c.last_seen * 1000).toLocaleString()}`);
+    if (c.paired_at) tipParts.push(`Paired: ${new Date(c.paired_at * 1000).toLocaleString()}`);
+    if (tipParts.length) tdStatus.title = tipParts.join('\n');
     tdStatus.appendChild(stSpan);
+    if (c.is_active && relSeen) {
+      const subSeen = document.createElement('div');
+      subSeen.className = 'device-submeta';
+      subSeen.textContent = relSeen;
+      tdStatus.appendChild(subSeen);
+    }
 
     const tdAction = document.createElement('td');
+    tdAction.setAttribute('data-label', 'Action');
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-danger btn-sm';
     btn.textContent = 'Revoke';
+    btn.setAttribute('aria-label', `Revoke access for ${displayName}`);
     btn.addEventListener('click', () => revokeClient(c.device_id, c.name));
     tdAction.appendChild(btn);
 
@@ -367,47 +469,117 @@ function renderClients(clients) {
   });
 }
 
-function renderLogsOutput(lines) {
-  const pre = document.getElementById('serverLogsPre');
-  if (!pre) return;
-  if (!lines || lines.length === 0) {
-    pre.textContent = 'No log entries recorded yet.';
-    return;
-  }
-  pre.textContent = lines.join('\n');
-  pre.scrollTop = pre.scrollHeight;
+function getFilteredLogLines(lines) {
+  const allLines = Array.isArray(lines) ? lines : [];
+  const searchInp = document.getElementById('logsSearchInput');
+  const query = searchInp ? searchInp.value.trim().toLowerCase() : '';
+  const level = (typeof logsSeverityFilter === 'string' && logsSeverityFilter) ? logsSeverityFilter : 'all';
+
+  return allLines.filter(line => {
+    const text = String(line || '');
+    const upper = text.toUpperCase();
+    if (level === 'error') {
+      if (!upper.includes('[ERROR]') && !upper.includes('ERROR') && !upper.includes('TRACEBACK') && !upper.includes('EXCEPTION')) {
+        return false;
+      }
+    } else if (level === 'warn') {
+      if (
+        !upper.includes('[WARNING]') &&
+        !upper.includes('WARNING') &&
+        !upper.includes('[ERROR]') &&
+        !upper.includes('ERROR') &&
+        !upper.includes('TRACEBACK') &&
+        !upper.includes('EXCEPTION')
+      ) {
+        return false;
+      }
+    }
+    if (query && !text.toLowerCase().includes(query)) {
+      return false;
+    }
+    return true;
+  });
 }
 
-function renderAllowedMediaFolders(folders) {
+function renderLogsOutput(lines) {
+  const pre = document.getElementById('serverLogsPre');
+  const countEl = document.getElementById('logsMatchCount');
+  if (!pre) return;
+  const allLines = Array.isArray(lines) ? lines : [];
+  if (allLines.length === 0) {
+    pre.textContent = 'No log entries recorded yet.';
+    if (countEl) countEl.textContent = '0 log lines loaded.';
+    return;
+  }
+  const filtered = getFilteredLogLines(allLines);
+  if (countEl) {
+    countEl.textContent = filtered.length === allLines.length
+      ? `Showing all ${allLines.length} lines`
+      : `Showing ${filtered.length} of ${allLines.length} lines`;
+  }
+  if (filtered.length === 0) {
+    pre.textContent = 'No log entries match the current filter.';
+    return;
+  }
+  const wasNearBottom = (pre.scrollHeight - pre.scrollTop - pre.clientHeight) < 36;
+  pre.textContent = filtered.join('\n');
+  if (wasNearBottom || !pre.dataset.hasRendered) {
+    pre.scrollTop = pre.scrollHeight;
+    pre.dataset.hasRendered = '1';
+  }
+}
+
+function renderAllowedMediaFolders(folders, foldersStatus = null) {
   const container = document.getElementById('vlcMediaFoldersList');
   if (!container) return;
-  const folderList = folders || [];
-  const foldersSig = folderList.length === 0 ? 'empty' : folderList.join('\n');
+  const items = (Array.isArray(foldersStatus) && foldersStatus.length > 0)
+    ? foldersStatus.map(entry => ({
+        path: String((entry && entry.path) || ''),
+        exists: entry && entry.exists !== false
+      })).filter(entry => entry.path)
+    : (folders || []).map(path => ({ path: String(path || ''), exists: true })).filter(entry => entry.path);
+
+  const foldersSig = items.length === 0
+    ? 'empty'
+    : items.map(it => `${it.path}|${it.exists ? 1 : 0}`).join('\n');
   if (container.dataset.foldersSig === foldersSig) return;
   container.dataset.foldersSig = foldersSig;
   container.innerHTML = '';
-  if (folderList.length === 0) {
+  if (items.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'media-folder-empty';
     empty.textContent = 'No media folders pinned yet.';
     container.appendChild(empty);
     return;
   }
-  folderList.forEach(folderPath => {
+  items.forEach(item => {
     const row = document.createElement('div');
-    row.className = 'media-folder-row';
+    row.className = 'media-folder-row' + (item.exists ? '' : ' is-missing');
+
+    const meta = document.createElement('div');
+    meta.className = 'media-folder-meta';
 
     const label = document.createElement('span');
     label.className = 'media-folder-path';
-    label.textContent = folderPath;
+    label.textContent = item.path;
+    meta.appendChild(label);
+
+    if (!item.exists) {
+      const warnBadge = document.createElement('span');
+      warnBadge.className = 'badge badge-amber';
+      warnBadge.textContent = 'Missing on disk';
+      warnBadge.title = 'This folder was not found on disk. Reconnect the drive or remove it.';
+      meta.appendChild(warnBadge);
+    }
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-danger btn-sm';
     btn.textContent = 'Remove';
-    btn.addEventListener('click', () => removeMediaFolder(folderPath));
+    btn.setAttribute('aria-label', `Remove folder ${item.path}`);
+    btn.addEventListener('click', () => removeMediaFolder(item.path));
 
-    row.append(label, btn);
+    row.append(meta, btn);
     container.appendChild(row);
   });
 }
@@ -429,7 +601,7 @@ function renderPowerTimerBannerNow() {
   if (!banner || !titleEl || !textEl) return;
 
   if (!activePowerTimer || activePowerTimer.secondsRemaining <= 0) {
-    banner.style.display = 'none';
+    setElementVisible(banner, false);
     if (powerCountdownInterval) {
       clearInterval(powerCountdownInterval);
       powerCountdownInterval = null;
@@ -443,7 +615,7 @@ function renderPowerTimerBannerNow() {
   titleEl.textContent = `${actionLabel} Scheduled:`;
   textEl.textContent = `Executing in ${formatCountdownMmSs(activePowerTimer.secondsRemaining)} — click Cancel to abort.`;
   if (btnEl) btnEl.textContent = `Cancel ${actionLabel}`;
-  banner.style.display = 'flex';
+  setElementVisible(banner, true);
 }
 
 function updatePowerTimerBanner(sched) {

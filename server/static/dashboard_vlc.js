@@ -16,11 +16,15 @@ async function autoconfigVlc() {
     const result = await postJsonAction('/api/web/vlc/autoconfig', { port }, 'Failed to auto-configure VLC.');
     if (result) {
       const alertDiv = document.getElementById('vlcAutoconfigAlert');
-      alertDiv.style.display = 'block';
-      alertDiv.textContent = result.message || 'VLC successfully configured!';
+      if (alertDiv) {
+        alertDiv.textContent = result.message || 'VLC successfully configured!';
+        setElementVisible(alertDiv, true);
+      }
       const pwdInp = document.getElementById('vlcPasswordInput');
-      pwdInp.value = result.password;
-      pwdInp.type = 'text';
+      if (pwdInp) {
+        pwdInp.value = result.password;
+        pwdInp.type = 'text';
+      }
       secretRevealed.vlc = true;
       const revBtn = document.getElementById('btnRevealVlc');
       if (revBtn) revBtn.textContent = 'Hide';
@@ -46,7 +50,7 @@ async function saveVlcConfig() {
 async function skipVlcSetup() {
   const result = await postJsonAction('/api/web/vlc/skip', null, 'Failed to skip VLC setup.');
   if (result) {
-    document.getElementById('vlcAlertBanner').style.display = 'none';
+    setElementVisible(document.getElementById('vlcAlertBanner'), false);
     fetchState();
     showToast('VLC setup skipped.');
   }
@@ -107,6 +111,8 @@ async function pickAndAddMediaFolder() {
     } else if (result.picker_unavailable) {
       const fb = document.getElementById('vlcMediaFolderFallback');
       if (fb) fb.style.display = 'flex';
+      const inp = document.getElementById('vlcMediaFolderInput');
+      if (inp) inp.focus();
       showToast('Folder dialog unavailable; enter path below.', true);
     } else {
       showToast(result.error || 'Failed to select folder.', true);

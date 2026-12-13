@@ -63,6 +63,7 @@ from server.vlc_media import (  # noqa: F401
     browse_allowed_media,
     classify_media_kind,
     get_allowed_media_folders,
+    get_allowed_media_folders_status,
     get_recent_media,
     load_subtitle_file,
     normalize_stream_url,

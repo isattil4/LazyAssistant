@@ -80,6 +80,12 @@ def get_allowed_media_folders():
     return folders
 
 
+def get_allowed_media_folders_status():
+    st = load_settings()
+    folders, _ = _normalize_unique_folder_paths(st.get("vlc_media_folders"), existing_only=False)
+    return [{"path": p, "exists": os.path.isdir(p)} for p in folders]
+
+
 def add_allowed_media_folder(raw_path):
     candidate = str(raw_path or "").strip().strip('"').strip("'")
     if not candidate:

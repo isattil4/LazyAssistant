@@ -1,5 +1,6 @@
 # Localhost-only web management dashboard HTML, SSE stream, state polling, security, and client routes.
 import json
+import os
 import queue
 import secrets
 import sys
@@ -42,6 +43,7 @@ from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_da
 from server.network import detect_adapters, get_cert_sha256_fingerprint
 from server.routes_web_system import register_web_system_routes
 from server.routes_web_vlc import register_web_vlc_routes
+from server.runtime_state import QR_MAX_AGE_SECONDS
 from server.system_controls import get_scheduled_power_state
 from server.tray import stop_active_tray
 from server.updates import update_checker
@@ -50,6 +52,7 @@ from server.vlc import (
     check_vlc_http_running,
     check_vlc_installed,
     get_allowed_media_folders,
+    get_allowed_media_folders_status,
     get_vlc_end_action_state,
     get_vlc_instance_info,
     pick_media_folder_dialog,  # noqa: F401
@@ -287,6 +290,12 @@ def register_web_routes(app):
             ts_now=ts_now,
         )
 
+        qr_ttl_seconds = int(QR_MAX_AGE_SECONDS)
+        qr_expires_at = ts_now + int(QR_MAX_AGE_SECONDS * 1000)
+        qr_expires_in_sec = max(0, int((qr_expires_at - int(time.time() * 1000)) // 1000))
+        resolved_log_file = _resolve_web_dep("LOG_FILE", LOG_FILE)
+        log_dir = os.path.dirname(os.path.abspath(resolved_log_file)) if resolved_log_file else ""
+
         resp = jsonify(
             {
                 "server_id": server_id,
@@ -317,12 +326,18 @@ def register_web_routes(app):
                 "guest_vlc_only": is_guest_vlc_only(),
                 "admin_qr": admin_qr,
                 "guest_qr": guest_qr,
+                "qr_issued_at": ts_now,
+                "qr_expires_at": qr_expires_at,
+                "qr_ttl_seconds": qr_ttl_seconds,
+                "qr_expires_in_sec": qr_expires_in_sec,
                 "clients": _serialize_clients(cdata.get("devices", {})),
                 "active_clients_count": len(get_active_clients()),
                 "autostart": get_autostart_status(),
                 "scheduled_power": get_scheduled_power_state(),
                 "vlc_end_action": get_vlc_end_action_state(),
                 "vlc_media_folders": get_allowed_media_folders(),
+                "vlc_media_folders_status": get_allowed_media_folders_status(),
+                "log_dir": log_dir,
                 "updates": update_checker.get_status(),
                 "csrf_token": runtime_state.dashboard_csrf_token,
             }

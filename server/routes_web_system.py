@@ -6,6 +6,7 @@ from flask import Response, jsonify, request
 from server.autostart import set_autostart_enabled
 from server.config import LOG_FILE
 from server.system_controls import _dispatch_power_action, get_scheduled_power_state
+from server.tray_utils import open_folder_in_file_manager
 from server.updates import update_checker
 
 
@@ -60,9 +61,22 @@ def register_web_system_routes(app, resolve_dep, schedule_shutdown_fn, read_logs
                 "lines": lines,
                 "total_returned": len(lines),
                 "log_file": os.path.basename(log_file) if log_file else "",
-                "log_dir": os.path.dirname(log_file) if log_file else "",
+                "log_dir": os.path.dirname(os.path.abspath(log_file)) if log_file else "",
             }
         )
+
+    @app.route("/api/web/logs/open-folder", methods=["POST"])
+    def api_web_logs_open_folder():
+        log_file = resolve_dep("LOG_FILE", LOG_FILE)
+        if not log_file:
+            return jsonify({"error": "Log directory path is unavailable."}), 400
+        log_dir = os.path.dirname(os.path.abspath(log_file))
+        try:
+            open_fn = resolve_dep("open_folder_in_file_manager", open_folder_in_file_manager)
+            open_fn(log_dir)
+            return jsonify({"status": "ok", "log_dir": log_dir})
+        except Exception as exc:
+            return jsonify({"error": f"Could not open logs folder: {exc}"}), 500
 
     @app.route("/api/web/updates/check", methods=["POST"])
     def api_web_updates_check():
