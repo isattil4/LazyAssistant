@@ -35,6 +35,10 @@
         <button type="button" class="theme-btn" data-theme-choice="light" onclick="setThemePreference('light')" aria-pressed="false">Light</button>
         <button type="button" class="theme-btn" data-theme-choice="system" onclick="setThemePreference('system')" aria-pressed="false">Auto</button>
       </div>
+      <button type="button" class="btn btn-danger btn-sm" id="btnShutdownServer" onclick="shutdownServer()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        Shut Down
+      </button>
     </div>
   </header>
 
@@ -563,17 +567,6 @@
       </div>
     </div>
   </div>
-
-  <footer class="power-footer" id="serverPowerFooter">
-    <div class="power-footer-info">
-      <div class="power-footer-title">Server Session Control</div>
-      <div class="power-footer-sub">Safely stop the PC companion server and disconnect paired mobile devices.</div>
-    </div>
-    <button type="button" class="btn btn-danger btn-sm" id="btnShutdownServer" onclick="shutdownServer()">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-      Shut Down Server
-    </button>
-  </footer>
 </div>
 
 <div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalMessage">

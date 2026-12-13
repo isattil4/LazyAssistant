@@ -5198,7 +5198,6 @@ class ServerIntegrationTests(unittest.TestCase):
             'id="logsAutoRefreshToggle"',
             'id="btnOpenLogsFolder"',
             'id="themeSwitcher"',
-            'id="serverPowerFooter"',
             'id="btnShutdownServer"',
             'role="tablist"',
             'role="tab"',
@@ -5207,7 +5206,8 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertIn(expected, html_txt)
 
         header_segment = html_txt.split("</header>", 1)[0]
-        self.assertNotIn("shutdownServer()", header_segment)
+        self.assertIn("shutdownServer()", header_segment)
+        self.assertNotIn('id="serverPowerFooter"', html_txt)
         vlc_banner_segment = html_txt.split('id="vlcAlertBanner"', 1)[1].split('<div class="grid">', 1)[0]
         self.assertNotIn("shutdownServer()", vlc_banner_segment)
 
