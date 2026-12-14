@@ -830,6 +830,10 @@
     <string name="vlc_next_episode_play_cta">Play Next Episode</string>
     <string name="vlc_next_episode_chip">Next Episode</string>
     <string name="vlc_next_episode_browser_title">Next Episode</string>
+    <string name="vlc_next_episode_dismiss_cd">Minimize next episode prompt</string>
+    <string name="vlc_next_episode_pill_expand_cd">Expand next episode prompt for %1$s</string>
+    <string name="vlc_next_episode_pill_short">Up Next</string>
+    <string name="vlc_next_episode_pill_labeled">Up Next • %1$s</string>
 
     <!-- VLC UX Polish: Timeline Preview, Collapsible Tuning, Mini-Player & Browser Filters -->
     <string name="vlc_timeline_seeking_to">Seeking to %1$s</string>

@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,21 +19,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,7 +51,9 @@ import satti.ibraheem.R
 import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcResumeState
 import satti.ibraheem.model.VlcTrackInfo
+import satti.ibraheem.ui.components.horizontalSwipePagerGuard
 import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -150,7 +163,8 @@ fun VlcResumeBanner(
 @Composable
 fun VlcNextEpisodeBanner(
     nextEpisode: VlcNextEpisodeInfo,
-    onPlayNextEpisode: (String) -> Unit
+    onPlayNextEpisode: (String) -> Unit,
+    onDismiss: (() -> Unit)? = null
 ) {
     val badgeTitle = stringResource(
         if (nextEpisode.isFinished) R.string.vlc_next_episode_finished else R.string.vlc_next_episode_up_next
@@ -228,6 +242,21 @@ fun VlcNextEpisodeBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (onDismiss != null) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("vlc_next_episode_dismiss_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.vlc_next_episode_dismiss_cd),
+                            tint = TextSecondaryDark,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
             FilledTonalButton(
@@ -254,5 +283,83 @@ fun VlcNextEpisodeBanner(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun VlcNextEpisodeCollapsedPill(
+    nextEpisode: VlcNextEpisodeInfo,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = if (nextEpisode.episodeLabel.isNotBlank()) {
+        stringResource(R.string.vlc_next_episode_pill_labeled, nextEpisode.episodeLabel)
+    } else {
+        stringResource(R.string.vlc_next_episode_pill_short)
+    }
+    val pillDescription = stringResource(R.string.vlc_next_episode_pill_expand_cd, nextEpisode.name)
+
+    Surface(
+        onClick = onExpand,
+        shape = RoundedCornerShape(50),
+        color = PulseCardBgElevated,
+        border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.55f)),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = pillDescription }
+            .testTag("vlc_next_episode_collapsed_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.SkipNext,
+                contentDescription = null,
+                tint = PulseCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = PulseCyan,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowUp,
+                contentDescription = null,
+                tint = TextSecondaryDark,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SwipeDismissPromptContainer(
+    dismissKey: Any,
+    onDismissed: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    key(dismissKey) {
+        val dismissState = rememberSwipeToDismissBoxState()
+        LaunchedEffect(dismissState.currentValue) {
+            if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                onDismissed()
+            }
+        }
+        SwipeToDismissBox(
+            state = dismissState,
+            backgroundContent = {},
+            modifier = modifier.horizontalSwipePagerGuard(),
+            content = { content() }
+        )
     }
 }

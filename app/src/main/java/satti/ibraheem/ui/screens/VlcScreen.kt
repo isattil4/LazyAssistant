@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +87,8 @@ fun VlcScreen(
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
     var pendingConflictEndAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
     var pendingConflictEndMode by rememberSaveable { mutableStateOf<VlcEndActionMode?>(null) }
+    var collapsedNextEpisodePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var hiddenNextEpisodePath by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isAdmin) {
         if (!isAdmin) {
@@ -151,11 +155,25 @@ fun VlcScreen(
         val resumeState = staticVlc.resumeState
         val highlightNextEpisode = resumeState == null && vlc.shouldHighlightNextEpisodeBanner
         val nextEpisode = vlc.nextEpisode
-        val showFloatingBottomPrompt = resumeState != null || (highlightNextEpisode && nextEpisode != null)
+        val isNextEpisodeHidden = nextEpisode != null && hiddenNextEpisodePath == nextEpisode.path
+        val isNextEpisodeCollapsed = nextEpisode != null && collapsedNextEpisodePath == nextEpisode.path
+        val showFloatingResume = resumeState != null
+        val showFloatingNextExpanded = !showFloatingResume &&
+            highlightNextEpisode &&
+            nextEpisode != null &&
+            !isNextEpisodeHidden &&
+            !isNextEpisodeCollapsed
+        val showFloatingNextPill = !showFloatingResume &&
+            highlightNextEpisode &&
+            nextEpisode != null &&
+            !isNextEpisodeHidden &&
+            isNextEpisodeCollapsed
+        val showFloatingBottomPrompt = showFloatingResume || showFloatingNextExpanded
         val floatingBottomListPadding by animateDpAsState(
             targetValue = when {
-                resumeState != null -> 108.dp
-                highlightNextEpisode && nextEpisode != null -> 152.dp
+                showFloatingResume -> 108.dp
+                showFloatingNextExpanded -> 152.dp
+                showFloatingNextPill -> 72.dp
                 else -> 12.dp
             },
             label = "vlc_floating_bottom_padding"
@@ -404,23 +422,66 @@ fun VlcScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .testTag("vlc_floating_bottom_prompt")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = PulseCardBgElevated,
-                    shadowElevation = 12.dp
-                ) {
-                    if (resumeState != null) {
-                        VlcResumeBanner(
-                            resumeState = resumeState,
-                            audioTracks = staticVlc.audioTracks,
-                            subtitleTracks = staticVlc.subtitleTracks,
-                            onResume = actions.onResumePlayback,
-                            onDismiss = actions.onDismissResumePrompt
-                        )
-                    } else if (highlightNextEpisode && nextEpisode != null) {
-                        VlcNextEpisodeBanner(
+                if (resumeState != null) {
+                    SwipeDismissPromptContainer(
+                        dismissKey = "resume:${resumeState.filename}:${resumeState.timeSeconds}",
+                        onDismissed = actions.onDismissResumePrompt
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = PulseCardBgElevated,
+                            shadowElevation = 12.dp
+                        ) {
+                            VlcResumeBanner(
+                                resumeState = resumeState,
+                                audioTracks = staticVlc.audioTracks,
+                                subtitleTracks = staticVlc.subtitleTracks,
+                                onResume = actions.onResumePlayback,
+                                onDismiss = actions.onDismissResumePrompt
+                            )
+                        }
+                    }
+                } else if (showFloatingNextExpanded && nextEpisode != null) {
+                    SwipeDismissPromptContainer(
+                        dismissKey = "next:${nextEpisode.path}",
+                        onDismissed = { collapsedNextEpisodePath = nextEpisode.path }
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = PulseCardBgElevated,
+                            shadowElevation = 12.dp
+                        ) {
+                            VlcNextEpisodeBanner(
+                                nextEpisode = nextEpisode,
+                                onPlayNextEpisode = { path ->
+                                    collapsedNextEpisodePath = null
+                                    hiddenNextEpisodePath = null
+                                    actions.onPlayNextEpisode(path)
+                                },
+                                onDismiss = { collapsedNextEpisodePath = nextEpisode.path }
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showFloatingNextPill,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.88f, animationSpec = tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("vlc_next_episode_pill_host")
+            ) {
+                if (nextEpisode != null) {
+                    SwipeDismissPromptContainer(
+                        dismissKey = "next-pill:${nextEpisode.path}",
+                        onDismissed = { hiddenNextEpisodePath = nextEpisode.path }
+                    ) {
+                        VlcNextEpisodeCollapsedPill(
                             nextEpisode = nextEpisode,
-                            onPlayNextEpisode = actions.onPlayNextEpisode
+                            onExpand = { collapsedNextEpisodePath = null }
                         )
                     }
                 }

@@ -36,3 +36,26 @@ fun Modifier.horizontalScrollWithPagerGuard(scrollState: ScrollState): Modifier 
         .nestedScroll(connection)
         .horizontalScroll(scrollState)
 }
+
+/**
+ * Consumes leftover horizontal scroll/fling deltas for swipeable overlays (such as
+ * SwipeToDismissBox) inside a parent HorizontalPager so swipes don't accidentally change tabs.
+ */
+@Composable
+fun Modifier.horizontalSwipePagerGuard(): Modifier {
+    val connection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = Offset(available.x, 0f)
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity
+            ): Velocity = Velocity(available.x, 0f)
+        }
+    }
+    return this.nestedScroll(connection)
+}
