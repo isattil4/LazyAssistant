@@ -31,6 +31,11 @@ from server.network_adapters import (  # noqa: F401
     detect_adapters,
     select_network_adapter,
 )
+from server.network_diagnostics import (  # noqa: F401
+    get_cached_network_check,
+    reset_network_diagnostics_cache_for_tests,
+    run_network_reachability_check,
+)
 from server.tls_cert import (  # noqa: F401
     TlsCertManager,
     ensure_self_signed_cert,

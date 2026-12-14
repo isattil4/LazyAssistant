@@ -1,17 +1,20 @@
-# Web dashboard system management routes (autostart, power timer cancel, diagnostics logs, updates, shutdown).
+# Web dashboard system management routes (autostart, power timer cancel, logs, updates, diagnostics, config backup, shutdown).
+import json
 import os
 
 from flask import Response, jsonify, request
 
 from server.autostart import set_autostart_enabled
-from server.config import LOG_FILE
+from server.config import LOG_FILE, notify_web_subscribers, runtime_state
+from server.config_backup import export_server_config, import_server_config
+from server.network import detect_adapters, run_network_reachability_check
 from server.system_controls import _dispatch_power_action, get_scheduled_power_state
 from server.tray_utils import open_folder_in_file_manager
 from server.updates import update_checker
 
 
 def register_web_system_routes(app, resolve_dep, schedule_shutdown_fn, read_logs_fn):
-    """Register autostart, power timer cancel, logs, updates, and shutdown routes."""
+    """Register autostart, power timer cancel, logs, updates, diagnostics, backup, and shutdown routes."""
 
     @app.route("/api/web/autostart", methods=["POST"])
     def api_web_autostart():
@@ -35,6 +38,56 @@ def register_web_system_routes(app, resolve_dep, schedule_shutdown_fn, read_logs
                 "state_version": res.get("state_version"),
             }
         )
+
+    @app.route("/api/web/network/check", methods=["GET", "POST"])
+    def api_web_network_check():
+        force = request.method == "POST" or request.args.get("force") == "1"
+        adapters = resolve_dep("detect_adapters", detect_adapters)(force=force)
+        net = runtime_state.get_network_snapshot()
+        active_ip = net.get("active_ip") or (adapters[0]["ip"] if adapters else "")
+        with runtime_state._lock:
+            server_port = runtime_state.port
+            vlc_port = runtime_state.vlc_port
+        result = run_network_reachability_check(
+            port=server_port,
+            active_ip=active_ip,
+            adapters=adapters,
+            vlc_port=vlc_port,
+            force=force,
+        )
+        if request.method == "POST":
+            notify_web_subscribers("network_check", {"overall": result.get("overall")})
+        return jsonify({"status": "ok", "network_check": result})
+
+    @app.route("/api/web/config/export", methods=["GET"])
+    def api_web_config_export():
+        include_secrets = request.args.get("include_secrets") in ("1", "true", "yes")
+        payload = export_server_config(include_secrets=include_secrets)
+        if request.args.get("download") == "1":
+            body = json.dumps(payload, indent=2)
+            return Response(
+                body,
+                status=200,
+                mimetype="application/json; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="lazy_assistant_config.json"',
+                    "Cache-Control": "no-store",
+                },
+            )
+        resp = jsonify(payload)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.route("/api/web/config/import", methods=["POST"])
+    def api_web_config_import():
+        data = request.get_json(silent=True)
+        if data is None:
+            return jsonify({"error": "Expected valid JSON configuration payload."}), 400
+        try:
+            res = import_server_config(data)
+            return jsonify(res), 200
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
 
     @app.route("/api/web/logs", methods=["GET"])
     def api_web_logs():

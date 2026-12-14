@@ -162,6 +162,110 @@ internal class VlcMediaSessionActions(
         }
     }
 
+    fun queueFolder(
+        folderPath: String,
+        mediaKind: String = "all",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanedPath = folderPath.trim()
+        if (cleanedPath.isBlank()) {
+            notifyResult(onResult, false, "Select a folder to queue.")
+            return
+        }
+        if (host.isSimulatedMode) {
+            simulationController.queueFolder(cleanedPath, mediaKind, onResult)
+            return
+        }
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.mediaRepo.queueFolderMedia(profile, cleanedPath, mediaKind, devId, devName)
+                .onSuccess { queuedCount ->
+                    host.fetchPlaylist()
+                    onResult?.invoke(true, "Queued $queuedCount item(s) to VLC")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to queue folder in VLC"
+                    host.emitCommandError(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
+    }
+
+    fun clearResumeMarker(
+        target: String = "",
+        filename: String = "",
+        title: String = "",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanTarget = target.trim()
+        val cleanFilename = filename.trim()
+        val cleanTitle = title.trim()
+        if (cleanTarget.isBlank() && cleanFilename.isBlank() && cleanTitle.isBlank()) {
+            notifyResult(onResult, false, "No media entry selected.")
+            return
+        }
+        if (host.isSimulatedMode) {
+            simulationController.clearResumeMarker(cleanTarget, cleanFilename, cleanTitle, onResult)
+            return
+        }
+
+        fun matchesMedia(candidatePath: String, candidateName: String): Boolean {
+            val baseName = VlcStatus.filenameFromPath(candidatePath, candidateName)
+            val targetName = VlcStatus.filenameFromPath(cleanTarget, cleanFilename)
+            return (cleanTarget.isNotBlank() && candidatePath.equals(cleanTarget, ignoreCase = true)) ||
+                (cleanFilename.isNotBlank() && (candidateName.equals(cleanFilename, ignoreCase = true) || baseName.equals(cleanFilename, ignoreCase = true))) ||
+                (targetName.isNotBlank() && baseName.equals(targetName, ignoreCase = true)) ||
+                (cleanTitle.isNotBlank() && candidateName.equals(cleanTitle, ignoreCase = true))
+        }
+
+        host.mediaBrowseResult.update { browse ->
+            browse.copy(
+                entries = browse.entries.map { entry ->
+                    if (!entry.isDirectory && matchesMedia(entry.path, entry.name)) {
+                        entry.copy(resumeTimeSeconds = 0L)
+                    } else {
+                        entry
+                    }
+                },
+                recent = browse.recent.map { item ->
+                    if (matchesMedia(item.target, item.name)) {
+                        item.copy(resumeTimeSeconds = 0L)
+                    } else {
+                        item
+                    }
+                }
+            )
+        }
+        val curr = host.currentStatus
+        val rs = curr.resumeState
+        if (rs != null && (matchesMedia(curr.filename, curr.title) || matchesMedia(rs.filename, rs.title))) {
+            host.mutateStatus { it.copy(resumeState = null) }
+        }
+
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.mediaRepo.clearResumeMarker(
+                profile = profile,
+                target = cleanTarget.takeIf { it.isNotBlank() },
+                filename = cleanFilename.takeIf { it.isNotBlank() },
+                title = cleanTitle.takeIf { it.isNotBlank() },
+                deviceId = devId,
+                deviceName = devName
+            )
+                .onSuccess {
+                    val activeFolder = host.mediaBrowseResult.value.currentFolder
+                    if (!activeFolder.isNullOrBlank()) {
+                        host.mediaRepo.browseMedia(profile, activeFolder, devId, devName)
+                            .onSuccess(::applyBrowseResult)
+                    }
+                    onResult?.invoke(true, "Cleared resume point")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to clear resume point"
+                    host.emitCommandError(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
+    }
+
     fun loadSubtitle(
         path: String,
         onResult: ((Boolean, String) -> Unit)? = null

@@ -69,6 +69,8 @@ fun VlcMediaBrowserSheet(
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
     onOpenStreamUrl: (String, Boolean) -> Unit,
+    onQueueFolder: (String, String) -> Unit = { _, _ -> },
+    onClearResume: (String, String, String) -> Unit = { _, _, _ -> },
     onLoadSubtitlePath: (String) -> Unit = {},
     onPlayNextEpisode: (String) -> Unit = {},
     onRemoveRecent: (String, String) -> Unit = { _, _ -> },
@@ -200,6 +202,8 @@ fun VlcMediaBrowserSheet(
                         onOpenMediaPath(path, enqueue)
                         if (!enqueue) onDismiss()
                     },
+                    onQueueFolder = onQueueFolder,
+                    onClearResume = onClearResume,
                     onLoadSubtitlePath = onLoadSubtitlePath,
                     onPlayNextEpisode = { path ->
                         onPlayNextEpisode(path)
@@ -218,6 +222,7 @@ fun VlcMediaBrowserSheet(
                         }
                         if (!enqueue) onDismiss()
                     },
+                    onClearResume = onClearResume,
                     onRemoveRecent = onRemoveRecent,
                     onClearRecent = onClearRecent
                 )

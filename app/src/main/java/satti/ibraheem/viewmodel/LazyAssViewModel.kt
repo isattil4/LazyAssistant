@@ -390,6 +390,8 @@ class LazyAssViewModel(
     fun removeVlcRecentMedia(target: String, mediaType: String) = vlcControlCoordinator.removeRecentMedia(target, mediaType)
     fun clearVlcRecentMedia() = vlcControlCoordinator.clearRecentMedia()
     fun openVlcMediaPath(path: String, enqueue: Boolean = false) = vlcControlCoordinator.openMediaPath(path, enqueue)
+    fun queueVlcFolder(folderPath: String, mediaKind: String = "all") = vlcControlCoordinator.queueFolder(folderPath, mediaKind)
+    fun clearVlcResumeMarker(target: String, filename: String, title: String) = vlcControlCoordinator.clearResumeMarker(target, filename, title)
     fun loadVlcSubtitlePath(path: String) = vlcControlCoordinator.loadSubtitlePath(path)
     fun openVlcStreamUrl(url: String, enqueue: Boolean = false) = vlcControlCoordinator.openStreamUrl(url, enqueue)
     fun resumeVlcPlayback() = vlcControlCoordinator.resumePlayback()

@@ -45,6 +45,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -230,7 +231,7 @@ internal fun SettingsFineTuneStepperRow(
 
 @Composable
 internal fun settingsSwitchColors() = SwitchDefaults.colors(
-    checkedThumbColor = Color.White,
+    checkedThumbColor = PulseOnCyan,
     checkedTrackColor = PulseCyan,
     uncheckedThumbColor = TextMutedDark,
     uncheckedTrackColor = PulseCardBg

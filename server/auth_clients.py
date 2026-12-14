@@ -7,6 +7,7 @@ from server.config import (
     CLIENT_ACTIVE_TTL_SECONDS,
     broadcast_system_event,
     get_clients_snapshot,
+    load_settings,
     logger,
     notify_web_subscribers,
     runtime_state,
@@ -28,6 +29,15 @@ def _serialize_clients(devices_dict):
         is_active = runtime_state.is_client_active(did) or (
             effective_last_seen > 0 and (now - effective_last_seen) < CLIENT_ACTIVE_TTL_SECONDS
         )
+        live_action, live_action_at = runtime_state.get_client_last_action(did)
+        stored_action = str(dinfo.get("last_action") or "")
+        stored_action_at = float(dinfo.get("last_action_at") or 0.0)
+        if live_action and live_action_at >= stored_action_at:
+            eff_action = live_action
+            eff_action_at = live_action_at
+        else:
+            eff_action = stored_action
+            eff_action_at = stored_action_at
         result.append(
             {
                 "device_id": did,
@@ -38,6 +48,8 @@ def _serialize_clients(devices_dict):
                 "last_seen": effective_last_seen,
                 "last_ip": dinfo.get("last_ip", ""),
                 "is_active": is_active,
+                "last_action": eff_action,
+                "last_action_at": eff_action_at,
             }
         )
     return result
@@ -219,6 +231,113 @@ def revoke_client_by_id(target_id, source_device_id=None):
     return None
 
 
+def get_guest_auto_expire_days():
+    try:
+        days = int(load_settings().get("guest_auto_expire_days", 0) or 0)
+    except Exception:
+        days = 0
+    return days if days in (7, 30) else 0
+
+
+def revoke_all_guest_clients(source_device_id="web_dashboard"):
+    """Revoke every non-admin paired client atomically while preserving admin devices."""
+    now = time.time()
+
+    def _revoke_guests_mutator(cdata):
+        devices = cdata.setdefault("devices", {})
+        revoked_devices = cdata.setdefault("revoked_devices", {})
+        revoked_list = []
+        for did in list(devices.keys()):
+            dinfo = devices.get(did) or {}
+            if str(dinfo.get("role", "guest")).lower() != "admin":
+                removed = devices.pop(did)
+                revoked_devices[did] = now
+                revoked_list.append((did, removed.get("name", did)))
+        return revoked_list
+
+    revoked_items = update_clients_data(_revoke_guests_mutator) or []
+    if not revoked_items:
+        return {"revoked_count": 0, "revoked_ids": []}
+
+    revoked_ids = []
+    for did, dname in revoked_items:
+        revoked_ids.append(did)
+        runtime_state.pop_active_client(did)
+        runtime_state.bump_device_generation(did)
+        broadcast_system_event(
+            "client_revoked",
+            {"device_id": did, "name": dname},
+            source_device_id=source_device_id,
+        )
+    vlc_event_broker.wake_all_subscribers()
+    notify_web_subscribers("client_revoked", {"revoked_ids": revoked_ids, "bulk": True})
+    logger.info("[Pairing] Revoked all guest devices (%d removed).", len(revoked_ids))
+    return {"revoked_count": len(revoked_ids), "revoked_ids": revoked_ids}
+
+
+def prune_expired_guest_clients(now_ts=None):
+    """Expire idle non-admin guest clients older than configured guest_auto_expire_days."""
+    expire_days = get_guest_auto_expire_days()
+    if expire_days <= 0:
+        return []
+    now = time.time() if now_ts is None else float(now_ts)
+    cutoff_sec = expire_days * 86400.0
+    snap_devices = get_clients_snapshot().get("devices", {})
+    expired_candidates = []
+    for did, dinfo in snap_devices.items():
+        if str(dinfo.get("role", "guest")).lower() == "admin":
+            continue
+        if runtime_state.is_client_active(did):
+            continue
+        effective_last_seen = max(
+            float(dinfo.get("last_seen", 0) or 0),
+            float(runtime_state.get_client_last_seen(did) or 0),
+        )
+        if effective_last_seen > 0 and (now - effective_last_seen) >= cutoff_sec:
+            expired_candidates.append(did)
+    if not expired_candidates:
+        return []
+
+    candidate_set = set(expired_candidates)
+
+    def _prune_mutator(cdata):
+        devices = cdata.setdefault("devices", {})
+        revoked_devices = cdata.setdefault("revoked_devices", {})
+        pruned = []
+        for did in list(devices.keys()):
+            if did not in candidate_set:
+                continue
+            dinfo = devices.get(did) or {}
+            if str(dinfo.get("role", "guest")).lower() == "admin":
+                continue
+            if runtime_state.is_client_active(did):
+                continue
+            effective_seen = max(
+                float(dinfo.get("last_seen", 0) or 0),
+                float(runtime_state.get_client_last_seen(did) or 0),
+            )
+            if effective_seen > 0 and (now - effective_seen) >= cutoff_sec:
+                removed = devices.pop(did)
+                revoked_devices[did] = now
+                pruned.append((did, removed.get("name", did)))
+        return pruned
+
+    pruned_items = update_clients_data(_prune_mutator) or []
+    for did, dname in pruned_items:
+        runtime_state.pop_active_client(did)
+        runtime_state.bump_device_generation(did)
+        broadcast_system_event(
+            "client_revoked",
+            {"device_id": did, "name": dname, "reason": "guest_expired"},
+            source_device_id="web_dashboard",
+        )
+    if pruned_items:
+        vlc_event_broker.wake_all_subscribers()
+        notify_web_subscribers("client_revoked", {"pruned_count": len(pruned_items)})
+        logger.info("[Pairing] Auto-expired %d idle guest device(s) (>%dd).", len(pruned_items), expire_days)
+    return [did for did, _ in pruned_items]
+
+
 def _resolve_device_token_and_id(raw_device_id, token, known_devices, revoked_devices):
     is_valid_device_token = False
     matched_did = None
@@ -289,14 +408,25 @@ def schedule_persist_client_seen(
     auto_register_alias,
     matched_alias_info,
 ):
-    """Persist client last_seen/IP/name changes when due (synchronously on alias registration, async otherwise)."""
+    """Persist client last_seen/IP/name and latest recorded action when due."""
     now = time.time()
+    live_action, live_action_at = runtime_state.get_client_last_action(device_id)
     need_persist = auto_register_alias
     if not need_persist and known_entry is not None:
         prev_seen = float(known_entry.get("last_seen", 0) or 0)
         has_custom = bool(known_entry.get("custom_name"))
         new_name = (known_entry.get("name", "") if has_custom else raw_device_name) or known_entry.get("name", "") or device_name
-        if (now - prev_seen) >= 20.0 or known_entry.get("last_ip", "") != remote_ip or new_name != known_entry.get("name", ""):
+        has_new_action = bool(
+            live_action
+            and live_action_at > float(known_entry.get("last_action_at", 0) or 0) + 1.0
+            and (live_action != known_entry.get("last_action") or (now - prev_seen) >= 20.0)
+        )
+        if (
+            (now - prev_seen) >= 20.0
+            or known_entry.get("last_ip", "") != remote_ip
+            or new_name != known_entry.get("name", "")
+            or has_new_action
+        ):
             need_persist = True
 
     if not need_persist:
@@ -307,6 +437,9 @@ def schedule_persist_client_seen(
         known_entry["last_ip"] = remote_ip
         if raw_device_name and not known_entry.get("custom_name"):
             known_entry["name"] = raw_device_name
+        if live_action and live_action_at >= float(known_entry.get("last_action_at", 0) or 0):
+            known_entry["last_action"] = live_action
+            known_entry["last_action_at"] = live_action_at
 
     def _persist_client_seen(live_cdata):
         live_devices = live_cdata.setdefault("devices", {})
@@ -324,6 +457,10 @@ def schedule_persist_client_seen(
                 new_name = raw_device_name or target.get("name", "") or device_name
                 if new_name:
                     target["name"] = new_name
+            cur_action, cur_action_at = runtime_state.get_client_last_action(device_id)
+            if cur_action and cur_action_at >= float(target.get("last_action_at", 0) or 0):
+                target["last_action"] = cur_action
+                target["last_action_at"] = cur_action_at
             return True
         return False
 

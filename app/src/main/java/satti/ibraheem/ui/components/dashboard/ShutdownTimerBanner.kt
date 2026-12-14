@@ -92,7 +92,7 @@ fun ShutdownTimerBanner(
                     Icon(
                         imageVector = actionIcon,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onError,
                         modifier = Modifier.size(20.dp)
                     )
                 }

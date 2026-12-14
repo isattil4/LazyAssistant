@@ -222,9 +222,10 @@ function renderAutostartSection(autostart) {
     : 'Start Lazy Assistant automatically when you sign in.');
 }
 
-function renderGuestPolicySection(guestVlcOnly) {
+function renderGuestPolicySection(guestVlcOnly, guestAutoExpireDays = 0) {
   const btn = document.getElementById('btnToggleGuestPolicy');
   const sub = document.getElementById('guestPolicySubtitle');
+  const expSel = document.getElementById('guestExpireSelect');
   const restricted = Boolean(guestVlcOnly);
   if (btn) {
     btn.textContent = restricted ? 'Restricted (VLC Only)' : 'Off (Full Media & Audio)';
@@ -234,6 +235,10 @@ function renderGuestPolicySection(guestVlcOnly) {
     sub.textContent = restricted
       ? 'Guest devices are strictly limited to VLC playback controls.'
       : 'Guests can adjust PC volume, brightness, media keys & VLC.';
+  }
+  if (expSel && document.activeElement !== expSel) {
+    const normalizedDays = [0, 7, 30].includes(Number(guestAutoExpireDays)) ? String(Number(guestAutoExpireDays)) : '0';
+    expSel.value = normalizedDays;
   }
 }
 
@@ -366,11 +371,17 @@ function formatRelativeSeen(tsSeconds) {
 
 function renderClients(clients) {
   const tbody = document.getElementById('devicesTableBody');
-  if (!tbody) return;
+  const revokeGuestsBtn = document.getElementById('btnRevokeAllGuests');
   const clientList = clients || [];
+  const guestCount = clientList.filter(c => c && c.role !== 'admin').length;
+  if (revokeGuestsBtn) {
+    revokeGuestsBtn.textContent = guestCount > 0 ? `Revoke All Guests (${guestCount})` : 'Revoke All Guests';
+    setElementVisible(revokeGuestsBtn, guestCount > 0);
+  }
+  if (!tbody) return;
   const clientsSig = clientList.length === 0
     ? 'empty'
-    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}|${Math.floor((Number(c.last_seen) || 0) / 30)}`).join(';');
+    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}|${Math.floor((Number(c.last_seen) || 0) / 30)}|${c.last_action || ''}|${Math.floor((Number(c.last_action_at) || 0) / 15)}`).join(';');
   if (tbody.dataset.clientsSig === clientsSig) return;
   tbody.dataset.clientsSig = clientsSig;
   tbody.innerHTML = '';
@@ -445,6 +456,10 @@ function renderClients(clients) {
     const tipParts = [];
     if (c.last_seen) tipParts.push(`Last seen: ${new Date(c.last_seen * 1000).toLocaleString()}`);
     if (c.paired_at) tipParts.push(`Paired: ${new Date(c.paired_at * 1000).toLocaleString()}`);
+    if (c.last_action) {
+      const actionWhen = c.last_action_at ? ` (${new Date(c.last_action_at * 1000).toLocaleString()})` : '';
+      tipParts.push(`Last action: ${c.last_action}${actionWhen}`);
+    }
     if (tipParts.length) tdStatus.title = tipParts.join('\n');
     tdStatus.appendChild(stSpan);
     if (c.is_active && relSeen) {
@@ -452,6 +467,13 @@ function renderClients(clients) {
       subSeen.className = 'device-submeta';
       subSeen.textContent = relSeen;
       tdStatus.appendChild(subSeen);
+    }
+    if (c.last_action) {
+      const actionSub = document.createElement('div');
+      actionSub.className = 'device-submeta';
+      const relAct = formatRelativeSeen(c.last_action_at);
+      actionSub.textContent = relAct ? `Last: ${c.last_action} • ${relAct}` : `Last: ${c.last_action}`;
+      tdStatus.appendChild(actionSub);
     }
 
     const tdAction = document.createElement('td');
@@ -529,19 +551,55 @@ function renderLogsOutput(lines) {
   }
 }
 
+function formatFolderHealthSummary(item) {
+  const parts = [];
+  const videos = Number(item.video_count || 0);
+  const audio = Number(item.audio_count || 0);
+  const subs = Number(item.subtitle_count || 0);
+  const playlists = Number(item.playlist_count || 0);
+  if (videos > 0) parts.push(`${videos} video${videos === 1 ? '' : 's'}`);
+  if (audio > 0) parts.push(`${audio} audio`);
+  if (playlists > 0) parts.push(`${playlists} playlist${playlists === 1 ? '' : 's'}`);
+  if (subs > 0) parts.push(`${subs} sub${subs === 1 ? '' : 's'}`);
+  if (item.truncated) {
+    return (parts.length > 0 ? parts.join(' • ') : '1,000+ items') + '+';
+  }
+  if (parts.length === 0) {
+    return item.dir_count > 0 ? `${item.dir_count} subfolder${item.dir_count === 1 ? '' : 's'} • Empty` : 'Empty';
+  }
+  return parts.join(' • ');
+}
+
 function renderAllowedMediaFolders(folders, foldersStatus = null) {
   const container = document.getElementById('vlcMediaFoldersList');
   if (!container) return;
   const items = (Array.isArray(foldersStatus) && foldersStatus.length > 0)
     ? foldersStatus.map(entry => ({
         path: String((entry && entry.path) || ''),
-        exists: entry && entry.exists !== false
+        exists: entry && entry.exists !== false,
+        video_count: Number((entry && entry.video_count) || 0),
+        audio_count: Number((entry && entry.audio_count) || 0),
+        subtitle_count: Number((entry && entry.subtitle_count) || 0),
+        playlist_count: Number((entry && entry.playlist_count) || 0),
+        dir_count: Number((entry && entry.dir_count) || 0),
+        total_media_count: Number((entry && entry.total_media_count) || 0),
+        truncated: Boolean(entry && entry.truncated)
       })).filter(entry => entry.path)
-    : (folders || []).map(path => ({ path: String(path || ''), exists: true })).filter(entry => entry.path);
+    : (folders || []).map(path => ({
+        path: String(path || ''),
+        exists: true,
+        video_count: 0,
+        audio_count: 0,
+        subtitle_count: 0,
+        playlist_count: 0,
+        dir_count: 0,
+        total_media_count: 0,
+        truncated: false
+      })).filter(entry => entry.path);
 
   const foldersSig = items.length === 0
     ? 'empty'
-    : items.map(it => `${it.path}|${it.exists ? 1 : 0}`).join('\n');
+    : items.map(it => `${it.path}|${it.exists ? 1 : 0}|${it.video_count}|${it.audio_count}|${it.subtitle_count}|${it.playlist_count}|${it.dir_count}|${it.truncated ? 1 : 0}`).join('\n');
   if (container.dataset.foldersSig === foldersSig) return;
   container.dataset.foldersSig = foldersSig;
   container.innerHTML = '';
@@ -570,6 +628,12 @@ function renderAllowedMediaFolders(folders, foldersStatus = null) {
       warnBadge.textContent = 'Missing on disk';
       warnBadge.title = 'This folder was not found on disk. Reconnect the drive or remove it.';
       meta.appendChild(warnBadge);
+    } else if (Array.isArray(foldersStatus)) {
+      const healthChip = document.createElement('span');
+      const isEmptyFolder = item.total_media_count === 0 && item.subtitle_count === 0;
+      healthChip.className = 'media-folder-health' + (isEmptyFolder ? ' is-empty' : '');
+      healthChip.textContent = formatFolderHealthSummary(item);
+      meta.appendChild(healthChip);
     }
 
     const btn = document.createElement('button');

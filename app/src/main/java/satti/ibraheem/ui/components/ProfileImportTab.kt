@@ -245,7 +245,7 @@ internal fun ColumnScope.ImportBackupTab(
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (replaceAllExisting) PulseRose else PulseCyan,
-            contentColor = if (replaceAllExisting) Color.White else PulseOnCyan,
+            contentColor = if (replaceAllExisting) MaterialTheme.colorScheme.onError else PulseOnCyan,
             disabledContainerColor = PulseCardBgElevated,
             disabledContentColor = TextMutedDark
         )

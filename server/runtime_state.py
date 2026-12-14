@@ -92,6 +92,7 @@ class RuntimeState:
         self.qr_cache = {"key": None, "ts": 0}
         self.active_clients = {}
         self.active_sse_clients = {}
+        self.client_last_actions = {}
         self.device_generations = {}
         self._wsgi_server = None
         self.tls_serving = False
@@ -262,6 +263,7 @@ class RuntimeState:
     def pop_active_client(self, device_id):
         with self._lock:
             self.active_sse_clients.pop(device_id, None)
+            self.client_last_actions.pop(device_id, None)
             popped = self.active_clients.pop(device_id, None)
             popped_ip = (popped or {}).get("ip")
             if popped_ip:
@@ -275,6 +277,30 @@ class RuntimeState:
                         self.active_clients.pop("default_device", None)
                         self.active_sse_clients.pop("default_device", None)
             return popped
+
+    def record_client_action(self, device_id, action_label):
+        clean_id = str(device_id or "").strip()
+        clean_action = str(action_label or "").strip()[:80]
+        if not clean_id or clean_id == "default_device" or not clean_action:
+            return
+        now = time.time()
+        should_notify = False
+        with self._lock:
+            prev = self.client_last_actions.get(clean_id)
+            if not prev or prev.get("action") != clean_action or (now - float(prev.get("ts") or 0.0)) >= 2.0:
+                should_notify = True
+            self.client_last_actions[clean_id] = {"action": clean_action, "ts": now}
+        if should_notify:
+            notify_web_subscribers("client_activity", {"device_id": clean_id, "action": clean_action})
+
+    def get_client_last_action(self, device_id):
+        if not device_id:
+            return "", 0.0
+        with self._lock:
+            entry = self.client_last_actions.get(device_id)
+            if not isinstance(entry, dict):
+                return "", 0.0
+            return str(entry.get("action") or ""), float(entry.get("ts") or 0.0)
 
     def update_active_client_name(self, device_id, new_name):
         if not device_id or not new_name:

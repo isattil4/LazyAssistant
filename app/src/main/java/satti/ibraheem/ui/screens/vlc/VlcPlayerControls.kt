@@ -48,6 +48,7 @@ import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnAmber
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -142,7 +143,7 @@ fun VlcPlayerControls(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PulseAmber,
-                            contentColor = Color.Black
+                            contentColor = PulseOnAmber
                         ),
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier

@@ -53,6 +53,7 @@ class ConfigStore:
             "update_public_key": "",
             "server_id": "",
             "guest_vlc_only": False,
+            "guest_auto_expire_days": 0,
         }
 
     def _atomic_write_json(self, path, data, private_perms=False):

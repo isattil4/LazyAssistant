@@ -43,6 +43,7 @@ import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnAmber
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 
@@ -141,7 +142,7 @@ internal fun VlcStickyMiniPlayer(
                 onClick = onTogglePlayPause,
                 shape = CircleShape,
                 color = PulseAmber,
-                contentColor = Color.Black,
+                contentColor = PulseOnAmber,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .size(44.dp)

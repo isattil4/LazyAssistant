@@ -398,9 +398,9 @@ fun PowerConfirmationDialog(
                 enabled = isConfirmEnabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = actionColor,
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF334155),
-                    disabledContentColor = Color(0xFF94A3B8)
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    disabledContainerColor = PulseCardBgElevated,
+                    disabledContentColor = TextMutedDark
                 ),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier

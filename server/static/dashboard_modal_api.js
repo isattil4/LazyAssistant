@@ -306,7 +306,10 @@ async function fetchState(forceQr = false) {
     updatePowerTimerBanner(data.scheduled_power);
     renderUpdateSection(data.updates);
     renderAutostartSection(data.autostart);
-    renderGuestPolicySection(data.guest_vlc_only);
+    renderGuestPolicySection(data.guest_vlc_only, data.guest_auto_expire_days);
+    if (typeof renderNetworkCheck === 'function') {
+      renderNetworkCheck(data.network_check || null);
+    }
     const vlcPortEl = document.getElementById('vlcPortInput');
     if (vlcPortEl && document.activeElement !== vlcPortEl) {
       vlcPortEl.value = data.vlc.port;

@@ -112,6 +112,8 @@ internal fun VlcSheetsHost(
             onDismiss = onDismissMediaBrowserSheet,
             onBrowse = actions.onBrowseMedia,
             onOpenMediaPath = actions.onOpenMediaPath,
+            onQueueFolder = actions.onQueueFolder,
+            onClearResume = actions.onClearResume,
             onLoadSubtitlePath = actions.onLoadSubtitlePath,
             onOpenStreamUrl = actions.onOpenStreamUrl,
             onPlayNextEpisode = actions.onPlayNextEpisode,

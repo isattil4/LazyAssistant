@@ -63,9 +63,11 @@ fun DisplayBrightnessCard(
     brightnessState: DisplayBrightnessState,
     onBrightnessChange: (Int) -> Unit,
     onStepBrightness: (Int) -> Unit,
-    onSelectMonitor: (String?) -> Unit
+    onSelectMonitor: (String?) -> Unit,
+    isCompanionOnline: Boolean = true
 ) {
     val isSupported = brightnessState.isSupported
+    val canControl = isSupported && isCompanionOnline
     val effectiveBrightness = brightnessState.effectiveBrightness
     val selectedMonitor = brightnessState.monitors.find { it.id == brightnessState.selectedMonitorId }
 
@@ -73,13 +75,20 @@ fun DisplayBrightnessCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("display_brightness_card")
-            .alpha(if (isSupported) 1f else 0.55f),
+            .alpha(if (canControl) 1f else 0.55f),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
         border = CardDefaults.outlinedCardBorder()
             .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            if (!isCompanionOnline) {
+                ControlCardOfflineBadge(
+                    tag = "brightness_offline_badge",
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+
             // Unsupported Hardware Warning Banner (if PC hardware does not support DDC/CI or brightness control)
             if (!isSupported) {
                 Box(
@@ -175,7 +184,7 @@ fun DisplayBrightnessCard(
                         val next = if (effectiveBrightness > 50) 25 else 100
                         onBrightnessChange(next)
                     },
-                    enabled = isSupported,
+                    enabled = canControl,
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = PulseCardBgElevated,
                         contentColor = PulseAmber,
@@ -219,6 +228,7 @@ fun DisplayBrightnessCard(
                             .background(if (isAllSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
                             .selectable(
                                 selected = isAllSelected,
+                                enabled = canControl,
                                 role = Role.Tab,
                                 onClick = { onSelectMonitor(null) }
                             )
@@ -254,6 +264,7 @@ fun DisplayBrightnessCard(
                                 .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
                                 .selectable(
                                     selected = isSelected,
+                                    enabled = canControl,
                                     role = Role.Tab,
                                     onClick = { onSelectMonitor(mon.id) }
                                 )
@@ -282,7 +293,7 @@ fun DisplayBrightnessCard(
                 Icon(
                     imageVector = Icons.Default.BrightnessLow,
                     contentDescription = stringResource(R.string.brightness_min_cd),
-                    tint = if (isSupported) TextMutedDark else TextMutedDark.copy(alpha = 0.4f),
+                    tint = if (canControl) TextMutedDark else TextMutedDark.copy(alpha = 0.4f),
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -290,7 +301,7 @@ fun DisplayBrightnessCard(
                     value = effectiveBrightness.toFloat(),
                     onValueChange = { onBrightnessChange(it.toInt()) },
                     valueRange = 0f..100f,
-                    enabled = isSupported,
+                    enabled = canControl,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("brightness_slider"),
@@ -307,7 +318,7 @@ fun DisplayBrightnessCard(
                 Icon(
                     imageVector = Icons.Default.BrightnessHigh,
                     contentDescription = stringResource(R.string.brightness_max_cd),
-                    tint = if (isSupported) PulseAmber else TextMutedDark.copy(alpha = 0.4f),
+                    tint = if (canControl) PulseAmber else TextMutedDark.copy(alpha = 0.4f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -322,7 +333,7 @@ fun DisplayBrightnessCard(
                 BRIGHTNESS_STEP_DELTAS.forEach { delta ->
                     VolumeStepChip(
                         label = if (delta > 0) "+$delta%" else "$delta%",
-                        enabled = isSupported,
+                        enabled = canControl,
                         onClick = { onStepBrightness(delta) },
                         modifier = Modifier.weight(1f)
                     )
@@ -337,7 +348,7 @@ fun DisplayBrightnessCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 BRIGHTNESS_PERCENT_PRESETS.forEach { targetVal ->
-                    val isSelected = isSupported && effectiveBrightness == targetVal
+                    val isSelected = canControl && effectiveBrightness == targetVal
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -346,7 +357,7 @@ fun DisplayBrightnessCard(
                             .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
                             .selectable(
                                 selected = isSelected,
-                                enabled = isSupported,
+                                enabled = canControl,
                                 role = Role.Tab,
                                 onClick = { onBrightnessChange(targetVal) }
                             ),
@@ -360,7 +371,7 @@ fun DisplayBrightnessCard(
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = when {
-                                    !isSupported -> TextMutedDark.copy(alpha = 0.4f)
+                                    !canControl -> TextMutedDark.copy(alpha = 0.4f)
                                     isSelected -> PulseAmber
                                     else -> TextMutedDark
                                 },

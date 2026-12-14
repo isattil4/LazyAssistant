@@ -539,6 +539,19 @@ class VlcPlaybackRepository internal constructor(
         onResult: ((Boolean, String) -> Unit)? = null
     ) = mediaSessionActions.openMedia(path, url, enqueue, onResult)
 
+    fun queueFolderMedia(
+        folderPath: String,
+        mediaKind: String = "all",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) = mediaSessionActions.queueFolder(folderPath, mediaKind, onResult)
+
+    fun clearResumeMarker(
+        target: String = "",
+        filename: String = "",
+        title: String = "",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) = mediaSessionActions.clearResumeMarker(target, filename, title, onResult)
+
     fun loadSubtitle(path: String, onResult: ((Boolean, String) -> Unit)? = null) =
         mediaSessionActions.loadSubtitle(path, onResult)
 

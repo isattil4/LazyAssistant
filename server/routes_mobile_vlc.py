@@ -19,8 +19,10 @@ from server.vlc import (
     browse_allowed_media,
     cancel_vlc_end_action,
     check_vlc_installed,
+    clear_resume_entry,
     clear_vlc_rate_reset,
     dismiss_resume_state,
+    enqueue_folder_media,
     execute_vlc_resume,
     finalize_vlc_status_payload,
     get_vlc_end_action_state,
@@ -87,6 +89,11 @@ def _run_vlc_media_action(fn):
 
 def register_mobile_vlc_routes(app):
     """Register all /vlc/* REST and SSE endpoints on the Flask application."""
+
+    def _record_vlc_action(label):
+        dev_id = getattr(request, "_device_id", None)
+        if dev_id:
+            runtime_state.record_client_action(dev_id, label)
 
     def _finalize_vlc_response(data, code, vlc_port, vlc_pass, record_params=None, notify_sse=True):
         cmd = str((record_params or {}).get("command") or "").strip()
@@ -157,6 +164,8 @@ def register_mobile_vlc_routes(app):
             clear_vlc_rate_reset(vlc_port)
 
         data, code = _fetch_via_routes_mobile("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if code < 400:
+            _record_vlc_action(f"VLC: {cmd}")
         return _finalize_vlc_response(
             data,
             code,
@@ -169,6 +178,8 @@ def register_mobile_vlc_routes(app):
     def vlc_launch():
         vlc_port, vlc_pass = _resolve_vlc_target()
         res = launch_vlc(vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if res.get("launched"):
+            _record_vlc_action("Launched VLC")
         return jsonify(res), 200 if res.get("launched") else 404
 
     @app.route("/vlc/media/browse", methods=["GET"])
@@ -195,12 +206,31 @@ def register_mobile_vlc_routes(app):
         recent = remove_recent_media(target=target, media_type=media_type, clear_all=clear_all)
         return jsonify({"status": "ok", "recent": recent, "vlc_installed": check_vlc_installed()}), 200
 
+    @app.route("/vlc/media/queue-folder", methods=["POST"])
+    def vlc_queue_folder():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        folder_path = body.get("path") or request.args.get("path")
+        media_kind = body.get("media_kind") or request.args.get("media_kind") or "all"
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        _record_vlc_action("Queued VLC Folder")
+        return _run_vlc_media_action(
+            lambda: enqueue_folder_media(
+                folder_path=folder_path,
+                media_kind=media_kind,
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+        )
+
     @app.route("/vlc/open", methods=["POST"])
     def vlc_open_media():
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
             body = {}
         vlc_port, vlc_pass = _resolve_vlc_target()
+        _record_vlc_action("Queued VLC Media" if body.get("enqueue") else "Opened VLC Media")
         return _run_vlc_media_action(
             lambda: open_media_or_stream(
                 path=body.get("path"),
@@ -217,6 +247,7 @@ def register_mobile_vlc_routes(app):
         if not isinstance(body, dict):
             body = {}
         vlc_port, vlc_pass = _resolve_vlc_target()
+        _record_vlc_action("Loaded Subtitle")
         return _run_vlc_media_action(
             lambda: load_subtitle_file(
                 path=body.get("path"),
@@ -238,6 +269,8 @@ def register_mobile_vlc_routes(app):
             audio_track_id=body.get("audio_track_id"),
             subtitle_track_id=body.get("subtitle_track_id"),
         )
+        if code < 400:
+            _record_vlc_action("Resumed VLC")
         return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
     @app.route("/vlc/resume/dismiss", methods=["POST"])
@@ -246,6 +279,23 @@ def register_mobile_vlc_routes(app):
         dismiss_resume_state(vlc_port)
         vlc_event_broker.notify_command(vlc_port, vlc_pass)
         return jsonify({"status": "dismissed"}), 200
+
+    @app.route("/vlc/resume/clear", methods=["POST"])
+    def vlc_clear_resume():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        target = body.get("target") or body.get("path") or request.args.get("target") or request.args.get("path") or ""
+        filename = body.get("filename") or request.args.get("filename") or ""
+        title = body.get("title") or request.args.get("title") or ""
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        try:
+            res = clear_resume_entry(target=target, filename=filename, title=title, vlc_port=vlc_port)
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        _record_vlc_action("Cleared Resume Marker")
+        vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify(res), 200
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():
@@ -289,6 +339,7 @@ def register_mobile_vlc_routes(app):
                 grace_seconds=grace_seconds,
                 armed_by=dev_id,
             )
+            _record_vlc_action(f"VLC End Action: {action}")
             return jsonify({"status": "armed", "end_action": snap})
         except ValueError as ve:
             return jsonify({"error": str(ve)}), 400
@@ -300,6 +351,7 @@ def register_mobile_vlc_routes(app):
     @require_admin("Cancelling VLC end-of-playback action")
     def clear_vlc_end_action():
         dev_id = getattr(request, "_device_id", None)
+        _record_vlc_action("Cancelled VLC End Action")
         return jsonify({"status": "cancelled", "end_action": cancel_vlc_end_action(source_device_id=dev_id)})
 
     @app.route("/vlc/events", methods=["GET"])

@@ -50,6 +50,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -181,7 +182,7 @@ internal fun DiagnosticsSettingsSection(
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = PulseCyan,
-                contentColor = Color.White
+                contentColor = PulseOnCyan
             ),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
         ) {
@@ -189,7 +190,7 @@ internal fun DiagnosticsSettingsSection(
                 Icons.Default.History,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = Color.White
+                tint = PulseOnCyan
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(

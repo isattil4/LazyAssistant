@@ -1,5 +1,10 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,17 +28,26 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,11 +61,16 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseOnAmber
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextSecondaryDark
+
+private const val AUTO_SHOW_PLAYLIST_SEARCH_COUNT = 6
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,6 +85,25 @@ fun VlcPlaylistSheet(
     onClearPlaylist: () -> Unit = {}
 ) {
     if (!show) return
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    val showSearchBar = playlist.isNotEmpty() &&
+        (searchExpanded || playlist.size >= AUTO_SHOW_PLAYLIST_SEARCH_COUNT || searchQuery.isNotEmpty())
+
+    val filteredPlaylist by remember(playlist, searchQuery) {
+        derivedStateOf {
+            val trimmed = searchQuery.trim()
+            if (trimmed.isEmpty()) {
+                playlist
+            } else {
+                playlist.filter { item ->
+                    item.name.contains(trimmed, ignoreCase = true) ||
+                        item.uri.contains(trimmed, ignoreCase = true)
+                }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -94,7 +132,15 @@ fun VlcPlaylistSheet(
                         )
                     )
                     Text(
-                        text = stringResource(R.string.vlc_playlist_count, playlist.size),
+                        text = if (searchQuery.isNotBlank() && playlist.isNotEmpty()) {
+                            stringResource(
+                                R.string.vlc_playlist_filtered_count,
+                                filteredPlaylist.size,
+                                playlist.size
+                            )
+                        } else {
+                            stringResource(R.string.vlc_playlist_count, playlist.size)
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
                     )
                 }
@@ -104,6 +150,19 @@ fun VlcPlaylistSheet(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (playlist.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchExpanded = !searchExpanded },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vlc_playlist_search_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = stringResource(R.string.vlc_playlist_search_toggle_cd),
+                                tint = if (showSearchBar) PulseAmber else TextSecondaryDark
+                            )
+                        }
+
                         TextButton(
                             onClick = onClearPlaylist,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -144,6 +203,64 @@ fun VlcPlaylistSheet(
                 }
             }
 
+            AnimatedVisibility(
+                visible = showSearchBar,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.vlc_playlist_search_placeholder),
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = PulseAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vlc_playlist_search_clear")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.vlc_playlist_search_clear_cd),
+                                    tint = TextSecondaryDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = PulseAmber,
+                        unfocusedBorderColor = PulseBorder,
+                        focusedContainerColor = PulseCardBgElevated,
+                        unfocusedContainerColor = PulseCardBgElevated,
+                        focusedTextColor = TextPrimaryDark,
+                        unfocusedTextColor = TextPrimaryDark
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .testTag("vlc_playlist_search_input")
+                )
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             if (playlist.isEmpty()) {
@@ -161,6 +278,19 @@ fun VlcPlaylistSheet(
                         style = MaterialTheme.typography.bodyMedium.copy(color = TextMutedDark)
                     )
                 }
+            } else if (filteredPlaylist.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .testTag("vlc_playlist_search_empty"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.vlc_playlist_search_empty),
+                        style = MaterialTheme.typography.bodyMedium.copy(color = TextMutedDark)
+                    )
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -169,7 +299,7 @@ fun VlcPlaylistSheet(
                         .heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(playlist, key = { it.id }) { item ->
+                    items(filteredPlaylist, key = { it.id }) { item ->
                         val isCurrent = item.isCurrent
                         Row(
                             modifier = Modifier
@@ -237,7 +367,7 @@ fun VlcPlaylistSheet(
                                         Text(
                                             text = stringResource(R.string.vlc_playlist_playing_badge),
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = Color.Black,
+                                                color = PulseOnAmber,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 9.sp
                                             )

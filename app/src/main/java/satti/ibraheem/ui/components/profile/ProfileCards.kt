@@ -59,6 +59,7 @@ import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -123,7 +124,7 @@ internal fun EmptyProfilesCard(
                 onClick = onScanQr,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PulseCyan,
-                    contentColor = if (isDark) Color.Black else Color.White
+                    contentColor = PulseOnCyan
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier

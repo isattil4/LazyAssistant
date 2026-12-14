@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +54,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 internal fun RecentTabContent(
     browse: VlcMediaBrowseResult,
     onPlayOrQueue: (String, String, Boolean) -> Unit,
+    onClearResume: (String, String, String) -> Unit = { _, _, _ -> },
     onRemoveRecent: (String, String) -> Unit,
     onClearRecent: () -> Unit
 ) {
@@ -175,6 +177,20 @@ internal fun RecentTabContent(
                                     style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (item.resumeTimeSeconds >= 10L) {
+                            IconButton(
+                                onClick = { onClearResume(item.target, item.name, item.name) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vlc_recent_clear_resume_$idx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RestartAlt,
+                                    contentDescription = stringResource(R.string.vlc_resume_clear_cd, item.name),
+                                    tint = PulseAmber
                                 )
                             }
                         }

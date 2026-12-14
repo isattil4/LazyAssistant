@@ -856,4 +856,19 @@
     <string name="dashboard_move_later_menu">Move Later</string>
     <string name="dashboard_slot_badge">#%1$d</string>
     <string name="dashboard_edit_layout_hint">Drag handle or tap arrows to reorder controls</string>
+
+    <!-- Offline Control Card Clarity -->
+    <string name="dashboard_card_pc_offline">PC OFFLINE</string>
+    <string name="dashboard_card_offline_hint">Reconnect PC or wake via WoL to use controls</string>
+
+    <!-- VLC Batch Actions, Playlist Search & Resume Clear -->
+    <string name="vlc_media_queue_folder">Queue Folder (%1$d)</string>
+    <string name="vlc_folder_queued_toast">Queued %1$d item(s) to VLC</string>
+    <string name="vlc_playlist_search_toggle_cd">Search playlist</string>
+    <string name="vlc_playlist_search_placeholder">Filter playlist tracks…</string>
+    <string name="vlc_playlist_search_clear_cd">Clear playlist search</string>
+    <string name="vlc_playlist_search_empty">No playlist items match your search.</string>
+    <string name="vlc_playlist_filtered_count">Showing %1$d of %2$d items</string>
+    <string name="vlc_resume_clear_cd">Clear saved resume point for %1$s</string>
+    <string name="vlc_resume_cleared">Cleared resume point</string>
 </resources>

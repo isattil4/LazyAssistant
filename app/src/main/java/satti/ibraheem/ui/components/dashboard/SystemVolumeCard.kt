@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,13 +31,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -62,11 +64,13 @@ fun SystemVolumeCard(
     isMuted: Boolean,
     onVolumeChange: (Int) -> Unit,
     onStepVolume: (Int) -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    isCompanionOnline: Boolean = true
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isCompanionOnline) 1f else 0.6f)
             .testTag("system_volume_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
@@ -74,6 +78,13 @@ fun SystemVolumeCard(
             .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            if (!isCompanionOnline) {
+                ControlCardOfflineBadge(
+                    tag = "volume_offline_badge",
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+
             // Volume Header Row with Readout and Mute
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -126,9 +137,12 @@ fun SystemVolumeCard(
                 // Mute toggle button
                 FilledTonalButton(
                     onClick = onToggleMute,
+                    enabled = isCompanionOnline,
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = if (isMuted) PulseRose else PulseCardBgElevated,
-                        contentColor = if (isMuted) Color.White else TextPrimaryDark
+                        contentColor = if (isMuted) MaterialTheme.colorScheme.onError else TextPrimaryDark,
+                        disabledContainerColor = PulseCardBgElevated.copy(alpha = 0.45f),
+                        disabledContentColor = TextMutedDark
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -157,13 +171,17 @@ fun SystemVolumeCard(
                 value = if (isMuted) 0f else volume.toFloat(),
                 onValueChange = { onVolumeChange(it.toInt()) },
                 valueRange = 0f..100f,
+                enabled = isCompanionOnline,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("system_volume_slider"),
                 colors = SliderDefaults.colors(
                     thumbColor = PulseCyan,
                     activeTrackColor = PulseCyan,
-                    inactiveTrackColor = PulseCardBgElevated
+                    inactiveTrackColor = PulseCardBgElevated,
+                    disabledThumbColor = TextMutedDark,
+                    disabledActiveTrackColor = TextMutedDark.copy(alpha = 0.4f),
+                    disabledInactiveTrackColor = PulseCardBgElevated.copy(alpha = 0.2f)
                 )
             )
 
@@ -177,6 +195,7 @@ fun SystemVolumeCard(
                 VOLUME_STEP_DELTAS.forEach { delta ->
                     VolumeStepChip(
                         label = if (delta > 0) "+$delta%" else "$delta%",
+                        enabled = isCompanionOnline,
                         onClick = { onStepVolume(delta) },
                         modifier = Modifier.weight(1f)
                     )
@@ -191,7 +210,7 @@ fun SystemVolumeCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 VOLUME_PERCENT_PRESETS.forEach { targetVol ->
-                    val isSelected = !isMuted && volume == targetVol
+                    val isSelected = isCompanionOnline && !isMuted && volume == targetVol
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -200,6 +219,7 @@ fun SystemVolumeCard(
                             .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
                             .selectable(
                                 selected = isSelected,
+                                enabled = isCompanionOnline,
                                 role = Role.Tab,
                                 onClick = { onVolumeChange(targetVol) }
                             ),
@@ -208,13 +228,57 @@ fun SystemVolumeCard(
                         Text(
                             text = stringResource(R.string.common_percent, targetVol),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (isSelected) PulseCyan else TextMutedDark,
+                                color = when {
+                                    !isCompanionOnline -> TextMutedDark.copy(alpha = 0.45f)
+                                    isSelected -> PulseCyan
+                                    else -> TextMutedDark
+                                },
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ControlCardOfflineBadge(
+    tag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.testTag(tag),
+        shape = RoundedCornerShape(8.dp),
+        color = PulseRose.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.dashboard_card_pc_offline),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = PulseRose,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.6.sp
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = stringResource(R.string.dashboard_card_offline_hint),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 10.sp
+                ),
+                maxLines = 1
+            )
         }
     }
 }

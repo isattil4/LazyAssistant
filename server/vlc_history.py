@@ -625,6 +625,84 @@ def dismiss_resume_state(vlc_port):
         sess["resume_candidate"] = None
 
 
+def clear_resume_entry(target="", filename="", title="", vlc_port=8080):
+    """Delete saved watch-history resume records matching a file path, filename, or title."""
+    norm_target = _norm_path_key(target)
+    hint_filename = filename or (os.path.basename(norm_target) if norm_target else "")
+    clean_filename = _normalize_reported_filename(hint_filename).lower()
+    if clean_filename in _IGNORED_MEDIA_NAMES:
+        clean_filename = ""
+    clean_title = str(title or "").strip().lower()
+    if clean_title in _IGNORED_MEDIA_NAMES:
+        clean_title = ""
+
+    if not norm_target and not clean_filename and not clean_title:
+        raise ValueError("Provide a target path, filename, or title to clear resume progress.")
+
+    cleared_keys = set()
+    with _history_lock:
+        entries = _load_history_unlocked()
+        matched_key, _ = _lookup_history_record_unlocked(
+            entries,
+            clean_filename,
+            0,
+            title=clean_title,
+            resolved_path=target or None,
+        )
+        if matched_key and matched_key in entries:
+            cleared_keys.add(matched_key)
+
+        for k, rec in list(entries.items()):
+            if not isinstance(rec, dict):
+                continue
+            rec_path = _norm_path_key(rec.get("path") or "")
+            rec_name = _normalize_reported_filename(rec.get("filename") or "")
+            rec_title = str(rec.get("title") or "").strip()
+            if norm_target and rec_path and rec_path == norm_target:
+                cleared_keys.add(k)
+            elif clean_filename and (
+                rec_name.lower() == clean_filename
+                or _names_refer_to_same_media(clean_filename, rec_name)
+                or (rec_title and rec_title.lower() == clean_filename)
+            ):
+                cleared_keys.add(k)
+            elif clean_title and rec_title and rec_title.lower() == clean_title:
+                cleared_keys.add(k)
+
+        for k in cleared_keys:
+            entries.pop(k, None)
+            _store._last_disk_flush_by_key.pop(k, None)
+
+        if cleared_keys:
+            _save_history_unlocked(entries)
+
+    with _session_lock:
+        for port_key, sess in _session_state_by_port.items():
+            if vlc_port is not None and int(port_key) != int(vlc_port):
+                continue
+            sess_media_key = sess.get("media_key")
+            sess_path = _norm_path_key(sess.get("playlist_uri_path") or sess.get("opened_path") or "")
+            cand = sess.get("resume_candidate") if isinstance(sess.get("resume_candidate"), dict) else {}
+            cand_name = str(cand.get("filename") or cand.get("title") or "").strip().lower()
+            matches_session = bool(
+                (sess_media_key and sess_media_key in cleared_keys)
+                or (norm_target and sess_path and sess_path == norm_target)
+                or (clean_filename and cand_name and (cand_name == clean_filename or _names_refer_to_same_media(clean_filename, cand_name)))
+                or (clean_filename and sess_path and _is_path_for_media(sess_path, clean_filename, clean_title))
+            )
+            if matches_session:
+                if sess_media_key:
+                    sess["dismissed_resume_key"] = sess_media_key
+                sess["awaiting_resume_key"] = None
+                sess["resume_candidate"] = None
+
+    return {
+        "status": "ok",
+        "cleared_count": len(cleared_keys),
+        "target": str(target or filename or title or ""),
+    }
+
+
 def consume_resume_state(vlc_port, time_seconds=None, audio_track_id=None, subtitle_track_id=None):
     with _session_lock:
         sess = _get_session_unlocked(vlc_port)

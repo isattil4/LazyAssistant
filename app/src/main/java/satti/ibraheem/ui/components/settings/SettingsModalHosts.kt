@@ -24,6 +24,7 @@ import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
@@ -84,7 +85,7 @@ internal fun SettingsModalHosts(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
-                        contentColor = if (isDarkTheme) Color.Black else Color.White
+                        contentColor = PulseOnCyan
                     )
                 ) {
                     Text(stringResource(R.string.common_save), fontWeight = FontWeight.Bold)

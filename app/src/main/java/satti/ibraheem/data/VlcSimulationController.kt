@@ -10,6 +10,7 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
 import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaKind
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcRecentMediaItem
 import satti.ibraheem.model.VlcResumeState
@@ -334,6 +335,98 @@ internal class VlcSimulationController(
         if (curr.resumeState != null) {
             applyStatus(curr.copy(resumeState = null))
         }
+    }
+
+    fun queueFolder(
+        folderPath: String,
+        mediaKind: String = "all",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val base = DemoSimulationDefaults.browseResult(folderPath, recentItems)
+        val kindNorm = mediaKind.trim().lowercase()
+        val matched = base.entries.filter { entry ->
+            if (entry.isDirectory) return@filter false
+            val kind = entry.resolvedMediaKind
+            if (kind == VlcMediaKind.SUBTITLE || kind == VlcMediaKind.OTHER) return@filter false
+            when (kindNorm) {
+                "video" -> kind == VlcMediaKind.VIDEO
+                "audio" -> kind == VlcMediaKind.AUDIO
+                "playlist" -> kind == VlcMediaKind.PLAYLIST
+                else -> true
+            }
+        }
+        if (matched.isEmpty()) {
+            onResult?.invoke(false, "No playable media files found in this folder.")
+            return
+        }
+        val appended = currentPlaylist() + matched.map { entry ->
+            val duration = if (entry.resolvedMediaKind == VlcMediaKind.AUDIO) 245L else 360L
+            VlcPlaylistItem(
+                id = (nextPlaylistId++).toString(),
+                name = entry.name,
+                durationSeconds = duration,
+                isCurrent = false,
+                uri = entry.path
+            )
+        }
+        applyPlaylist(appended)
+        onResult?.invoke(true, "Queued ${matched.size} item(s) to VLC [Simulated]")
+    }
+
+    fun clearResumeMarker(
+        target: String = "",
+        filename: String = "",
+        title: String = "",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanTarget = target.trim()
+        val cleanFilename = filename.ifBlank { VlcStatus.filenameFromPath(cleanTarget, title) }.trim()
+        val cleanTitle = title.trim()
+
+        val keysToRemove = watchHistoryByFile.entries.mapNotNull { (k, saved) ->
+            val matches = (cleanFilename.isNotEmpty() && k.equals(cleanFilename, ignoreCase = true)) ||
+                (cleanTitle.isNotEmpty() && saved.title.equals(cleanTitle, ignoreCase = true)) ||
+                (cleanTarget.isNotEmpty() && saved.filename.equals(cleanTarget, ignoreCase = true))
+            if (matches) k else null
+        }
+        keysToRemove.forEach { watchHistoryByFile.remove(it) }
+
+        fun matchesItem(itemTarget: String, itemName: String): Boolean {
+            return (cleanTarget.isNotEmpty() && itemTarget.equals(cleanTarget, ignoreCase = true)) ||
+                (cleanFilename.isNotEmpty() && itemName.equals(cleanFilename, ignoreCase = true)) ||
+                (cleanTitle.isNotEmpty() && itemName.equals(cleanTitle, ignoreCase = true))
+        }
+
+        recentItems = recentItems.map { item ->
+            if (matchesItem(item.target, item.name)) item.copy(resumeTimeSeconds = 0L) else item
+        }
+
+        val browse = currentBrowse()
+        applyBrowseResult(
+            browse.copy(
+                entries = browse.entries.map { entry ->
+                    if (!entry.isDirectory && matchesItem(entry.path, entry.name)) {
+                        entry.copy(resumeTimeSeconds = 0L)
+                    } else {
+                        entry
+                    }
+                },
+                recent = browse.recent.map { item ->
+                    if (matchesItem(item.target, item.name)) item.copy(resumeTimeSeconds = 0L) else item
+                }
+            )
+        )
+
+        val curr = currentStatus()
+        val rs = curr.resumeState
+        if (rs != null) {
+            val statusMatches = matchesItem(curr.filename, VlcStatus.filenameFromPath(curr.filename, curr.title)) ||
+                matchesItem(rs.filename, rs.title)
+            if (statusMatches) {
+                applyStatus(curr.copy(resumeState = null))
+            }
+        }
+        onResult?.invoke(true, "Cleared resume point [Simulated]")
     }
 
     fun loadSubtitle(

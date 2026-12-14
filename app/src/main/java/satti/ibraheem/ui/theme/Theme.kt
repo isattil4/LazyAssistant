@@ -113,11 +113,28 @@ fun LazyAssTheme(
         else -> LightLazyAssColors
     }
     val customColors = if (useDynamic) {
-        baseCustomColors.copy(
-            cyan = colorScheme.primary,
-            onCyan = colorScheme.onPrimary,
-            cyanGlow = colorScheme.secondary
-        )
+        if (isAmoled) {
+            baseCustomColors.copy(
+                cyan = colorScheme.primary,
+                onCyan = colorScheme.onPrimary,
+                cyanGlow = colorScheme.secondary,
+                rose = colorScheme.error
+            )
+        } else {
+            baseCustomColors.copy(
+                background = colorScheme.background,
+                cardBg = colorScheme.surfaceContainerLow,
+                cardBgElevated = colorScheme.surfaceContainerHigh,
+                border = colorScheme.outlineVariant,
+                textPrimary = colorScheme.onSurface,
+                textSecondary = colorScheme.onSurfaceVariant,
+                textMuted = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                cyan = colorScheme.primary,
+                onCyan = colorScheme.onPrimary,
+                cyanGlow = colorScheme.secondary,
+                rose = colorScheme.error
+            )
+        }
     } else {
         baseCustomColors
     }

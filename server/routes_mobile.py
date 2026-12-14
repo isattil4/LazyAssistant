@@ -202,11 +202,17 @@ def register_mobile_routes(app):
         vol, muted = _resolve_mobile_dep("get_system_audio", get_system_audio)()
         return jsonify({"volume": vol, "muted": muted, "state_version": runtime_state.get_state_version()})
 
+    def _record_mobile_action(label):
+        dev_id = getattr(request, "_device_id", None)
+        if dev_id:
+            runtime_state.record_client_action(dev_id, label)
+
     @app.route("/audio/volume", methods=["POST"])
     @require_guest_system_control_allowed("System volume control")
     def set_volume():
         data = request.get_json(silent=True) or {}
         vol = _resolve_mobile_dep("set_system_volume", set_system_volume)(int(data.get("volume", 50)))
+        _record_mobile_action(f"Volume {vol}%")
         ver = broadcast_system_event(
             "volume_change",
             {"volume": vol, "muted": False},
@@ -219,6 +225,7 @@ def register_mobile_routes(app):
     def set_mute():
         data = request.get_json(silent=True) or {}
         muted = _resolve_mobile_dep("set_system_mute", set_system_mute)(bool(data.get("muted", False)))
+        _record_mobile_action("Muted PC" if muted else "Unmuted PC")
         ver = broadcast_system_event(
             "mute_change",
             {"muted": muted},
@@ -238,6 +245,7 @@ def register_mobile_routes(app):
         data = request.get_json(silent=True) or {}
         b = max(0, min(100, int(data.get("brightness", 80))))
         _resolve_mobile_dep("set_system_brightness", set_system_brightness)(b, display_id=data.get("display"))
+        _record_mobile_action(f"Brightness {b}%")
         result = _resolve_mobile_dep("get_monitors_brightness", get_monitors_brightness)()
         ver = broadcast_system_event(
             "brightness_change",
@@ -249,6 +257,13 @@ def register_mobile_routes(app):
 
     def _handle_media_action(action_name, win_vk, mac_cmds, linux_cmds):
         _resolve_mobile_dep("send_system_media_key", send_system_media_key)(win_vk, mac_cmds, linux_cmds)
+        label_map = {
+            "play_pause": "Media: Play/Pause",
+            "next": "Media: Next",
+            "previous": "Media: Previous",
+            "stop": "Media: Stop",
+        }
+        _record_mobile_action(label_map.get(action_name, f"Media: {action_name}"))
         ver = broadcast_system_event(
             "media_action", {"action": action_name}, source_device_id=getattr(request, "_device_id", None)
         )
@@ -304,31 +319,37 @@ def register_mobile_routes(app):
     @require_admin("Destructive power actions (Shutdown)")
     def shutdown():
         data = request.get_json(silent=True) or {}
+        _record_mobile_action("Power: Shutdown")
         return jsonify(_dispatch_power_action("shutdown", delay=int(data.get("delay", 0))))
 
     @app.route("/power/restart", methods=["POST"])
     @require_admin("Destructive power actions (Restart)")
     def restart():
         data = request.get_json(silent=True) or {}
+        _record_mobile_action("Power: Restart")
         return jsonify(_dispatch_power_action("restart", delay=int(data.get("delay", 0))))
 
     @app.route("/power/hibernate", methods=["POST"])
     @require_admin("Destructive power actions (Hibernate)")
     def hibernate():
+        _record_mobile_action("Power: Hibernate")
         return jsonify(_dispatch_power_action("hibernate"))
 
     @app.route("/power/sleep", methods=["POST"])
     @require_admin("Power actions (Sleep)")
     def sleep():
+        _record_mobile_action("Power: Sleep")
         return jsonify(_dispatch_power_action("sleep"))
 
     @app.route("/power/lock", methods=["POST"])
     @require_admin("Power actions (Lock)")
     def lock():
+        _record_mobile_action("Power: Lock")
         return jsonify(_dispatch_power_action("lock"))
 
     @app.route("/power/cancel", methods=["POST"])
     @require_admin("Power actions (Cancel)")
     def cancel_shutdown():
+        _record_mobile_action("Power: Cancel Timer")
         cancel_vlc_end_action(source_device_id=getattr(request, "_device_id", None))
         return jsonify(_dispatch_power_action("cancel"))

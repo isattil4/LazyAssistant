@@ -2,6 +2,7 @@ package satti.ibraheem.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,11 +15,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -143,6 +148,19 @@ fun VlcScreen(
             }
         }
 
+        val resumeState = staticVlc.resumeState
+        val highlightNextEpisode = resumeState == null && vlc.shouldHighlightNextEpisodeBanner
+        val nextEpisode = vlc.nextEpisode
+        val showFloatingBottomPrompt = resumeState != null || (highlightNextEpisode && nextEpisode != null)
+        val floatingBottomListPadding by animateDpAsState(
+            targetValue = when {
+                resumeState != null -> 108.dp
+                highlightNextEpisode && nextEpisode != null -> 152.dp
+                else -> 12.dp
+            },
+            label = "vlc_floating_bottom_padding"
+        )
+
         PullToRefreshBox(
             isRefreshing = state.isManualRefreshing,
             onRefresh = actions.onRefreshConnection,
@@ -172,7 +190,7 @@ fun VlcScreen(
                         modifier = Modifier
                             .weight(1.05f)
                             .fillMaxHeight(),
-                        contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
+                        contentPadding = PaddingValues(top = 10.dp, bottom = floatingBottomListPadding),
                         verticalArrangement = Arrangement.spacedBy(itemSpacing)
                     ) {
                         item(key = "vlc_target_header") {
@@ -243,13 +261,12 @@ fun VlcScreen(
                         modifier = Modifier
                             .weight(0.95f)
                             .fillMaxHeight(),
-                        contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
+                        contentPadding = PaddingValues(top = 10.dp, bottom = floatingBottomListPadding),
                         verticalArrangement = Arrangement.spacedBy(itemSpacing)
                     ) {
                         vlcBannerItems(
                             state = state,
                             staticVlc = staticVlc,
-                            vlc = vlc,
                             isAdmin = isAdmin,
                             actions = actions,
                             onOpenEndActionSheet = { showEndActionSheet = true },
@@ -277,8 +294,9 @@ fun VlcScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
+                        .padding(horizontal = 16.dp)
+                        .testTag("vlc_lazy_column"),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = floatingBottomListPadding),
                     verticalArrangement = Arrangement.spacedBy(itemSpacing)
                 ) {
                     item(key = "vlc_target_header") {
@@ -296,7 +314,6 @@ fun VlcScreen(
                     vlcBannerItems(
                         state = state,
                         staticVlc = staticVlc,
-                        vlc = vlc,
                         isAdmin = isAdmin,
                         actions = actions,
                         onOpenEndActionSheet = { showEndActionSheet = true },
@@ -375,6 +392,39 @@ fun VlcScreen(
                     onSeekDelta = actions.onSeekDelta
                 )
             }
+
+            AnimatedVisibility(
+                visible = showFloatingBottomPrompt,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it },
+                exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("vlc_floating_bottom_prompt")
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = PulseCardBgElevated,
+                    shadowElevation = 12.dp
+                ) {
+                    if (resumeState != null) {
+                        VlcResumeBanner(
+                            resumeState = resumeState,
+                            audioTracks = staticVlc.audioTracks,
+                            subtitleTracks = staticVlc.subtitleTracks,
+                            onResume = actions.onResumePlayback,
+                            onDismiss = actions.onDismissResumePrompt
+                        )
+                    } else if (highlightNextEpisode && nextEpisode != null) {
+                        VlcNextEpisodeBanner(
+                            nextEpisode = nextEpisode,
+                            onPlayNextEpisode = actions.onPlayNextEpisode
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -409,7 +459,6 @@ fun VlcScreen(
 private fun LazyListScope.vlcBannerItems(
     state: LazyAssUiState,
     staticVlc: VlcStatus,
-    vlc: VlcStatus,
     isAdmin: Boolean,
     actions: VlcActions,
     onOpenEndActionSheet: () -> Unit,
@@ -485,34 +534,6 @@ private fun LazyListScope.vlcBannerItems(
                     isCompanionOnline = state.isCompanionOnline || state.isSimulatedMode,
                     isSearchingMovedPc = state.isSearchingMovedPc,
                     onFindMovedPc = actions.onFindMovedPc
-                )
-            }
-        }
-    }
-
-    val resumeState = staticVlc.resumeState
-    if (resumeState != null) {
-        item(key = "vlc_resume_banner") {
-            Box(modifier = Modifier.animateItem()) {
-                VlcResumeBanner(
-                    resumeState = resumeState,
-                    audioTracks = staticVlc.audioTracks,
-                    subtitleTracks = staticVlc.subtitleTracks,
-                    onResume = actions.onResumePlayback,
-                    onDismiss = actions.onDismissResumePrompt
-                )
-            }
-        }
-    }
-
-    val highlightNextEpisode = resumeState == null && vlc.shouldHighlightNextEpisodeBanner
-    val nextEpisode = vlc.nextEpisode
-    if (highlightNextEpisode && nextEpisode != null) {
-        item(key = "vlc_next_episode_banner") {
-            Box(modifier = Modifier.animateItem()) {
-                VlcNextEpisodeBanner(
-                    nextEpisode = nextEpisode,
-                    onPlayNextEpisode = actions.onPlayNextEpisode
                 )
             }
         }

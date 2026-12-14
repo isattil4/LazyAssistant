@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +60,8 @@ internal fun MediaEntryRow(
     isActiveSubtitle: Boolean = false,
     isCurrentlyPlaying: Boolean = false,
     onClick: () -> Unit,
-    onEnqueue: () -> Unit
+    onEnqueue: () -> Unit,
+    onClearResume: (() -> Unit)? = null
 ) {
     val extClean = entry.extension.trimStart('.').lowercase(Locale.US)
     val kind = entry.resolvedMediaKind
@@ -104,6 +106,7 @@ internal fun MediaEntryRow(
             null
         }
     }
+    val showClearResume = !entry.isDirectory && entry.resumeTimeSeconds >= 10L && onClearResume != null
     val borderColor = when {
         isCurrentlyPlaying -> PulseAmber
         isActiveSubtitle -> PulseCyan
@@ -123,7 +126,12 @@ internal fun MediaEntryRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = if (showEnqueue) 4.dp else 14.dp, top = 8.dp, bottom = 8.dp),
+                .padding(
+                    start = 14.dp,
+                    end = if (showEnqueue || showClearResume) 4.dp else 14.dp,
+                    top = 8.dp,
+                    bottom = 8.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -184,6 +192,20 @@ internal fun MediaEntryRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                }
+            }
+            if (showClearResume) {
+                IconButton(
+                    onClick = { onClearResume?.invoke() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vlc_media_clear_resume_${entry.name}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = stringResource(R.string.vlc_resume_clear_cd, entry.name),
+                        tint = PulseAmber
                     )
                 }
             }

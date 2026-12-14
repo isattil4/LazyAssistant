@@ -215,3 +215,107 @@ def open_media_or_stream(path=None, url=None, enqueue=False, vlc_port=None, vlc_
         allow_playlist_lookup=bool(raw_path),
         notify_sse=(code < 400),
     )
+
+
+def enqueue_folder_media(folder_path, media_kind="all", vlc_port=None, vlc_pass=None):
+    """Queue all playable media files in an allowlisted folder on a single pooled VLC HTTP connection."""
+    from server.vlc import (
+        _fetch_vlc_http,
+        _resolve_vlc_target,
+        _with_pooled_vlc_conn,
+        check_vlc_http_running,
+        finalize_vlc_status_payload,
+        launch_vlc,
+    )
+    from server.vlc_history import natural_sort_key
+    from server.vlc_pool import _fetch_vlc_http as _raw_fetch_vlc_http, _resolve_active_fetch_vlc_http
+
+    real_dir, _ = _resolve_safe_media_path(folder_path)
+    if not os.path.isdir(real_dir):
+        raise FileNotFoundError(f"Folder not found: {real_dir}")
+
+    kind_filter = str(media_kind or "all").strip().lower()
+    allowed_kinds = {"video", "audio", "playlist"} if kind_filter == "all" else (
+        {kind_filter} if kind_filter in ("video", "audio", "playlist") else {"video", "audio", "playlist"}
+    )
+
+    files = []
+    with os.scandir(real_dir) as it:
+        for entry in it:
+            if entry.name.startswith("."):
+                continue
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                _, ext = os.path.splitext(entry.name)
+                ext_lower = ext.lower()
+                if ext_lower not in MEDIA_EXTENSIONS:
+                    continue
+                if classify_media_kind(ext_lower) not in allowed_kinds:
+                    continue
+                files.append({"name": entry.name, "path": os.path.realpath(entry.path)})
+            except OSError:
+                continue
+
+    files.sort(key=lambda item: natural_sort_key(item["name"]))
+    if not files:
+        raise ValueError("No playable media files found in this folder.")
+
+    resolved_port, resolved_pass = _resolve_vlc_target(port=vlc_port, password=vlc_pass)
+    uris = [pathlib.Path(item["path"]).as_uri() for item in files]
+    to_enqueue = uris
+
+    if not check_vlc_http_running(resolved_port):
+        launch_res = launch_vlc(
+            vlc_port=resolved_port,
+            vlc_pass=resolved_pass,
+            target_uri=None,
+            wait_timeout=4.5,
+        )
+        if not launch_res.get("launched"):
+            return {"error": launch_res.get("error", "Could not launch VLC"), "vlc_installed": False}, 502
+
+    active_fetch = _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    if active_fetch is not _raw_fetch_vlc_http:
+        data, code = {}, 200
+        for idx, uri in enumerate(to_enqueue):
+            data, code = active_fetch(
+                "status.json",
+                params={"command": "in_enqueue", "input": uri},
+                vlc_port=resolved_port,
+                vlc_pass=resolved_pass,
+            )
+            if code >= 400:
+                break
+            if idx == 0:
+                record_recent_media(files[0]["path"], files[0]["name"], "file")
+    else:
+        def _batch_enqueue(send_req):
+            last_data, last_code = {}, 200
+            for idx, uri in enumerate(to_enqueue):
+                last_data, last_code = send_req({"command": "in_enqueue", "input": uri})
+                if last_code >= 400:
+                    return last_data, last_code
+                if idx == 0:
+                    record_recent_media(files[0]["path"], files[0]["name"], "file")
+            return last_data, last_code
+
+        data, code = _with_pooled_vlc_conn(resolved_port, resolved_pass, _batch_enqueue)
+
+    if code < 400 and isinstance(data, dict):
+        data["queued_count"] = len(files)
+        data["queued_folder"] = real_dir
+
+    return finalize_vlc_status_payload(
+        data,
+        code,
+        resolved_port,
+        resolved_pass,
+        fetch_fn=_fetch_vlc_http,
+        rate_check=False,
+        from_initial_command=False,
+        force_flush_history=True,
+        allow_playlist_lookup=False,
+        notify_sse=(code < 400),
+    )
+

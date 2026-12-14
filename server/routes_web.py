@@ -13,8 +13,11 @@ from server.auth import (
     _serialize_clients,
     compute_qr_hmac,
     flush_client_persist_executor,
+    get_guest_auto_expire_days,
     is_guest_vlc_only,
+    prune_expired_guest_clients,
     rename_client_by_id,
+    revoke_all_guest_clients,
     revoke_client_by_id,
     set_client_role_by_id,
 )
@@ -40,7 +43,7 @@ from server.config import (
     unsubscribe_web,
 )
 from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
-from server.network import detect_adapters, get_cert_sha256_fingerprint
+from server.network import detect_adapters, get_cached_network_check, get_cert_sha256_fingerprint
 from server.routes_web_system import register_web_system_routes
 from server.routes_web_vlc import register_web_vlc_routes
 from server.runtime_state import QR_MAX_AGE_SECONDS
@@ -250,6 +253,7 @@ def register_web_routes(app):
 
     @app.route("/api/web/state", methods=["GET"])
     def api_web_state():
+        prune_expired_guest_clients()
         adapters = _resolve_web_dep("detect_adapters", detect_adapters)()
         st = load_settings()
         vlc_port, vlc_pass = runtime_state.get_vlc_config()
@@ -324,6 +328,7 @@ def register_web_routes(app):
                 "admin_pin": admin_pin,
                 "auth_token": auth_token,
                 "guest_vlc_only": is_guest_vlc_only(),
+                "guest_auto_expire_days": get_guest_auto_expire_days(),
                 "admin_qr": admin_qr,
                 "guest_qr": guest_qr,
                 "qr_issued_at": ts_now,
@@ -337,6 +342,7 @@ def register_web_routes(app):
                 "vlc_end_action": get_vlc_end_action_state(),
                 "vlc_media_folders": get_allowed_media_folders(),
                 "vlc_media_folders_status": get_allowed_media_folders_status(),
+                "network_check": get_cached_network_check(),
                 "log_dir": log_dir,
                 "updates": update_checker.get_status(),
                 "csrf_token": runtime_state.dashboard_csrf_token,
@@ -391,6 +397,11 @@ def register_web_routes(app):
             return jsonify({"status": "revoked", "device_id": found_key})
         return jsonify({"error": "Device not found"}), 404
 
+    @app.route("/api/web/clients/revoke-guests", methods=["POST"])
+    def api_web_revoke_all_guests():
+        result = revoke_all_guest_clients(source_device_id="web_dashboard")
+        return jsonify({"status": "ok", **result})
+
     @app.route("/api/web/clients/role", methods=["POST"])
     def api_web_client_role():
         data = request.get_json(silent=True) or {}
@@ -428,19 +439,44 @@ def register_web_routes(app):
     @app.route("/api/web/security/guest-policy", methods=["POST"])
     def api_web_guest_policy():
         data = request.get_json(silent=True) or {}
-        if not isinstance(data, dict) or "guest_vlc_only" not in data:
-            return jsonify({"error": "Missing 'guest_vlc_only' boolean field"}), 400
-        enabled = bool(data.get("guest_vlc_only"))
+        if not isinstance(data, dict) or (
+            "guest_vlc_only" not in data and "guest_auto_expire_days" not in data
+        ):
+            return jsonify({"error": "Missing 'guest_vlc_only' or 'guest_auto_expire_days' field"}), 400
         st = load_settings()
-        st["guest_vlc_only"] = enabled
+        if "guest_vlc_only" in data:
+            st["guest_vlc_only"] = bool(data.get("guest_vlc_only"))
+        if "guest_auto_expire_days" in data:
+            try:
+                days = int(data.get("guest_auto_expire_days") or 0)
+            except (TypeError, ValueError):
+                return jsonify({"error": "Invalid 'guest_auto_expire_days' value"}), 400
+            if days not in (0, 7, 30):
+                return jsonify({"error": "'guest_auto_expire_days' must be 0, 7, or 30"}), 400
+            st["guest_auto_expire_days"] = days
         save_settings(st)
+        pruned_ids = prune_expired_guest_clients()
+        enabled = bool(st.get("guest_vlc_only", False))
+        expire_days = int(st.get("guest_auto_expire_days", 0) or 0)
         ver = broadcast_system_event(
             "guest_policy_changed",
-            {"guest_vlc_only": enabled},
+            {"guest_vlc_only": enabled, "guest_auto_expire_days": expire_days},
             source_device_id="web_dashboard",
         )
-        logger.info("[Security] Guest VLC-Only policy set to %s via Web Dashboard.", enabled)
-        return jsonify({"status": "ok", "guest_vlc_only": enabled, "state_version": ver})
+        logger.info(
+            "[Security] Guest policy updated via Web Dashboard (vlc_only=%s, auto_expire_days=%s).",
+            enabled,
+            expire_days,
+        )
+        return jsonify(
+            {
+                "status": "ok",
+                "guest_vlc_only": enabled,
+                "guest_auto_expire_days": expire_days,
+                "pruned_count": len(pruned_ids),
+                "state_version": ver,
+            }
+        )
 
     @app.route("/api/web/dismiss-ip-alert", methods=["POST"])
     def api_web_dismiss_ip():

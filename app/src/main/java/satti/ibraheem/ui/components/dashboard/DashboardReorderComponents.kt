@@ -387,7 +387,7 @@ fun DropIndicatorLine(
             shape = RoundedCornerShape(12.dp),
             color = PulseCyan,
             shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+            border = BorderStroke(1.dp, PulseOnCyan.copy(alpha = 0.5f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -429,12 +429,16 @@ internal fun DashboardControlCard(
                 isMuted = state.systemAudio.isMuted,
                 onVolumeChange = actions.onSetVolume,
                 onStepVolume = actions.onStepVolume,
-                onToggleMute = actions.onToggleMute
+                onToggleMute = actions.onToggleMute,
+                isCompanionOnline = state.isCompanionOnline
             )
         }
 
         DashboardControlElement.UNIVERSAL_MEDIA -> {
-            SystemMediaCard(onAction = actions.onSystemMediaAction)
+            SystemMediaCard(
+                onAction = actions.onSystemMediaAction,
+                isCompanionOnline = state.isCompanionOnline
+            )
         }
 
         DashboardControlElement.DISPLAY_BRIGHTNESS -> {
@@ -442,7 +446,8 @@ internal fun DashboardControlCard(
                 brightnessState = state.displayBrightnessState,
                 onBrightnessChange = actions.onSetBrightness,
                 onStepBrightness = actions.onStepBrightness,
-                onSelectMonitor = actions.onSelectBrightnessMonitor
+                onSelectMonitor = actions.onSelectBrightnessMonitor,
+                isCompanionOnline = state.isCompanionOnline
             )
         }
 

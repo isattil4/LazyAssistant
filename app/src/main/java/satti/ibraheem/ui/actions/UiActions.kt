@@ -86,6 +86,8 @@ data class VlcActions(
     val onRemoveRecentMedia: (String, String) -> Unit = { _, _ -> },
     val onClearRecentMedia: () -> Unit = {},
     val onOpenMediaPath: (String, Boolean) -> Unit = { _, _ -> },
+    val onQueueFolder: (String, String) -> Unit = { _, _ -> },
+    val onClearResume: (String, String, String) -> Unit = { _, _, _ -> },
     val onLoadSubtitlePath: (String) -> Unit = {},
     val onOpenStreamUrl: (String, Boolean) -> Unit = { _, _ -> },
     val onResumePlayback: () -> Unit = {},

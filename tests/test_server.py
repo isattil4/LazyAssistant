@@ -5239,6 +5239,311 @@ class ServerIntegrationTests(unittest.TestCase):
             mock_notify.assert_called_once()
             self.assertIn("v9.9.9", mock_notify.call_args.args[1])
 
+    def test_network_reachability_check_endpoint_and_states(self):
+        from server import network_diagnostics
+
+        network_diagnostics.reset_network_diagnostics_cache_for_tests()
+        with (
+            patch(
+                "server.routes_web.detect_adapters",
+                return_value=[{"name": "Wi-Fi", "ip": "192.168.1.50", "subnet_prefix": 24}],
+            ),
+            patch.object(runtime_state, "get_network_snapshot", return_value={"active_ip": "192.168.1.50"}),
+            patch("server.network_diagnostics._probe_tcp_port", return_value=True),
+            patch(
+                "server.network_diagnostics._check_firewall_status",
+                return_value=("allowed", "Inbound firewall allow rule active."),
+            ),
+        ):
+            r_ok = self.client.post(
+                "/api/web/network/check",
+                headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+            nc = r_ok.get_json()["network_check"]
+            self.assertEqual(nc["overall"], "ok")
+            self.assertTrue(nc["adapter_ok"])
+            self.assertTrue(nc["server_port_ok"])
+            self.assertTrue(nc["vlc_port_ok"])
+            self.assertEqual(nc["firewall_status"], "allowed")
+
+        with (
+            patch(
+                "server.routes_web.detect_adapters",
+                return_value=[{"name": "Wi-Fi", "ip": "192.168.1.50", "subnet_prefix": 24}],
+            ),
+            patch.object(runtime_state, "get_network_snapshot", return_value={"active_ip": "192.168.1.50"}),
+            patch("server.network_diagnostics._probe_tcp_port", return_value=True),
+            patch(
+                "server.network_diagnostics._check_firewall_status",
+                return_value=("not_configured", "No allow rule found."),
+            ),
+        ):
+            r_warn = self.client.get("/api/web/network/check?force=1", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(r_warn.status_code, 200)
+            self.assertEqual(r_warn.get_json()["network_check"]["overall"], "warn")
+
+        network_diagnostics.reset_network_diagnostics_cache_for_tests()
+
+    def test_guest_auto_expiry_bulk_revoke_and_audit_trail(self):
+        old_seen = time.time() - (10 * 86400.0)
+        recent_seen = time.time() - 60.0
+        cdata = config_store.load_clients()
+        cdata["devices"] = {
+            "admin-audit": {
+                "device_id": "admin-audit",
+                "name": "Owner Pixel",
+                "role": "admin",
+                "token": "admin_audit_tok",
+                "paired_at": old_seen,
+                "last_seen": old_seen,
+                "last_ip": "192.168.1.10",
+            },
+            "guest-expired": {
+                "device_id": "guest-expired",
+                "name": "Old Guest",
+                "role": "guest",
+                "token": "guest_old_tok",
+                "paired_at": old_seen,
+                "last_seen": old_seen,
+                "last_ip": "192.168.1.11",
+            },
+            "guest-fresh": {
+                "device_id": "guest-fresh",
+                "name": "Fresh Guest",
+                "role": "guest",
+                "token": "guest_fresh_tok",
+                "paired_at": recent_seen,
+                "last_seen": recent_seen,
+                "last_ip": "192.168.1.12",
+            },
+        }
+        config_store.save_clients(cdata)
+
+        # Record a real command action for admin-audit and verify it surfaces in client list
+        with patch("server.routes_mobile.set_system_volume", return_value=45):
+            vol_resp = self.client.post(
+                "/audio/volume",
+                json={"volume": 45},
+                headers={
+                    "Authorization": "Bearer admin_audit_tok",
+                    "X-LazyAssistant-Device-Id": "admin-audit",
+                    "X-LazyAssistant-Device-Name": "Owner Pixel",
+                },
+                environ_base={"REMOTE_ADDR": "192.168.1.10"},
+            )
+            self.assertEqual(vol_resp.status_code, 200)
+
+        # Configure 7-day auto-expiry -> guest-expired pruned, admin-audit & guest-fresh kept
+        pol_resp = self.client.post(
+            "/api/web/security/guest-policy",
+            json={"guest_vlc_only": True, "guest_auto_expire_days": 7},
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(pol_resp.status_code, 200)
+        pol_json = pol_resp.get_json()
+        self.assertEqual(pol_json["guest_auto_expire_days"], 7)
+        self.assertEqual(pol_json["pruned_count"], 1)
+
+        state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        clients_by_id = {c["device_id"]: c for c in state_resp.get_json()["clients"]}
+        self.assertIn("admin-audit", clients_by_id)
+        self.assertNotIn("guest-expired", clients_by_id)
+        self.assertIn("guest-fresh", clients_by_id)
+        self.assertIn("45", clients_by_id["admin-audit"]["last_action"])
+
+        # Bulk revoke remaining guest devices while keeping admin intact
+        revoke_resp = self.client.post(
+            "/api/web/clients/revoke-guests",
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(revoke_resp.status_code, 200)
+        self.assertEqual(revoke_resp.get_json()["revoked_count"], 1)
+        remaining = config_store.load_clients()["devices"]
+        self.assertIn("admin-audit", remaining)
+        self.assertNotIn("guest-fresh", remaining)
+
+    def test_media_folder_scan_health_and_config_export_import(self):
+        from server import vlc_library
+
+        vlc_library.invalidate_folder_health_cache()
+        with tempfile.TemporaryDirectory() as media_dir:
+            sub = os.path.join(media_dir, "Season1")
+            os.makedirs(sub, exist_ok=True)
+            for fname in ("ep1.mkv", "ep2.mp4", "ost.flac", "ep1.srt", "list.m3u"):
+                with open(os.path.join(sub, fname), "wb") as fh:
+                    fh.write(b"x")
+
+            st = config_store.load_settings()
+            orig_settings = dict(st)
+            st["vlc_media_folders"] = [media_dir]
+            st["vlc_port"] = 8089
+            st["guest_vlc_only"] = True
+            st["guest_auto_expire_days"] = 30
+            config_store.save_settings(st)
+
+            try:
+                state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+                self.assertEqual(state_resp.status_code, 200)
+                folder_stat = state_resp.get_json()["vlc_media_folders_status"][0]
+                self.assertTrue(folder_stat["exists"])
+                self.assertEqual(folder_stat["video_count"], 2)
+                self.assertEqual(folder_stat["audio_count"], 1)
+                self.assertEqual(folder_stat["subtitle_count"], 1)
+                self.assertEqual(folder_stat["playlist_count"], 1)
+                self.assertEqual(folder_stat["dir_count"], 1)
+                self.assertEqual(folder_stat["total_media_count"], 4)
+
+                # Export without secrets & with secrets
+                exp_redacted = self.client.get("/api/web/config/export", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+                self.assertEqual(exp_redacted.status_code, 200)
+                redacted_json = exp_redacted.get_json()
+                self.assertEqual(redacted_json["schema"], "lazyass_server_config_v1")
+                self.assertNotIn("secrets", redacted_json)
+
+                exp_secrets = self.client.get(
+                    "/api/web/config/export?include_secrets=1&download=1",
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(exp_secrets.status_code, 200)
+                self.assertIn("attachment", exp_secrets.headers.get("Content-Disposition", ""))
+                secrets_payload = exp_secrets.get_json()
+                self.assertEqual(secrets_payload["settings"]["vlc_port"], 8089)
+                self.assertEqual(secrets_payload["settings"]["guest_auto_expire_days"], 30)
+                self.assertIn("master_token", secrets_payload["secrets"])
+
+                # Mutate settings and verify import restores them
+                mutated = config_store.load_settings()
+                mutated["vlc_port"] = 8080
+                mutated["guest_vlc_only"] = False
+                config_store.save_settings(mutated)
+
+                imp_resp = self.client.post(
+                    "/api/web/config/import",
+                    json=secrets_payload,
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(imp_resp.status_code, 200)
+                self.assertIn("vlc_port", imp_resp.get_json()["applied_keys"])
+                restored = config_store.load_settings()
+                self.assertEqual(restored["vlc_port"], 8089)
+                self.assertTrue(restored["guest_vlc_only"])
+
+                # Invalid schema or bad port rejected with 400
+                bad_imp = self.client.post(
+                    "/api/web/config/import",
+                    json={"schema": "unknown_v0", "settings": {}},
+                    headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                )
+                self.assertEqual(bad_imp.status_code, 400)
+            finally:
+                config_store.save_settings(orig_settings)
+
+    def test_vlc_queue_folder_and_clear_resume_endpoints(self):
+        auth_headers = {
+            "Authorization": "Bearer test_master_token_123456",
+            "X-LazyAssistant-Device-Id": "vlc-batch-dev",
+            "X-LazyAssistant-Device-Name": "Pixel",
+        }
+        server_vlc.reset_watch_history_caches_for_tests()
+        with tempfile.TemporaryDirectory() as media_dir:
+            vid1 = os.path.join(media_dir, "Ep01.mkv")
+            vid2 = os.path.join(media_dir, "Ep10.mp4")
+            vid_sub = os.path.join(media_dir, "Ep02.mp4")
+            aud1 = os.path.join(media_dir, "Score.flac")
+            sub1 = os.path.join(media_dir, "Ep01.srt")
+            for p in (vid1, vid2, vid_sub, aud1, sub1):
+                with open(p, "wb") as fh:
+                    fh.write(b"media")
+
+            st = config_store.load_settings()
+            orig_folders = list(st.get("vlc_media_folders") or [])
+            st["vlc_media_folders"] = [media_dir]
+            config_store.save_settings(st)
+
+            try:
+                enqueued_cmds = []
+
+                def fake_enqueue_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None):
+                    cmd = (params or {}).get("command")
+                    if cmd == "in_enqueue":
+                        enqueued_cmds.append((params or {}).get("input", ""))
+                    return {"state": "playing", "length": 600, "time": 5}, 200
+
+                with (
+                    patch("server.vlc.check_vlc_http_running", return_value=True),
+                    patch("server.vlc_pool._fetch_vlc_http", side_effect=fake_enqueue_http),
+                    patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_enqueue_http),
+                    patch.object(server_vlc.vlc_event_broker, "notify_command"),
+                ):
+                    q_resp = self.client.post(
+                        "/vlc/media/queue-folder",
+                        json={"path": media_dir, "media_kind": "video"},
+                        headers=auth_headers,
+                        environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                    )
+                    self.assertEqual(q_resp.status_code, 200)
+                    q_json = q_resp.get_json()
+                    self.assertEqual(q_json["queued_count"], 3)
+                    # Natural sort order: Ep01, Ep02, Ep10 (not Ep10 before Ep02; audio & srt excluded)
+                    queued_names = [urllib.parse.unquote(u).rsplit("/", 1)[-1] for u in enqueued_cmds]
+                    self.assertEqual(queued_names, ["Ep01.mkv", "Ep02.mp4", "Ep10.mp4"])
+
+                # Disallowed path returns 403
+                bad_q = self.client.post(
+                    "/vlc/media/queue-folder",
+                    json={"path": self._tmpdir.name, "media_kind": "all"},
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                )
+                self.assertEqual(bad_q.status_code, 403)
+
+                # Record watch progress then clear via /vlc/resume/clear
+                server_vlc.record_watch_progress(
+                    8080,
+                    {
+                        "state": "playing",
+                        "time": 240,
+                        "length": 600,
+                        "information": {"category": {"meta": {"filename": "Ep01.mkv", "title": "Ep01"}}},
+                    },
+                    force_flush=True,
+                )
+                before_browse = self.client.get(
+                    f"/vlc/media/browse?folder={urllib.parse.quote(media_dir)}",
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                ).get_json()
+                ep1_before = next(e for e in before_browse["entries"] if e["name"] == "Ep01.mkv")
+                self.assertEqual(ep1_before.get("resume_time_seconds"), 240)
+
+                with patch.object(server_vlc.vlc_event_broker, "notify_command"):
+                    clr_resp = self.client.post(
+                        "/vlc/resume/clear",
+                        json={"target": vid1, "filename": "Ep01.mkv", "title": "Ep01"},
+                        headers=auth_headers,
+                        environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                    )
+                self.assertEqual(clr_resp.status_code, 200)
+                self.assertGreaterEqual(clr_resp.get_json()["cleared_count"], 1)
+
+                after_browse = self.client.get(
+                    f"/vlc/media/browse?folder={urllib.parse.quote(media_dir)}",
+                    headers=auth_headers,
+                    environ_base={"REMOTE_ADDR": "192.168.1.30"},
+                ).get_json()
+                ep1_after = next(e for e in after_browse["entries"] if e["name"] == "Ep01.mkv")
+                self.assertFalse(ep1_after.get("resume_time_seconds"))
+            finally:
+                st_restore = config_store.load_settings()
+                st_restore["vlc_media_folders"] = orig_folders
+                config_store.save_settings(st_restore)
+
 
 if __name__ == "__main__":
     unittest.main()

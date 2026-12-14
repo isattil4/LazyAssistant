@@ -328,6 +328,56 @@ class VlcClient(
         deviceName = deviceName
     ) { }
 
+    suspend fun queueFolderMedia(
+        profile: PcProfile,
+        path: String,
+        mediaKind: String = "all",
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Int> {
+        val payload = JSONObject()
+            .put("path", path)
+            .put("media_kind", mediaKind.ifBlank { "all" })
+        return CompanionHttpHelper.executeProfilePost(
+            client = client,
+            profile = profile,
+            path = "/vlc/media/queue-folder",
+            jsonBody = payload.toString(),
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val obj = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            obj.optInt("queued_count", 0)
+        }
+    }
+
+    suspend fun clearResumeMarker(
+        profile: PcProfile,
+        target: String? = null,
+        filename: String? = null,
+        title: String? = null,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Int> {
+        val payload = JSONObject()
+        if (!target.isNullOrBlank()) payload.put("target", target)
+        if (!filename.isNullOrBlank()) payload.put("filename", filename)
+        if (!title.isNullOrBlank()) payload.put("title", title)
+        return CompanionHttpHelper.executeProfilePost(
+            client = client,
+            profile = profile,
+            path = "/vlc/resume/clear",
+            jsonBody = payload.toString(),
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val obj = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+            obj.optInt("cleared_count", 0)
+        }
+    }
+
     private fun parseEndActionResponse(response: Response): VlcEndActionState {
         val raw = response.body?.string().orEmpty()
         val root = if (raw.isNotBlank()) JSONObject(raw) else JSONObject()

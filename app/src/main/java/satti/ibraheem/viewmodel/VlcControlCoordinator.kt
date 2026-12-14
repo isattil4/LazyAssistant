@@ -284,6 +284,25 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
     }
 
+    fun queueFolder(folderPath: String, mediaKind: String = "all") {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.queueFolderMedia(
+            folderPath = folderPath,
+            mediaKind = mediaKind,
+            onResult = ::notifyOperationResult
+        )
+    }
+
+    fun clearResumeMarker(target: String, filename: String, title: String) {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.clearResumeMarker(
+            target = target,
+            filename = filename,
+            title = title,
+            onResult = ::notifyOperationResult
+        )
+    }
+
     fun loadSubtitlePath(path: String) {
         onTriggerClickHaptic()
         vlcPlaybackRepo.loadSubtitle(path = path, onResult = ::notifyOperationResult)

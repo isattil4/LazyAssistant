@@ -5,11 +5,13 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -440,7 +442,7 @@ class VlcResumeAndNextEpisodeTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp")
-    fun ui_resumeBannerRendersAboveArtworkCard_suppressesNextBanner_andTriggersCallbacks() {
+    fun ui_resumeBannerFloatsAtBottom_suppressesNextBanner_andStaysInteractiveWhenScrolled() {
         var resumedTapped = 0
         var dismissedTapped = 0
 
@@ -518,12 +520,18 @@ class VlcResumeAndNextEpisodeTest {
             .fetchSemanticsNode()
             .boundsInRoot
         assertTrue(
-            "Expected resume banner ($resumeBounds) above track artwork card ($cardBounds)",
-            resumeBounds.bottom <= cardBounds.top + 4f
+            "Expected floating resume banner ($resumeBounds) below track artwork card ($cardBounds)",
+            resumeBounds.top >= cardBounds.top
         )
 
-        composeRule.onNodeWithTag("vlc_resume_play_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_resume_dismiss_button").performScrollTo().performClick()
+        // Scroll down to bottom tuning card and confirm resume prompt stays visible and clickable without scrolling back up
+        composeRule.onNodeWithTag("vlc_lazy_column")
+            .performScrollToNode(hasTestTag("vlc_tuning_card"))
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_resume_play_button").performClick()
+        composeRule.onNodeWithTag("vlc_resume_dismiss_button").performClick()
         assertEquals(1, resumedTapped)
         assertEquals(1, dismissedTapped)
     }
@@ -666,6 +674,10 @@ class VlcResumeAndNextEpisodeTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_lazy_column")
+            .performScrollToNode(hasTestTag("vlc_tuning_card"))
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()

@@ -8,6 +8,7 @@ STATIC_ASSET_MIME_TYPES = {
     "dashboard.css": "text/css; charset=utf-8",
     "dashboard.js": "application/javascript; charset=utf-8",
     "dashboard_clients.js": "application/javascript; charset=utf-8",
+    "dashboard_diagnostics.js": "application/javascript; charset=utf-8",
     "dashboard_modal_api.js": "application/javascript; charset=utf-8",
     "dashboard_render.js": "application/javascript; charset=utf-8",
     "dashboard_vlc.js": "application/javascript; charset=utf-8",
