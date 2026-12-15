@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,7 +101,7 @@ internal fun PassphraseTextField(
 }
 
 @Composable
-internal fun ColumnScope.ExportBackupTab(
+internal fun ExportBackupTab(
     profileCount: Int,
     encryptBackup: Boolean,
     exportPassphrase: String,
@@ -119,12 +118,13 @@ internal fun ColumnScope.ExportBackupTab(
     onCopy: () -> Unit,
     onShare: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState())
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+        ) {
         Text(
             text = stringResource(R.string.backup_ready_count, profileCount),
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -289,12 +289,13 @@ internal fun ColumnScope.ExportBackupTab(
         ) {
             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.backup_share),
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                Text(
+                    text = stringResource(R.string.backup_share),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

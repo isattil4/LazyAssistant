@@ -87,11 +87,16 @@ class LoggingDialogLayoutTest {
         composeRule.waitForIdle()
 
         val dialogBounds = composeRule.onNodeWithTag("profile_backup_dialog").getUnclippedBoundsInRoot()
+        val encryptedModeBounds = composeRule.onNodeWithTag("export_mode_encrypted_button").getUnclippedBoundsInRoot()
         listOf("copy_backup_json_button", "share_backup_json_button").forEach { tag ->
             val node = composeRule.onNodeWithTag(tag)
             node.assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp)
             val bounds = node.getUnclippedBoundsInRoot()
+            assertTrue(
+                "Expected $tag top (${bounds.top}) below encrypted mode button bottom (${encryptedModeBounds.bottom})",
+                bounds.top >= encryptedModeBounds.bottom
+            )
             assertTrue(
                 "Expected $tag bottom (${bounds.bottom}) inside dialog bottom (${dialogBounds.bottom})",
                 bounds.bottom <= dialogBounds.bottom

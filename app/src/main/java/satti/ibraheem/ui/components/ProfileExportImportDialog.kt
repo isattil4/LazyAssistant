@@ -252,6 +252,9 @@ fun ProfileExportImportDialog(
                     Spacer(modifier = Modifier.height(14.dp))
                     AnimatedContent(
                         targetState = selectedTab,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
                         transitionSpec = {
                             val toRight = targetState > initialState
                             (fadeIn(tween(200)) + slideInHorizontally(

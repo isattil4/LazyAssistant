@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,7 +57,7 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 @Composable
-internal fun ColumnScope.ImportBackupTab(
+internal fun ImportBackupTab(
     importInputText: String,
     importPassphrase: String,
     showImportPassphrase: Boolean,
@@ -72,12 +71,13 @@ internal fun ColumnScope.ImportBackupTab(
     onSelectReplaceAll: (Boolean) -> Unit,
     onConfirmImport: (List<PcProfile>) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState())
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -252,16 +252,17 @@ internal fun ColumnScope.ImportBackupTab(
     ) {
         Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = if (isValid) {
-                stringResource(R.string.backup_restore_count, parseResult.getOrNull()?.size ?: 0)
-            } else {
-                stringResource(R.string.backup_paste_to_restore)
-            },
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+            Text(
+                text = if (isValid) {
+                    stringResource(R.string.backup_restore_count, parseResult.getOrNull()?.size ?: 0)
+                } else {
+                    stringResource(R.string.backup_paste_to_restore)
+                },
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
