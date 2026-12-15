@@ -249,10 +249,16 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.resetCrop()
     }
 
-    private fun notifyOperationResult(success: Boolean, message: String) {
+    private fun notifyOperationResult(
+        success: Boolean,
+        message: String,
+        showSuccessToast: Boolean = true
+    ) {
         if (success) {
             onTriggerSuccessHaptic()
-            onShowNotification(message, false)
+            if (showSuccessToast) {
+                onShowNotification(message, false)
+            }
         } else {
             onTriggerErrorHaptic()
             onShowNotification(message, true)
@@ -281,7 +287,11 @@ internal class VlcControlCoordinator(
 
     fun openMediaPath(path: String, enqueue: Boolean = false) {
         onTriggerClickHaptic()
-        vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
+        vlcPlaybackRepo.openMedia(
+            path = path,
+            enqueue = enqueue,
+            onResult = { ok, msg -> notifyOperationResult(ok, msg, showSuccessToast = enqueue) }
+        )
     }
 
     fun queueFolder(folderPath: String, mediaKind: String = "all") {
@@ -315,7 +325,11 @@ internal class VlcControlCoordinator(
             return
         }
         onTriggerClickHaptic()
-        vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue, onResult = ::notifyOperationResult)
+        vlcPlaybackRepo.openMedia(
+            url = cleaned,
+            enqueue = enqueue,
+            onResult = { ok, msg -> notifyOperationResult(ok, msg, showSuccessToast = enqueue) }
+        )
     }
 
     fun resumePlayback() {
@@ -329,7 +343,9 @@ internal class VlcControlCoordinator(
                 )
             }
         }
-        vlcPlaybackRepo.resumeSavedPlayback(::notifyOperationResult)
+        vlcPlaybackRepo.resumeSavedPlayback { ok, msg ->
+            notifyOperationResult(ok, msg, showSuccessToast = false)
+        }
     }
 
     fun dismissResumePrompt() {
@@ -341,7 +357,11 @@ internal class VlcControlCoordinator(
         val cleaned = path.trim()
         if (cleaned.isBlank()) return
         onTriggerClickHaptic()
-        vlcPlaybackRepo.openMedia(path = cleaned, enqueue = false, onResult = ::notifyOperationResult)
+        vlcPlaybackRepo.openMedia(
+            path = cleaned,
+            enqueue = false,
+            onResult = { ok, msg -> notifyOperationResult(ok, msg, showSuccessToast = false) }
+        )
     }
 
     fun armEndAction(action: PowerAction, mode: VlcEndActionMode) {

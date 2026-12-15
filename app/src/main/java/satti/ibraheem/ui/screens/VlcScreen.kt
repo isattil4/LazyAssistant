@@ -6,26 +6,18 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -37,23 +29,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
-import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.VlcArtworkRepository
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.vlc.VLC_VIDEO_EXTENSIONS
+import satti.ibraheem.ui.screens.vlc.VlcFloatingPromptsOverlay
 import satti.ibraheem.ui.screens.vlc.VlcPlayerControls
 import satti.ibraheem.ui.screens.vlc.VlcSecondaryControlsSection
 import satti.ibraheem.ui.screens.vlc.VlcSheetsHost
@@ -95,6 +86,16 @@ fun VlcScreen(
             showEndActionSheet = false
             pendingConflictEndAction = null
             pendingConflictEndMode = null
+        }
+    }
+
+    LaunchedEffect(staticVlc.filename, staticVlc.nextEpisode?.path) {
+        val activeNextPath = staticVlc.nextEpisode?.path
+        if (collapsedNextEpisodePath != null && collapsedNextEpisodePath != activeNextPath) {
+            collapsedNextEpisodePath = null
+        }
+        if (hiddenNextEpisodePath != null && hiddenNextEpisodePath != activeNextPath) {
+            hiddenNextEpisodePath = null
         }
     }
 
@@ -153,22 +154,22 @@ fun VlcScreen(
         }
 
         val resumeState = staticVlc.resumeState
-        val highlightNextEpisode = resumeState == null && vlc.shouldHighlightNextEpisodeBanner
-        val nextEpisode = vlc.nextEpisode
+        val nextEpisode = staticVlc.nextEpisode
+        val currentVlc by rememberUpdatedState(vlc)
+        val highlightNextEpisode by remember {
+            derivedStateOf {
+                currentVlc.resumeState == null && currentVlc.shouldHighlightNextEpisodeBanner
+            }
+        }
         val isNextEpisodeHidden = nextEpisode != null && hiddenNextEpisodePath == nextEpisode.path
         val isNextEpisodeCollapsed = nextEpisode != null && collapsedNextEpisodePath == nextEpisode.path
         val showFloatingResume = resumeState != null
-        val showFloatingNextExpanded = !showFloatingResume &&
+        val showNextEpisodeSection = !showFloatingResume &&
             highlightNextEpisode &&
             nextEpisode != null &&
-            !isNextEpisodeHidden &&
-            !isNextEpisodeCollapsed
-        val showFloatingNextPill = !showFloatingResume &&
-            highlightNextEpisode &&
-            nextEpisode != null &&
-            !isNextEpisodeHidden &&
-            isNextEpisodeCollapsed
-        val showFloatingBottomPrompt = showFloatingResume || showFloatingNextExpanded
+            !isNextEpisodeHidden
+        val showFloatingNextExpanded = showNextEpisodeSection && !isNextEpisodeCollapsed
+        val showFloatingNextPill = showNextEpisodeSection && isNextEpisodeCollapsed
         val floatingBottomListPadding by animateDpAsState(
             targetValue = when {
                 showFloatingResume -> 108.dp
@@ -411,81 +412,31 @@ fun VlcScreen(
                 )
             }
 
-            AnimatedVisibility(
-                visible = showFloatingBottomPrompt,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it },
-                exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .testTag("vlc_floating_bottom_prompt")
-            ) {
-                if (resumeState != null) {
-                    SwipeDismissPromptContainer(
-                        dismissKey = "resume:${resumeState.filename}:${resumeState.timeSeconds}",
-                        onDismissed = actions.onDismissResumePrompt
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = PulseCardBgElevated,
-                            shadowElevation = 12.dp
-                        ) {
-                            VlcResumeBanner(
-                                resumeState = resumeState,
-                                audioTracks = staticVlc.audioTracks,
-                                subtitleTracks = staticVlc.subtitleTracks,
-                                onResume = actions.onResumePlayback,
-                                onDismiss = actions.onDismissResumePrompt
-                            )
-                        }
-                    }
-                } else if (showFloatingNextExpanded && nextEpisode != null) {
-                    SwipeDismissPromptContainer(
-                        dismissKey = "next:${nextEpisode.path}",
-                        onDismissed = { collapsedNextEpisodePath = nextEpisode.path }
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = PulseCardBgElevated,
-                            shadowElevation = 12.dp
-                        ) {
-                            VlcNextEpisodeBanner(
-                                nextEpisode = nextEpisode,
-                                onPlayNextEpisode = { path ->
-                                    collapsedNextEpisodePath = null
-                                    hiddenNextEpisodePath = null
-                                    actions.onPlayNextEpisode(path)
-                                },
-                                onDismiss = { collapsedNextEpisodePath = nextEpisode.path }
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = showFloatingNextPill,
-                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(180)),
-                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.88f, animationSpec = tween(150)),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .testTag("vlc_next_episode_pill_host")
-            ) {
-                if (nextEpisode != null) {
-                    SwipeDismissPromptContainer(
-                        dismissKey = "next-pill:${nextEpisode.path}",
-                        onDismissed = { hiddenNextEpisodePath = nextEpisode.path }
-                    ) {
-                        VlcNextEpisodeCollapsedPill(
-                            nextEpisode = nextEpisode,
-                            onExpand = { collapsedNextEpisodePath = null }
-                        )
-                    }
-                }
-            }
+            VlcFloatingPromptsOverlay(
+                resumeState = resumeState,
+                audioTracks = staticVlc.audioTracks,
+                subtitleTracks = staticVlc.subtitleTracks,
+                nextEpisode = nextEpisode,
+                showNextEpisodeSection = showNextEpisodeSection,
+                isNextEpisodeCollapsed = isNextEpisodeCollapsed,
+                onResumePlayback = actions.onResumePlayback,
+                onDismissResumePrompt = actions.onDismissResumePrompt,
+                onPlayNextEpisode = { path ->
+                    collapsedNextEpisodePath = null
+                    hiddenNextEpisodePath = null
+                    actions.onPlayNextEpisode(path)
+                },
+                onCollapseNextEpisode = {
+                    nextEpisode?.let { collapsedNextEpisodePath = it.path }
+                },
+                onExpandNextEpisode = {
+                    collapsedNextEpisodePath = null
+                },
+                onHideNextEpisode = {
+                    nextEpisode?.let { hiddenNextEpisodePath = it.path }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 
@@ -515,88 +466,4 @@ fun VlcScreen(
         showToolsSheet = showToolsSheet,
         onDismissToolsSheet = { showToolsSheet = false }
     )
-}
-
-private fun LazyListScope.vlcBannerItems(
-    state: LazyAssUiState,
-    staticVlc: VlcStatus,
-    isAdmin: Boolean,
-    actions: VlcActions,
-    onOpenEndActionSheet: () -> Unit,
-    onOpenMediaBrowserSheet: () -> Unit
-) {
-    if (state.isSimulatedMode) {
-        item(key = "vlc_demo_strip") {
-            Box(modifier = Modifier.animateItem()) {
-                VlcDemoShowcaseStrip(
-                    vlc = staticVlc,
-                    onCycleSample = actions.onCycleDemoVlc,
-                    onExitDemo = actions.onExitDemo
-                )
-            }
-        }
-    }
-
-    if (state.reconnectionState.isReconnecting || state.reconnectionState.hasExhaustedRetries) {
-        item(key = "vlc_reconnection_banner") {
-            Box(modifier = Modifier.animateItem()) {
-                VlcReconnectionBanner(
-                    reconnectionState = state.reconnectionState,
-                    onRefresh = actions.onRefreshConnection
-                )
-            }
-        }
-    }
-
-    if (!staticVlc.vlcInstanceWarning.isNullOrBlank() || staticVlc.vlcInstanceCount > 1) {
-        item(key = "vlc_instance_warning") {
-            val fallbackMsg = if (staticVlc.isConnected) {
-                stringResource(
-                    R.string.vlc_fallback_multi_online,
-                    staticVlc.vlcInstanceCount,
-                    staticVlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080
-                )
-            } else {
-                stringResource(R.string.vlc_fallback_multi_offline, staticVlc.vlcInstanceCount)
-            }
-            Box(modifier = Modifier.animateItem()) {
-                VlcInstanceWarningBanner(
-                    instanceCount = staticVlc.vlcInstanceCount,
-                    isVlcHttpConnected = staticVlc.isConnected,
-                    message = staticVlc.vlcInstanceWarning ?: fallbackMsg,
-                    onRefresh = actions.onRefreshConnection
-                )
-            }
-        }
-    }
-
-    if (staticVlc.endAction.armed) {
-        item(key = "vlc_end_action_banner") {
-            Box(modifier = Modifier.animateItem()) {
-                VlcEndActionBanner(
-                    endAction = staticVlc.endAction,
-                    onOpenSheet = onOpenEndActionSheet,
-                    onCancel = actions.onCancelEndAction,
-                    canCancel = isAdmin
-                )
-            }
-        }
-    }
-
-    if (!staticVlc.isConnected) {
-        item(key = "vlc_offline_launch") {
-            Box(modifier = Modifier.animateItem()) {
-                VlcOfflineLaunchCard(
-                    vlcInstalled = staticVlc.vlcInstalled,
-                    isLaunching = state.isLaunchingVlc,
-                    hasSelectedProfile = state.effectiveProfile != null,
-                    onLaunchVlc = actions.onLaunchVlc,
-                    onOpenMediaBrowser = onOpenMediaBrowserSheet,
-                    isCompanionOnline = state.isCompanionOnline || state.isSimulatedMode,
-                    isSearchingMovedPc = state.isSearchingMovedPc,
-                    onFindMovedPc = actions.onFindMovedPc
-                )
-            }
-        }
-    }
 }

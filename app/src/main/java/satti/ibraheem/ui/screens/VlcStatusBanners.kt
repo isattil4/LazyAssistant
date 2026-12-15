@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Timer
@@ -38,9 +39,12 @@ import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
 internal fun VlcAlertBannerContainer(
@@ -260,6 +264,90 @@ fun VlcEndActionBanner(
                 ) {
                     Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.vlcBannerItems(
+    state: LazyAssUiState,
+    staticVlc: VlcStatus,
+    isAdmin: Boolean,
+    actions: VlcActions,
+    onOpenEndActionSheet: () -> Unit,
+    onOpenMediaBrowserSheet: () -> Unit
+) {
+    if (state.isSimulatedMode) {
+        item(key = "vlc_demo_strip") {
+            Box(modifier = Modifier.animateItem()) {
+                VlcDemoShowcaseStrip(
+                    vlc = staticVlc,
+                    onCycleSample = actions.onCycleDemoVlc,
+                    onExitDemo = actions.onExitDemo
+                )
+            }
+        }
+    }
+
+    if (state.reconnectionState.isReconnecting || state.reconnectionState.hasExhaustedRetries) {
+        item(key = "vlc_reconnection_banner") {
+            Box(modifier = Modifier.animateItem()) {
+                VlcReconnectionBanner(
+                    reconnectionState = state.reconnectionState,
+                    onRefresh = actions.onRefreshConnection
+                )
+            }
+        }
+    }
+
+    if (!staticVlc.vlcInstanceWarning.isNullOrBlank() || staticVlc.vlcInstanceCount > 1) {
+        item(key = "vlc_instance_warning") {
+            val fallbackMsg = if (staticVlc.isConnected) {
+                stringResource(
+                    R.string.vlc_fallback_multi_online,
+                    staticVlc.vlcInstanceCount,
+                    staticVlc.vlcPort ?: state.effectiveProfile?.vlcPort ?: 8080
+                )
+            } else {
+                stringResource(R.string.vlc_fallback_multi_offline, staticVlc.vlcInstanceCount)
+            }
+            Box(modifier = Modifier.animateItem()) {
+                VlcInstanceWarningBanner(
+                    instanceCount = staticVlc.vlcInstanceCount,
+                    isVlcHttpConnected = staticVlc.isConnected,
+                    message = staticVlc.vlcInstanceWarning ?: fallbackMsg,
+                    onRefresh = actions.onRefreshConnection
+                )
+            }
+        }
+    }
+
+    if (staticVlc.endAction.armed) {
+        item(key = "vlc_end_action_banner") {
+            Box(modifier = Modifier.animateItem()) {
+                VlcEndActionBanner(
+                    endAction = staticVlc.endAction,
+                    onOpenSheet = onOpenEndActionSheet,
+                    onCancel = actions.onCancelEndAction,
+                    canCancel = isAdmin
+                )
+            }
+        }
+    }
+
+    if (!staticVlc.isConnected) {
+        item(key = "vlc_offline_launch") {
+            Box(modifier = Modifier.animateItem()) {
+                VlcOfflineLaunchCard(
+                    vlcInstalled = staticVlc.vlcInstalled,
+                    isLaunching = state.isLaunchingVlc,
+                    hasSelectedProfile = state.effectiveProfile != null,
+                    onLaunchVlc = actions.onLaunchVlc,
+                    onOpenMediaBrowser = onOpenMediaBrowserSheet,
+                    isCompanionOnline = state.isCompanionOnline || state.isSimulatedMode,
+                    isSearchingMovedPc = state.isSearchingMovedPc,
+                    onFindMovedPc = actions.onFindMovedPc
+                )
             }
         }
     }

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
@@ -1195,7 +1196,7 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
-        composeRule.onNodeWithTag("vlc_resume_banner").performTouchInput { swipeRight() }
+        composeRule.onNodeWithTag("vlc_resume_banner").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
 
         assertEquals(1, dismissCount)
@@ -1266,15 +1267,20 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertDoesNotExist()
 
-        // Swiping the banner collapses it to the pill again
+        // Horizontal swipe must NOT collapse the banner (keeps HorizontalPager free for tab switching)
         composeRule.onNodeWithTag("vlc_next_episode_banner").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
+
+        // Swiping down on the banner collapses it into the pill
+        composeRule.onNodeWithTag("vlc_next_episode_banner").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("vlc_next_episode_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertIsDisplayed()
 
-        // Swiping the pill hides it completely for this episode
-        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").performTouchInput { swipeRight() }
+        // Swiping down on the pill hides it completely for this episode
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertDoesNotExist()
