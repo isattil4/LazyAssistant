@@ -1,5 +1,17 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +46,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -81,6 +98,24 @@ fun VlcMediaBrowserSheet(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var streamUrlInput by rememberSaveable { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    val currentShow by rememberUpdatedState(show)
+    var isDismissing by remember(show) { mutableStateOf(false) }
+    val dismissAnimated: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            coroutineScope.launch {
+                runCatching { sheetState.hide() }
+                onDismiss()
+                withFrameNanos { }
+                if (currentShow) {
+                    isDismissing = false
+                    runCatching { sheetState.show() }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(show) {
         if (show) {
@@ -92,11 +127,17 @@ fun VlcMediaBrowserSheet(
         onDismissRequest = onDismiss,
         containerColor = PulseCardBg,
         contentColor = TextPrimaryDark,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
@@ -192,58 +233,73 @@ fun VlcMediaBrowserSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            when (selectedTab) {
-                0 -> FoldersTabContent(
-                    browse = browse,
-                    vlc = vlc,
-                    isLoading = isLoading,
-                    onBrowse = onBrowse,
-                    onOpenMediaPath = { path, enqueue ->
-                        onOpenMediaPath(path, enqueue)
-                        if (!enqueue) onDismiss()
-                    },
-                    onQueueFolder = onQueueFolder,
-                    onClearResume = onClearResume,
-                    onLoadSubtitlePath = onLoadSubtitlePath,
-                    onPlayNextEpisode = { path ->
-                        onPlayNextEpisode(path)
-                        onDismiss()
-                    },
-                    onSwitchToStreamTab = { selectedTab = 2 }
-                )
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val toRight = targetState > initialState
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    ) { width -> if (toRight) width / 8 else -width / 8 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                        ) { width -> if (toRight) -width / 10 else width / 10 } + fadeOut(tween(130))) using
+                        SizeTransform(clip = false)
+                },
+                label = "vlc_browser_tab_transition"
+            ) { tab ->
+                when (tab) {
+                    0 -> FoldersTabContent(
+                        browse = browse,
+                        vlc = vlc,
+                        isLoading = isLoading,
+                        onBrowse = onBrowse,
+                        onOpenMediaPath = { path, enqueue ->
+                            onOpenMediaPath(path, enqueue)
+                            if (!enqueue) dismissAnimated()
+                        },
+                        onQueueFolder = onQueueFolder,
+                        onClearResume = onClearResume,
+                        onLoadSubtitlePath = onLoadSubtitlePath,
+                        onPlayNextEpisode = { path ->
+                            onPlayNextEpisode(path)
+                            dismissAnimated()
+                        },
+                        onSwitchToStreamTab = { selectedTab = 2 }
+                    )
 
-                1 -> RecentTabContent(
-                    browse = browse,
-                    onPlayOrQueue = { target, mediaType, enqueue ->
-                        if (mediaType.equals("stream", ignoreCase = true)) {
-                            onOpenStreamUrl(target, enqueue)
-                        } else {
-                            onOpenMediaPath(target, enqueue)
-                        }
-                        if (!enqueue) onDismiss()
-                    },
-                    onClearResume = onClearResume,
-                    onRemoveRecent = onRemoveRecent,
-                    onClearRecent = onClearRecent
-                )
+                    1 -> RecentTabContent(
+                        browse = browse,
+                        onPlayOrQueue = { target, mediaType, enqueue ->
+                            if (mediaType.equals("stream", ignoreCase = true)) {
+                                onOpenStreamUrl(target, enqueue)
+                            } else {
+                                onOpenMediaPath(target, enqueue)
+                            }
+                            if (!enqueue) dismissAnimated()
+                        },
+                        onClearResume = onClearResume,
+                        onRemoveRecent = onRemoveRecent,
+                        onClearRecent = onClearRecent
+                    )
 
-                else -> StreamTabContent(
-                    streamUrlInput = streamUrlInput,
-                    onUrlChange = { streamUrlInput = it },
-                    onPlayNow = {
-                        val trimmed = streamUrlInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onOpenStreamUrl(trimmed, false)
-                            onDismiss()
+                    else -> StreamTabContent(
+                        streamUrlInput = streamUrlInput,
+                        onUrlChange = { streamUrlInput = it },
+                        onPlayNow = {
+                            val trimmed = streamUrlInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onOpenStreamUrl(trimmed, false)
+                                dismissAnimated()
+                            }
+                        },
+                        onEnqueue = {
+                            val trimmed = streamUrlInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onOpenStreamUrl(trimmed, true)
+                            }
                         }
-                    },
-                    onEnqueue = {
-                        val trimmed = streamUrlInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onOpenStreamUrl(trimmed, true)
-                        }
-                    }
-                )
+                    )
+                }
             }
         }
     }

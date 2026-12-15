@@ -2,6 +2,16 @@ package satti.ibraheem.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -96,14 +106,9 @@ fun SettingsDialog(
     var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
     var showLoggingDialog by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
-    val scrollState = rememberScrollState()
 
     BackHandler(enabled = !showLoggingDialog) {
         onDismiss()
-    }
-
-    LaunchedEffect(selectedCategory) {
-        scrollState.scrollTo(0)
     }
 
     LaunchedEffect(state.deviceRole, state.effectiveProfile?.isGuest) {
@@ -170,89 +175,109 @@ fun SettingsDialog(
                             onDismiss = onDismiss
                         )
 
-                        Column(
+                        AnimatedContent(
+                            targetState = selectedCategory,
+                            transitionSpec = {
+                                val forward = targetState.ordinal >= initialState.ordinal
+                                val slideEnter = slideInVertically(
+                                    tween(220, easing = FastOutSlowInEasing)
+                                ) { if (forward) it / 16 else -it / 16 }
+                                val slideExit = slideOutVertically(
+                                    tween(150, easing = FastOutLinearInEasing)
+                                ) { if (forward) -it / 20 else it / 20 }
+                                (fadeIn(tween(210)) + slideEnter) togetherWith
+                                    (fadeOut(tween(140)) + slideExit) using
+                                    SizeTransform(clip = false)
+                            },
+                            label = "settings_category_transition",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .verticalScroll(scrollState)
-                                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.THEME) {
-                                AppearanceSettingsSection(
-                                    state = state,
-                                    isDarkTheme = isDarkTheme,
-                                    onSetThemeMode = actions.onSetThemeMode,
-                                    onSetAmoledDark = actions.onSetAmoledDark,
-                                    onSetDynamicColor = actions.onSetDynamicColor,
-                                    onSetPortraitLocked = actions.onSetPortraitLocked
-                                )
-                            }
+                        ) { category ->
+                            val categoryScrollState = rememberScrollState()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(categoryScrollState)
+                                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                if (category == SettingsCategory.ALL || category == SettingsCategory.THEME) {
+                                    AppearanceSettingsSection(
+                                        state = state,
+                                        isDarkTheme = isDarkTheme,
+                                        onSetThemeMode = actions.onSetThemeMode,
+                                        onSetAmoledDark = actions.onSetAmoledDark,
+                                        onSetDynamicColor = actions.onSetDynamicColor,
+                                        onSetPortraitLocked = actions.onSetPortraitLocked
+                                    )
+                                }
 
-                            if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.CONTROLS) {
-                                QuickTilesSettingsSection(
-                                    state = state,
-                                    onSetQuickTilesRequireUnlock = actions.onSetQuickTilesRequireUnlock,
-                                    onSetQuickTilesShutdownDelay = actions.onSetQuickTilesShutdownDelay,
-                                    onSetQuickTilesRestartDelay = actions.onSetQuickTilesRestartDelay
-                                )
+                                if (category == SettingsCategory.ALL || category == SettingsCategory.CONTROLS) {
+                                    QuickTilesSettingsSection(
+                                        state = state,
+                                        onSetQuickTilesRequireUnlock = actions.onSetQuickTilesRequireUnlock,
+                                        onSetQuickTilesShutdownDelay = actions.onSetQuickTilesShutdownDelay,
+                                        onSetQuickTilesRestartDelay = actions.onSetQuickTilesRestartDelay
+                                    )
 
-                                HapticsSettingsSection(
-                                    state = state,
-                                    onSetHapticEnabled = actions.onSetHapticEnabled,
-                                    onSetHapticIntensity = actions.onSetHapticIntensity,
-                                    onSetHapticOnButtons = actions.onSetHapticOnButtons,
-                                    onSetHapticOnSliders = actions.onSetHapticOnSliders,
-                                    onSetHapticOnPowerActions = actions.onSetHapticOnPowerActions,
-                                    onTestHaptic = actions.onTestHaptic
-                                )
+                                    HapticsSettingsSection(
+                                        state = state,
+                                        onSetHapticEnabled = actions.onSetHapticEnabled,
+                                        onSetHapticIntensity = actions.onSetHapticIntensity,
+                                        onSetHapticOnButtons = actions.onSetHapticOnButtons,
+                                        onSetHapticOnSliders = actions.onSetHapticOnSliders,
+                                        onSetHapticOnPowerActions = actions.onSetHapticOnPowerActions,
+                                        onTestHaptic = actions.onTestHaptic
+                                    )
 
-                                VlcSettingsSection(
-                                    state = state,
-                                    onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
-                                )
+                                    VlcSettingsSection(
+                                        state = state,
+                                        onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
+                                    )
 
-                                RemoteControlsSettingsSection(
-                                    state = state,
-                                    onSetVolumeKeysControlRemote = actions.onSetVolumeKeysControlRemote
-                                )
-                            }
+                                    RemoteControlsSettingsSection(
+                                        state = state,
+                                        onSetVolumeKeysControlRemote = actions.onSetVolumeKeysControlRemote
+                                    )
+                                }
 
-                            if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.PAIRING) {
-                                MultiDevicePairingSection(
-                                    state = state,
-                                    onEditDeviceName = {
-                                        editedDeviceName = state.deviceName
-                                        showEditNameDialog = true
-                                    },
-                                    onPairWithPin = actions.onPairWithPin,
-                                    onShowQrShare = { showQrShareDialog = true },
-                                    onShowQrScan = { showQrScanDialog = true },
-                                    onRefreshClients = actions.onRefreshClients,
-                                    onRevokeClient = actions.onRevokeClient
-                                )
-                            }
+                                if (category == SettingsCategory.ALL || category == SettingsCategory.PAIRING) {
+                                    MultiDevicePairingSection(
+                                        state = state,
+                                        onEditDeviceName = {
+                                            editedDeviceName = state.deviceName
+                                            showEditNameDialog = true
+                                        },
+                                        onPairWithPin = actions.onPairWithPin,
+                                        onShowQrShare = { showQrShareDialog = true },
+                                        onShowQrScan = { showQrScanDialog = true },
+                                        onRefreshClients = actions.onRefreshClients,
+                                        onRevokeClient = actions.onRevokeClient
+                                    )
+                                }
 
-                            if (selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.SYSTEM) {
-                                MonitoringSettingsSection(
-                                    state = state,
-                                    onSetAutoHeartbeat = actions.onSetAutoHeartbeat,
-                                    onSetHeartbeatInterval = actions.onSetHeartbeatInterval,
-                                    onToggleSimulator = actions.onToggleSimulator
-                                )
+                                if (category == SettingsCategory.ALL || category == SettingsCategory.SYSTEM) {
+                                    MonitoringSettingsSection(
+                                        state = state,
+                                        onSetAutoHeartbeat = actions.onSetAutoHeartbeat,
+                                        onSetHeartbeatInterval = actions.onSetHeartbeatInterval,
+                                        onToggleSimulator = actions.onToggleSimulator
+                                    )
 
-                                DiagnosticsSettingsSection(
-                                    state = state,
-                                    onToggleDebugMode = actions.onToggleDebugMode,
-                                    onSetLogLevel = actions.onSetLogLevel,
-                                    onViewLogs = { showLoggingDialog = true }
-                                )
+                                    DiagnosticsSettingsSection(
+                                        state = state,
+                                        onToggleDebugMode = actions.onToggleDebugMode,
+                                        onSetLogLevel = actions.onSetLogLevel,
+                                        onViewLogs = { showLoggingDialog = true }
+                                    )
 
-                                AboutSettingsSection(
-                                    state = state,
-                                    onCheckCompanionUpdate = actions.onCheckCompanionUpdate,
-                                    onCheckAppUpdate = actions.onCheckAppUpdate
-                                )
+                                    AboutSettingsSection(
+                                        state = state,
+                                        onCheckCompanionUpdate = actions.onCheckCompanionUpdate,
+                                        onCheckAppUpdate = actions.onCheckAppUpdate
+                                    )
+                                }
                             }
                         }
                     }

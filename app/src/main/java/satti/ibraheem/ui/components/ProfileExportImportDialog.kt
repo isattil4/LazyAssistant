@@ -1,6 +1,22 @@
 package satti.ibraheem.ui.components
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -117,6 +133,10 @@ fun ProfileExportImportDialog(
         }
     }
 
+    val enterState = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -127,21 +147,34 @@ fun ProfileExportImportDialog(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
-            Card(
-                modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = (maxHeight * 0.92f).coerceAtMost(640.dp))
-                    .testTag("profile_backup_dialog"),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(PulseBorder))
+            AnimatedVisibility(
+                visibleState = enterState,
+                enter = fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                )
             ) {
-                Column(
+                Card(
                     modifier = Modifier
+                        .widthIn(max = 600.dp)
                         .fillMaxWidth()
-                        .padding(20.dp)
+                        .heightIn(max = (maxHeight * 0.92f).coerceAtMost(640.dp))
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                        .testTag("profile_backup_dialog"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = PulseCardBg),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(PulseBorder))
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp)
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -217,51 +250,67 @@ fun ProfileExportImportDialog(
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
-                    if (selectedTab == 0) {
-                        ExportBackupTab(
-                            profileCount = profiles.size,
-                            encryptBackup = encryptBackup,
-                            exportPassphrase = exportPassphrase,
-                            confirmPassphrase = confirmPassphrase,
-                            showPassphrase = showExportPassphrase,
-                            passphrasesMatch = passphrasesMatch,
-                            exportJsonText = exportJsonText,
-                            canExport = canExport,
-                            copiedToClipboard = copiedToClipboard,
-                            onSetEncryptBackup = {
-                                encryptBackup = it
-                                copiedToClipboard = false
-                            },
-                            onExportPassphraseChange = {
-                                exportPassphrase = it
-                                copiedToClipboard = false
-                            },
-                            onConfirmPassphraseChange = {
-                                confirmPassphrase = it
-                                copiedToClipboard = false
-                            },
-                            onToggleShowPassphrase = { showExportPassphrase = !showExportPassphrase },
-                            onCopy = ::copyExportJson,
-                            onShare = ::shareExportJson
-                        )
-                    } else {
-                        ImportBackupTab(
-                            importInputText = importInputText,
-                            importPassphrase = importPassphrase,
-                            showImportPassphrase = showImportPassphrase,
-                            isEncryptedInput = isEncryptedInput,
-                            parseResult = parseResult,
-                            replaceAllExisting = replaceAllExisting,
-                            onImportInputChange = { importInputText = it },
-                            onImportPassphraseChange = { importPassphrase = it },
-                            onToggleShowImportPassphrase = { showImportPassphrase = !showImportPassphrase },
-                            onPasteFromClipboard = ::pasteFromClipboard,
-                            onSelectReplaceAll = { replaceAllExisting = it },
-                            onConfirmImport = { list ->
-                                onImportProfiles(list, replaceAllExisting)
-                                onDismiss()
-                            }
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val toRight = targetState > initialState
+                            (fadeIn(tween(200)) + slideInHorizontally(
+                                tween(220, easing = FastOutSlowInEasing)
+                            ) { if (toRight) it / 8 else -it / 8 }) togetherWith
+                                (fadeOut(tween(150, easing = FastOutLinearInEasing)) + slideOutHorizontally(
+                                    tween(160)
+                                ) { if (toRight) -it / 10 else it / 10 }) using
+                                SizeTransform(clip = false)
+                        },
+                        label = "profile_backup_tab_transition"
+                    ) { tab ->
+                        if (tab == 0) {
+                            ExportBackupTab(
+                                profileCount = profiles.size,
+                                encryptBackup = encryptBackup,
+                                exportPassphrase = exportPassphrase,
+                                confirmPassphrase = confirmPassphrase,
+                                showPassphrase = showExportPassphrase,
+                                passphrasesMatch = passphrasesMatch,
+                                exportJsonText = exportJsonText,
+                                canExport = canExport,
+                                copiedToClipboard = copiedToClipboard,
+                                onSetEncryptBackup = {
+                                    encryptBackup = it
+                                    copiedToClipboard = false
+                                },
+                                onExportPassphraseChange = {
+                                    exportPassphrase = it
+                                    copiedToClipboard = false
+                                },
+                                onConfirmPassphraseChange = {
+                                    confirmPassphrase = it
+                                    copiedToClipboard = false
+                                },
+                                onToggleShowPassphrase = { showExportPassphrase = !showExportPassphrase },
+                                onCopy = ::copyExportJson,
+                                onShare = ::shareExportJson
+                            )
+                        } else {
+                            ImportBackupTab(
+                                importInputText = importInputText,
+                                importPassphrase = importPassphrase,
+                                showImportPassphrase = showImportPassphrase,
+                                isEncryptedInput = isEncryptedInput,
+                                parseResult = parseResult,
+                                replaceAllExisting = replaceAllExisting,
+                                onImportInputChange = { importInputText = it },
+                                onImportPassphraseChange = { importPassphrase = it },
+                                onToggleShowImportPassphrase = { showImportPassphrase = !showImportPassphrase },
+                                onPasteFromClipboard = ::pasteFromClipboard,
+                                onSelectReplaceAll = { replaceAllExisting = it },
+                                onConfirmImport = { list ->
+                                    onImportProfiles(list, replaceAllExisting)
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
                     }
                 }
             }

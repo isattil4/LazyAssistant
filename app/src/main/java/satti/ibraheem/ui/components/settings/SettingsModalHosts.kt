@@ -1,5 +1,13 @@
 package satti.ibraheem.ui.components.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -121,7 +129,15 @@ internal fun SettingsModalHosts(
         )
     }
 
-    if (showLoggingDialog) {
+    AnimatedVisibility(
+        visible = showLoggingDialog,
+        enter = fadeIn(tween(200)) + slideInVertically(
+            animationSpec = tween(250, easing = FastOutSlowInEasing)
+        ) { it / 10 },
+        exit = fadeOut(tween(170)) + slideOutVertically(
+            animationSpec = tween(190, easing = FastOutLinearInEasing)
+        ) { it / 10 }
+    ) {
         val appLogs by AppLogger.logs.collectAsStateWithLifecycle()
         LoggingDialog(
             logs = appLogs,

@@ -1,6 +1,9 @@
 package satti.ibraheem.ui.screens.vlc
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,8 +49,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.ui.theme.PulseAmber
@@ -105,15 +112,40 @@ fun VlcPlaylistSheet(
         }
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    val currentShow by rememberUpdatedState(show)
+    var isDismissing by remember(show) { mutableStateOf(false) }
+    val dismissAnimated: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            coroutineScope.launch {
+                runCatching { sheetState.hide() }
+                onDismiss()
+                withFrameNanos { }
+                if (currentShow) {
+                    isDismissing = false
+                    runCatching { sheetState.show() }
+                }
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = PulseCardBg,
         contentColor = TextPrimaryDark,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
@@ -314,7 +346,7 @@ fun VlcPlaylistSheet(
                                 )
                                 .clickable {
                                     onPlayItem(item.id)
-                                    onDismiss()
+                                    dismissAnimated()
                                 }
                                 .testTag("vlc_playlist_item_${item.id}")
                                 .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),

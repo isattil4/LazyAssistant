@@ -1,5 +1,13 @@
 package satti.ibraheem.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -146,7 +154,15 @@ internal fun DialogOverlayHost(
         )
     }
 
-    if (showSettingsDialog) {
+    AnimatedVisibility(
+        visible = showSettingsDialog,
+        enter = fadeIn(tween(200)) + slideInVertically(
+            animationSpec = tween(260, easing = FastOutSlowInEasing)
+        ) { it / 10 },
+        exit = fadeOut(tween(170)) + slideOutVertically(
+            animationSpec = tween(200, easing = FastOutLinearInEasing)
+        ) { it / 10 }
+    ) {
         val state by viewModel.uiState.collectAsStateWithLifecycle()
         SettingsDialog(
             state = state,

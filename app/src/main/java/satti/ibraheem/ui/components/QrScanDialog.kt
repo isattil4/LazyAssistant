@@ -9,6 +9,20 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -192,36 +206,59 @@ fun QrScanDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (scanErrorMessage != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(PulseRose.copy(alpha = 0.15f))
-                            .border(1.dp, PulseRose.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = scanErrorMessage!!,
-                            color = PulseRose,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)
-                        )
+                AnimatedVisibility(
+                    visible = scanErrorMessage != null,
+                    enter = fadeIn(tween(180)) + expandVertically(),
+                    exit = fadeOut(tween(140)) + shrinkVertically()
+                ) {
+                    val errorText = scanErrorMessage
+                    if (errorText != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(PulseRose.copy(alpha = 0.15f))
+                                .border(1.dp, PulseRose.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = errorText,
+                                color = PulseRose,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)
+                            )
+                        }
                     }
                 }
 
-                if (hasCameraPermission && !showManualPasteInput) {
-                    QrCameraScannerBox(
-                        lifecycleOwner = lifecycleOwner,
-                        cameraExecutor = cameraExecutor,
-                        onQrScanned = onQrScanned,
-                        onScanError = { scanErrorMessage = it },
-                        onDismiss = onDismiss
-                    )
-                } else if (!hasCameraPermission && !showManualPasteInput) {
+                AnimatedContent(
+                    targetState = showManualPasteInput to hasCameraPermission,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + scaleIn(
+                            initialScale = 0.96f,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                        )) togetherWith fadeOut(tween(140)) using SizeTransform(clip = false)
+                    },
+                    label = "qr_scan_mode_transition"
+                ) { (manualMode, camGranted) ->
+                    if (camGranted && !manualMode) {
+                        QrCameraScannerBox(
+                            lifecycleOwner = lifecycleOwner,
+                            cameraExecutor = cameraExecutor,
+                            onQrScanned = onQrScanned,
+                            onScanError = { scanErrorMessage = it },
+                            onDismiss = onDismiss
+                        )
+                    } else if (!camGranted && !manualMode) {
                     Box(
                         modifier = Modifier
                             .size(260.dp)
@@ -340,6 +377,7 @@ fun QrScanDialog(
                                 )
                             }
                         }
+                    }
                     }
                 }
 
