@@ -297,7 +297,7 @@ fun VlcNextEpisodeCollapsedPill(
         shape = RoundedCornerShape(50),
         color = PulseCardBgElevated,
         border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.55f)),
-        shadowElevation = 8.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .heightIn(min = 48.dp)
             .semantics { contentDescription = pillDescription }

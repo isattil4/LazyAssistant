@@ -104,7 +104,7 @@ internal fun VlcFloatingPromptsOverlay(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = PulseCardBgElevated,
-                        shadowElevation = 12.dp
+                        shadowElevation = 0.dp
                     ) {
                         VlcResumeBanner(
                             resumeState = resumeState,
@@ -214,7 +214,7 @@ internal fun VlcFloatingPromptsOverlay(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = PulseCardBgElevated,
-                                    shadowElevation = 12.dp,
+                                    shadowElevation = 0.dp,
                                     modifier = Modifier.sharedBounds(
                                         sharedContentState = sharedKey,
                                         animatedVisibilityScope = this@AnimatedContent,
