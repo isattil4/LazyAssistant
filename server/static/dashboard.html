@@ -46,10 +46,10 @@
     <button type="button" class="quick-nav-link active" data-jump-target="pairingCard" onclick="jumpToSection('pairingCard')">Pairing</button>
     <button type="button" class="quick-nav-link" data-jump-target="adapterCard" onclick="jumpToSection('adapterCard')">Network</button>
     <button type="button" class="quick-nav-link" data-jump-target="updatesCard" onclick="jumpToSection('updatesCard')">Updates</button>
+    <button type="button" class="quick-nav-link" data-jump-target="logsCard" onclick="jumpToSection('logsCard')">Logs</button>
     <button type="button" class="quick-nav-link" data-jump-target="securityCard" onclick="jumpToSection('securityCard')">Security</button>
     <button type="button" class="quick-nav-link" data-jump-target="vlcCard" onclick="jumpToSection('vlcCard')">VLC Setup</button>
     <button type="button" class="quick-nav-link" data-jump-target="devicesCard" onclick="jumpToSection('devicesCard')">Devices</button>
-    <button type="button" class="quick-nav-link" data-jump-target="logsCard" onclick="jumpToSection('logsCard')">Logs</button>
   </nav>
 
   <div class="stats-strip" id="statsStrip">
@@ -338,6 +338,59 @@
           </div>
         </details>
       </div>
+
+      <div class="card" id="logsCard">
+        <details class="logs-details" id="logsCardDetails" ontoggle="onLogsToggle(this.open)">
+          <summary>
+            <div class="card-title-row">
+              <div class="card-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </div>
+              <div>
+                <div class="card-title">Diagnostics &amp; Server Logs</div>
+                <div class="card-subtitle">Filter, auto-tail, copy, or open server data logs</div>
+              </div>
+            </div>
+            <svg class="logs-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </summary>
+          <div class="logs-body">
+            <div class="logs-dir-row">
+              <div class="min-w-0">
+                <span class="logs-dir-label">Logs Directory:</span>
+                <code id="logsDirPath" class="mono logs-dir-path">-</code>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnOpenLogsFolder" onclick="openLogsFolder()">Open Logs Folder</button>
+            </div>
+            <div class="logs-toolbar">
+              <div class="logs-filters-left">
+                <select id="logsTailSelect" class="logs-tail-select" aria-label="Number of log lines" onchange="loadServerLogs()">
+                  <option value="100">Last 100</option>
+                  <option value="150" selected>Last 150</option>
+                  <option value="300">Last 300</option>
+                  <option value="500">Last 500</option>
+                </select>
+                <input type="search" id="logsSearchInput" class="logs-search-input" placeholder="Filter logs..." aria-label="Filter log lines" oninput="applyLogsFilter()">
+                <div class="logs-level-pills" role="group" aria-label="Log severity filter">
+                  <button type="button" class="level-pill active" data-log-level="all" aria-pressed="true" onclick="setLogsSeverityFilter('all')">All</button>
+                  <button type="button" class="level-pill" data-log-level="warn" aria-pressed="false" onclick="setLogsSeverityFilter('warn')">WARN+</button>
+                  <button type="button" class="level-pill" data-log-level="error" aria-pressed="false" onclick="setLogsSeverityFilter('error')">ERROR</button>
+                </div>
+              </div>
+              <div class="logs-actions-right">
+                <label class="logs-auto-toggle" for="logsAutoRefreshToggle">
+                  <input type="checkbox" id="logsAutoRefreshToggle" onchange="toggleLogsAutoRefresh(this.checked)">
+                  <span>Auto-tail (3s)</span>
+                </label>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="loadServerLogs()">Refresh</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="copyServerLogs()">Copy Logs</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="downloadServerLogs()">Download</button>
+              </div>
+            </div>
+            <div class="logs-status-line" id="logsMatchCount" role="status" aria-live="polite">Open this panel to load recent server logs.</div>
+            <pre id="serverLogsPre" class="log-viewer">Open this panel to load recent server logs.</pre>
+          </div>
+        </details>
+      </div>
     </div>
 
     <div class="col-stack">
@@ -546,59 +599,6 @@
             </tbody>
           </table>
         </div>
-      </div>
-
-      <div class="card" id="logsCard">
-        <details class="logs-details" id="logsCardDetails" ontoggle="onLogsToggle(this.open)">
-          <summary>
-            <div class="card-title-row">
-              <div class="card-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-              </div>
-              <div>
-                <div class="card-title">Diagnostics &amp; Server Logs</div>
-                <div class="card-subtitle">Filter, auto-tail, copy, or open server data logs</div>
-              </div>
-            </div>
-            <svg class="logs-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-          </summary>
-          <div class="logs-body">
-            <div class="logs-dir-row">
-              <div class="min-w-0">
-                <span class="logs-dir-label">Logs Directory:</span>
-                <code id="logsDirPath" class="mono logs-dir-path">-</code>
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnOpenLogsFolder" onclick="openLogsFolder()">Open Logs Folder</button>
-            </div>
-            <div class="logs-toolbar">
-              <div class="logs-filters-left">
-                <select id="logsTailSelect" class="logs-tail-select" aria-label="Number of log lines" onchange="loadServerLogs()">
-                  <option value="100">Last 100</option>
-                  <option value="150" selected>Last 150</option>
-                  <option value="300">Last 300</option>
-                  <option value="500">Last 500</option>
-                </select>
-                <input type="search" id="logsSearchInput" class="logs-search-input" placeholder="Filter logs..." aria-label="Filter log lines" oninput="applyLogsFilter()">
-                <div class="logs-level-pills" role="group" aria-label="Log severity filter">
-                  <button type="button" class="level-pill active" data-log-level="all" aria-pressed="true" onclick="setLogsSeverityFilter('all')">All</button>
-                  <button type="button" class="level-pill" data-log-level="warn" aria-pressed="false" onclick="setLogsSeverityFilter('warn')">WARN+</button>
-                  <button type="button" class="level-pill" data-log-level="error" aria-pressed="false" onclick="setLogsSeverityFilter('error')">ERROR</button>
-                </div>
-              </div>
-              <div class="logs-actions-right">
-                <label class="logs-auto-toggle" for="logsAutoRefreshToggle">
-                  <input type="checkbox" id="logsAutoRefreshToggle" onchange="toggleLogsAutoRefresh(this.checked)">
-                  <span>Auto-tail (3s)</span>
-                </label>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="loadServerLogs()">Refresh</button>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="copyServerLogs()">Copy Logs</button>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="downloadServerLogs()">Download</button>
-              </div>
-            </div>
-            <div class="logs-status-line" id="logsMatchCount" role="status" aria-live="polite">Open this panel to load recent server logs.</div>
-            <pre id="serverLogsPre" class="log-viewer">Open this panel to load recent server logs.</pre>
-          </div>
-        </details>
       </div>
     </div>
   </div>
