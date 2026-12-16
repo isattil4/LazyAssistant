@@ -489,14 +489,21 @@ details.manual-guide ol { margin-left: 18px; margin-top: 8px; line-height: 1.7; 
 }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th {
-  text-align: left; padding: 11px 14px; color: var(--text-muted);
+  text-align: left; padding: 11px 12px; color: var(--text-muted);
   font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
   border-bottom: 1px solid var(--border); background: var(--table-head-bg);
 }
-td { padding: 12px 14px; border-bottom: 1px solid var(--border); color: var(--text-main); vertical-align: middle; }
+td { padding: 12px 12px; border-bottom: 1px solid var(--border); color: var(--text-main); vertical-align: middle; }
 tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: var(--surface-row-hover); }
 .device-submeta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+@media (min-width: 641px) {
+  .devices-table td[data-label="IP Address"],
+  .devices-table td[data-label="Status"],
+  .devices-table td[data-label="Action"] {
+    white-space: nowrap;
+  }
+}
 
 @media (max-width: 640px) {
   .devices-table, .devices-table tbody, .devices-table tr, .devices-table td {

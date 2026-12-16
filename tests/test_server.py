@@ -5617,6 +5617,7 @@ class ServerIntegrationTests(unittest.TestCase):
             'id="helpGuidePanel"',
             'id="helpFaqPanel"',
             'id="faqSearchInput"',
+            'runReachabilityFromHelpModal()',
         ):
             self.assertIn(token, html_text)
 

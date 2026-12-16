@@ -381,7 +381,7 @@ function renderClients(clients) {
   if (!tbody) return;
   const clientsSig = clientList.length === 0
     ? 'empty'
-    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}|${Math.floor((Number(c.last_seen) || 0) / 30)}|${c.last_action || ''}|${Math.floor((Number(c.last_action_at) || 0) / 15)}`).join(';');
+    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}|${Math.floor((Number(c.last_seen) || 0) / 30)}`).join(';');
   if (tbody.dataset.clientsSig === clientsSig) return;
   tbody.dataset.clientsSig = clientsSig;
   tbody.innerHTML = '';
@@ -415,13 +415,6 @@ function renderClients(clients) {
     renameBtn.addEventListener('click', () => renameClientPrompt(c.device_id, displayName));
     nameWrap.append(strong, renameBtn);
     tdName.appendChild(nameWrap);
-    if (c.device_id && c.device_id !== displayName) {
-      const idSub = document.createElement('div');
-      idSub.className = 'device-submeta mono';
-      idSub.textContent = c.device_id.length > 22 ? `${c.device_id.slice(0, 19)}…` : c.device_id;
-      idSub.title = `Device ID: ${c.device_id}`;
-      tdName.appendChild(idSub);
-    }
 
     const tdRole = document.createElement('td');
     tdRole.setAttribute('data-label', 'Role');
@@ -456,10 +449,6 @@ function renderClients(clients) {
     const tipParts = [];
     if (c.last_seen) tipParts.push(`Last seen: ${new Date(c.last_seen * 1000).toLocaleString()}`);
     if (c.paired_at) tipParts.push(`Paired: ${new Date(c.paired_at * 1000).toLocaleString()}`);
-    if (c.last_action) {
-      const actionWhen = c.last_action_at ? ` (${new Date(c.last_action_at * 1000).toLocaleString()})` : '';
-      tipParts.push(`Last action: ${c.last_action}${actionWhen}`);
-    }
     if (tipParts.length) tdStatus.title = tipParts.join('\n');
     tdStatus.appendChild(stSpan);
     if (c.is_active && relSeen) {
@@ -467,13 +456,6 @@ function renderClients(clients) {
       subSeen.className = 'device-submeta';
       subSeen.textContent = relSeen;
       tdStatus.appendChild(subSeen);
-    }
-    if (c.last_action) {
-      const actionSub = document.createElement('div');
-      actionSub.className = 'device-submeta';
-      const relAct = formatRelativeSeen(c.last_action_at);
-      actionSub.textContent = relAct ? `Last: ${c.last_action} • ${relAct}` : `Last: ${c.last_action}`;
-      tdStatus.appendChild(actionSub);
     }
 
     const tdAction = document.createElement('td');

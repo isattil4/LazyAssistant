@@ -295,22 +295,27 @@ function openHelpModal(tab = 'guide', initialFaqQuery = '') {
   }, 20);
 }
 
-function closeHelpModal() {
+function closeHelpModal(restoreFocus = true) {
   const backdrop = document.getElementById('helpModal');
   if (!backdrop) return;
   backdrop.classList.remove('open');
   document.body.classList.remove('modal-open');
   backdrop.removeEventListener('click', _onHelpModalBackdropClick);
   document.removeEventListener('keydown', _onHelpModalKeyDown);
-  if (helpModalPreviouslyFocused && typeof helpModalPreviouslyFocused.focus === 'function') {
+  if (restoreFocus && helpModalPreviouslyFocused && typeof helpModalPreviouslyFocused.focus === 'function') {
     try { helpModalPreviouslyFocused.focus(); } catch (_) {}
   }
   helpModalPreviouslyFocused = null;
 }
 
 function jumpFromHelpModal(targetId) {
-  closeHelpModal();
+  closeHelpModal(false);
   jumpToSection(targetId);
+}
+
+function runReachabilityFromHelpModal() {
+  jumpFromHelpModal('adapterCard');
+  runNetworkReachabilityCheck(true);
 }
 
 async function updateGuestAutoExpirePolicy(rawDays) {
