@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.components.horizontalScrollWithPagerGuard
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -316,16 +317,15 @@ internal fun PcProfileItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+                stackEndAligned = true,
+                minPrimaryWidth = 88.dp
             ) {
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
-                        .horizontalScrollWithPagerGuard(rememberScrollState()),
+                    modifier = Modifier.horizontalScrollWithPagerGuard(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

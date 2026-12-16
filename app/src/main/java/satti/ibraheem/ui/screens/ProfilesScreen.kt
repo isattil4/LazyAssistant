@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.ProfileActions
+import satti.ibraheem.ui.components.AdaptiveWeightedRow
 import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.ProfileExportImportDialog
 import satti.ibraheem.ui.components.QrScanDialog
@@ -157,10 +158,11 @@ fun ProfilesScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             // Primary Action Bar: Scan QR (primary) and Manual Add
-            Row(
+            AdaptiveWeightedRow(
+                weights = listOf(1.25f, 1f),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
                 Button(
                     onClick = { showQrScanDialog = true },
@@ -171,7 +173,6 @@ fun ProfilesScreen(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1.25f)
                         .heightIn(min = 48.dp)
                         .testTag("scan_qr_button")
                 ) {
@@ -186,6 +187,7 @@ fun ProfilesScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -196,11 +198,10 @@ fun ProfilesScreen(
                         showEditDialog = true
                     },
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
                     border = BorderStroke(1.dp, PulseBorder),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("add_pc_button")
                 ) {
@@ -215,6 +216,7 @@ fun ProfilesScreen(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -39,21 +40,23 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcRepeatMode
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseOnAmber
-import satti.ibraheem.ui.theme.TextMutedDark
-import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.TextPrimaryDark
 
 private val INLINE_MODE_CHIPS_MIN_WIDTH = 620.dp
+private val STANDARD_TRANSPORT_MIN_WIDTH = 364.dp
 
 @Composable
 fun VlcPlayerControls(
@@ -77,6 +80,16 @@ fun VlcPlayerControls(
 ) {
     val isPlaying = vlc.state == PlaybackState.PLAYING
     val repeatMode = vlc.repeatMode
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val chipTextStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold
+    )
+    val shuffleLabel = stringResource(R.string.vlc_mode_shuffle)
+    val repeatOffLabel = stringResource(R.string.vlc_mode_repeat_off)
+    val repeatQueueLabel = stringResource(R.string.vlc_mode_repeat_queue)
+    val repeatOneLabel = stringResource(R.string.vlc_mode_repeat_one)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -84,7 +97,21 @@ fun VlcPlayerControls(
     ) {
         // Main Transport Controls with adaptive labeled Shuffle & Repeat/Loop placement
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val showModeChipsInline = maxWidth >= INLINE_MODE_CHIPS_MIN_WIDTH
+            val availableWidth = maxWidth
+            val shuffleChipWidth = with(density) {
+                textMeasurer.measure(shuffleLabel, style = chipTextStyle).size.width.toDp()
+            } + 46.dp
+            val repeatChipWidth = with(density) {
+                maxOf(
+                    textMeasurer.measure(repeatOffLabel, style = chipTextStyle).size.width,
+                    textMeasurer.measure(repeatQueueLabel, style = chipTextStyle).size.width,
+                    textMeasurer.measure(repeatOneLabel, style = chipTextStyle).size.width
+                ).toDp()
+            } + 46.dp
+
+            val showModeChipsInline = availableWidth >= INLINE_MODE_CHIPS_MIN_WIDTH &&
+                availableWidth >= (STANDARD_TRANSPORT_MIN_WIDTH + shuffleChipWidth + repeatChipWidth + 16.dp)
+            val moveEndActionsToModeRow = !showModeChipsInline && availableWidth < STANDARD_TRANSPORT_MIN_WIDTH
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -102,16 +129,8 @@ fun VlcPlayerControls(
                         )
                     }
 
-                    IconButton(
-                        onClick = onStop,
-                        modifier = Modifier.testTag("vlc_full_stop_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = stringResource(R.string.vlc_ctrl_stop_cd),
-                            tint = TextSecondaryDark,
-                            modifier = Modifier.size(28.dp)
-                        )
+                    if (!moveEndActionsToModeRow) {
+                        VlcStopIconButton(onClick = onStop)
                     }
 
                     IconButton(
@@ -183,19 +202,10 @@ fun VlcPlayerControls(
                         )
                     }
 
-                    IconButton(
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier.testTag("vlc_fullscreen_button")
-                    ) {
-                        Icon(
-                            imageVector = if (vlc.isFullscreen) {
-                                Icons.Default.FullscreenExit
-                            } else {
-                                Icons.Default.Fullscreen
-                            },
-                            contentDescription = stringResource(R.string.vlc_ctrl_fullscreen_cd),
-                            tint = if (vlc.isFullscreen) PulseAmber else TextSecondaryDark,
-                            modifier = Modifier.size(28.dp)
+                    if (!moveEndActionsToModeRow) {
+                        VlcFullscreenIconButton(
+                            isFullscreen = vlc.isFullscreen,
+                            onClick = onToggleFullscreen
                         )
                     }
 
@@ -208,23 +218,80 @@ fun VlcPlayerControls(
                 }
 
                 if (!showModeChipsInline) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        VlcShuffleModeButton(
-                            isEnabled = vlc.shuffleEnabled,
-                            onClick = onToggleShuffle,
-                            modifier = Modifier.weight(1f)
-                        )
-                        VlcRepeatModeButton(
-                            repeatMode = repeatMode,
-                            onClick = onCycleRepeatMode,
-                            modifier = Modifier.weight(1f)
-                        )
+                    if (moveEndActionsToModeRow) {
+                        val fitBetweenEndActions = (availableWidth - 116.dp) >= (shuffleChipWidth + repeatChipWidth + 12.dp)
+                        if (fitBetweenEndActions) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VlcStopIconButton(onClick = onStop)
+                                VlcShuffleModeButton(
+                                    isEnabled = vlc.shuffleEnabled,
+                                    onClick = onToggleShuffle,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                VlcRepeatModeButton(
+                                    repeatMode = repeatMode,
+                                    onClick = onCycleRepeatMode,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                VlcFullscreenIconButton(
+                                    isFullscreen = vlc.isFullscreen,
+                                    onClick = onToggleFullscreen
+                                )
+                            }
+                        } else {
+                            AdaptiveChipGrid(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                horizontalSpacing = 8.dp,
+                                verticalSpacing = 8.dp
+                            ) {
+                                VlcShuffleModeButton(
+                                    isEnabled = vlc.shuffleEnabled,
+                                    onClick = onToggleShuffle
+                                )
+                                VlcRepeatModeButton(
+                                    repeatMode = repeatMode,
+                                    onClick = onCycleRepeatMode
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VlcStopIconButton(onClick = onStop)
+                                VlcFullscreenIconButton(
+                                    isFullscreen = vlc.isFullscreen,
+                                    onClick = onToggleFullscreen
+                                )
+                            }
+                        }
+                    } else {
+                        AdaptiveChipGrid(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalSpacing = 8.dp,
+                            verticalSpacing = 8.dp
+                        ) {
+                            VlcShuffleModeButton(
+                                isEnabled = vlc.shuffleEnabled,
+                                onClick = onToggleShuffle
+                            )
+                            VlcRepeatModeButton(
+                                repeatMode = repeatMode,
+                                onClick = onCycleRepeatMode
+                            )
+                        }
                     }
                 }
             }
@@ -368,3 +435,41 @@ private data class RepeatVisualSpec(
     val cdRes: Int,
     val stateRes: Int
 )
+
+@Composable
+private fun VlcStopIconButton(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag("vlc_full_stop_button")
+    ) {
+        Icon(
+            imageVector = Icons.Default.Stop,
+            contentDescription = stringResource(R.string.vlc_ctrl_stop_cd),
+            tint = TextSecondaryDark,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+
+@Composable
+private fun VlcFullscreenIconButton(
+    isFullscreen: Boolean,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag("vlc_fullscreen_button")
+    ) {
+        Icon(
+            imageVector = if (isFullscreen) {
+                Icons.Default.FullscreenExit
+            } else {
+                Icons.Default.Fullscreen
+            },
+            contentDescription = stringResource(R.string.vlc_ctrl_fullscreen_cd),
+            tint = if (isFullscreen) PulseAmber else TextSecondaryDark,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+

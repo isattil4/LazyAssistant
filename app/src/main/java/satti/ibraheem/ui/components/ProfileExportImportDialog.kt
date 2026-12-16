@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -142,13 +143,16 @@ fun ProfileExportImportDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
+            val isNarrow = maxWidth < 380.dp
+            val outerPadding = if (isNarrow) 10.dp else 16.dp
+            val cardPadding = if (isNarrow) 16.dp else 20.dp
+
             AnimatedVisibility(
                 visibleState = enterState,
+                modifier = Modifier.padding(outerPadding),
                 enter = fadeIn(tween(200)) + scaleIn(
                     initialScale = 0.94f,
                     animationSpec = tween(220, easing = FastOutSlowInEasing)
@@ -173,7 +177,7 @@ fun ProfileExportImportDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp)
+                            .padding(cardPadding)
                     ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -230,7 +234,12 @@ fun ProfileExportImportDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(stringResource(R.string.backup_tab_export), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = stringResource(R.string.backup_tab_export),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         )
@@ -243,7 +252,12 @@ fun ProfileExportImportDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(stringResource(R.string.backup_tab_import), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = stringResource(R.string.backup_tab_import),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         )

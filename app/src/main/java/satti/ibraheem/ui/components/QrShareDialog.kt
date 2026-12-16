@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -173,9 +176,12 @@ fun QrShareDialog(
                 )
 
                 // Role Selection Cards (Guest vs Admin)
-                Row(
+                AdaptiveWeightedRow(
+                    weights = listOf(1f, 1f),
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 8.dp,
+                    useMinIntrinsic = true
                 ) {
                     QrRoleOptionCard(
                         title = stringResource(R.string.qr_share_guest_title),
@@ -184,9 +190,7 @@ fun QrShareDialog(
                         accentColor = PulseCyan,
                         isSelected = !isAdmin,
                         onSelect = { selectedRole = "guest" },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("role_select_guest_card")
+                        modifier = Modifier.testTag("role_select_guest_card")
                     )
 
                     QrRoleOptionCard(
@@ -196,9 +200,7 @@ fun QrShareDialog(
                         accentColor = PulseEmerald,
                         isSelected = isAdmin,
                         onSelect = { selectedRole = "admin" },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("role_select_admin_card")
+                        modifier = Modifier.testTag("role_select_admin_card")
                     )
                 }
 
@@ -264,7 +266,9 @@ fun QrShareDialog(
                 // QR Code Container Frame
                 Box(
                     modifier = Modifier
-                        .size(240.dp)
+                        .widthIn(max = 240.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
                         .align(Alignment.CenterHorizontally)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.White)
@@ -281,7 +285,7 @@ fun QrShareDialog(
                                 selectedRole
                             ),
                             modifier = Modifier
-                                .size(216.dp)
+                                .fillMaxSize()
                                 .testTag("generated_qr_code_image")
                         )
                     } else {

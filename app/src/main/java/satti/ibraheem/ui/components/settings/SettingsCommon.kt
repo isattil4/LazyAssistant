@@ -37,10 +37,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -104,7 +107,7 @@ internal fun GranularToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium.copy(
@@ -133,14 +136,14 @@ internal fun SettingsSecondsPresetChipsRow(
     onSelectSeconds: (Int) -> Unit,
     testTagPrefix: String? = null
 ) {
-    Row(
+    AdaptiveChipGrid(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalSpacing = 6.dp,
+        verticalSpacing = 6.dp
     ) {
         presets.forEach { seconds ->
             val isSelected = selectedSeconds == seconds
             val chipModifier = Modifier
-                .weight(1f)
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (isSelected) accentColor.copy(alpha = 0.25f) else PulseCardBg)
@@ -157,6 +160,7 @@ internal fun SettingsSecondsPresetChipsRow(
                 .let { mod ->
                     if (testTagPrefix != null) mod.testTag("${testTagPrefix}_chip_$seconds") else mod
                 }
+                .padding(horizontal = 6.dp)
 
             Box(
                 modifier = chipModifier,
@@ -164,6 +168,9 @@ internal fun SettingsSecondsPresetChipsRow(
             ) {
                 Text(
                     text = stringResource(R.string.common_seconds_short, seconds),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = if (isSelected) accentColor else TextMutedDark,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -186,10 +193,11 @@ internal fun SettingsFineTuneStepperRow(
     increaseDescription: String,
     onChangeSeconds: (Int) -> Unit
 ) {
-    Row(
+    AdaptiveOverflowPair(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 6.dp,
+        stackEndAligned = true
     ) {
         Text(
             text = label,

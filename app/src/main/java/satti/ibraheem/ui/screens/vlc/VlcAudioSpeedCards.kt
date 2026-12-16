@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -135,10 +137,11 @@ internal fun VlcVolumeControlCard(
             .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
+                stackEndAligned = true
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -226,9 +229,10 @@ internal fun VlcVolumeControlCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp
             ) {
                 VLC_VOLUME_STEP_DELTAS.forEach { (delta, label) ->
                     VlcControlChip(
@@ -238,7 +242,6 @@ internal fun VlcVolumeControlCard(
                         selectedContentColor = PulseAmber,
                         unselectedContentColor = TextSecondaryDark,
                         unselectedFontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
                         onClick = {
                             commitVolume(displayVolume + delta)
                         }
@@ -248,9 +251,10 @@ internal fun VlcVolumeControlCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp
             ) {
                 VLC_VOLUME_PRESETS.forEach { vol ->
                     val isSelected = displayVolume == vol
@@ -268,7 +272,6 @@ internal fun VlcVolumeControlCard(
                         unselectedContentColor = TextMutedDark,
                         fontSize = 10.sp,
                         selectableRole = Role.Tab,
-                        modifier = Modifier.weight(1f),
                         onClick = {
                             commitVolume(vol)
                         }

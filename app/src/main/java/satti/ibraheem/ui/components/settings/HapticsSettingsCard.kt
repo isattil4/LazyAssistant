@@ -25,9 +25,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
@@ -58,7 +60,7 @@ internal fun HapticsSettingsSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = stringResource(R.string.haptics_enable_title),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -91,15 +93,15 @@ internal fun HapticsSettingsSection(
                 )
             )
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
                 HapticIntensity.entries.forEach { intensity ->
                     val isSelected = state.hapticIntensity == intensity
                     Box(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBg)
@@ -117,11 +119,14 @@ internal fun HapticsSettingsSection(
                                 }
                             )
                             .testTag("haptic_intensity_${intensity.name.lowercase()}")
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = intensity.displayName,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (isSelected) PulseCyan else TextMutedDark,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium

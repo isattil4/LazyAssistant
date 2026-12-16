@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcResumeState
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -200,58 +201,69 @@ private fun VlcQuickResumeRow(
             .fillMaxWidth()
             .testTag("vlc_quick_resume_banner")
     ) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 110.dp
         ) {
-            Icon(
-                imageVector = Icons.Default.History,
-                contentDescription = null,
-                tint = PulseAmber,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = stringResource(R.string.vlc_resume_title, resumeState.formattedResumeTime),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = PulseAmber,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            FilledTonalButton(
-                onClick = onResume,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = PulseAmber.copy(alpha = 0.24f),
-                    contentColor = PulseAmber
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("vlc_quick_resume_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.vlc_resume_cta),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("vlc_quick_resume_dismiss")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.vlc_resume_dismiss_cd),
-                    tint = TextSecondaryDark,
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = PulseAmber,
                     modifier = Modifier.size(16.dp)
                 )
+                Text(
+                    text = stringResource(R.string.vlc_resume_title, resumeState.formattedResumeTime),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = PulseAmber,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(
+                    onClick = onResume,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseAmber.copy(alpha = 0.24f),
+                        contentColor = PulseAmber
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_quick_resume_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.vlc_resume_cta),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vlc_quick_resume_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.vlc_resume_dismiss_cd),
+                        tint = TextSecondaryDark,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -350,14 +362,17 @@ private fun VlcQuickProgressSection(
 
     Spacer(modifier = Modifier.height(6.dp))
 
-    Row(
+    AdaptiveOverflowPair(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 2.dp,
+        stackEndAligned = true
     ) {
         Text(
             text = "$formattedTime / $formattedLength",
-            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = stringResource(
@@ -367,7 +382,9 @@ private fun VlcQuickProgressSection(
             style = MaterialTheme.typography.labelSmall.copy(
                 color = if (volumePercent > 100) PulseRose else PulseAmber,
                 fontWeight = FontWeight.Bold
-            )
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

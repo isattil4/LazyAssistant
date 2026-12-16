@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -46,7 +47,7 @@ internal fun MonitoringSettingsSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = stringResource(R.string.monitoring_auto_heartbeat_title),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -70,10 +71,11 @@ internal fun MonitoringSettingsSection(
         if (state.autoHeartbeatEnabled) {
             HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
+                stackEndAligned = true
             ) {
                 Text(
                     text = stringResource(R.string.monitoring_polling_interval),

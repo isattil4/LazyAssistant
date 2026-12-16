@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,15 +41,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -121,48 +125,97 @@ fun PowerControlGrid(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
         // Big primary actions: Shutdown & Hibernate
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PowerActionButton(
-                title = stringResource(R.string.power_shutdown),
-                subtitle = stringResource(if (enabled) R.string.power_shutdown_sub else R.string.power_admin_only),
-                icon = Icons.Default.PowerSettingsNew,
-                accentColor = PulseRose,
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("power_shutdown_button"),
-                onClick = { if (enabled) onActionSelected(PowerAction.SHUTDOWN) }
-            )
+        val shutdownTitle = stringResource(R.string.power_shutdown)
+        val shutdownSub = stringResource(if (enabled) R.string.power_shutdown_sub else R.string.power_admin_only)
+        val hibernateTitle = stringResource(R.string.power_hibernate)
+        val hibernateSub = stringResource(if (enabled) R.string.power_hibernate_sub else R.string.power_admin_only)
+        val textMeasurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val primaryTitleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
 
-            PowerActionButton(
-                title = stringResource(R.string.power_hibernate),
-                subtitle = stringResource(if (enabled) R.string.power_hibernate_sub else R.string.power_admin_only),
-                icon = ImageVector.vectorResource(R.drawable.ic_qs_hibernate),
-                accentColor = PulseAmber,
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("power_hibernate_button"),
-                onClick = { if (enabled) onActionSelected(PowerAction.HIBERNATE) }
-            )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val halfSlot = ((maxWidth - 10.dp) / 2f).coerceAtLeast(0.dp)
+            val shutdownNeeded = with(density) {
+                textMeasurer.measure(shutdownTitle, style = primaryTitleStyle).size.width.toDp()
+            } + 32.dp
+            val hibernateNeeded = with(density) {
+                textMeasurer.measure(hibernateTitle, style = primaryTitleStyle).size.width.toDp()
+            } + 32.dp
+            val fitsTwoColumns = halfSlot >= maxOf(shutdownNeeded, hibernateNeeded)
+
+            if (fitsTwoColumns) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PowerActionButton(
+                        title = shutdownTitle,
+                        subtitle = shutdownSub,
+                        icon = Icons.Default.PowerSettingsNew,
+                        accentColor = PulseRose,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("power_shutdown_button"),
+                        onClick = { if (enabled) onActionSelected(PowerAction.SHUTDOWN) }
+                    )
+
+                    PowerActionButton(
+                        title = hibernateTitle,
+                        subtitle = hibernateSub,
+                        icon = ImageVector.vectorResource(R.drawable.ic_qs_hibernate),
+                        accentColor = PulseAmber,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("power_hibernate_button"),
+                        onClick = { if (enabled) onActionSelected(PowerAction.HIBERNATE) }
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PowerActionButton(
+                        title = shutdownTitle,
+                        subtitle = shutdownSub,
+                        icon = Icons.Default.PowerSettingsNew,
+                        accentColor = PulseRose,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("power_shutdown_button"),
+                        onClick = { if (enabled) onActionSelected(PowerAction.SHUTDOWN) }
+                    )
+
+                    PowerActionButton(
+                        title = hibernateTitle,
+                        subtitle = hibernateSub,
+                        icon = ImageVector.vectorResource(R.drawable.ic_qs_hibernate),
+                        accentColor = PulseAmber,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("power_hibernate_button"),
+                        onClick = { if (enabled) onActionSelected(PowerAction.HIBERNATE) }
+                    )
+                }
+            }
         }
 
         // Secondary actions: balanced 3-column row (Sleep, Restart, Lock PC)
-        Row(
+        AdaptiveChipGrid(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalSpacing = 10.dp,
+            verticalSpacing = 10.dp
         ) {
             CompactPowerButton(
                 title = stringResource(R.string.power_sleep),
                 icon = Icons.Default.NightlightRound,
                 accentColor = Color(0xFF818CF8),
                 enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("power_sleep_button"),
+                modifier = Modifier.testTag("power_sleep_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.SLEEP) }
             )
 
@@ -171,9 +224,7 @@ fun PowerControlGrid(
                 icon = Icons.Default.RestartAlt,
                 accentColor = PulseCyan,
                 enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("power_restart_button"),
+                modifier = Modifier.testTag("power_restart_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.RESTART) }
             )
 
@@ -182,9 +233,7 @@ fun PowerControlGrid(
                 icon = Icons.Default.Lock,
                 accentColor = Color(0xFF94A3B8),
                 enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("power_lock_button"),
+                modifier = Modifier.testTag("power_lock_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
             )
         }
@@ -270,7 +319,9 @@ private fun PowerActionButton(
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = if (enabled) TextPrimaryDark else TextSecondaryDark
-                )
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
@@ -335,6 +386,7 @@ private fun CompactPowerButton(
                     color = if (enabled) TextPrimaryDark else TextSecondaryDark
                 ),
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }

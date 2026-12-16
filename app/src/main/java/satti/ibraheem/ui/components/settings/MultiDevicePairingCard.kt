@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -42,14 +44,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
+import satti.ibraheem.ui.components.AdaptiveWeightedRow
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -83,12 +91,14 @@ internal fun MultiDevicePairingSection(
         modifier = Modifier.testTag("multi_device_pairing_card"),
         verticalSpacing = 14.dp
     ) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 120.dp
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Column {
                 Text(
                     text = stringResource(R.string.pairing_this_device),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -205,63 +215,90 @@ internal fun MultiDevicePairingSection(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = pinInput,
-                    onValueChange = { if (it.length <= 6) pinInput = it.filter { ch -> ch.isDigit() } },
-                    label = { Text(stringResource(R.string.pairing_pin_label), fontSize = 12.sp) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("pin_pairing_input"),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PulseCyan,
-                        unfocusedBorderColor = PulseBorder,
-                        focusedLabelColor = PulseCyan,
-                        unfocusedLabelColor = TextSecondaryDark,
-                        cursorColor = PulseCyan,
-                        focusedTextColor = TextPrimaryDark,
-                        unfocusedTextColor = TextPrimaryDark
-                    )
-                )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val pairText = stringResource(R.string.pairing_pair_button)
+                val pairTextStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                val textMeasurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val pairMinWidthDp = remember(pairText, pairTextStyle, density) {
+                    val textW = with(density) {
+                        textMeasurer.measure(pairText, style = pairTextStyle).size.width.toDp()
+                    }
+                    maxOf(90.dp, textW + 32.dp)
+                }
+                val sideBySideFits = (maxWidth - 8.dp - pairMinWidthDp) >= 120.dp
 
-                Button(
-                    onClick = {
-                        if (pinInput.isNotBlank()) {
-                            onPairWithPin(pinInput.trim())
-                            pinInput = ""
-                        }
-                    },
-                    enabled = pinInput.length >= 4,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseCyan,
-                        contentColor = PulseOnCyan
-                    ),
-                    modifier = Modifier
-                        .size(height = 54.dp, width = 90.dp)
-                        .testTag("pair_pin_submit_button")
-                ) {
-                    Text(stringResource(R.string.pairing_pair_button), fontWeight = FontWeight.Bold)
+                if (sideBySideFits) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PinPairingTextField(
+                            pinInput = pinInput,
+                            onPinChange = { pinInput = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pin_pairing_input")
+                        )
+                        PinPairingSubmitButton(
+                            label = pairText,
+                            labelStyle = pairTextStyle,
+                            enabled = pinInput.length >= 4,
+                            onClick = {
+                                if (pinInput.isNotBlank()) {
+                                    onPairWithPin(pinInput.trim())
+                                    pinInput = ""
+                                }
+                            },
+                            modifier = Modifier
+                                .widthIn(min = 90.dp)
+                                .heightIn(min = 54.dp)
+                                .testTag("pair_pin_submit_button")
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PinPairingTextField(
+                            pinInput = pinInput,
+                            onPinChange = { pinInput = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pin_pairing_input")
+                        )
+                        PinPairingSubmitButton(
+                            label = pairText,
+                            labelStyle = pairTextStyle,
+                            enabled = pinInput.length >= 4,
+                            onClick = {
+                                if (pinInput.isNotBlank()) {
+                                    onPairWithPin(pinInput.trim())
+                                    pinInput = ""
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("pair_pin_submit_button")
+                        )
+                    }
                 }
             }
 
-            Row(
+            val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.effectiveProfile?.isGuest != true
+            AdaptiveWeightedRow(
+                weights = if (isDeviceAdmin) listOf(1f, 1f) else listOf(1f),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
-                val isDeviceAdmin = state.deviceRole.equals("admin", ignoreCase = true) && state.effectiveProfile?.isGuest != true
                 if (isDeviceAdmin) {
                     Button(
                         onClick = onShowQrShare,
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("settings_share_qr_button"),
                         shape = RoundedCornerShape(8.dp),
@@ -275,6 +312,9 @@ internal fun MultiDevicePairingSection(
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
                             text = stringResource(R.string.pairing_invite_qr),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -283,7 +323,6 @@ internal fun MultiDevicePairingSection(
                 Button(
                     onClick = onShowQrScan,
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("settings_scan_qr_button"),
                     shape = RoundedCornerShape(8.dp),
@@ -297,6 +336,9 @@ internal fun MultiDevicePairingSection(
                     Spacer(modifier = Modifier.size(6.dp))
                     Text(
                         text = stringResource(R.string.pairing_scan_qr),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                     )
                 }
@@ -312,6 +354,7 @@ internal fun MultiDevicePairingSection(
         ) {
             Text(
                 text = stringResource(R.string.pairing_connected_remotes, state.connectedClients.size),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = PulseCyan,
                     fontWeight = FontWeight.Bold,
@@ -360,12 +403,14 @@ internal fun MultiDevicePairingSection(
                             )
                             .padding(10.dp)
                     ) {
-                        Row(
+                        AdaptiveOverflowPair(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalSpacing = 8.dp,
+                            verticalSpacing = 6.dp,
+                            stackEndAligned = true,
+                            minPrimaryWidth = 120.dp
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -413,7 +458,10 @@ internal fun MultiDevicePairingSection(
                                     Text(
                                         text = stringResource(R.string.pairing_revoke),
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -422,5 +470,59 @@ internal fun MultiDevicePairingSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PinPairingTextField(
+    pinInput: String,
+    onPinChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = pinInput,
+        onValueChange = { if (it.length <= 6) onPinChange(it.filter { ch -> ch.isDigit() }) },
+        label = { Text(stringResource(R.string.pairing_pin_label), fontSize = 12.sp) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = PulseCyan,
+            unfocusedBorderColor = PulseBorder,
+            focusedLabelColor = PulseCyan,
+            unfocusedLabelColor = TextSecondaryDark,
+            cursorColor = PulseCyan,
+            focusedTextColor = TextPrimaryDark,
+            unfocusedTextColor = TextPrimaryDark
+        )
+    )
+}
+
+@Composable
+private fun PinPairingSubmitButton(
+    label: String,
+    labelStyle: TextStyle,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = PulseCyan,
+            contentColor = PulseOnCyan
+        ),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = labelStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

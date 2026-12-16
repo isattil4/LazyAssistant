@@ -56,6 +56,8 @@ import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.model.VlcMediaKind
 import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -281,15 +283,15 @@ internal fun MediaSearchAndFilterPanel(
                     .testTag("vlc_media_search_input")
             )
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp
             ) {
                 MediaFilterChip.entries.forEach { chip ->
                     val isSelected = selectedFilter == chip
                     Box(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isSelected) PulseCyan.copy(alpha = 0.2f) else PulseCardBgElevated)
@@ -369,24 +371,32 @@ internal fun VlcBrowserNextEpisodeCard(
             .testTag("vlc_browser_next_episode_card"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            stackEndAligned = false
         ) {
-            Icon(
-                imageVector = Icons.Default.SkipNext,
-                contentDescription = null,
-                tint = PulseCyan,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = stringResource(R.string.vlc_next_episode_browser_title),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = PulseCyan,
-                    fontWeight = FontWeight.Bold
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = null,
+                    tint = PulseCyan,
+                    modifier = Modifier.size(18.dp)
                 )
-            )
+                Text(
+                    text = stringResource(R.string.vlc_next_episode_browser_title),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = PulseCyan,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (nextEpisode.episodeLabel.isNotBlank()) {
                 MediaTypeBadge(
                     label = nextEpisode.episodeLabel,

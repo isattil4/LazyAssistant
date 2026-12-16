@@ -44,6 +44,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -165,9 +166,10 @@ internal fun VlcPlaybackTuningCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                         )
-                        Row(
+                        AdaptiveChipGrid(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalSpacing = 6.dp,
+                            verticalSpacing = 6.dp
                         ) {
                             VLC_SEEK_INTERVAL_PRESETS.forEach { sec ->
                                 VlcControlChip(
@@ -181,7 +183,6 @@ internal fun VlcPlaybackTuningCard(
                                     horizontalPadding = 6.dp,
                                     fontSize = 11.sp,
                                     selectableRole = Role.Tab,
-                                    modifier = Modifier.weight(1f),
                                     onClick = { onSetSeekSeconds?.invoke(sec) }
                                 )
                             }
@@ -196,9 +197,10 @@ internal fun VlcPlaybackTuningCard(
                                 fontWeight = FontWeight.SemiBold
                             )
                         )
-                        Row(
+                        AdaptiveChipGrid(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalSpacing = 6.dp,
+                            verticalSpacing = 6.dp
                         ) {
                             VLC_PLAYBACK_SPEEDS.forEach { rate ->
                                 val isSelected = abs(playbackRate - rate) < 0.05f
@@ -209,7 +211,6 @@ internal fun VlcPlaybackTuningCard(
                                     selectedContentColor = PulseCyan,
                                     unselectedContentColor = TextMutedDark,
                                     selectableRole = Role.Tab,
-                                    modifier = Modifier.weight(1f),
                                     onClick = { onSetPlaybackRate(rate) }
                                 )
                             }

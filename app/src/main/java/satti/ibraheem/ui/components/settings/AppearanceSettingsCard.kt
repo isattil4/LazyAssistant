@@ -33,10 +33,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.AppThemeMode
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
@@ -157,9 +159,10 @@ internal fun AppearanceSettingsSection(
             )
         )
 
-        Row(
+        AdaptiveChipGrid(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp
         ) {
             AppThemeMode.entries.forEach { mode ->
                 val isSelected = state.themeMode == mode
@@ -171,7 +174,6 @@ internal fun AppearanceSettingsSection(
 
                 Box(
                     modifier = Modifier
-                        .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isSelected) PulseCyan.copy(alpha = 0.2f) else PulseCardBg)
                         .border(
@@ -185,7 +187,7 @@ internal fun AppearanceSettingsSection(
                             onClick = { onSetThemeMode(mode) }
                         )
                         .heightIn(min = 48.dp)
-                        .padding(vertical = 10.dp, horizontal = 4.dp)
+                        .padding(vertical = 10.dp, horizontal = 6.dp)
                         .testTag("theme_mode_button_${mode.name.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -201,6 +203,9 @@ internal fun AppearanceSettingsSection(
                         )
                         Text(
                             text = label,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) PulseCyan else TextMutedDark

@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -215,10 +217,11 @@ fun ConnectionStatusDialog(
                     isAuth = profile?.authToken?.isNotBlank() == true
                 )
 
-                Row(
+                AdaptiveOverflowPair(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 4.dp,
+                    stackEndAligned = false
                 ) {
                     Text(
                         text = if (state.autoHeartbeatEnabled) {
@@ -255,6 +258,7 @@ fun ConnectionStatusDialog(
                     contentColor = PulseOnCyan
                 ),
                 shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 enabled = !state.isCheckingConnection,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -274,7 +278,9 @@ fun ConnectionStatusDialog(
                     text = stringResource(
                         if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
                     ),
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         },
@@ -285,10 +291,15 @@ fun ConnectionStatusDialog(
                     onOpenGuide()
                 },
                 shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(stringResource(R.string.conn_setup_guide))
+                Text(
+                    text = stringResource(R.string.conn_setup_guide),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     )

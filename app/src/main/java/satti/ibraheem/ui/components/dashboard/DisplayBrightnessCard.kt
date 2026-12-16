@@ -43,10 +43,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.DisplayBrightnessState
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -122,10 +124,12 @@ fun DisplayBrightnessCard(
             }
 
             // Header Row with Glowing Sun Icon, Title, and Value readout
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
+                stackEndAligned = true,
+                minPrimaryWidth = 120.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -161,7 +165,9 @@ fun DisplayBrightnessCard(
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isSupported) PulseAmber else TextMutedDark
-                            )
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = when {
@@ -173,7 +179,9 @@ fun DisplayBrightnessCard(
                                 )
                                 else -> stringResource(R.string.brightness_monitor_title)
                             },
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -206,7 +214,10 @@ fun DisplayBrightnessCard(
                     Text(
                         text = stringResource(if (effectiveBrightness > 50) R.string.brightness_dim else R.string.brightness_max),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -325,62 +336,22 @@ fun DisplayBrightnessCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Steppers Row (-10%, -5%, +5%, +10%)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                BRIGHTNESS_STEP_DELTAS.forEach { delta ->
-                    VolumeStepChip(
-                        label = if (delta > 0) "+$delta%" else "$delta%",
-                        enabled = canControl,
-                        onClick = { onStepBrightness(delta) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Quick Preset percentages
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                BRIGHTNESS_PERCENT_PRESETS.forEach { targetVal ->
-                    val isSelected = canControl && effectiveBrightness == targetVal
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) PulseAmber.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .selectable(
-                                selected = isSelected,
-                                enabled = canControl,
-                                role = Role.Tab,
-                                onClick = { onBrightnessChange(targetVal) }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (targetVal == 0) {
-                                stringResource(R.string.brightness_off)
-                            } else {
-                                stringResource(R.string.common_percent, targetVal)
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = when {
-                                    !canControl -> TextMutedDark.copy(alpha = 0.4f)
-                                    isSelected -> PulseAmber
-                                    else -> TextMutedDark
-                                },
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        )
+            DashboardStepAndPresetRows(
+                stepDeltas = BRIGHTNESS_STEP_DELTAS,
+                presets = BRIGHTNESS_PERCENT_PRESETS,
+                enabled = canControl,
+                accentColor = PulseAmber,
+                isPresetSelected = { targetVal -> canControl && effectiveBrightness == targetVal },
+                presetLabel = { targetVal ->
+                    if (targetVal == 0) {
+                        stringResource(R.string.brightness_off)
+                    } else {
+                        stringResource(R.string.common_percent, targetVal)
                     }
-                }
-            }
+                },
+                onStep = onStepBrightness,
+                onSelectPreset = onBrightnessChange
+            )
         }
     }
 }

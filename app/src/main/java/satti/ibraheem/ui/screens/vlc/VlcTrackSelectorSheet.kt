@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -173,10 +175,11 @@ fun VlcTrackSelectorSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Subtitle Text Scale Section
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+                stackEndAligned = true
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -219,16 +222,16 @@ fun VlcTrackSelectorSheet(
             Spacer(modifier = Modifier.height(10.dp))
 
             // Stepper Row (-10% / Reset 100% / +10%)
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
                 OutlinedButton(
                     onClick = { onStepSubtitleScale(-10) },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("vlc_subtitle_scale_down")
                 ) {
@@ -245,7 +248,9 @@ fun VlcTrackSelectorSheet(
                             color = TextPrimaryDark,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -262,7 +267,6 @@ fun VlcTrackSelectorSheet(
                         contentColor = if (vlc.subtitleScalePercent == 100) PulseCyan else TextPrimaryDark
                     ),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("vlc_subtitle_scale_reset")
                 ) {
@@ -275,7 +279,9 @@ fun VlcTrackSelectorSheet(
                     Text(
                         text = stringResource(R.string.common_percent, 100),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -284,7 +290,6 @@ fun VlcTrackSelectorSheet(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("vlc_subtitle_scale_up")
                 ) {
@@ -301,7 +306,9 @@ fun VlcTrackSelectorSheet(
                             color = TextPrimaryDark,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

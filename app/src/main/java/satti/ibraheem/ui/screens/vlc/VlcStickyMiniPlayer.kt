@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,37 +68,46 @@ internal fun VlcStickyMiniPlayer(
         else -> stringResource(R.string.vlc_player_name)
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("vlc_sticky_mini_player"),
-        shape = RoundedCornerShape(16.dp),
-        color = PulseCardBgElevated,
-        border = BorderStroke(1.dp, if (isPlaying) PulseAmber.copy(alpha = 0.45f) else PulseBorder),
-        shadowElevation = 8.dp
-    ) {
-        Row(
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isCompact = maxWidth < 350.dp
+        val outerHPad = if (isCompact) 8.dp else 16.dp
+        val innerStart = if (isCompact) 10.dp else 14.dp
+        val innerEnd = if (isCompact) 4.dp else 6.dp
+        val rowGap = if (isCompact) 0.dp else 4.dp
+        val titlePadH = if (isCompact) 2.dp else 4.dp
+        val dotGap = if (isCompact) 8.dp else 10.dp
+
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = outerHPad, vertical = 8.dp)
+                .testTag("vlc_sticky_mini_player"),
+            shape = RoundedCornerShape(16.dp),
+            color = PulseCardBgElevated,
+            border = BorderStroke(1.dp, if (isPlaying) PulseAmber.copy(alpha = 0.45f) else PulseBorder),
+            shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = jumpTopCd,
-                        onClick = onScrollToTop
-                    )
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .fillMaxWidth()
+                    .padding(start = innerStart, end = innerEnd, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(rowGap)
             ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = jumpTopCd,
+                            onClick = onScrollToTop
+                        )
+                        .padding(horizontal = titlePadH, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(dotGap)
+                ) {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
@@ -172,5 +182,6 @@ internal fun VlcStickyMiniPlayer(
                 )
             }
         }
+    }
     }
 }

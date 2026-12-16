@@ -78,10 +78,11 @@ internal fun ImportBackupTab(
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         ) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+            stackEndAligned = true
         ) {
             Text(
                 text = stringResource(R.string.backup_paste_label),
@@ -99,7 +100,7 @@ internal fun ImportBackupTab(
             ) {
                 Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.backup_paste_button), fontSize = 11.sp)
+                Text(stringResource(R.string.backup_paste_button), fontSize = 11.sp, softWrap = false)
             }
         }
 

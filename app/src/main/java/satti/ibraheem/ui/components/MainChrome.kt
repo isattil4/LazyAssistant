@@ -58,9 +58,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.annotation.StringRes
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -166,6 +168,7 @@ internal fun LazyAssTopBarContent(
 
                 Column(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { expandedDropdown = true }
                         .heightIn(min = 48.dp)
@@ -179,7 +182,8 @@ internal fun LazyAssTopBarContent(
                             color = TextPrimaryDark,
                             letterSpacing = 0.5.sp
                         ),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -389,6 +393,7 @@ fun LazyAssNavRail(
                 .fillMaxHeight()
                 .testTag("lazyass_navigation_rail")
         ) {
+            val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
             Spacer(modifier = Modifier.weight(1f))
             LazyAssNavTab.entries.forEach { tab ->
                 val isSelected = currentTab == tab
@@ -407,8 +412,9 @@ fun LazyAssNavRail(
                             text = stringResource(tab.titleRes),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = if (isLargeFontScale) 2 else 1,
+                            softWrap = isLargeFontScale,
+                            textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -434,6 +440,7 @@ fun LazyAssBottomNav(
     showDevicesBadge: Boolean,
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
+    val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
     Column {
         HorizontalDivider(color = PulseBorder, thickness = 1.dp)
         NavigationBar(
@@ -460,8 +467,9 @@ fun LazyAssBottomNav(
                             text = stringResource(tab.titleRes),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = if (isLargeFontScale) 2 else 1,
+                            softWrap = isLargeFontScale,
+                            textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis
                         )
                     },

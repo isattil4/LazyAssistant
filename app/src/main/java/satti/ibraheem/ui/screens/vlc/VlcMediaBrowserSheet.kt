@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
@@ -198,36 +199,31 @@ fun VlcMediaBrowserSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
                 BrowserTabButton(
                     label = stringResource(R.string.vlc_media_tab_folders),
                     selected = selectedTab == 0,
                     accent = PulseCyan,
                     onClick = { selectedTab = 0 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vlc_media_tab_folders")
+                    modifier = Modifier.testTag("vlc_media_tab_folders")
                 )
                 BrowserTabButton(
                     label = stringResource(R.string.vlc_media_tab_recent),
                     selected = selectedTab == 1,
                     accent = PulseAmber,
                     onClick = { selectedTab = 1 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vlc_media_tab_recent")
+                    modifier = Modifier.testTag("vlc_media_tab_recent")
                 )
                 BrowserTabButton(
                     label = stringResource(R.string.vlc_media_tab_stream),
                     selected = selectedTab == 2,
                     accent = PulseCyan,
                     onClick = { selectedTab = 2 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vlc_media_tab_stream")
+                    modifier = Modifier.testTag("vlc_media_tab_stream")
                 )
             }
 
@@ -338,6 +334,7 @@ private fun BrowserTabButton(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

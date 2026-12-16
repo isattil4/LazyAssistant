@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -37,12 +38,14 @@ internal fun VlcSettingsSection(
         modifier = Modifier.testTag("vlc_settings_card"),
         verticalSpacing = 10.dp
     ) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 140.dp
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column {
                 Text(
                     text = stringResource(R.string.vlc_settings_seek_title),
                     style = MaterialTheme.typography.bodyMedium.copy(

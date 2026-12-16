@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.screens.guide.GuideTab
 import satti.ibraheem.ui.screens.guide.guideFeaturesItems
 import satti.ibraheem.ui.screens.guide.guideSecurityItems
@@ -81,62 +82,65 @@ fun GuideScreen(
         }
 
         item {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(PulseCardBgElevated)
                     .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(4.dp)
             ) {
-                GuideTab.entries.forEach { tab ->
-                    val isSelected = selectedTab == tab
-                    val tabTitle = stringResource(tab.titleRes)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) PulseCyan.copy(alpha = 0.22f) else Color.Transparent)
-                            .border(
-                                1.dp,
-                                if (isSelected) PulseCyan.copy(alpha = 0.6f) else Color.Transparent,
-                                RoundedCornerShape(8.dp)
-                            )
-                            .selectable(
-                                selected = isSelected,
-                                role = Role.Tab,
-                                onClick = { selectedTab = tab }
-                            )
-                            .padding(vertical = 8.dp, horizontal = 2.dp)
-                            .testTag("guide_tab_${tab.name.lowercase()}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.fillMaxWidth()
+                AdaptiveChipGrid(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalSpacing = 4.dp,
+                    verticalSpacing = 4.dp
+                ) {
+                    GuideTab.entries.forEach { tab ->
+                        val isSelected = selectedTab == tab
+                        val tabTitle = stringResource(tab.titleRes)
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSelected) PulseCyan.copy(alpha = 0.22f) else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (isSelected) PulseCyan.copy(alpha = 0.6f) else Color.Transparent,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.Tab,
+                                    onClick = { selectedTab = tab }
+                                )
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                                .testTag("guide_tab_${tab.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = null,
-                                tint = if (isSelected) PulseCyan else TextMutedDark,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = tabTitle,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isSelected) PulseCyan else TextSecondaryDark,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 10.sp,
-                                    textAlign = TextAlign.Center
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    tint = if (isSelected) PulseCyan else TextMutedDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = tabTitle,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = if (isSelected) PulseCyan else TextSecondaryDark,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                )
+                            }
                         }
                     }
                 }
