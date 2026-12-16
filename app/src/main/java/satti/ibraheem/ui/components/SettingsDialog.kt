@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,8 +38,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,7 +78,6 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
-import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
@@ -328,13 +325,6 @@ private fun SettingsDialogHeader(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.settings_close_cd),
-                            tint = TextSecondaryDark
-                        )
-                    }
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -366,19 +356,17 @@ private fun SettingsDialogHeader(
                     }
                 }
 
-                Button(
+                IconButton(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseCyan,
-                        contentColor = PulseOnCyan
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_done_button")
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_close_button")
                 ) {
-                    Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.settings_close_cd),
+                        tint = TextSecondaryDark
+                    )
                 }
             }
 

@@ -3,6 +3,10 @@ package satti.ibraheem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -186,6 +190,84 @@ class VlcUxPolishTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vlc_recent_item_0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("vlc_recent_progress_0", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun mediaBrowser_preservesFilterAndSearchAcrossSubfolderLevels() {
+        val level1Browse = VlcMediaBrowseResult(
+            currentFolder = "D:/Media",
+            rootFolder = "D:/Media",
+            parentFolder = null,
+            entries = listOf(
+                VlcMediaEntry("Shows", "D:/Media/Shows", true, 0L, "", "dir"),
+                VlcMediaEntry("Clip.mp4", "D:/Media/Clip.mp4", false, 1024L, "mp4", "video")
+            )
+        )
+        val level2Browse = VlcMediaBrowseResult(
+            currentFolder = "D:/Media/Shows",
+            rootFolder = "D:/Media",
+            parentFolder = "D:/Media",
+            entries = listOf(
+                VlcMediaEntry("Season 1", "D:/Media/Shows/Season 1", true, 0L, "", "dir"),
+                VlcMediaEntry("Pilot.mkv", "D:/Media/Shows/Pilot.mkv", false, 2048L, "mkv", "video"),
+                VlcMediaEntry("Pilot.en.srt", "D:/Media/Shows/Pilot.en.srt", false, 256L, "srt", "subtitle")
+            )
+        )
+        val level3Browse = VlcMediaBrowseResult(
+            currentFolder = "D:/Media/Shows/Season 1",
+            rootFolder = "D:/Media",
+            parentFolder = "D:/Media/Shows",
+            entries = listOf(
+                VlcMediaEntry("S01E01.mkv", "D:/Media/Shows/Season 1/S01E01.mkv", false, 2048L, "mkv", "video"),
+                VlcMediaEntry("S01E02.mkv", "D:/Media/Shows/Season 1/S01E02.mkv", false, 2048L, "mkv", "video"),
+                VlcMediaEntry("Soundtrack.mp3", "D:/Media/Shows/Season 1/Soundtrack.mp3", false, 512L, "mp3", "audio")
+            )
+        )
+
+        composeRule.setContent {
+            var currentBrowse by remember { mutableStateOf(level1Browse) }
+            LazyAssTheme {
+                VlcMediaBrowserSheet(
+                    show = true,
+                    browse = currentBrowse,
+                    isLoading = false,
+                    onDismiss = {},
+                    onBrowse = { target ->
+                        currentBrowse = when (target) {
+                            "D:/Media/Shows" -> level2Browse
+                            "D:/Media/Shows/Season 1" -> level3Browse
+                            else -> level1Browse
+                        }
+                    },
+                    onOpenMediaPath = { _, _ -> },
+                    onOpenStreamUrl = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Level 1 (< 6 entries) shows filter bar & Videos chip right away
+        composeRule.onNodeWithTag("vlc_media_search_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_filter_videos").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Navigate into Level 2 (< 6 entries): filter bar stays visible and Videos filter persists
+        composeRule.onNodeWithTag("vlc_media_entry_Shows").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_media_search_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_entry_Season 1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_entry_Pilot.mkv").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_entry_Pilot.en.srt").assertDoesNotExist()
+
+        // Navigate into Level 3 (< 6 entries): Videos filter still active and search filters level 3 items
+        composeRule.onNodeWithTag("vlc_media_entry_Season 1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_media_entry_Soundtrack.mp3").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_media_search_input").performScrollTo().performTextInput("S01E02")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_media_entry_S01E02.mkv").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_media_entry_S01E01.mkv").assertDoesNotExist()
     }
 
     @Test

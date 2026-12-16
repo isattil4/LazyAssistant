@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,7 +50,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.hypot
 import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.ui.theme.PulseBorder
@@ -466,77 +464,4 @@ internal fun DashboardControlCard(
             )
         }
     }
-}
-
-internal fun computeDropIndex(
-    controlList: List<DashboardControlElement>,
-    fromIndex: Int,
-    dragOffsetY: Float,
-    itemHeights: Map<DashboardControlElement, Int>,
-    spacingPx: Float,
-    defaultHeightPx: Float
-): Int {
-    if (kotlin.math.abs(dragOffsetY) < 12f) return fromIndex
-
-    var target = fromIndex
-    if (dragOffsetY > 0f) {
-        var remaining = dragOffsetY
-        for (i in (fromIndex + 1) until controlList.size) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    } else {
-        var remaining = -dragOffsetY
-        for (i in (fromIndex - 1) downTo 0) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    }
-    return target.coerceIn(0, controlList.size - 1)
-}
-
-internal fun computeTwoColumnDropIndex(
-    controlList: List<DashboardControlElement>,
-    fromIndex: Int,
-    dragOffset: Offset,
-    slotBounds: Map<DashboardControlElement, Rect>
-): Int {
-    if (fromIndex !in controlList.indices) return fromIndex
-    if (hypot(dragOffset.x, dragOffset.y) < 12f) return fromIndex
-
-    val fromRect = slotBounds[controlList[fromIndex]] ?: return fromIndex
-    val draggedCenter = fromRect.center + dragOffset
-
-    controlList.forEachIndexed { index, element ->
-        val bounds = slotBounds[element]
-        if (bounds != null && bounds.contains(draggedCenter)) {
-            return index
-        }
-    }
-
-    var bestIndex = fromIndex
-    var bestDistSq = Float.MAX_VALUE
-    controlList.forEachIndexed { index, element ->
-        val bounds = slotBounds[element] ?: return@forEachIndexed
-        val dx = draggedCenter.x - bounds.center.x
-        val dy = draggedCenter.y - bounds.center.y
-        val distSq = dx * dx + dy * dy
-        if (distSq < bestDistSq) {
-            bestDistSq = distSq
-            bestIndex = index
-        }
-    }
-    return bestIndex.coerceIn(0, controlList.size - 1)
 }

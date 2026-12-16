@@ -146,8 +146,7 @@ fun VlcScreen(
                     if (visibleInfo.isEmpty() || listState.firstVisibleItemIndex == 0) {
                         false
                     } else {
-                        val visibleKeys = visibleInfo.mapNotNull { it.key as? String }
-                        "vlc_track_artwork" !in visibleKeys && "vlc_target_header" !in visibleKeys
+                        visibleInfo.none { it.key == "vlc_track_artwork" || it.key == "vlc_target_header" }
                     }
                 }
             }

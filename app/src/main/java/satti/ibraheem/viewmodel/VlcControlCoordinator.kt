@@ -364,22 +364,21 @@ internal class VlcControlCoordinator(
         )
     }
 
+    private fun requireAdminRole(errorMessage: String): Boolean {
+        if (uiState.value.deviceRole.equals("admin", ignoreCase = true)) return true
+        onTriggerErrorHaptic()
+        onShowNotification(errorMessage, true)
+        return false
+    }
+
     fun armEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to schedule PC power actions.", true)
-            return
-        }
+        if (!requireAdminRole("Admin role required to schedule PC power actions.")) return
         onTriggerPowerHaptic()
         vlcPlaybackRepo.armEndAction(action, mode, onResult = ::notifyOperationResult)
     }
 
     fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to schedule PC power actions.", true)
-            return
-        }
+        if (!requireAdminRole("Admin role required to schedule PC power actions.")) return
         if (powerScheduleRepo.scheduledState.value.secondsRemaining == null) {
             armEndAction(action, mode)
             return
@@ -407,11 +406,7 @@ internal class VlcControlCoordinator(
     }
 
     fun cancelEndAction() {
-        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to cancel VLC finish actions.", true)
-            return
-        }
+        if (!requireAdminRole("Admin role required to cancel VLC finish actions.")) return
         onTriggerClickHaptic()
         vlcPlaybackRepo.cancelEndAction(::notifyOperationResult)
     }

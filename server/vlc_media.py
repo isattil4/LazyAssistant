@@ -85,7 +85,7 @@ def browse_allowed_media(folder_path=None, vlc_port=8080):
                 if entry.is_dir(follow_symlinks=False):
                     dirs.append({
                         "name": entry.name,
-                        "path": os.path.realpath(entry.path),
+                        "path": os.path.join(real_dir, entry.name),
                         "entry_type": "dir",
                         "media_kind": "dir",
                         "size_bytes": 0,
@@ -98,7 +98,7 @@ def browse_allowed_media(folder_path=None, vlc_port=8080):
                         st_info = entry.stat(follow_symlinks=False)
                         files.append({
                             "name": entry.name,
-                            "path": os.path.realpath(entry.path),
+                            "path": os.path.join(real_dir, entry.name),
                             "entry_type": "file",
                             "media_kind": classify_media_kind(ext_lower),
                             "size_bytes": int(st_info.st_size),
@@ -253,7 +253,7 @@ def enqueue_folder_media(folder_path, media_kind="all", vlc_port=None, vlc_pass=
                     continue
                 if classify_media_kind(ext_lower) not in allowed_kinds:
                     continue
-                files.append({"name": entry.name, "path": os.path.realpath(entry.path)})
+                files.append({"name": entry.name, "path": os.path.join(real_dir, entry.name)})
             except OSError:
                 continue
 

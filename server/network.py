@@ -110,6 +110,11 @@ class NetworkDiscoveryService:
                                 notify_shift = True
                         if notify_shift:
                             notify_web_subscribers("network_change", {"active_ip": new_ip})
+                            run_and_report_network_check(
+                                trigger="network_shift",
+                                force=True,
+                                notify_tray_on_issue=True,
+                            )
                 except Exception:
                     pass
 
@@ -230,6 +235,67 @@ class NetworkDiscoveryService:
             DISCOVERY_PORT,
             target_desc,
         )
+
+
+def run_and_report_network_check(trigger="startup", force=True, notify_tray_on_issue=True):
+    """Execute LAN/firewall diagnostics, log problems, notify tray on error, and push SSE update."""
+    adapters = detect_adapters(force=force)
+    net = runtime_state.get_network_snapshot()
+    active_ip = net.get("active_ip") or (adapters[0]["ip"] if adapters else "")
+    with runtime_state._lock:
+        server_port = runtime_state.port
+        vlc_port = runtime_state.vlc_port
+    result = run_network_reachability_check(
+        port=server_port,
+        active_ip=active_ip,
+        adapters=adapters,
+        vlc_port=vlc_port,
+        force=force,
+    )
+    overall = str(result.get("overall") or "ok").lower()
+    summary = result.get("summary") or "Network reachability check finished."
+    hints = result.get("hints") or []
+    if overall == "error":
+        logger.error("[Network Check] (%s) %s", trigger, summary)
+        for hint in hints:
+            logger.warning("[Network Check] Hint: %s", hint)
+        if notify_tray_on_issue:
+            try:
+                from server.tray import notify_tray
+
+                notify_tray("Network Reachability Issue", summary)
+            except Exception:
+                pass
+    elif overall == "warn":
+        logger.warning("[Network Check] (%s) %s", trigger, summary)
+        for hint in hints:
+            logger.warning("[Network Check] Hint: %s", hint)
+    else:
+        logger.info("[Network Check] (%s) %s", trigger, summary)
+
+    notify_web_subscribers("network_check", {"overall": overall, "trigger": trigger})
+    return result
+
+
+def start_startup_network_check(timeout_wait_bind=2.5):
+    """Run startup reachability & firewall diagnostics in background once WSGI sockets bind."""
+    def _worker():
+        deadline = time.monotonic() + max(0.0, float(timeout_wait_bind))
+        while not runtime_state.shutdown_event.is_set():
+            with runtime_state._lock:
+                bound = runtime_state._wsgi_server is not None
+            if bound or time.monotonic() >= deadline:
+                break
+            if runtime_state.shutdown_event.wait(timeout=0.15):
+                return
+        if runtime_state.shutdown_event.is_set():
+            return
+        try:
+            run_and_report_network_check(trigger="startup", force=True, notify_tray_on_issue=True)
+        except Exception as exc:
+            logger.warning("[Network Check] Startup diagnostic failed: %s", exc)
+
+    threading.Thread(target=_worker, daemon=True, name="StartupNetworkCheck").start()
 
 
 def auto_open_browser(port):

@@ -230,23 +230,28 @@ async function cancelWebPowerTimer() {
   }
 }
 
-function initDashboardAccessibilityAndNav() {
-  const qrTabs = Array.from(document.querySelectorAll('.qr-tab[role="tab"]'));
-  qrTabs.forEach((tab, idx) => {
+function wireTablistKeyboard(containerSelector, onSelectTab) {
+  const tabs = Array.from(document.querySelectorAll(`${containerSelector} .qr-tab[role="tab"]`));
+  tabs.forEach((tab, idx) => {
     tab.addEventListener('keydown', ev => {
       if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'Home' && ev.key !== 'End') return;
       ev.preventDefault();
       let nextIdx = idx;
-      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % qrTabs.length;
-      if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + qrTabs.length) % qrTabs.length;
+      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
       if (ev.key === 'Home') nextIdx = 0;
-      if (ev.key === 'End') nextIdx = qrTabs.length - 1;
-      const targetTab = qrTabs[nextIdx];
+      if (ev.key === 'End') nextIdx = tabs.length - 1;
+      const targetTab = tabs[nextIdx];
       if (!targetTab) return;
-      setQrRole(targetTab.id === 'tabGuest' ? 'guest' : 'admin');
+      onSelectTab(targetTab);
       targetTab.focus();
     });
   });
+}
+
+function initDashboardAccessibilityAndNav() {
+  wireTablistKeyboard('#pairingCard', targetTab => setQrRole(targetTab.id === 'tabGuest' ? 'guest' : 'admin'));
+  wireTablistKeyboard('#helpModal', targetTab => setHelpModalTab(targetTab.id === 'tabHelpFaq' ? 'faq' : 'guide'));
 
   if (typeof IntersectionObserver !== 'undefined') {
     const sections = ['pairingCard', 'adapterCard', 'updatesCard', 'securityCard', 'vlcCard', 'devicesCard', 'logsCard']

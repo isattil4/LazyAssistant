@@ -1,6 +1,76 @@
+let dismissedNetworkAlertKey = null;
+let helpModalPreviouslyFocused = null;
+
+function updateHelpModalLiveStatus(check) {
+  const badge = document.getElementById('helpLiveBadge');
+  const summaryEl = document.getElementById('helpLiveSummary');
+  const portEl = document.getElementById('helpGuidePort');
+  if (portEl && currentState && currentState.port) {
+    portEl.textContent = String(currentState.port);
+  }
+  if (!badge || !summaryEl) return;
+  if (!check) {
+    badge.className = 'badge badge-guest';
+    badge.textContent = 'Checking';
+    summaryEl.textContent = 'Run a reachability check to verify your LAN adapter, port, and firewall.';
+    return;
+  }
+  const overall = String(check.overall || 'ok').toLowerCase();
+  badge.className = 'badge ' + (
+    overall === 'error' ? 'badge-rose' : (overall === 'warn' ? 'badge-amber' : 'badge-emerald')
+  );
+  badge.textContent = overall === 'error' ? 'Issue Detected' : (overall === 'warn' ? 'Warning' : 'Ready');
+  summaryEl.textContent = check.summary || 'LAN reachability check complete.';
+}
+
+function renderNetworkAlertBanner(check) {
+  const banner = document.getElementById('networkAlertBanner');
+  const titleEl = document.getElementById('networkAlertTitle');
+  const textEl = document.getElementById('networkAlertText');
+  if (!banner || !titleEl || !textEl) return;
+
+  if (!check) {
+    setElementVisible(banner, false);
+    return;
+  }
+  const overall = String(check.overall || 'ok').toLowerCase();
+  if (overall !== 'error' && overall !== 'warn') {
+    dismissedNetworkAlertKey = null;
+    setElementVisible(banner, false);
+    return;
+  }
+
+  const issueKey = `${overall}|${check.summary || ''}`;
+  if (dismissedNetworkAlertKey === issueKey) {
+    setElementVisible(banner, false);
+    return;
+  }
+  if (dismissedNetworkAlertKey && dismissedNetworkAlertKey !== issueKey) {
+    dismissedNetworkAlertKey = null;
+  }
+
+  banner.className = 'banner ' + (overall === 'error' ? 'banner-rose' : 'banner-amber');
+  titleEl.textContent = overall === 'error'
+    ? 'Reachability Issue Detected:'
+    : 'Firewall & Reachability Notice:';
+  const firstHint = (Array.isArray(check.hints) && check.hints.length > 0) ? check.hints[0] : '';
+  textEl.textContent = firstHint || check.summary || 'Check your network adapter and firewall settings.';
+  setElementVisible(banner, true);
+}
+
+function dismissNetworkAlert() {
+  const check = currentState && currentState.network_check ? currentState.network_check : null;
+  if (check) {
+    dismissedNetworkAlertKey = `${String(check.overall || 'ok').toLowerCase()}|${check.summary || ''}`;
+  }
+  setElementVisible(document.getElementById('networkAlertBanner'), false);
+}
+
 function renderNetworkCheck(check) {
   const resultBox = document.getElementById('networkCheckResult');
   const metricPill = document.getElementById('metricNetworkHealth');
+  updateHelpModalLiveStatus(check);
+  renderNetworkAlertBanner(check);
   if (!check) {
     setElementVisible(resultBox, false);
     setElementVisible(metricPill, false);
@@ -61,7 +131,7 @@ function renderNetworkCheck(check) {
     allowed: 'Allowed',
     blocked: 'Blocked',
     not_configured: 'Not Confirmed',
-    unsupported: 'N/A (Non-Windows)',
+    unsupported: 'N/A',
     unknown: 'Unknown'
   };
   pillsRow.appendChild(makeCheckPill('Firewall', false, fwMap[check.firewall_status] || check.firewall_status || 'Unknown'));
@@ -89,6 +159,9 @@ function renderNetworkCheck(check) {
 async function runNetworkReachabilityCheck(force = true) {
   const btn = document.getElementById('btnRunNetworkCheck');
   const origText = btn ? btn.textContent : 'Test Firewall & Reachability';
+  if (force) {
+    dismissedNetworkAlertKey = null;
+  }
   if (btn) {
     btn.disabled = true;
     btn.textContent = 'Testing...';
@@ -97,6 +170,7 @@ async function runNetworkReachabilityCheck(force = true) {
     const url = force ? '/api/web/network/check?force=1' : '/api/web/network/check';
     const result = await postJsonAction(url, {}, 'Failed to run LAN & firewall check.');
     if (result && result.network_check) {
+      if (currentState) currentState.network_check = result.network_check;
       renderNetworkCheck(result.network_check);
       const ov = result.network_check.overall;
       if (ov === 'ok') {
@@ -113,6 +187,130 @@ async function runNetworkReachabilityCheck(force = true) {
       btn.textContent = origText;
     }
   }
+}
+
+function setHelpModalTab(tab) {
+  const isFaq = tab === 'faq';
+  const guideTab = document.getElementById('tabHelpGuide');
+  const faqTab = document.getElementById('tabHelpFaq');
+  const guidePanel = document.getElementById('helpGuidePanel');
+  const faqPanel = document.getElementById('helpFaqPanel');
+
+  if (guideTab) {
+    guideTab.classList.toggle('active', !isFaq);
+    guideTab.setAttribute('aria-selected', !isFaq ? 'true' : 'false');
+    guideTab.setAttribute('tabindex', !isFaq ? '0' : '-1');
+  }
+  if (faqTab) {
+    faqTab.classList.toggle('active', isFaq);
+    faqTab.setAttribute('aria-selected', isFaq ? 'true' : 'false');
+    faqTab.setAttribute('tabindex', isFaq ? '0' : '-1');
+  }
+  setElementVisible(guidePanel, !isFaq);
+  setElementVisible(faqPanel, isFaq);
+}
+
+function filterFaqItems(rawQuery) {
+  const query = String(rawQuery || '').trim().toLowerCase();
+  const list = document.getElementById('faqList');
+  const emptyEl = document.getElementById('faqEmptyState');
+  if (!list) return;
+  let visibleCount = 0;
+  list.querySelectorAll('details.faq-item').forEach(item => {
+    const text = (item.textContent || '').toLowerCase();
+    const match = !query || text.includes(query);
+    setElementVisible(item, match);
+    if (match) {
+      visibleCount += 1;
+      if (query) item.open = true;
+    }
+  });
+  setElementVisible(emptyEl, visibleCount === 0);
+}
+
+function _onHelpModalKeyDown(ev) {
+  const backdrop = document.getElementById('helpModal');
+  if (!backdrop || !backdrop.classList.contains('open')) return;
+  const confirmBackdrop = document.getElementById('confirmModal');
+  if (confirmBackdrop && confirmBackdrop.classList.contains('open')) return;
+
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closeHelpModal();
+    return;
+  }
+  if (ev.key === 'Tab') {
+    const dialog = backdrop.querySelector('.modal-dialog');
+    const scope = dialog || backdrop;
+    const focusables = Array.from(
+      scope.querySelectorAll('button:not([disabled]), input:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])')
+    ).filter(el => el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+function _onHelpModalBackdropClick(ev) {
+  const backdrop = document.getElementById('helpModal');
+  if (ev.target === backdrop) {
+    closeHelpModal();
+  }
+}
+
+function openHelpModal(tab = 'guide', initialFaqQuery = '') {
+  const backdrop = document.getElementById('helpModal');
+  if (!backdrop) return;
+  helpModalPreviouslyFocused = document.activeElement;
+  updateHelpModalLiveStatus(currentState && currentState.network_check ? currentState.network_check : null);
+  setHelpModalTab(tab);
+
+  const searchInp = document.getElementById('faqSearchInput');
+  if (searchInp) {
+    searchInp.value = initialFaqQuery || '';
+    filterFaqItems(searchInp.value);
+  }
+
+  backdrop.classList.add('open');
+  document.body.classList.add('modal-open');
+  backdrop.removeEventListener('click', _onHelpModalBackdropClick);
+  backdrop.addEventListener('click', _onHelpModalBackdropClick);
+  document.removeEventListener('keydown', _onHelpModalKeyDown);
+  document.addEventListener('keydown', _onHelpModalKeyDown);
+
+  setTimeout(() => {
+    if (tab === 'faq' && searchInp) {
+      searchInp.focus();
+    } else {
+      const closeBtn = document.getElementById('helpModalCloseBtn');
+      if (closeBtn) closeBtn.focus();
+    }
+  }, 20);
+}
+
+function closeHelpModal() {
+  const backdrop = document.getElementById('helpModal');
+  if (!backdrop) return;
+  backdrop.classList.remove('open');
+  document.body.classList.remove('modal-open');
+  backdrop.removeEventListener('click', _onHelpModalBackdropClick);
+  document.removeEventListener('keydown', _onHelpModalKeyDown);
+  if (helpModalPreviouslyFocused && typeof helpModalPreviouslyFocused.focus === 'function') {
+    try { helpModalPreviouslyFocused.focus(); } catch (_) {}
+  }
+  helpModalPreviouslyFocused = null;
+}
+
+function jumpFromHelpModal(targetId) {
+  closeHelpModal();
+  jumpToSection(targetId);
 }
 
 async function updateGuestAutoExpirePolicy(rawDays) {

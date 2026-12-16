@@ -129,17 +129,20 @@ def register_mobile_vlc_routes(app):
         vlc_port, vlc_pass = _resolve_vlc_target()
         cmd = str(req_params.get("command", "") or "").strip()
 
-        special_handlers = {
-            "subtitle_scale": lambda: _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass),
-            "audiodelay_ms": lambda: _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass),
-            "subdelay_ms": lambda: _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass),
-            "aspectratio": lambda: _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass),
-            "crop_reset": lambda: _execute_vlc_crop_reset(vlc_port, vlc_pass),
-            "repeat_mode": lambda: _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass),
-        }
-        special_fn = special_handlers.get(cmd)
-        if special_fn is not None:
-            data, code = special_fn()
+        if cmd == "subtitle_scale":
+            data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd in ("audiodelay_ms", "subdelay_ms"):
+            data, code = _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "aspectratio":
+            data, code = _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "crop_reset":
+            data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "repeat_mode":
+            data, code = _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass)
             return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
         if cmd == "key":

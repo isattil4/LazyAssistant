@@ -1,7 +1,5 @@
 # Active VLC playback session state machine, resume prompt coordination, and resume command execution.
-import copy
 import os
-import re
 import threading
 import time
 
@@ -48,122 +46,20 @@ from server.vlc_history_store import (  # noqa: F401
     reset_history_store_caches_for_tests,
 )
 
-_NEAR_START_WINDOW_SECONDS = 45
-_RESUME_OFFER_MAX_TIME_SECONDS = 90
-_MIN_RESUME_DELTA_SECONDS = 15
-_STREAM_KEY_RE = re.compile(r"^stream\s*(\d+)$", re.IGNORECASE)
+from server.vlc_payload_utils import (  # noqa: F401
+    _MIN_RESUME_DELTA_SECONDS,
+    _NEAR_START_WINDOW_SECONDS,
+    _RESUME_OFFER_MAX_TIME_SECONDS,
+    _STREAM_KEY_RE,
+    _extract_media_identity,
+    _extract_meta_dict,
+    _extract_stream_track_ids,
+    _has_explicit_meta_filename,
+    _near_start_limit,
+)
 
 _session_lock = threading.RLock()
 _session_state_by_port = {}
-
-
-def _near_start_limit(length_s):
-    try:
-        length_int = int(length_s or 0)
-    except Exception:
-        length_int = 0
-    if length_int <= 0:
-        return _NEAR_START_WINDOW_SECONDS
-    return max(15, min(_NEAR_START_WINDOW_SECONDS, int(length_int * 0.25)))
-
-
-def _extract_meta_dict(data):
-    if not isinstance(data, dict):
-        return {}
-    info = data.get("information")
-    if not isinstance(info, dict):
-        return {}
-    cat = info.get("category")
-    if not isinstance(cat, dict):
-        return {}
-    meta = cat.get("meta")
-    return meta if isinstance(meta, dict) else {}
-
-
-def _has_explicit_meta_filename(data):
-    meta = _extract_meta_dict(data)
-    if not meta:
-        return False
-    cleaned = _normalize_reported_filename(meta.get("filename", ""))
-    return bool(cleaned and cleaned.lower() not in _IGNORED_MEDIA_NAMES)
-
-
-def _extract_stream_track_ids(data):
-    """Extract selected Audio and Subtitle stream IDs from VLC category Stream entries when omitted at top-level."""
-    if not isinstance(data, dict):
-        return None, None
-    info = data.get("information")
-    categories = info.get("category") if isinstance(info, dict) else None
-    if not isinstance(categories, dict):
-        return None, None
-
-    audio_id = None
-    sub_id = None
-    for cat_key, cat_val in categories.items():
-        if not isinstance(cat_val, dict):
-            continue
-        m = _STREAM_KEY_RE.match(str(cat_key).strip())
-        if not m:
-            continue
-        stream_num = int(m.group(1))
-        stream_type = str(cat_val.get("Type", "") or "").strip().lower()
-        if stream_type not in ("audio", "subtitle"):
-            continue
-        selected_raw = str(cat_val.get("selected", cat_val.get("active", "")) or "").strip().lower()
-        if selected_raw not in ("true", "yes", "1", "active", "selected"):
-            continue
-        raw_id = cat_val.get("id", cat_val.get("track_id", cat_val.get("es_id")))
-        try:
-            track_id = int(raw_id) if raw_id is not None and str(raw_id).strip() != "" else stream_num
-        except Exception:
-            track_id = stream_num
-        if stream_type == "audio" and audio_id is None:
-            audio_id = track_id
-        elif stream_type == "subtitle" and sub_id is None:
-            sub_id = track_id
-    return audio_id, sub_id
-
-
-def _extract_media_identity(data):
-    if not isinstance(data, dict):
-        return "", "", 0, 0, "stopped", None, None
-    meta = _extract_meta_dict(data)
-    raw_filename = str(meta.get("filename", "") or "").strip()
-    filename = _normalize_reported_filename(raw_filename)
-    if filename.lower() in _IGNORED_MEDIA_NAMES:
-        filename = ""
-    title = str(meta.get("title", "") or data.get("title", "") or "").strip()
-    if not filename and title and title.lower() not in _IGNORED_MEDIA_NAMES:
-        filename = title
-    try:
-        length_s = max(0, int(float(data.get("length", 0) or 0)))
-    except Exception:
-        length_s = 0
-    try:
-        time_s = max(0, int(float(data.get("time", 0) or 0)))
-    except Exception:
-        time_s = 0
-    state = str(data.get("state", "stopped") or "stopped").strip().lower()
-
-    audio_track = data.get("audio_track")
-    subtitle_track = data.get("subtitle_track")
-    try:
-        audio_track = int(audio_track) if audio_track is not None else None
-    except Exception:
-        audio_track = None
-    try:
-        subtitle_track = int(subtitle_track) if subtitle_track is not None else None
-    except Exception:
-        subtitle_track = None
-
-    if audio_track is None or subtitle_track is None:
-        stream_audio, stream_sub = _extract_stream_track_ids(data)
-        if audio_track is None:
-            audio_track = stream_audio
-        if subtitle_track is None:
-            subtitle_track = stream_sub
-
-    return filename, title, length_s, time_s, state, audio_track, subtitle_track
 
 
 def _get_session_unlocked(vlc_port):
@@ -581,213 +477,13 @@ def record_watch_progress(vlc_port, data, force_flush=False, explicit_track_cmd=
             )
 
 
-def get_active_resume_state(vlc_port, data=None):
-    if isinstance(data, dict):
-        filename, _, length_s, time_s, state, _, _ = _extract_media_identity(data)
-        media_key = _history_key(filename, length_s)
-    else:
-        media_key = None
-        length_s = 0
-        time_s = 0
-        state = "stopped"
-
-    with _session_lock:
-        sess = _get_session_unlocked(vlc_port)
-        if media_key is None or (sess.get("awaiting_resume_key") and sess.get("media_key") == sess.get("awaiting_resume_key")):
-            media_key = sess.get("media_key") or media_key
-        if not media_key or sess.get("dismissed_resume_key") == media_key:
-            return None
-        if sess.get("awaiting_resume_key") != media_key:
-            return None
-        cand = sess.get("resume_candidate")
-        if not isinstance(cand, dict):
-            return None
-        if state == "stopped" and time_s == 0 and isinstance(data, dict) and int(data.get("length", 0) or 0) == 0:
-            return None
-        saved_time = int(cand.get("time_seconds") or 0)
-        cand_len = int(cand.get("length_seconds") or length_s or 0)
-        offer_ceiling = min(
-            _RESUME_OFFER_MAX_TIME_SECONDS,
-            max(_near_start_limit(cand_len), saved_time - _MIN_RESUME_DELTA_SECONDS),
-        )
-        if time_s > offer_ceiling or (saved_time - time_s) < _MIN_RESUME_DELTA_SECONDS:
-            return None
-        return copy.deepcopy(cand)
-
-
-def dismiss_resume_state(vlc_port):
-    with _session_lock:
-        sess = _get_session_unlocked(vlc_port)
-        media_key = sess.get("media_key")
-        if media_key:
-            sess["dismissed_resume_key"] = media_key
-        sess["awaiting_resume_key"] = None
-        sess["resume_candidate"] = None
-
-
-def clear_resume_entry(target="", filename="", title="", vlc_port=8080):
-    """Delete saved watch-history resume records matching a file path, filename, or title."""
-    norm_target = _norm_path_key(target)
-    hint_filename = filename or (os.path.basename(norm_target) if norm_target else "")
-    clean_filename = _normalize_reported_filename(hint_filename).lower()
-    if clean_filename in _IGNORED_MEDIA_NAMES:
-        clean_filename = ""
-    clean_title = str(title or "").strip().lower()
-    if clean_title in _IGNORED_MEDIA_NAMES:
-        clean_title = ""
-
-    if not norm_target and not clean_filename and not clean_title:
-        raise ValueError("Provide a target path, filename, or title to clear resume progress.")
-
-    cleared_keys = set()
-    with _history_lock:
-        entries = _load_history_unlocked()
-        matched_key, _ = _lookup_history_record_unlocked(
-            entries,
-            clean_filename,
-            0,
-            title=clean_title,
-            resolved_path=target or None,
-        )
-        if matched_key and matched_key in entries:
-            cleared_keys.add(matched_key)
-
-        for k, rec in list(entries.items()):
-            if not isinstance(rec, dict):
-                continue
-            rec_path = _norm_path_key(rec.get("path") or "")
-            rec_name = _normalize_reported_filename(rec.get("filename") or "")
-            rec_title = str(rec.get("title") or "").strip()
-            if norm_target and rec_path and rec_path == norm_target:
-                cleared_keys.add(k)
-            elif clean_filename and (
-                rec_name.lower() == clean_filename
-                or _names_refer_to_same_media(clean_filename, rec_name)
-                or (rec_title and rec_title.lower() == clean_filename)
-            ):
-                cleared_keys.add(k)
-            elif clean_title and rec_title and rec_title.lower() == clean_title:
-                cleared_keys.add(k)
-
-        for k in cleared_keys:
-            entries.pop(k, None)
-            _store._last_disk_flush_by_key.pop(k, None)
-
-        if cleared_keys:
-            _save_history_unlocked(entries)
-
-    with _session_lock:
-        for port_key, sess in _session_state_by_port.items():
-            if vlc_port is not None and int(port_key) != int(vlc_port):
-                continue
-            sess_media_key = sess.get("media_key")
-            sess_path = _norm_path_key(sess.get("playlist_uri_path") or sess.get("opened_path") or "")
-            cand = sess.get("resume_candidate") if isinstance(sess.get("resume_candidate"), dict) else {}
-            cand_name = str(cand.get("filename") or cand.get("title") or "").strip().lower()
-            matches_session = bool(
-                (sess_media_key and sess_media_key in cleared_keys)
-                or (norm_target and sess_path and sess_path == norm_target)
-                or (clean_filename and cand_name and (cand_name == clean_filename or _names_refer_to_same_media(clean_filename, cand_name)))
-                or (clean_filename and sess_path and _is_path_for_media(sess_path, clean_filename, clean_title))
-            )
-            if matches_session:
-                if sess_media_key:
-                    sess["dismissed_resume_key"] = sess_media_key
-                sess["awaiting_resume_key"] = None
-                sess["resume_candidate"] = None
-
-    return {
-        "status": "ok",
-        "cleared_count": len(cleared_keys),
-        "target": str(target or filename or title or ""),
-    }
-
-
-def consume_resume_state(vlc_port, time_seconds=None, audio_track_id=None, subtitle_track_id=None):
-    with _session_lock:
-        sess = _get_session_unlocked(vlc_port)
-        cand = copy.deepcopy(sess.get("resume_candidate")) if isinstance(sess.get("resume_candidate"), dict) else {}
-        media_key = sess.get("media_key")
-        if media_key:
-            sess["dismissed_resume_key"] = media_key
-        sess["awaiting_resume_key"] = None
-        sess["resume_candidate"] = None
-        sess["active_track_override"] = True
-        resolved_time = int(time_seconds) if time_seconds is not None else int(cand.get("time_seconds") or 0)
-        resolved_audio = audio_track_id if audio_track_id is not None else cand.get("audio_track_id")
-        resolved_sub = subtitle_track_id if subtitle_track_id is not None else cand.get("subtitle_track_id")
-        return {
-            "time_seconds": max(0, resolved_time),
-            "audio_track_id": resolved_audio,
-            "subtitle_track_id": resolved_sub,
-        }
-
-
-def execute_vlc_resume(vlc_port, vlc_pass, time_seconds=None, audio_track_id=None, subtitle_track_id=None):
-    """Atomically seek to saved timestamp and restore remembered audio/subtitle tracks on one pooled connection."""
-    from server.vlc_state import (
-        _apply_vlc_runtime_state,
-        _record_vlc_command,
-        _with_pooled_vlc_conn,
-    )
-
-    resolved = consume_resume_state(
-        vlc_port,
-        time_seconds=time_seconds,
-        audio_track_id=audio_track_id,
-        subtitle_track_id=subtitle_track_id,
-    )
-    target_time = max(0, int(resolved.get("time_seconds") or 0))
-    target_audio = resolved.get("audio_track_id")
-    target_sub = resolved.get("subtitle_track_id")
-
-    if target_time <= 0 and target_audio is None and target_sub is None:
-        return {"error": "No saved playback position to resume."}, 400
-
-    applied_cmds = []
-
-    def _run(send_req):
-        data, code = ({}, 200)
-        if target_time > 0:
-            data, code = send_req({"command": "seek", "val": str(target_time)})
-            if code >= 400:
-                return data, code
-            applied_cmds.append({"command": "seek", "val": str(target_time)})
-
-        if target_audio is not None:
-            try:
-                audio_int = int(target_audio)
-            except Exception:
-                audio_int = None
-            if audio_int is not None and audio_int >= 0:
-                time.sleep(0.02)
-                a_data, a_code = send_req({"command": "audio_track", "val": str(audio_int)})
-                if a_code < 400:
-                    data, code = a_data, a_code
-                    applied_cmds.append({"command": "audio_track", "val": str(audio_int)})
-
-        if target_sub is not None:
-            try:
-                sub_int = int(target_sub)
-            except Exception:
-                sub_int = None
-            if sub_int is not None and sub_int >= -1:
-                time.sleep(0.02)
-                s_data, s_code = send_req({"command": "subtitle_track", "val": str(sub_int)})
-                if s_code < 400:
-                    data, code = s_data, s_code
-                    applied_cmds.append({"command": "subtitle_track", "val": str(sub_int)})
-        return data, code
-
-    data, code = _with_pooled_vlc_conn(vlc_port, vlc_pass, _run)
-    if code < 400 and isinstance(data, dict):
-        for rec_cmd in applied_cmds:
-            _record_vlc_command(vlc_port, rec_cmd, data=data)
-        _apply_vlc_runtime_state(vlc_port, data)
-        if target_time > 0 and int(data.get("time", 0) or 0) <= 0:
-            data["time"] = target_time
-        record_watch_progress(vlc_port, data, force_flush=True, explicit_track_cmd=True)
-    return data, code
+from server.vlc_history_actions import (  # noqa: E402, F401
+    clear_resume_entry,
+    consume_resume_state,
+    dismiss_resume_state,
+    execute_vlc_resume,
+    get_active_resume_state,
+)
 
 
 def reset_watch_history_caches_for_tests():

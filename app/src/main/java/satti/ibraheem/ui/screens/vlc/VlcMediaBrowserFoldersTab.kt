@@ -63,7 +63,6 @@ import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private const val VIRTUALIZE_ENTRY_THRESHOLD = 30
-private const val AUTO_SHOW_FILTER_ENTRY_COUNT = 6
 
 @Composable
 internal fun FoldersTabContent(
@@ -78,6 +77,18 @@ internal fun FoldersTabContent(
     onPlayNextEpisode: (String) -> Unit = {},
     onSwitchToStreamTab: () -> Unit
 ) {
+    var selectedFilterName by rememberSaveable { mutableStateOf(MediaFilterChip.ALL.name) }
+    var searchToggleExpanded by rememberSaveable { mutableStateOf(true) }
+    val selectedFilter = remember(selectedFilterName) {
+        MediaFilterChip.entries.firstOrNull { it.name == selectedFilterName } ?: MediaFilterChip.ALL
+    }
+    val activeFileName = remember(vlc.hasActiveMedia, vlc.filename) {
+        if (vlc.hasActiveMedia) vlc.filename.substringAfterLast('/').substringAfterLast('\\').trim() else ""
+    }
+    val activeTitle = remember(vlc.hasActiveMedia, vlc.title) {
+        if (vlc.hasActiveMedia) vlc.title.trim() else ""
+    }
+
     AnimatedContent(
         targetState = browse,
         contentKey = { it.currentFolder },
@@ -101,18 +112,10 @@ internal fun FoldersTabContent(
     ) { folderBrowse ->
         Column(modifier = Modifier.fillMaxWidth()) {
             var searchQuery by rememberSaveable(folderBrowse.currentFolder) { mutableStateOf("") }
-            var selectedFilterName by rememberSaveable(folderBrowse.currentFolder) {
-                mutableStateOf(MediaFilterChip.ALL.name)
-            }
-            var searchToggleExpanded by rememberSaveable(folderBrowse.currentFolder) { mutableStateOf(false) }
-            val selectedFilter = remember(selectedFilterName) {
-                MediaFilterChip.entries.firstOrNull { it.name == selectedFilterName } ?: MediaFilterChip.ALL
-            }
             val currentFolder = folderBrowse.currentFolder
             val hasEntries = currentFolder != null && folderBrowse.entries.isNotEmpty()
             val showSearchAndFilters = hasEntries && (
                 searchToggleExpanded ||
-                    folderBrowse.entries.size >= AUTO_SHOW_FILTER_ENTRY_COUNT ||
                     searchQuery.isNotEmpty() ||
                     selectedFilter != MediaFilterChip.ALL
                 )
@@ -300,19 +303,7 @@ internal fun FoldersTabContent(
                 if (selectedFilter == MediaFilterChip.SUBS) {
                     0
                 } else {
-                    folderBrowse.entries.count { entry ->
-                        if (entry.isDirectory) return@count false
-                        val kind = entry.resolvedMediaKind
-                        when (selectedFilter) {
-                            MediaFilterChip.ALL ->
-                                kind == VlcMediaKind.VIDEO ||
-                                    kind == VlcMediaKind.AUDIO ||
-                                    kind == VlcMediaKind.PLAYLIST
-                            MediaFilterChip.VIDEOS -> kind == VlcMediaKind.VIDEO
-                            MediaFilterChip.MUSIC -> kind == VlcMediaKind.AUDIO
-                            MediaFilterChip.SUBS -> false
-                        }
-                    }
+                    folderBrowse.entries.count { selectedFilter.matchesPlayableCount(it) }
                 }
             }
         }
@@ -328,15 +319,8 @@ internal fun FoldersTabContent(
             derivedStateOf {
                 val trimmedQuery = searchQuery.trim()
                 folderBrowse.entries.filter { entry ->
-                    val matchesFilter = when (selectedFilter) {
-                        MediaFilterChip.ALL -> true
-                        MediaFilterChip.VIDEOS -> entry.isDirectory || entry.resolvedMediaKind == VlcMediaKind.VIDEO
-                        MediaFilterChip.MUSIC -> entry.isDirectory || entry.resolvedMediaKind == VlcMediaKind.AUDIO
-                        MediaFilterChip.SUBS -> entry.isDirectory || entry.resolvedMediaKind == VlcMediaKind.SUBTITLE
-                    }
-                    val matchesSearch = trimmedQuery.isEmpty() ||
-                        entry.name.contains(trimmedQuery, ignoreCase = true)
-                    matchesFilter && matchesSearch
+                    selectedFilter.matchesEntry(entry) &&
+                        (trimmedQuery.isEmpty() || entry.name.contains(trimmedQuery, ignoreCase = true))
                 }
             }
         }
@@ -360,7 +344,12 @@ internal fun FoldersTabContent(
             val renderEntryRow: @Composable (VlcMediaEntry) -> Unit = { entry ->
                 val isSubtitleActive = entry.resolvedMediaKind == VlcMediaKind.SUBTITLE &&
                     vlc.matchesActiveSubtitle(entry.name)
-                val isPlaying = isCurrentlyPlayingEntry(entry, vlc)
+                val isPlaying = isCurrentlyPlayingEntry(
+                    entry = entry,
+                    hasActiveMedia = vlc.hasActiveMedia,
+                    activeFileName = activeFileName,
+                    activeTitle = activeTitle
+                )
                 MediaEntryRow(
                     entry = entry,
                     isActiveSubtitle = isSubtitleActive,
@@ -406,15 +395,20 @@ internal fun FoldersTabContent(
     }
 }
 
-private fun isCurrentlyPlayingEntry(entry: VlcMediaEntry, vlc: VlcStatus): Boolean {
-    if (entry.isDirectory || !vlc.hasActiveMedia) return false
-    val activeName = vlc.filename.substringAfterLast('/').substringAfterLast('\\').trim()
-    if (activeName.isNotBlank() && entry.name.equals(activeName, ignoreCase = true)) {
+private fun isCurrentlyPlayingEntry(
+    entry: VlcMediaEntry,
+    hasActiveMedia: Boolean,
+    activeFileName: String,
+    activeTitle: String
+): Boolean {
+    if (entry.isDirectory || !hasActiveMedia) return false
+    if (activeFileName.isNotBlank() && entry.name.equals(activeFileName, ignoreCase = true)) {
         return true
     }
-    val activeTitle = vlc.title.trim()
-    val entryStem = entry.name.substringBeforeLast('.')
-    return activeName.isBlank() &&
-        activeTitle.isNotBlank() &&
-        (entry.name.equals(activeTitle, ignoreCase = true) || entryStem.equals(activeTitle, ignoreCase = true))
+    if (activeFileName.isBlank() && activeTitle.isNotBlank()) {
+        val entryStem = entry.name.substringBeforeLast('.')
+        return entry.name.equals(activeTitle, ignoreCase = true) ||
+            entryStem.equals(activeTitle, ignoreCase = true)
+    }
+    return false
 }

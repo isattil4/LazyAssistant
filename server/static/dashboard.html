@@ -35,6 +35,10 @@
         <button type="button" class="theme-btn" data-theme-choice="light" onclick="setThemePreference('light')" aria-pressed="false">Light</button>
         <button type="button" class="theme-btn" data-theme-choice="system" onclick="setThemePreference('system')" aria-pressed="false">Auto</button>
       </div>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnOpenHelpModal" onclick="openHelpModal('guide')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        Setup &amp; FAQ
+      </button>
       <button type="button" class="btn btn-danger btn-sm" id="btnShutdownServer" onclick="shutdownServer()">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
         Shut Down
@@ -114,6 +118,21 @@
     </div>
     <div class="banner-actions">
       <button type="button" class="btn btn-secondary btn-sm" onclick="dismissIpAlert()">Dismiss</button>
+    </div>
+  </div>
+
+  <div id="networkAlertBanner" class="banner banner-amber is-hidden" role="status" aria-live="polite">
+    <div class="banner-content">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div>
+        <strong id="networkAlertTitle">Firewall &amp; Reachability Notice:</strong>
+        <span id="networkAlertText">Checking host reachability...</span>
+      </div>
+    </div>
+    <div class="banner-actions">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="runNetworkReachabilityCheck(true)">Re-test</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="openHelpModal('faq', 'firewall')">Setup &amp; FAQ</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="dismissNetworkAlert()">Dismiss</button>
     </div>
   </div>
 
@@ -604,7 +623,145 @@
   </div>
 </div>
 
-<div id="confirmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalMessage">
+<div id="helpModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+  <div class="modal-dialog modal-dialog-lg">
+    <div class="modal-header-bar">
+      <div class="card-title-row">
+        <div class="card-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </div>
+        <div>
+          <div class="modal-title modal-title-flush" id="helpModalTitle">Setup Guide &amp; FAQ</div>
+          <div class="card-subtitle">Quick walkthrough and troubleshooting for your PC companion</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm modal-close-btn" id="helpModalCloseBtn" onclick="closeHelpModal()" aria-label="Close Setup Guide and FAQ">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-tabs-wrap">
+      <div class="qr-tab-bar modal-tab-bar" role="tablist" aria-label="Help sections">
+        <button type="button" class="qr-tab active" id="tabHelpGuide" role="tab" aria-selected="true" aria-controls="helpGuidePanel" onclick="setHelpModalTab('guide')">Setup Guide</button>
+        <button type="button" class="qr-tab" id="tabHelpFaq" role="tab" aria-selected="false" aria-controls="helpFaqPanel" onclick="setHelpModalTab('faq')">FAQ &amp; Troubleshooting</button>
+      </div>
+    </div>
+
+    <div class="modal-scroll-body">
+      <div id="helpGuidePanel" role="tabpanel" aria-labelledby="tabHelpGuide">
+        <div class="help-live-strip" id="helpLiveStrip">
+          <div class="help-live-info">
+            <span class="badge badge-guest" id="helpLiveBadge">Checking</span>
+            <span id="helpLiveSummary">Run a reachability check to verify your LAN adapter, port, and firewall.</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="runNetworkReachabilityCheck(true)">Test Reachability</button>
+        </div>
+
+        <ol class="guide-steps">
+          <li class="guide-step">
+            <div class="guide-step-num" aria-hidden="true">1</div>
+            <div class="guide-step-body">
+              <div class="guide-step-title">Verify Wi-Fi / LAN &amp; Firewall</div>
+              <p>Keep your phone and PC on the same local network. In <strong>Network Adapter Selection</strong>, make sure your real Wi-Fi or Ethernet interface is chosen (not a VPN, Docker, or WSL virtual adapter). On Windows, use a <strong>Private</strong> network profile or allow inbound TCP port <code id="helpGuidePort">5000</code> and UDP port <code>5001</code>.</p>
+              <div class="guide-step-actions">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('adapterCard')">Open Network Card</button>
+              </div>
+            </div>
+          </li>
+          <li class="guide-step">
+            <div class="guide-step-num" aria-hidden="true">2</div>
+            <div class="guide-step-body">
+              <div class="guide-step-title">Configure VLC &amp; Allowed Media Folders</div>
+              <p>Click <strong>Auto-Configure VLC</strong> once (and restart VLC if it was already open) so the Lua HTTP bridge is enabled. Add the folders you want to browse from your phone under <strong>Allowed Media Folders</strong>.</p>
+              <div class="guide-step-actions">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('vlcCard')">Open VLC Setup</button>
+              </div>
+            </div>
+          </li>
+          <li class="guide-step">
+            <div class="guide-step-num" aria-hidden="true">3</div>
+            <div class="guide-step-body">
+              <div class="guide-step-title">Pair Your Android Phone</div>
+              <p>Choose <strong>Admin (Full Access)</strong> or <strong>Guest (Media Only)</strong>, then open Lazy Assistant on your phone and tap <strong>Scan QR</strong>. You can also connect manually using the Host IP, Port, and 4-digit Admin PIN.</p>
+              <div class="guide-step-actions">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('pairingCard')">Open Pairing QR</button>
+              </div>
+            </div>
+          </li>
+          <li class="guide-step">
+            <div class="guide-step-num" aria-hidden="true">4</div>
+            <div class="guide-step-body">
+              <div class="guide-step-title">Set Startup &amp; Backups</div>
+              <p>Enable <strong>Launch at Login</strong> in Security so the companion starts with your PC. If your router reassigns your PC's IP later, the encrypted UDP beacon helps your paired phone reconnect automatically. You can export your settings and folders anytime with <strong>Config Backup &amp; Restore</strong>.</p>
+              <div class="guide-step-actions">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('securityCard')">Open Security</button>
+              </div>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div id="helpFaqPanel" class="is-hidden" role="tabpanel" aria-labelledby="tabHelpFaq">
+        <div class="faq-search-row">
+          <input type="search" id="faqSearchInput" placeholder="Search FAQ (e.g. firewall, VLC, folders, QR, HTTPS)..." aria-label="Search FAQ" oninput="filterFaqItems(this.value)">
+        </div>
+        <div id="faqEmptyState" class="faq-empty is-hidden">No FAQ entries match your search.</div>
+        <div class="faq-list" id="faqList">
+          <details class="faq-item" open>
+            <summary>My phone cannot connect or times out when scanning the QR code</summary>
+            <div class="faq-answer">
+              <p>Most connection timeouts are caused by one of four things:</p>
+              <ul>
+                <li><strong>Windows Public Firewall:</strong> If your Wi-Fi is marked <em>Public</em>, Windows blocks inbound LAN connections. Switch it to <em>Private</em> in Windows Settings or allow inbound TCP on the companion port (default <code>5000</code>) and UDP <code>5001</code>.</li>
+                <li><strong>Wrong Network Adapter:</strong> Check <strong>Network Adapter Selection</strong> and pick your active Wi-Fi/Ethernet IP rather than VPN, VirtualBox, Docker, or WSL adapters.</li>
+                <li><strong>AP / Client Isolation:</strong> Guest Wi-Fi networks often block device-to-device traffic; connect both devices to your main LAN SSID.</li>
+                <li><strong>Active VPN on Phone or PC:</strong> Disable split-tunnel-incompatible VPNs or enable LAN access in your VPN client.</li>
+              </ul>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Why does this dashboard open on http://localhost while the phone uses HTTPS?</summary>
+            <div class="faq-answer">
+              <p>This management dashboard binds strictly to <code>localhost</code> so it never leaves your PC. Mobile requests travel over your LAN and use TLS 1.2+ with a self-signed certificate whose SHA-256 fingerprint is embedded in the QR code, alongside bearer token and HMAC-SHA256 request signatures.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>VLC shows offline, ignores controls, or warns about multiple VLC windows</summary>
+            <div class="faq-answer">
+              <p>VLC's Lua HTTP web interface can only bind to one primary instance at a time. Run <strong>Auto-Configure VLC</strong> in the VLC Setup card and restart VLC if it was open beforehand. If multiple VLC processes are running, use <strong>Focus HTTP VLC</strong> or <strong>Close Extra Windows</strong> in the VLC card.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Why are my media folders empty or showing &ldquo;Missing on disk&rdquo; in the phone browser?</summary>
+            <div class="faq-answer">
+              <p>For safety, phones can only browse directories explicitly added to <strong>Allowed Media Folders</strong>. If an external USB or network drive is disconnected, the folder displays a <em>Missing on disk</em> badge until the drive is reconnected or the entry is removed.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>What is the difference between Admin and Guest pairing roles?</summary>
+            <div class="faq-answer">
+              <p><strong>Admin</strong> devices have full access (power actions, timers, system audio/brightness, and VLC controls). <strong>Guest</strong> devices cannot trigger or cancel PC shutdown/sleep timers, and enabling <strong>Restrict Guests to VLC Playback Only</strong> limits guests strictly to media controls. You can change roles, rename, or auto-expire idle guests in the <strong>Paired Mobile Devices</strong> and <strong>Security</strong> cards.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>What happens when my PC IP address changes or the QR code expires?</summary>
+            <div class="faq-answer">
+              <p>Pairing QR signatures expire every 10 minutes and auto-refresh while the dashboard is open. Once a phone is paired, if your PC's IP changes, the server detects the shift, updates the QR, and responds to encrypted UDP discovery probes on port <code>5001</code> so your phone can reconnect without re-pairing.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>Where are server logs stored and how do updates work?</summary>
+            <div class="faq-answer">
+              <p>Open <strong>Diagnostics &amp; Server Logs</strong> to search, tail, copy, or open the server log folder on disk (auth tokens, PINs, and VLC passwords are automatically redacted). Server updates verify manifests using an Ed25519 signature and SHA-256 checksum before installing.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="confirmModal" class="modal-backdrop modal-backdrop-top" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalMessage">
   <div class="modal-dialog">
     <div class="modal-title" id="modalTitle">Confirm Action</div>
     <div class="modal-message" id="modalMessage">Are you sure?</div>

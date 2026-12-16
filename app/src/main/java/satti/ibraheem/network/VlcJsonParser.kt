@@ -228,8 +228,8 @@ internal object VlcJsonParser {
             )
 
             val resolvedSubtitleId = reportedSubtitleId ?: -1
-            val resolvedAudioTracks = parsedCategory.audioTracks.map { it.copy(isSelected = it.id == resolvedAudioId) }
-            val resolvedSubtitleTracks = parsedCategory.subtitleTracks.map { it.copy(isSelected = it.id == resolvedSubtitleId) }
+            val resolvedAudioTracks = reconcileTrackSelection(parsedCategory.audioTracks, resolvedAudioId)
+            val resolvedSubtitleTracks = reconcileTrackSelection(parsedCategory.subtitleTracks, resolvedSubtitleId)
 
             val displayTitle = when {
                 parsedCategory.title.isNotBlank() -> parsedCategory.title
@@ -329,14 +329,32 @@ internal object VlcJsonParser {
             artworkUrl = metaObj.optString("artwork_url", artworkUrl)
         }
 
-        val streamEntries = buildList {
-            val keys = categoryObj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val streamNum = STREAM_KEY_REGEX.matchEntire(key.trim())?.groupValues?.get(1)?.toIntOrNull()
-                if (streamNum != null) add(streamNum to key)
+        var streamEntries: MutableList<Pair<Int, String>>? = null
+        val keys = categoryObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val trimmed = key.trim()
+            if (!trimmed.startsWith("Stream", ignoreCase = true)) continue
+            val streamNum = STREAM_KEY_REGEX.matchEntire(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+            if (streamNum != null) {
+                val list = streamEntries ?: mutableListOf<Pair<Int, String>>().also { streamEntries = it }
+                list.add(streamNum to key)
             }
-        }.sortedBy { it.first }
+        }
+        if (streamEntries == null) {
+            return ParsedStreamCategory(
+                title = title,
+                artist = artist,
+                album = album,
+                filename = filename,
+                artworkUrl = artworkUrl,
+                reportedAudioId = initialAudioId,
+                reportedSubtitleId = initialSubtitleId
+            )
+        }
+        if (streamEntries.size > 1) {
+            streamEntries.sortBy { it.first }
+        }
 
         val audioTracks = mutableListOf<VlcTrackInfo>()
         val subtitleTracks = mutableListOf<VlcTrackInfo>()
@@ -453,5 +471,22 @@ internal object VlcJsonParser {
             }
         }
         return null
+    }
+
+    private fun reconcileTrackSelection(tracks: List<VlcTrackInfo>, selectedId: Int): List<VlcTrackInfo> {
+        if (tracks.isEmpty()) return tracks
+        var allMatch = true
+        for (i in tracks.indices) {
+            val track = tracks[i]
+            if (track.isSelected != (track.id == selectedId)) {
+                allMatch = false
+                break
+            }
+        }
+        if (allMatch) return tracks
+        return tracks.map { track ->
+            val shouldSelect = track.id == selectedId
+            if (track.isSelected == shouldSelect) track else track.copy(isSelected = shouldSelect)
+        }
     }
 }

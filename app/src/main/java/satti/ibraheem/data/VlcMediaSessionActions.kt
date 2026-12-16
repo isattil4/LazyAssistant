@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
@@ -148,11 +149,19 @@ internal class VlcMediaSessionActions(
                     if (enqueue) {
                         host.fetchPlaylist()
                     }
-                    host.mediaRepo.browseMedia(profile, host.mediaBrowseResult.value.currentFolder, devId, devName)
-                        .onSuccess(::applyBrowseResult)
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
                         ?: VlcStatus.filenameFromPath(path, fallback = url ?: "Media")
                     onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
+                    val browseSnapshot = host.mediaBrowseResult.value
+                    if (browseSnapshot.currentFolder != null ||
+                        browseSnapshot.folders.isNotEmpty() ||
+                        browseSnapshot.recent.isNotEmpty()
+                    ) {
+                        host.scope.launch {
+                            host.mediaRepo.browseMedia(profile, browseSnapshot.currentFolder, devId, devName)
+                                .onSuccess(::applyBrowseResult)
+                        }
+                    }
                 }
                 .onFailure { err ->
                     val detail = err.message ?: "Failed to open media in VLC"
@@ -316,15 +325,23 @@ internal class VlcMediaSessionActions(
         }
     }
 
+    private fun endActionAdminDenialMessage(
+        actionVerb: String,
+        profile: PcProfile? = host.activeProfile
+    ): String? = if (!host.canCancelEndAction || (!host.isSimulatedMode && profile?.isGuest == true)) {
+        "Admin role required to $actionVerb."
+    } else {
+        null
+    }
+
     fun armEndAction(
         action: PowerAction,
         mode: VlcEndActionMode,
         graceSeconds: Int = 30,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val profileSnapshot = host.activeProfile
-        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
-            notifyResult(onResult, false, "Admin role required to schedule PC power actions.")
+        endActionAdminDenialMessage("schedule PC power actions")?.let { denial ->
+            notifyResult(onResult, false, denial)
             return
         }
         if (host.isSimulatedMode) {
@@ -352,9 +369,8 @@ internal class VlcMediaSessionActions(
     }
 
     suspend fun cancelEndActionAndAwait(): Result<String> {
-        val profileSnapshot = host.activeProfile
-        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
-            return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
+        endActionAdminDenialMessage("cancel VLC finish actions")?.let { denial ->
+            return Result.failure(IllegalStateException(denial))
         }
         if (host.isSimulatedMode) {
             var simResult: Result<String> = Result.success("VLC finish action cancelled [Simulated]")
@@ -369,8 +385,8 @@ internal class VlcMediaSessionActions(
             host.syncEndActionNotification(cleared)
             return Result.failure(IllegalStateException("No PC profile selected."))
         }
-        if (profile.isGuest) {
-            return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
+        endActionAdminDenialMessage("cancel VLC finish actions", profile)?.let { denial ->
+            return Result.failure(IllegalStateException(denial))
         }
         val (devId, devName) = host.ensureDeviceIdentity()
         return host.mediaRepo.cancelVlcEndAction(profile, devId, devName)
@@ -413,9 +429,8 @@ internal class VlcMediaSessionActions(
         onComplete: (() -> Unit)? = null,
         onResult: (Boolean, String) -> Unit
     ) {
-        val profileSnapshot = host.activeProfile
-        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
-            onResult(false, "Admin role required to cancel VLC finish actions.")
+        endActionAdminDenialMessage("cancel VLC finish actions")?.let { denial ->
+            onResult(false, denial)
             onComplete?.invoke()
             return
         }
@@ -434,8 +449,9 @@ internal class VlcMediaSessionActions(
                     onResult(false, "No PC profile selected.")
                     return@launch
                 }
-                if (profile.isGuest) {
-                    onResult(false, "Admin role required to cancel VLC finish actions.")
+                val denial = endActionAdminDenialMessage("cancel VLC finish actions", profile)
+                if (denial != null) {
+                    onResult(false, denial)
                     return@launch
                 }
                 val (devId, devName) = host.ensureDeviceIdentity()

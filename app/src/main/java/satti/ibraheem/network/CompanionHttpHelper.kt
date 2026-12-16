@@ -175,7 +175,7 @@ internal object CompanionHttpHelper {
         override val cause: Throwable? = null
     ) : Exception(message, cause)
 
-    inline fun <T> executeRequest(
+    fun <T> executeRequest(
         client: OkHttpClient,
         host: String,
         port: Int,
@@ -236,7 +236,7 @@ internal object CompanionHttpHelper {
         }
     }
 
-    inline fun <T> executeGet(
+    fun <T> executeGet(
         client: OkHttpClient,
         host: String,
         port: Int,
@@ -264,7 +264,7 @@ internal object CompanionHttpHelper {
         onSuccess = onSuccess
     )
 
-    inline fun <T> executePost(
+    fun <T> executePost(
         client: OkHttpClient,
         host: String,
         port: Int,
@@ -289,7 +289,7 @@ internal object CompanionHttpHelper {
         onSuccess = { resp, _ -> onSuccess(resp) }
     )
 
-    inline fun <T> executeGetForProfile(
+    fun <T> executeGetForProfile(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
@@ -312,7 +312,7 @@ internal object CompanionHttpHelper {
         onSuccess = onSuccess
     )
 
-    inline fun <T> executePostForProfile(
+    fun <T> executePostForProfile(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
@@ -333,7 +333,7 @@ internal object CompanionHttpHelper {
         onSuccess = onSuccess
     )
 
-    suspend inline fun <T> executeProfileGet(
+    suspend fun <T> executeProfileGet(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
@@ -341,7 +341,7 @@ internal object CompanionHttpHelper {
         deviceId: String = "",
         deviceName: String = "",
         badGatewayMessage: String = "Upstream service unavailable",
-        crossinline onSuccess: (Response, Long) -> T
+        onSuccess: (Response, Long) -> T
     ): Result<T> = withContext(Dispatchers.IO) {
         executeGetForProfile(
             client = client,
@@ -351,18 +351,18 @@ internal object CompanionHttpHelper {
             deviceId = deviceId,
             deviceName = deviceName,
             badGatewayMessage = badGatewayMessage,
-            onSuccess = { response, elapsed -> onSuccess(response, elapsed) }
+            onSuccess = onSuccess
         )
     }
 
-    suspend inline fun <T> executeProfilePost(
+    suspend fun <T> executeProfilePost(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
         jsonBody: String,
         deviceId: String = "",
         deviceName: String = "",
-        crossinline onSuccess: (Response) -> T
+        onSuccess: (Response) -> T
     ): Result<T> = withContext(Dispatchers.IO) {
         executePostForProfile(
             client = client,
@@ -371,7 +371,7 @@ internal object CompanionHttpHelper {
             jsonBody = jsonBody,
             deviceId = deviceId,
             deviceName = deviceName,
-            onSuccess = { response -> onSuccess(response) }
+            onSuccess = onSuccess
         )
     }
 

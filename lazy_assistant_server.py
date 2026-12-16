@@ -147,6 +147,7 @@ from server.network import (  # noqa: F401
     open_dashboard_and_exit,
     run_dual_server,
     select_network_adapter,
+    start_startup_network_check,
 )
 from server.autostart import get_autostart_status
 from server.routes_mobile import register_mobile_routes
@@ -278,6 +279,7 @@ def main():
 
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
+    start_startup_network_check()
     update_checker.start_background_monitor()
     vlc_watch_history_monitor.start()
     auto_open_browser(server_port)

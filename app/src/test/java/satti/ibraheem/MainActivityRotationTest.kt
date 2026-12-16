@@ -67,6 +67,8 @@ class MainActivityRotationTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("app_settings_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_close_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_done_button").assertDoesNotExist()
 
         // Scroll to the very bottom button and verify it is completely visible & uncropped
         composeRule.onNodeWithTag("view_logs_button").performScrollTo()

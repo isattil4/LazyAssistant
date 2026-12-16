@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcMediaBrowseResult
+import satti.ibraheem.model.VlcMediaEntry
+import satti.ibraheem.model.VlcMediaKind
 import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
@@ -70,7 +72,25 @@ internal enum class MediaFilterChip(
     ALL(R.string.vlc_media_filter_all, "all", "all"),
     VIDEOS(R.string.vlc_media_filter_videos, "videos", "video"),
     MUSIC(R.string.vlc_media_filter_music, "music", "audio"),
-    SUBS(R.string.vlc_media_filter_subs, "subs", "subtitle")
+    SUBS(R.string.vlc_media_filter_subs, "subs", "subtitle");
+
+    fun matchesEntry(entry: VlcMediaEntry): Boolean = when (this) {
+        ALL -> true
+        VIDEOS -> entry.isDirectory || entry.resolvedMediaKind == VlcMediaKind.VIDEO
+        MUSIC -> entry.isDirectory || entry.resolvedMediaKind == VlcMediaKind.AUDIO
+        SUBS -> entry.isDirectory || entry.resolvedMediaKind == VlcMediaKind.SUBTITLE
+    }
+
+    fun matchesPlayableCount(entry: VlcMediaEntry): Boolean {
+        if (entry.isDirectory || this == SUBS) return false
+        val kind = entry.resolvedMediaKind
+        return when (this) {
+            ALL -> kind == VlcMediaKind.VIDEO || kind == VlcMediaKind.AUDIO || kind == VlcMediaKind.PLAYLIST
+            VIDEOS -> kind == VlcMediaKind.VIDEO
+            MUSIC -> kind == VlcMediaKind.AUDIO
+            SUBS -> false
+        }
+    }
 }
 
 internal data class FolderCrumb(val label: String, val path: String)

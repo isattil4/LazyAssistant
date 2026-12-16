@@ -5544,6 +5544,82 @@ class ServerIntegrationTests(unittest.TestCase):
                 st_restore["vlc_media_folders"] = orig_folders
                 config_store.save_settings(st_restore)
 
+    def test_startup_network_check_reports_and_caches_and_public_profile_warns(self):
+        from server import network as server_network
+        from server import network_diagnostics
+
+        network_diagnostics.reset_network_diagnostics_cache_for_tests()
+        try:
+            netsh_private_rule = (
+                "Rule Name: Lazy Assistant Companion\n"
+                "Enabled: Yes\n"
+                "Direction: In\n"
+                "Profiles: Private\n"
+                "Action: Allow\n"
+                "LocalPort: 5000\n"
+            )
+            with (
+                patch("server.network_diagnostics._check_output_quiet", side_effect=[netsh_private_rule, "Public"]),
+            ):
+                fw_status, fw_detail = network_diagnostics._check_windows_firewall_rule(5000)
+                self.assertEqual(fw_status, "not_configured")
+                self.assertIn("Public", fw_detail)
+
+            with (
+                patch(
+                    "server.network.detect_adapters",
+                    return_value=[{"name": "Wi-Fi", "ip": "192.168.1.50", "subnet_prefix": 24}],
+                ),
+                patch.object(runtime_state, "get_network_snapshot", return_value={"active_ip": "192.168.1.50"}),
+                patch("server.network_diagnostics._probe_tcp_port", return_value=True),
+                patch(
+                    "server.network_diagnostics._check_firewall_status",
+                    return_value=("blocked", "Inbound connections blocked by OS Firewall."),
+                ),
+                patch("server.tray.notify_tray") as mock_tray_notify,
+                patch("server.network.notify_web_subscribers") as mock_sse,
+            ):
+                res = server_network.run_and_report_network_check(
+                    trigger="startup",
+                    force=True,
+                    notify_tray_on_issue=True,
+                )
+                self.assertEqual(res["overall"], "error")
+                mock_tray_notify.assert_called_once()
+                mock_sse.assert_called_once_with(
+                    "network_check",
+                    {"overall": "error", "trigger": "startup"},
+                )
+
+            state_resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(state_resp.status_code, 200)
+            cached = state_resp.get_json()["network_check"]
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached["overall"], "error")
+            self.assertEqual(cached["firewall_status"], "blocked")
+        finally:
+            network_diagnostics.reset_network_diagnostics_cache_for_tests()
+
+    def test_dashboard_includes_help_modal_and_network_alert_banner(self):
+        resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 200)
+        html_text = (
+            resp.get_data(as_text=True)
+            if hasattr(resp, "get_data")
+            else resp._data.decode("utf-8")
+        )
+        for token in (
+            'id="btnOpenHelpModal"',
+            'id="networkAlertBanner"',
+            'id="helpModal"',
+            'id="tabHelpGuide"',
+            'id="tabHelpFaq"',
+            'id="helpGuidePanel"',
+            'id="helpFaqPanel"',
+            'id="faqSearchInput"',
+        ):
+            self.assertIn(token, html_text)
+
 
 if __name__ == "__main__":
     unittest.main()
