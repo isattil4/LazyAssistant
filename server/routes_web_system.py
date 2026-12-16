@@ -54,6 +54,7 @@ def register_web_system_routes(app, resolve_dep, schedule_shutdown_fn, read_logs
             adapters=adapters,
             vlc_port=vlc_port,
             force=force,
+            udp_discovery_ok=runtime_state.is_udp_discovery_listening(),
         )
         if request.method == "POST":
             notify_web_subscribers("network_check", {"overall": result.get("overall")})

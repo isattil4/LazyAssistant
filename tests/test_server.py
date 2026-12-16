@@ -5597,6 +5597,30 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertIsNotNone(cached)
             self.assertEqual(cached["overall"], "error")
             self.assertEqual(cached["firewall_status"], "blocked")
+
+            # Bound UDP discovery false warns even when TCP + firewall pass
+            with (
+                patch(
+                    "server.network.detect_adapters",
+                    return_value=[{"name": "Wi-Fi", "ip": "192.168.1.50", "subnet_prefix": 24}],
+                ),
+                patch.object(runtime_state, "get_network_snapshot", return_value={"active_ip": "192.168.1.50"}),
+                patch("server.network_diagnostics._probe_tcp_port", return_value=True),
+                patch(
+                    "server.network_diagnostics._check_firewall_status",
+                    return_value=("allowed", "Inbound firewall allow rule active."),
+                ),
+                patch.object(runtime_state, "is_udp_discovery_listening", return_value=False),
+                patch("server.network.notify_web_subscribers"),
+            ):
+                udp_warn = server_network.run_and_report_network_check(
+                    trigger="test_udp",
+                    force=True,
+                    notify_tray_on_issue=False,
+                )
+                self.assertEqual(udp_warn["overall"], "warn")
+                self.assertFalse(udp_warn["udp_discovery_ok"])
+                self.assertTrue(any("5001" in h for h in udp_warn["hints"]))
         finally:
             network_diagnostics.reset_network_diagnostics_cache_for_tests()
 
@@ -5610,12 +5634,16 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         for token in (
             'id="btnOpenHelpModal"',
+            'id="helpBtnAlertDot"',
+            'id="navNetworkAlertDot"',
             'id="networkAlertBanner"',
             'id="helpModal"',
             'id="tabHelpGuide"',
             'id="tabHelpFaq"',
             'id="helpGuidePanel"',
             'id="helpFaqPanel"',
+            'id="guideStep1Badge"',
+            'id="faqFirewallCmdCode"',
             'id="faqSearchInput"',
             'runReachabilityFromHelpModal()',
         ):

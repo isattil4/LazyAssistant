@@ -77,7 +77,7 @@ val DarkLazyAssColors = LazyAssColors(
 // AMOLED Pitch Black (#000000) Palette for maximum OLED battery savings
 val AmoledLazyAssColors = LazyAssColors(
     background = Color(0xFF000000),
-    cardBg = Color(0xFF000000),
+    cardBg = Color(0xFF080A0F),
     cardBgElevated = Color(0xFF0E1116),
     border = Color(0xFF202632),
     textPrimary = Color(0xFFFFFFFF),

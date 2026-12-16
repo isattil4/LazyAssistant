@@ -96,6 +96,7 @@ class RuntimeState:
         self.device_generations = {}
         self._wsgi_server = None
         self.tls_serving = False
+        self.udp_discovery_listening = None
         self.shutdown_event = threading.Event()
 
     def next_state_version(self):
@@ -343,6 +344,14 @@ class RuntimeState:
     def is_tls_serving(self):
         with self._lock:
             return bool(self.tls_serving)
+
+    def set_udp_discovery_listening(self, listening):
+        with self._lock:
+            self.udp_discovery_listening = None if listening is None else bool(listening)
+
+    def is_udp_discovery_listening(self):
+        with self._lock:
+            return self.udp_discovery_listening
 
     def set_auth_token(self, new_token):
         with self._lock:

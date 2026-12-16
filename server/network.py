@@ -178,6 +178,7 @@ class NetworkDiscoveryService:
         """Start silent UDP port 5001 listener for paired encrypted auto-reconnect probes."""
         def responder_worker():
             if not is_discovery_crypto_available():
+                runtime_state.set_udp_discovery_listening(False)
                 logger.warning(
                     "[Discovery Warning] 'cryptography' library unavailable; encrypted UDP auto-reconnect disabled."
                 )
@@ -192,6 +193,7 @@ class NetworkDiscoveryService:
             try:
                 sock.bind(("", DISCOVERY_PORT))
             except Exception as e:
+                runtime_state.set_udp_discovery_listening(False)
                 logger.warning("[Discovery Warning] Could not bind UDP socket to port %s: %s", DISCOVERY_PORT, e)
                 try:
                     sock.close()
@@ -199,6 +201,7 @@ class NetworkDiscoveryService:
                     pass
                 return
 
+            runtime_state.set_udp_discovery_listening(True)
             sock.settimeout(1.0)
             try:
                 while not runtime_state.shutdown_event.is_set():
@@ -219,6 +222,7 @@ class NetworkDiscoveryService:
                         except Exception:
                             pass
             finally:
+                runtime_state.set_udp_discovery_listening(False)
                 try:
                     sock.close()
                 except Exception:
@@ -251,6 +255,7 @@ def run_and_report_network_check(trigger="startup", force=True, notify_tray_on_i
         adapters=adapters,
         vlc_port=vlc_port,
         force=force,
+        udp_discovery_ok=runtime_state.is_udp_discovery_listening(),
     )
     overall = str(result.get("overall") or "ok").lower()
     summary = result.get("summary") or "Network reachability check finished."

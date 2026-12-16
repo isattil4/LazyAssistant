@@ -451,12 +451,6 @@ function renderClients(clients) {
     if (c.paired_at) tipParts.push(`Paired: ${new Date(c.paired_at * 1000).toLocaleString()}`);
     if (tipParts.length) tdStatus.title = tipParts.join('\n');
     tdStatus.appendChild(stSpan);
-    if (c.is_active && relSeen) {
-      const subSeen = document.createElement('div');
-      subSeen.className = 'device-submeta';
-      subSeen.textContent = relSeen;
-      tdStatus.appendChild(subSeen);
-    }
 
     const tdAction = document.createElement('td');
     tdAction.setAttribute('data-label', 'Action');

@@ -180,8 +180,8 @@ def _check_firewall_status(port):
     return "unsupported", f"Automatic firewall inspection is not supported on {OS_NAME}."
 
 
-def run_network_reachability_check(port, active_ip="", adapters=None, vlc_port=None, force=False):
-    """Run and cache LAN adapter, companion TCP listener, VLC HTTP bridge, and firewall checks."""
+def run_network_reachability_check(port, active_ip="", adapters=None, vlc_port=None, force=False, udp_discovery_ok=None):
+    """Run and cache LAN adapter, companion TCP/UDP listeners, VLC HTTP bridge, and firewall checks."""
     global _last_check_result, _last_check_ts
     now_mono = time.monotonic()
     with _check_lock:
@@ -216,6 +216,10 @@ def run_network_reachability_check(port, active_ip="", adapters=None, vlc_port=N
             hints.append("Selected interface IP does not match any active physical adapter.")
     if not server_port_ok:
         hints.append(f"Companion port {port} did not accept a local TCP probe.")
+    if udp_discovery_ok is False:
+        hints.append(
+            f"UDP discovery beacon on port {DISCOVERY_PORT} is not bound; paired phones may need manual reconnect if your PC IP changes."
+        )
     if fw_status == "blocked":
         hints.append(fw_detail or f"OS Firewall appears to block inbound connections on port {port}.")
     elif fw_status == "not_configured":
@@ -227,9 +231,12 @@ def run_network_reachability_check(port, active_ip="", adapters=None, vlc_port=N
     if not adapter_ok or not server_port_ok or fw_status == "blocked":
         overall = "error"
         summary = hints[0] if hints else "LAN reachability issue detected."
-    elif fw_status == "not_configured":
+    elif fw_status == "not_configured" or udp_discovery_ok is False:
         overall = "warn"
-        summary = f"Endpoint {clean_ip or 'localhost'}:{port} reachable; firewall allow rule not confirmed."
+        if udp_discovery_ok is False and fw_status != "not_configured":
+            summary = f"Endpoint {clean_ip or 'localhost'}:{port} reachable; UDP discovery port {DISCOVERY_PORT} inactive."
+        else:
+            summary = f"Endpoint {clean_ip or 'localhost'}:{port} reachable; firewall allow rule not confirmed."
     else:
         overall = "ok"
         summary = f"LAN endpoint {clean_ip or '127.0.0.1'}:{port} is reachable and ready for mobile pairing."
@@ -241,6 +248,7 @@ def run_network_reachability_check(port, active_ip="", adapters=None, vlc_port=N
         "active_ip": clean_ip,
         "port": int(port),
         "udp_discovery_port": int(DISCOVERY_PORT),
+        "udp_discovery_ok": udp_discovery_ok,
         "adapter_ok": adapter_ok,
         "adapter_name": (matched_adapter or {}).get("name", ""),
         "server_port_ok": server_port_ok,

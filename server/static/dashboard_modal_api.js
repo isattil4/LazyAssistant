@@ -264,7 +264,7 @@ async function fetchState(forceQr = false) {
 
     const headerSub = document.getElementById('headerSubtitle');
     if (headerSub) {
-      headerSub.textContent = `${data.hostname} (${data.os.toUpperCase()}) • v${data.server_version} • Port ${data.port}`;
+      headerSub.textContent = `${data.hostname} (${data.os.toUpperCase()}) • v${data.server_version} • Port ${data.port} • Localhost Admin`;
     }
     const chipHostEl = document.getElementById('chipHost');
     if (chipHostEl) chipHostEl.textContent = `${data.active_ip || '0.0.0.0'}/${data.subnet_prefix || 24}`;
@@ -309,6 +309,9 @@ async function fetchState(forceQr = false) {
     renderGuestPolicySection(data.guest_vlc_only, data.guest_auto_expire_days);
     if (typeof renderNetworkCheck === 'function') {
       renderNetworkCheck(data.network_check || null);
+    }
+    if (typeof updateHelpGuideChecklist === 'function') {
+      updateHelpGuideChecklist(data);
     }
     const vlcPortEl = document.getElementById('vlcPortInput');
     if (vlcPortEl && document.activeElement !== vlcPortEl) {

@@ -183,13 +183,6 @@ internal fun LazyAssTopBarContent(
                     )
                     Box {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor)
-                            )
-                            Spacer(modifier = Modifier.size(5.dp))
                             Text(
                                 text = effectiveProfileName ?: stringResource(R.string.topbar_select_pc),
                                 style = MaterialTheme.typography.labelSmall.copy(

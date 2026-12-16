@@ -1,13 +1,101 @@
 let dismissedNetworkAlertKey = null;
 let helpModalPreviouslyFocused = null;
 
+function getFirewallPowerShellCommand(portVal, udpVal) {
+  const tcp = Number(portVal) || (currentState && currentState.port) || 5000;
+  const udp = Number(udpVal) || 5001;
+  return `New-NetFirewallRule -DisplayName "Lazy Assistant Companion" -Direction Inbound -Protocol TCP -LocalPort ${tcp} -Action Allow; New-NetFirewallRule -DisplayName "Lazy Assistant Discovery" -Direction Inbound -Protocol UDP -LocalPort ${udp} -Action Allow`;
+}
+
+function copyFirewallRuleCommand() {
+  const check = currentState && currentState.network_check ? currentState.network_check : null;
+  const tcp = (check && check.port) || (currentState && currentState.port) || 5000;
+  const udp = (check && check.udp_discovery_port) || 5001;
+  copyTextWithFallback(getFirewallPowerShellCommand(tcp, udp), 'Firewall PowerShell command');
+}
+
+function setGuideStepBadge(badgeId, cls, label) {
+  const el = document.getElementById(badgeId);
+  if (!el) return;
+  el.className = `badge ${cls} guide-step-badge`;
+  el.textContent = label;
+}
+
+function updateHelpGuideChecklist(data) {
+  const state = data || currentState;
+  if (!state) return;
+  const check = state.network_check || null;
+  if (check) {
+    const ov = String(check.overall || 'ok').toLowerCase();
+    setGuideStepBadge(
+      'guideStep1Badge',
+      ov === 'error' ? 'badge-rose' : (ov === 'warn' ? 'badge-amber' : 'badge-emerald'),
+      ov === 'error' ? 'Action Needed' : (ov === 'warn' ? 'Warning' : 'Ready')
+    );
+  } else {
+    setGuideStepBadge('guideStep1Badge', 'badge-guest', 'Pending');
+  }
+
+  const vlc = state.vlc || {};
+  const folders = Array.isArray(state.vlc_media_folders) ? state.vlc_media_folders : [];
+  if (vlc.skipped) {
+    setGuideStepBadge('guideStep2Badge', 'badge-guest', 'Skipped');
+  } else if (vlc.running && folders.length > 0) {
+    setGuideStepBadge('guideStep2Badge', 'badge-emerald', 'Ready');
+  } else if (vlc.has_password || vlc.running) {
+    setGuideStepBadge('guideStep2Badge', 'badge-amber', folders.length === 0 ? 'Add Folders' : 'Start VLC');
+  } else {
+    setGuideStepBadge('guideStep2Badge', 'badge-amber', 'Setup Needed');
+  }
+
+  const clients = Array.isArray(state.clients) ? state.clients : [];
+  if (clients.length > 0) {
+    setGuideStepBadge(
+      'guideStep3Badge',
+      'badge-emerald',
+      `${clients.length} Paired`
+    );
+  } else {
+    setGuideStepBadge('guideStep3Badge', 'badge-guest', 'Not Paired');
+  }
+
+  const autostart = state.autostart || {};
+  if (!autostart.supported) {
+    setGuideStepBadge('guideStep4Badge', 'badge-guest', 'Optional');
+  } else if (autostart.enabled) {
+    setGuideStepBadge('guideStep4Badge', 'badge-emerald', 'Autostart On');
+  } else {
+    setGuideStepBadge('guideStep4Badge', 'badge-guest', 'Manual Start');
+  }
+}
+
 function updateHelpModalLiveStatus(check) {
   const badge = document.getElementById('helpLiveBadge');
   const summaryEl = document.getElementById('helpLiveSummary');
-  const portEl = document.getElementById('helpGuidePort');
-  if (portEl && currentState && currentState.port) {
-    portEl.textContent = String(currentState.port);
-  }
+  const portVal = (check && check.port) || (currentState && currentState.port) || 5000;
+  const udpVal = (check && check.udp_discovery_port) || 5001;
+  ['helpGuidePort', 'faqTcpPort'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(portVal);
+  });
+  ['helpGuideUdpPort', 'faqUdpPort'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(udpVal);
+  });
+  const faqCmd = document.getElementById('faqFirewallCmdCode');
+  if (faqCmd) faqCmd.textContent = getFirewallPowerShellCommand(portVal, udpVal);
+
+  const overall = check ? String(check.overall || 'ok').toLowerCase() : 'unknown';
+  ['helpBtnAlertDot', 'navNetworkAlertDot'].forEach(dotId => {
+    const dot = document.getElementById(dotId);
+    if (!dot) return;
+    if (overall === 'error' || overall === 'warn') {
+      dot.className = (dotId === 'helpBtnAlertDot' ? 'help-btn-dot ' : 'nav-alert-dot ') + (overall === 'error' ? 'is-error' : 'is-warn');
+    } else {
+      dot.className = (dotId === 'helpBtnAlertDot' ? 'help-btn-dot' : 'nav-alert-dot') + ' is-hidden';
+    }
+  });
+
   if (!badge || !summaryEl) return;
   if (!check) {
     badge.className = 'badge badge-guest';
@@ -15,7 +103,6 @@ function updateHelpModalLiveStatus(check) {
     summaryEl.textContent = 'Run a reachability check to verify your LAN adapter, port, and firewall.';
     return;
   }
-  const overall = String(check.overall || 'ok').toLowerCase();
   badge.className = 'badge ' + (
     overall === 'error' ? 'badge-rose' : (overall === 'warn' ? 'badge-amber' : 'badge-emerald')
   );
@@ -70,6 +157,7 @@ function renderNetworkCheck(check) {
   const resultBox = document.getElementById('networkCheckResult');
   const metricPill = document.getElementById('metricNetworkHealth');
   updateHelpModalLiveStatus(check);
+  if (currentState) updateHelpGuideChecklist(currentState);
   renderNetworkAlertBanner(check);
   if (!check) {
     setElementVisible(resultBox, false);
@@ -124,6 +212,9 @@ function renderNetworkCheck(check) {
 
   pillsRow.appendChild(makeCheckPill('Adapter', Boolean(check.adapter_ok)));
   pillsRow.appendChild(makeCheckPill('Port ' + (check.port || '-'), Boolean(check.server_port_ok)));
+  if (check.udp_discovery_ok !== null && check.udp_discovery_ok !== undefined) {
+    pillsRow.appendChild(makeCheckPill('UDP ' + (check.udp_discovery_port || 5001), Boolean(check.udp_discovery_ok)));
+  }
   if (check.vlc_port_ok !== null && check.vlc_port_ok !== undefined) {
     pillsRow.appendChild(makeCheckPill('VLC Bridge', Boolean(check.vlc_port_ok)));
   }
@@ -151,6 +242,27 @@ function renderNetworkCheck(check) {
     detail.className = 'network-check-detail';
     detail.textContent = check.firewall_detail;
     resultBox.appendChild(detail);
+  }
+
+  if (check.firewall_status === 'not_configured' || check.firewall_status === 'blocked') {
+    const cmdBox = document.createElement('div');
+    cmdBox.className = 'fw-cmd-box';
+    const cmdHead = document.createElement('div');
+    cmdHead.className = 'fw-cmd-head';
+    const cmdLabel = document.createElement('span');
+    cmdLabel.textContent = 'Windows PowerShell firewall rule (Admin):';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-secondary btn-sm';
+    copyBtn.textContent = 'Copy Command';
+    copyBtn.addEventListener('click', copyFirewallRuleCommand);
+    cmdHead.append(cmdLabel, copyBtn);
+
+    const cmdCode = document.createElement('code');
+    cmdCode.className = 'fw-cmd-code mono';
+    cmdCode.textContent = getFirewallPowerShellCommand(check.port, check.udp_discovery_port);
+    cmdBox.append(cmdHead, cmdCode);
+    resultBox.appendChild(cmdBox);
   }
 
   setElementVisible(resultBox, true);
@@ -270,6 +382,7 @@ function openHelpModal(tab = 'guide', initialFaqQuery = '') {
   if (!backdrop) return;
   helpModalPreviouslyFocused = document.activeElement;
   updateHelpModalLiveStatus(currentState && currentState.network_check ? currentState.network_check : null);
+  updateHelpGuideChecklist(currentState);
   setHelpModalTab(tab);
 
   const searchInp = document.getElementById('faqSearchInput');
@@ -313,9 +426,15 @@ function jumpFromHelpModal(targetId) {
   jumpToSection(targetId);
 }
 
-function runReachabilityFromHelpModal() {
+async function runReachabilityFromHelpModal() {
   jumpFromHelpModal('adapterCard');
-  runNetworkReachabilityCheck(true);
+  await runNetworkReachabilityCheck(true);
+  const resultBox = document.getElementById('networkCheckResult');
+  if (resultBox && !resultBox.classList.contains('is-hidden')) {
+    resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    resultBox.classList.add('result-highlight');
+    setTimeout(() => resultBox.classList.remove('result-highlight'), 1800);
+  }
 }
 
 async function updateGuestAutoExpirePolicy(rawDays) {

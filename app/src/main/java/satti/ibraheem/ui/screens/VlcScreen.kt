@@ -51,8 +51,8 @@ import satti.ibraheem.ui.screens.vlc.VlcSheetsHost
 import satti.ibraheem.ui.screens.vlc.VlcStickyMiniPlayer
 import satti.ibraheem.ui.screens.vlc.VlcTimelineScrubber
 import satti.ibraheem.ui.screens.vlc.VlcTrackArtworkCard
-import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBgElevated
+import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.viewmodel.LazyAssUiState
 
 private val WIDE_SPLIT_MIN_WIDTH = 760.dp
@@ -137,21 +137,6 @@ fun VlcScreen(
         val pullToRefreshState = rememberPullToRefreshState()
         val itemSpacing = if (isCompactHeight) 12.dp else 16.dp
 
-        val showMiniPlayer by remember(isWideSplit, staticVlc.isConnected) {
-            derivedStateOf {
-                if (isWideSplit || !staticVlc.isConnected) {
-                    false
-                } else {
-                    val visibleInfo = listState.layoutInfo.visibleItemsInfo
-                    if (visibleInfo.isEmpty() || listState.firstVisibleItemIndex == 0) {
-                        false
-                    } else {
-                        visibleInfo.none { it.key == "vlc_track_artwork" || it.key == "vlc_target_header" }
-                    }
-                }
-            }
-        }
-
         val resumeState = staticVlc.resumeState
         val nextEpisode = staticVlc.nextEpisode
         val currentVlc by rememberUpdatedState(vlc)
@@ -178,6 +163,21 @@ fun VlcScreen(
             },
             label = "vlc_floating_bottom_padding"
         )
+        val hasExpandedBottomPrompt by rememberUpdatedState(showFloatingResume || showFloatingNextExpanded)
+        val showMiniPlayer by remember(isWideSplit, isCompactHeight, staticVlc.isConnected) {
+            derivedStateOf {
+                if (isWideSplit || !staticVlc.isConnected || (isCompactHeight && hasExpandedBottomPrompt)) {
+                    false
+                } else {
+                    val visibleInfo = listState.layoutInfo.visibleItemsInfo
+                    if (visibleInfo.isEmpty() || listState.firstVisibleItemIndex == 0) {
+                        false
+                    } else {
+                        visibleInfo.none { it.key == "vlc_track_artwork" || it.key == "vlc_target_header" }
+                    }
+                }
+            }
+        }
 
         PullToRefreshBox(
             isRefreshing = state.isManualRefreshing,
@@ -188,7 +188,7 @@ fun VlcScreen(
                     state = pullToRefreshState,
                     isRefreshing = state.isManualRefreshing,
                     containerColor = PulseCardBgElevated,
-                    color = PulseAmber,
+                    color = PulseCyan,
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
             },
