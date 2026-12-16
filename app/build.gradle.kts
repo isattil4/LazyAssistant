@@ -15,8 +15,8 @@ val versionMeta: Map<*, *>? = if (versionFile.exists()) {
 } else null
 @Suppress("UNCHECKED_CAST")
 val androidVersionMeta = versionMeta?.get("android") as? Map<*, *>
-val resolvedVersionCode = (androidVersionMeta?.get("versionCode") as? Number)?.toInt() ?: 17
-val resolvedVersionName = (androidVersionMeta?.get("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.0"
+val resolvedVersionCode = (androidVersionMeta?.get("versionCode") as? Number)?.toInt() ?: 18
+val resolvedVersionName = (androidVersionMeta?.get("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.5"
 
 android {
     namespace = "satti.ibraheem"

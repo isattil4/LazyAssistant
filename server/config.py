@@ -45,7 +45,7 @@ _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.dirname(_PACKAGE_DIR)
 BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else _PROJECT_ROOT
 
-_DEFAULT_SERVER_VERSION = "1.2.0"
+_DEFAULT_SERVER_VERSION = "1.2.5"
 
 
 def resolve_server_version(fallback=_DEFAULT_SERVER_VERSION):
