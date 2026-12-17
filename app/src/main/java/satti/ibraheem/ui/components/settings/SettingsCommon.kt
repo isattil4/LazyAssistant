@@ -100,21 +100,55 @@ internal fun GranularToggleRow(
     title: String,
     subtitle: String,
     isChecked: Boolean,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconTint: Color = if (isChecked) PulseCyan else TextSecondaryDark,
+    iconSize: Dp = 18.dp,
+    titleBold: Boolean = false,
+    enabled: Boolean = true,
+    verticalSpacing: Dp = 0.dp,
+    switchTestTag: String? = null
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimaryDark
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+        ) {
+            if (icon != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(iconSize)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (titleBold) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (enabled) TextPrimaryDark else TextMutedDark
+                        )
+                    )
+                }
+            } else {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (titleBold) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (enabled) TextPrimaryDark else TextMutedDark
+                    )
                 )
-            )
+            }
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
@@ -123,7 +157,9 @@ internal fun GranularToggleRow(
         Switch(
             checked = isChecked,
             onCheckedChange = onToggle,
-            colors = settingsSwitchColors()
+            enabled = enabled,
+            colors = settingsSwitchColors(),
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
         )
     }
 }

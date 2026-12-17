@@ -1,15 +1,12 @@
 package satti.ibraheem.ui.components.settings
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -20,13 +17,12 @@ import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.LazyAssUiState
 
 private val VLC_SEEK_INTERVAL_PRESETS = listOf(5, 10, 15, 30, 60)
 
 @Composable
 internal fun VlcSettingsSection(
-    state: LazyAssUiState,
+    vlcSeekSeconds: Int,
     onSetVlcSeekSeconds: (Int) -> Unit
 ) {
     SectionHeaderLabel(
@@ -59,7 +55,7 @@ internal fun VlcSettingsSection(
                 )
             }
             Text(
-                text = stringResource(R.string.vlc_settings_seek_badge, state.vlcSeekSeconds),
+                text = stringResource(R.string.vlc_settings_seek_badge, vlcSeekSeconds),
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = PulseAmber,
                     fontWeight = FontWeight.Bold
@@ -69,7 +65,7 @@ internal fun VlcSettingsSection(
 
         SettingsSecondsPresetChipsRow(
             presets = VLC_SEEK_INTERVAL_PRESETS,
-            selectedSeconds = state.vlcSeekSeconds,
+            selectedSeconds = vlcSeekSeconds,
             accentColor = PulseAmber,
             onSelectSeconds = onSetVlcSeekSeconds,
             testTagPrefix = "vlc_seek"
@@ -77,7 +73,7 @@ internal fun VlcSettingsSection(
 
         SettingsFineTuneStepperRow(
             label = stringResource(R.string.vlc_settings_custom_seek),
-            currentSeconds = state.vlcSeekSeconds,
+            currentSeconds = vlcSeekSeconds,
             stepSeconds = 5,
             minSeconds = 1,
             maxSeconds = 300,

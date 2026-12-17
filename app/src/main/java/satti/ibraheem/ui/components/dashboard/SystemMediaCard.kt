@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -83,17 +84,16 @@ fun SystemMediaCard(
             }
 
             // Header Row: Icon, Title, Supported services pill
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+                stackEndAligned = true,
+                minPrimaryWidth = 140.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -117,13 +117,13 @@ fun SystemMediaCard(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimaryDark
                             ),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = stringResource(R.string.media_subtitle),
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -144,7 +144,8 @@ fun SystemMediaCard(
                             fontSize = 10.sp
                         ),
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

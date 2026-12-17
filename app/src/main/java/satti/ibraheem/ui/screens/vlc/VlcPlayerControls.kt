@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,6 +92,21 @@ fun VlcPlayerControls(
     val repeatQueueLabel = stringResource(R.string.vlc_mode_repeat_queue)
     val repeatOneLabel = stringResource(R.string.vlc_mode_repeat_one)
 
+    val shuffleChipWidth = remember(shuffleLabel, chipTextStyle, density) {
+        with(density) {
+            textMeasurer.measure(shuffleLabel, style = chipTextStyle).size.width.toDp()
+        } + 46.dp
+    }
+    val repeatChipWidth = remember(repeatOffLabel, repeatQueueLabel, repeatOneLabel, chipTextStyle, density) {
+        with(density) {
+            maxOf(
+                textMeasurer.measure(repeatOffLabel, style = chipTextStyle).size.width,
+                textMeasurer.measure(repeatQueueLabel, style = chipTextStyle).size.width,
+                textMeasurer.measure(repeatOneLabel, style = chipTextStyle).size.width
+            ).toDp()
+        } + 46.dp
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -98,16 +114,6 @@ fun VlcPlayerControls(
         // Main Transport Controls with adaptive labeled Shuffle & Repeat/Loop placement
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val availableWidth = maxWidth
-            val shuffleChipWidth = with(density) {
-                textMeasurer.measure(shuffleLabel, style = chipTextStyle).size.width.toDp()
-            } + 46.dp
-            val repeatChipWidth = with(density) {
-                maxOf(
-                    textMeasurer.measure(repeatOffLabel, style = chipTextStyle).size.width,
-                    textMeasurer.measure(repeatQueueLabel, style = chipTextStyle).size.width,
-                    textMeasurer.measure(repeatOneLabel, style = chipTextStyle).size.width
-                ).toDp()
-            } + 46.dp
 
             val showModeChipsInline = availableWidth >= INLINE_MODE_CHIPS_MIN_WIDTH &&
                 availableWidth >= (STANDARD_TRANSPORT_MIN_WIDTH + shuffleChipWidth + repeatChipWidth + 16.dp)

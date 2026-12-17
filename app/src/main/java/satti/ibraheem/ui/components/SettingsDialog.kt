@@ -165,7 +165,6 @@ fun SettingsDialog(
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         SettingsDialogHeader(
-                            isDarkTheme = isDarkTheme,
                             selectedCategory = selectedCategory,
                             hasUpdateBadge = state.hasAvailableUpdateBadge,
                             onSelectCategory = { selectedCategory = it },
@@ -201,7 +200,10 @@ fun SettingsDialog(
                             ) {
                                 if (category == SettingsCategory.ALL || category == SettingsCategory.THEME) {
                                     AppearanceSettingsSection(
-                                        state = state,
+                                        themeMode = state.themeMode,
+                                        isAmoledDark = state.isAmoledDark,
+                                        isDynamicColor = state.isDynamicColor,
+                                        isPortraitLocked = state.isPortraitLocked,
                                         isDarkTheme = isDarkTheme,
                                         onSetThemeMode = actions.onSetThemeMode,
                                         onSetAmoledDark = actions.onSetAmoledDark,
@@ -212,14 +214,20 @@ fun SettingsDialog(
 
                                 if (category == SettingsCategory.ALL || category == SettingsCategory.CONTROLS) {
                                     QuickTilesSettingsSection(
-                                        state = state,
+                                        requireUnlock = state.quickTilesRequireUnlock,
+                                        shutdownDelaySeconds = state.quickTilesShutdownDelaySeconds,
+                                        restartDelaySeconds = state.quickTilesRestartDelaySeconds,
                                         onSetQuickTilesRequireUnlock = actions.onSetQuickTilesRequireUnlock,
                                         onSetQuickTilesShutdownDelay = actions.onSetQuickTilesShutdownDelay,
                                         onSetQuickTilesRestartDelay = actions.onSetQuickTilesRestartDelay
                                     )
 
                                     HapticsSettingsSection(
-                                        state = state,
+                                        hapticEnabled = state.hapticEnabled,
+                                        hapticIntensity = state.hapticIntensity,
+                                        hapticOnButtons = state.hapticOnButtons,
+                                        hapticOnSliders = state.hapticOnSliders,
+                                        hapticOnPowerActions = state.hapticOnPowerActions,
                                         onSetHapticEnabled = actions.onSetHapticEnabled,
                                         onSetHapticIntensity = actions.onSetHapticIntensity,
                                         onSetHapticOnButtons = actions.onSetHapticOnButtons,
@@ -229,19 +237,26 @@ fun SettingsDialog(
                                     )
 
                                     VlcSettingsSection(
-                                        state = state,
+                                        vlcSeekSeconds = state.vlcSeekSeconds,
                                         onSetVlcSeekSeconds = actions.onSetVlcSeekSeconds
                                     )
 
                                     RemoteControlsSettingsSection(
-                                        state = state,
+                                        volumeKeysControlRemote = state.volumeKeysControlRemote,
                                         onSetVolumeKeysControlRemote = actions.onSetVolumeKeysControlRemote
                                     )
                                 }
 
                                 if (category == SettingsCategory.ALL || category == SettingsCategory.PAIRING) {
                                     MultiDevicePairingSection(
-                                        state = state,
+                                        deviceName = state.deviceName,
+                                        deviceId = state.deviceId,
+                                        deviceRole = state.deviceRole,
+                                        isGuestProfile = state.effectiveProfile?.isGuest == true,
+                                        isSseConnected = state.isSseConnected,
+                                        stateVersion = state.stateVersion,
+                                        isSimulatedMode = state.isSimulatedMode,
+                                        connectedClients = state.connectedClients,
                                         onEditDeviceName = {
                                             editedDeviceName = state.deviceName
                                             showEditNameDialog = true
@@ -256,21 +271,37 @@ fun SettingsDialog(
 
                                 if (category == SettingsCategory.ALL || category == SettingsCategory.SYSTEM) {
                                     MonitoringSettingsSection(
-                                        state = state,
+                                        autoHeartbeatEnabled = state.autoHeartbeatEnabled,
+                                        heartbeatIntervalSeconds = state.heartbeatIntervalSeconds,
+                                        isSimulatedMode = state.isSimulatedMode,
                                         onSetAutoHeartbeat = actions.onSetAutoHeartbeat,
                                         onSetHeartbeatInterval = actions.onSetHeartbeatInterval,
                                         onToggleSimulator = actions.onToggleSimulator
                                     )
 
                                     DiagnosticsSettingsSection(
-                                        state = state,
+                                        isDebugMode = state.isDebugMode,
+                                        logLevel = state.logLevel,
                                         onToggleDebugMode = actions.onToggleDebugMode,
                                         onSetLogLevel = actions.onSetLogLevel,
                                         onViewLogs = { showLoggingDialog = true }
                                     )
 
                                     AboutSettingsSection(
-                                        state = state,
+                                        effectiveProfile = state.effectiveProfile,
+                                        isSimulatedMode = state.isSimulatedMode,
+                                        isCompanionOnline = state.isCompanionOnline,
+                                        isVlcOnline = state.isVlcOnline,
+                                        companionServerVersion = state.companionServerVersion,
+                                        companionApiVersion = state.companionApiVersion,
+                                        companionUpdateAvailable = state.companionUpdateAvailable,
+                                        isCheckingCompanionUpdate = state.isCheckingCompanionUpdate,
+                                        lastCompanionUpdateCheckStatus = state.lastCompanionUpdateCheckStatus,
+                                        appUpdateAvailable = state.appUpdateAvailable,
+                                        isCheckingAppUpdate = state.isCheckingAppUpdate,
+                                        lastAppUpdateCheckStatus = state.lastAppUpdateCheckStatus,
+                                        lastAppUpdateCheckMs = state.lastAppUpdateCheckMs,
+                                        deviceRole = state.deviceRole,
                                         onCheckCompanionUpdate = actions.onCheckCompanionUpdate,
                                         onCheckAppUpdate = actions.onCheckAppUpdate
                                     )
@@ -283,8 +314,9 @@ fun SettingsDialog(
         }
 
         SettingsModalHosts(
-            state = state,
-            isDarkTheme = isDarkTheme,
+            effectiveProfile = state.effectiveProfile,
+            deviceRole = state.deviceRole,
+            logLevel = state.logLevel,
             actions = actions,
             showEditNameDialog = showEditNameDialog,
             editedDeviceName = editedDeviceName,
@@ -302,7 +334,6 @@ fun SettingsDialog(
 
 @Composable
 private fun SettingsDialogHeader(
-    isDarkTheme: Boolean,
     selectedCategory: SettingsCategory,
     hasUpdateBadge: Boolean,
     onSelectCategory: (SettingsCategory) -> Unit,

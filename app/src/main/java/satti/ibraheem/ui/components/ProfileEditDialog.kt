@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -166,14 +167,17 @@ fun ProfileEditDialog(
                 val textMeasurer = rememberTextMeasurer()
                 val density = LocalDensity.current
                 val labelStyle = MaterialTheme.typography.bodySmall
-
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val portNeeded = with(density) {
+                val (portNeeded, subnetNeeded) = remember(portLabel, subnetLabel, labelStyle, density) {
+                    val portW = with(density) {
                         textMeasurer.measure(portLabel, style = labelStyle).size.width.toDp()
                     } + 40.dp
-                    val subnetNeeded = with(density) {
+                    val subnetW = with(density) {
                         textMeasurer.measure(subnetLabel, style = labelStyle).size.width.toDp()
                     } + 40.dp
+                    portW to subnetW
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val availableForSlots = (maxWidth - 8.dp).coerceAtLeast(0.dp)
                     val portSlot = availableForSlots * (1f / 1.75f)
                     val subnetSlot = availableForSlots * (0.75f / 1.75f)

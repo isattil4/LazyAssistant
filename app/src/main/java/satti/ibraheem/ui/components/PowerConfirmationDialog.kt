@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -46,8 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -57,13 +58,18 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
+import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseIndigo
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -108,10 +114,10 @@ fun PowerConfirmationDialog(
             ImageVector.vectorResource(R.drawable.ic_qs_hibernate)
         )
 
-        PowerAction.SLEEP -> Pair(Color(0xFF818CF8), Icons.Default.NightlightRound)
+        PowerAction.SLEEP -> Pair(PulseIndigo, Icons.Default.NightlightRound)
         PowerAction.RESTART -> Pair(PulseCyan, Icons.Default.RestartAlt)
-        PowerAction.LOCK -> Pair(Color(0xFF94A3B8), Icons.Default.Lock)
-        PowerAction.WAKE_ON_LAN -> Pair(Color(0xFF10B981), Icons.Default.PowerSettingsNew)
+        PowerAction.LOCK -> Pair(TextSecondaryDark, Icons.Default.Lock)
+        PowerAction.WAKE_ON_LAN -> Pair(PulseEmerald, Icons.Default.PowerSettingsNew)
     }
 
     AlertDialog(
@@ -298,68 +304,111 @@ fun PowerConfirmationDialog(
 
                     if (isCustomSelected) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val base = parsedCustomMinutes ?: 10
-                                    customMinutesText = (base - 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("power_timer_custom_minus_5")
-                            ) {
-                                Text(stringResource(R.string.power_timer_minus5), fontWeight = FontWeight.Bold)
+                        val minus5Text = stringResource(R.string.power_timer_minus5)
+                        val plus5Text = stringResource(R.string.power_timer_plus5)
+                        val minutesLabel = stringResource(R.string.power_timer_minutes)
+                        val stepTextStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        val labelStyle = MaterialTheme.typography.bodySmall
+                        val textMeasurer = rememberTextMeasurer()
+                        val density = LocalDensity.current
+                        val customRowMinWidths = remember(minus5Text, plus5Text, minutesLabel, stepTextStyle, labelStyle, density) {
+                            with(density) {
+                                Triple(
+                                    textMeasurer.measure(minus5Text, style = stepTextStyle).size.width.toDp() + 24.dp,
+                                    textMeasurer.measure(plus5Text, style = stepTextStyle).size.width.toDp() + 24.dp,
+                                    textMeasurer.measure(minutesLabel, style = labelStyle).size.width.toDp() + 40.dp
+                                )
                             }
+                        }
 
-                            OutlinedTextField(
-                                value = customMinutesText,
-                                onValueChange = { raw ->
-                                    val digits = raw.filter { it.isDigit() }.take(4)
-                                    customMinutesText = if (digits.isEmpty()) {
-                                        ""
-                                    } else {
-                                        (digits.toIntOrNull() ?: MAX_CUSTOM_TIMER_MINUTES)
-                                            .coerceAtMost(MAX_CUSTOM_TIMER_MINUTES)
-                                            .toString()
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val (minusNeeded, plusNeeded, fieldMin) = customRowMinWidths
+                            val fitsOneRow = (maxWidth - 16.dp - minusNeeded - plusNeeded) >= maxOf(88.dp, fieldMin)
+
+                            if (fitsOneRow) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CustomTimerStepButton(
+                                        text = minus5Text,
+                                        testTag = "power_timer_custom_minus_5",
+                                        onClick = {
+                                            val base = parsedCustomMinutes ?: 10
+                                            customMinutesText = (base - 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
+                                        }
+                                    )
+                                    CustomTimerMinutesField(
+                                        value = customMinutesText,
+                                        minutesLabel = minutesLabel,
+                                        isError = parsedCustomMinutes == null,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter { it.isDigit() }.take(4)
+                                            customMinutesText = if (digits.isEmpty()) {
+                                                ""
+                                            } else {
+                                                (digits.toIntOrNull() ?: MAX_CUSTOM_TIMER_MINUTES)
+                                                    .coerceAtMost(MAX_CUSTOM_TIMER_MINUTES)
+                                                    .toString()
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CustomTimerStepButton(
+                                        text = plus5Text,
+                                        testTag = "power_timer_custom_plus_5",
+                                        onClick = {
+                                            val base = parsedCustomMinutes ?: 0
+                                            customMinutesText = (base + 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
+                                        }
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CustomTimerMinutesField(
+                                        value = customMinutesText,
+                                        minutesLabel = minutesLabel,
+                                        isError = parsedCustomMinutes == null,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter { it.isDigit() }.take(4)
+                                            customMinutesText = if (digits.isEmpty()) {
+                                                ""
+                                            } else {
+                                                (digits.toIntOrNull() ?: MAX_CUSTOM_TIMER_MINUTES)
+                                                    .coerceAtMost(MAX_CUSTOM_TIMER_MINUTES)
+                                                    .toString()
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CustomTimerStepButton(
+                                            text = minus5Text,
+                                            testTag = "power_timer_custom_minus_5",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                val base = parsedCustomMinutes ?: 10
+                                                customMinutesText = (base - 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
+                                            }
+                                        )
+                                        CustomTimerStepButton(
+                                            text = plus5Text,
+                                            testTag = "power_timer_custom_plus_5",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                val base = parsedCustomMinutes ?: 0
+                                                customMinutesText = (base + 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
+                                            }
+                                        )
                                     }
-                                },
-                                label = { Text(stringResource(R.string.power_timer_minutes)) },
-                                singleLine = true,
-                                isError = parsedCustomMinutes == null,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = PulseCyan,
-                                    unfocusedBorderColor = Color(0xFF334155),
-                                    focusedLabelColor = PulseCyan,
-                                    unfocusedLabelColor = TextMutedDark,
-                                    focusedTextColor = TextPrimaryDark,
-                                    unfocusedTextColor = TextPrimaryDark
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("power_timer_custom_input")
-                            )
-
-                            OutlinedButton(
-                                onClick = {
-                                    val base = parsedCustomMinutes ?: 0
-                                    customMinutesText = (base + 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("power_timer_custom_plus_5")
-                            ) {
-                                Text(stringResource(R.string.power_timer_plus5), fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
 
@@ -403,6 +452,7 @@ fun PowerConfirmationDialog(
                     disabledContentColor = TextMutedDark
                 ),
                 shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("confirm_power_action_button")
@@ -413,7 +463,9 @@ fun PowerConfirmationDialog(
                         effectiveDelayMinutes > 0 -> stringResource(R.string.power_schedule_action, action.title)
                         else -> stringResource(R.string.power_execute_action, action.title)
                     },
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         },
@@ -421,11 +473,75 @@ fun PowerConfirmationDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(stringResource(R.string.common_cancel))
+                Text(
+                    text = stringResource(R.string.common_cancel),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
+    )
+}
+
+@Composable
+private fun CustomTimerStepButton(
+    text: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag(testTag)
+    ) {
+        Text(
+            text = text,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CustomTimerMinutesField(
+    value: String,
+    minutesLabel: String,
+    isError: Boolean,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = {
+            Text(
+                text = minutesLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        singleLine = true,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = PulseCyan,
+            unfocusedBorderColor = PulseBorder,
+            focusedLabelColor = PulseCyan,
+            unfocusedLabelColor = TextMutedDark,
+            focusedTextColor = TextPrimaryDark,
+            unfocusedTextColor = TextPrimaryDark
+        ),
+        modifier = modifier.testTag("power_timer_custom_input")
     )
 }

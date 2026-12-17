@@ -20,12 +20,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.R
+import satti.ibraheem.model.LogLevel
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.SettingsActions
 import satti.ibraheem.ui.components.LoggingDialog
 import satti.ibraheem.ui.components.QrScanDialog
@@ -36,12 +37,12 @@ import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
-import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
 internal fun SettingsModalHosts(
-    state: LazyAssUiState,
-    isDarkTheme: Boolean,
+    effectiveProfile: PcProfile?,
+    deviceRole: String,
+    logLevel: LogLevel,
     actions: SettingsActions,
     showEditNameDialog: Boolean,
     editedDeviceName: String,
@@ -107,14 +108,13 @@ internal fun SettingsModalHosts(
         )
     }
 
-    val shareProfile = state.effectiveProfile
     if (showQrShareDialog &&
-        shareProfile != null &&
-        !shareProfile.isGuest &&
-        state.deviceRole.equals("admin", ignoreCase = true)
+        effectiveProfile != null &&
+        !effectiveProfile.isGuest &&
+        deviceRole.equals("admin", ignoreCase = true)
     ) {
         QrShareDialog(
-            profile = shareProfile,
+            profile = effectiveProfile,
             onDismiss = onDismissQrShareDialog
         )
     }
@@ -141,7 +141,7 @@ internal fun SettingsModalHosts(
         val appLogs by AppLogger.logs.collectAsStateWithLifecycle()
         LoggingDialog(
             logs = appLogs,
-            currentLogLevel = state.logLevel,
+            currentLogLevel = logLevel,
             onClearLogs = actions.onClearLogs,
             onDismiss = onDismissLoggingDialog
         )

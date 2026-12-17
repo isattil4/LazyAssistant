@@ -52,13 +52,13 @@ import satti.ibraheem.R
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.FindMovedPcButton
-import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseGuestPillText
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -273,7 +273,6 @@ private fun ConnectionStatusCardContent(
                 )
 
                 if (profile != null && ((!isSimulatedMode && profile.isGuest) || deviceRole.equals("guest", ignoreCase = true))) {
-                    val isDark = LocalLazyAssColors.current.isDark
                     Box(
                         modifier = Modifier
                             .testTag(if (isGuestSystemControlsLocked) "guest_vlc_only_pill" else "guest_role_pill")
@@ -286,7 +285,7 @@ private fun ConnectionStatusCardContent(
                             text = stringResource(
                                 if (isGuestSystemControlsLocked) R.string.common_guest_vlc_only_badge else R.string.common_guest_badge
                             ),
-                            color = if (isDark) Color(0xFFFDE68A) else PulseAmber,
+                            color = PulseGuestPillText,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,
                             maxLines = 1,

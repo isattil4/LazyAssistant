@@ -2,10 +2,7 @@ package satti.ibraheem.ui.components.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -15,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,8 +30,6 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextMutedDark
-import satti.ibraheem.ui.theme.TextPrimaryDark
-import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.HapticIntensity
 import satti.ibraheem.viewmodel.LazyAssUiState
 
@@ -49,39 +43,51 @@ internal fun HapticsSettingsSection(
     onSetHapticOnPowerActions: (Boolean) -> Unit,
     onTestHaptic: (HapticIntensity) -> Unit
 ) {
+    HapticsSettingsSection(
+        hapticEnabled = state.hapticEnabled,
+        hapticIntensity = state.hapticIntensity,
+        hapticOnButtons = state.hapticOnButtons,
+        hapticOnSliders = state.hapticOnSliders,
+        hapticOnPowerActions = state.hapticOnPowerActions,
+        onSetHapticEnabled = onSetHapticEnabled,
+        onSetHapticIntensity = onSetHapticIntensity,
+        onSetHapticOnButtons = onSetHapticOnButtons,
+        onSetHapticOnSliders = onSetHapticOnSliders,
+        onSetHapticOnPowerActions = onSetHapticOnPowerActions,
+        onTestHaptic = onTestHaptic
+    )
+}
+
+@Composable
+internal fun HapticsSettingsSection(
+    hapticEnabled: Boolean,
+    hapticIntensity: HapticIntensity,
+    hapticOnButtons: Boolean,
+    hapticOnSliders: Boolean,
+    hapticOnPowerActions: Boolean,
+    onSetHapticEnabled: (Boolean) -> Unit,
+    onSetHapticIntensity: (HapticIntensity) -> Unit,
+    onSetHapticOnButtons: (Boolean) -> Unit,
+    onSetHapticOnSliders: (Boolean) -> Unit,
+    onSetHapticOnPowerActions: (Boolean) -> Unit,
+    onTestHaptic: (HapticIntensity) -> Unit
+) {
     SectionHeaderLabel(
         title = stringResource(R.string.haptics_section_title),
         icon = Icons.Default.Vibration
     )
 
     SettingsCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    text = stringResource(R.string.haptics_enable_title),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimaryDark
-                    )
-                )
-                Text(
-                    text = stringResource(R.string.haptics_enable_desc),
-                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                )
-            }
-            Switch(
-                checked = state.hapticEnabled,
-                onCheckedChange = onSetHapticEnabled,
-                colors = settingsSwitchColors(),
-                modifier = Modifier.testTag("haptic_master_switch")
-            )
-        }
+        GranularToggleRow(
+            title = stringResource(R.string.haptics_enable_title),
+            subtitle = stringResource(R.string.haptics_enable_desc),
+            isChecked = hapticEnabled,
+            onToggle = onSetHapticEnabled,
+            titleBold = true,
+            switchTestTag = "haptic_master_switch"
+        )
 
-        if (state.hapticEnabled) {
+        if (hapticEnabled) {
             HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
             Text(
@@ -99,7 +105,7 @@ internal fun HapticsSettingsSection(
                 verticalSpacing = 8.dp
             ) {
                 HapticIntensity.entries.forEach { intensity ->
-                    val isSelected = state.hapticIntensity == intensity
+                    val isSelected = hapticIntensity == intensity
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -141,21 +147,21 @@ internal fun HapticsSettingsSection(
             GranularToggleRow(
                 title = stringResource(R.string.haptics_buttons_title),
                 subtitle = stringResource(R.string.haptics_buttons_desc),
-                isChecked = state.hapticOnButtons,
+                isChecked = hapticOnButtons,
                 onToggle = onSetHapticOnButtons
             )
 
             GranularToggleRow(
                 title = stringResource(R.string.haptics_sliders_title),
                 subtitle = stringResource(R.string.haptics_sliders_desc),
-                isChecked = state.hapticOnSliders,
+                isChecked = hapticOnSliders,
                 onToggle = onSetHapticOnSliders
             )
 
             GranularToggleRow(
                 title = stringResource(R.string.haptics_power_title),
                 subtitle = stringResource(R.string.haptics_power_desc),
-                isChecked = state.hapticOnPowerActions,
+                isChecked = hapticOnPowerActions,
                 onToggle = onSetHapticOnPowerActions
             )
         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,10 +44,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -109,20 +112,30 @@ internal fun MediaFolderBreadcrumbsBar(
     val breadcrumbs = remember(browse.rootFolder, currentFolder) {
         buildFolderBreadcrumbs(browse.rootFolder, currentFolder)
     }
-    Column(
+    val upLabel = stringResource(
+        if (browse.parentFolder == null) R.string.vlc_media_tab_folders else R.string.vlc_media_up
+    )
+    val upTextStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val upButtonNeededWidth = remember(upLabel, upTextStyle, density) {
+        with(density) {
+            textMeasurer.measure(upLabel, style = upTextStyle).size.width.toDp()
+        } + 44.dp
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(PulseCardBgElevated)
             .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        val searchSlotWidth = if (hasEntries) 56.dp else 0.dp
+        val fitsInline = (maxWidth - upButtonNeededWidth - searchSlotWidth - 8.dp) >= 120.dp
+
+        val upButton: @Composable () -> Unit = {
             FilledTonalButton(
                 onClick = { onBrowse(browse.parentFolder) },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -138,17 +151,19 @@ internal fun MediaFolderBreadcrumbsBar(
                 )
                 Spacer(modifier = Modifier.size(4.dp))
                 Text(
-                    text = stringResource(
-                        if (browse.parentFolder == null) R.string.vlc_media_tab_folders else R.string.vlc_media_up
-                    ),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    text = upLabel,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = upTextStyle
                 )
             }
+        }
+
+        val breadcrumbTrail: @Composable (Modifier) -> Unit = { trailModifier ->
             if (breadcrumbs.size > 1) {
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = trailModifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     breadcrumbs.forEachIndexed { idx, crumb ->
@@ -192,22 +207,54 @@ internal fun MediaFolderBreadcrumbsBar(
                     style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    modifier = trailModifier
                 )
             }
-            if (hasEntries) {
-                IconButton(
-                    onClick = onToggleSearch,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("vlc_media_search_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = stringResource(R.string.vlc_media_search_toggle_cd),
-                        tint = if (showSearchAndFilters) PulseCyan else TextSecondaryDark
-                    )
+        }
+
+        val searchButton: @Composable () -> Unit = {
+            IconButton(
+                onClick = onToggleSearch,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("vlc_media_search_toggle")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = stringResource(R.string.vlc_media_search_toggle_cd),
+                    tint = if (showSearchAndFilters) PulseCyan else TextSecondaryDark
+                )
+            }
+        }
+
+        if (fitsInline) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                upButton()
+                breadcrumbTrail(Modifier.weight(1f))
+                if (hasEntries) {
+                    searchButton()
                 }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    upButton()
+                    if (hasEntries) {
+                        searchButton()
+                    }
+                }
+                breadcrumbTrail(Modifier.fillMaxWidth())
             }
         }
     }

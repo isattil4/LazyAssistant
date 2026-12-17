@@ -1,8 +1,5 @@
 package satti.ibraheem.ui.screens.vlc
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,13 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -32,15 +26,12 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,9 +48,9 @@ import satti.ibraheem.R
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.components.AdaptiveOverflowPair
+import satti.ibraheem.ui.components.LazyAssModalBottomSheet
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextMutedDark
@@ -68,7 +59,7 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 
 private val SUBTITLE_SCALE_PRESETS = listOf(75, 100, 125, 150, 200)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VlcTrackSelectorSheet(
     show: Boolean,
@@ -80,28 +71,10 @@ fun VlcTrackSelectorSheet(
     onStepSubtitleScale: (Int) -> Unit = {},
     onResetSubtitleScale: () -> Unit = {}
 ) {
-    if (!show) return
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = PulseCardBg,
-        contentColor = TextPrimaryDark,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-        ) {
+    LazyAssModalBottomSheet(
+        show = show,
+        onDismiss = onDismiss
+    ) { _ ->
             Text(
                 text = stringResource(R.string.vlc_tracks_title),
                 style = MaterialTheme.typography.titleLarge.copy(
@@ -422,7 +395,6 @@ fun VlcTrackSelectorSheet(
                     }
                 }
             }
-        }
     }
 }
 

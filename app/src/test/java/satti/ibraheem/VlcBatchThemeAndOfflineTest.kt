@@ -51,6 +51,7 @@ import satti.ibraheem.ui.components.dashboard.SystemVolumeCard
 import satti.ibraheem.ui.components.dashboard.VlcQuickPlayerCard
 import satti.ibraheem.ui.screens.vlc.VlcMediaBrowserSheet
 import satti.ibraheem.ui.screens.vlc.VlcPlaylistSheet
+import satti.ibraheem.ui.theme.AmoledLazyAssColors
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseDarkBg
@@ -98,7 +99,7 @@ class VlcBatchThemeAndOfflineTest {
 
         assertTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         assertEquals(Color(0xFF000000), amoledBg)
-        assertEquals(Color(0xFF000000), amoledCard)
+        assertEquals(AmoledLazyAssColors.cardBg, amoledCard)
         assertNotNull(darkOnAmber)
         assertEquals(RawDarkBg, nonDynamicBg)
     }

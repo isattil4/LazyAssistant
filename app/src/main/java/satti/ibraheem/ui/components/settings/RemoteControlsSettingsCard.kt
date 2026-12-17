@@ -23,11 +23,10 @@ import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
-import satti.ibraheem.viewmodel.LazyAssUiState
 
 @Composable
 internal fun RemoteControlsSettingsSection(
-    state: LazyAssUiState,
+    volumeKeysControlRemote: Boolean,
     onSetVolumeKeysControlRemote: (Boolean) -> Unit
 ) {
     SectionHeaderLabel(
@@ -44,7 +43,7 @@ internal fun RemoteControlsSettingsSection(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .toggleable(
-                    value = state.volumeKeysControlRemote,
+                    value = volumeKeysControlRemote,
                     role = Role.Switch,
                     onValueChange = onSetVolumeKeysControlRemote
                 )
@@ -70,7 +69,7 @@ internal fun RemoteControlsSettingsSection(
                 )
             }
             Switch(
-                checked = state.volumeKeysControlRemote,
+                checked = volumeKeysControlRemote,
                 onCheckedChange = null,
                 colors = settingsSwitchColors()
             )

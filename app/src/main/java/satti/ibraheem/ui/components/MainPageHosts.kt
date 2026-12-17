@@ -52,6 +52,115 @@ private fun LazyAssUiState.toProfilesScreenSlice(): LazyAssUiState = LazyAssUiSt
     isSimulatedMode = isSimulatedMode
 )
 
+private fun LazyAssUiState.toDashboardScreenSlice(): LazyAssUiState = LazyAssUiState(
+    profiles = profiles,
+    selectedProfile = selectedProfile,
+    isCompanionOnline = isCompanionOnline,
+    companionLatencyMs = companionLatencyMs,
+    companionUpdateAvailable = companionUpdateAvailable,
+    appUpdateAvailable = appUpdateAvailable,
+    dismissedAppUpdateCode = dismissedAppUpdateCode,
+    dismissedCompanionUpdateVersion = dismissedCompanionUpdateVersion,
+    isVlcOnline = isVlcOnline,
+    vlcLatencyMs = vlcLatencyMs,
+    isCheckingConnection = isCheckingConnection,
+    isManualRefreshing = isManualRefreshing,
+    isSearchingMovedPc = isSearchingMovedPc,
+    modeMismatchWarning = modeMismatchWarning,
+    systemAudio = systemAudio,
+    displayBrightness = displayBrightness,
+    displayBrightnessState = displayBrightnessState,
+    vlcStatus = vlcStatus,
+    isSimulatedMode = isSimulatedMode,
+    scheduledShutdownSecondsRemaining = scheduledShutdownSecondsRemaining,
+    scheduledPowerAction = scheduledPowerAction,
+    vlcSeekSeconds = vlcSeekSeconds,
+    controlOrder = controlOrder,
+    deviceRole = deviceRole,
+    guestVlcOnly = guestVlcOnly
+)
+
+private fun LazyAssUiState.toVlcScreenSlice(): LazyAssUiState = LazyAssUiState(
+    selectedProfile = selectedProfile,
+    isCompanionOnline = isCompanionOnline,
+    isVlcOnline = isVlcOnline,
+    vlcLatencyMs = vlcLatencyMs,
+    isCheckingConnection = isCheckingConnection,
+    isManualRefreshing = isManualRefreshing,
+    isSearchingMovedPc = isSearchingMovedPc,
+    reconnectionState = reconnectionState,
+    vlcStatus = vlcStatus,
+    vlcPlaylist = vlcPlaylist,
+    isLoadingPlaylist = isLoadingPlaylist,
+    vlcMediaBrowse = vlcMediaBrowse,
+    isBrowsingVlcMedia = isBrowsingVlcMedia,
+    isLaunchingVlc = isLaunchingVlc,
+    isSimulatedMode = isSimulatedMode,
+    scheduledShutdownSecondsRemaining = scheduledShutdownSecondsRemaining,
+    scheduledPowerAction = scheduledPowerAction,
+    vlcSeekSeconds = vlcSeekSeconds,
+    deviceId = deviceId,
+    deviceName = deviceName,
+    deviceRole = deviceRole
+)
+
+private fun LazyAssUiState.toConnectionDialogSlice(): LazyAssUiState = LazyAssUiState(
+    selectedProfile = selectedProfile,
+    isCompanionOnline = isCompanionOnline,
+    companionLatencyMs = companionLatencyMs,
+    companionServerVersion = companionServerVersion,
+    companionUpdateAvailable = companionUpdateAvailable,
+    isVlcOnline = isVlcOnline,
+    vlcLatencyMs = vlcLatencyMs,
+    isCheckingConnection = isCheckingConnection,
+    isSearchingMovedPc = isSearchingMovedPc,
+    lastCheckedTimestamp = lastCheckedTimestamp,
+    modeMismatchWarning = modeMismatchWarning,
+    isSimulatedMode = isSimulatedMode,
+    autoHeartbeatEnabled = autoHeartbeatEnabled,
+    heartbeatIntervalSeconds = heartbeatIntervalSeconds
+)
+
+private fun LazyAssUiState.toSettingsDialogSlice(): LazyAssUiState = LazyAssUiState(
+    selectedProfile = selectedProfile,
+    isCompanionOnline = isCompanionOnline,
+    companionServerVersion = companionServerVersion,
+    companionApiVersion = companionApiVersion,
+    companionUpdateAvailable = companionUpdateAvailable,
+    isCheckingCompanionUpdate = isCheckingCompanionUpdate,
+    lastCompanionUpdateCheckStatus = lastCompanionUpdateCheckStatus,
+    appUpdateAvailable = appUpdateAvailable,
+    isCheckingAppUpdate = isCheckingAppUpdate,
+    lastAppUpdateCheckStatus = lastAppUpdateCheckStatus,
+    lastAppUpdateCheckMs = lastAppUpdateCheckMs,
+    isVlcOnline = isVlcOnline,
+    isSimulatedMode = isSimulatedMode,
+    hapticEnabled = hapticEnabled,
+    hapticIntensity = hapticIntensity,
+    hapticOnButtons = hapticOnButtons,
+    hapticOnSliders = hapticOnSliders,
+    hapticOnPowerActions = hapticOnPowerActions,
+    autoHeartbeatEnabled = autoHeartbeatEnabled,
+    heartbeatIntervalSeconds = heartbeatIntervalSeconds,
+    vlcSeekSeconds = vlcSeekSeconds,
+    themeMode = themeMode,
+    isAmoledDark = isAmoledDark,
+    isDynamicColor = isDynamicColor,
+    isPortraitLocked = isPortraitLocked,
+    quickTilesRequireUnlock = quickTilesRequireUnlock,
+    quickTilesShutdownDelaySeconds = quickTilesShutdownDelaySeconds,
+    quickTilesRestartDelaySeconds = quickTilesRestartDelaySeconds,
+    deviceId = deviceId,
+    deviceName = deviceName,
+    deviceRole = deviceRole,
+    connectedClients = connectedClients,
+    stateVersion = stateVersion,
+    isSseConnected = isSseConnected,
+    volumeKeysControlRemote = volumeKeysControlRemote,
+    isDebugMode = isDebugMode,
+    logLevel = logLevel
+)
+
 @Composable
 internal fun TopBarHost(
     viewModel: LazyAssViewModel,
@@ -85,7 +194,12 @@ internal fun DashboardPageHost(
     modifier: Modifier,
     onEditLayoutModeChange: (Boolean) -> Unit
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by remember(viewModel) {
+        viewModel.uiState
+            .map { it.toDashboardScreenSlice() }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toDashboardScreenSlice())
+
     DashboardScreen(
         state = state,
         actions = actions,
@@ -100,7 +214,12 @@ internal fun VlcPageHost(
     actions: VlcActions,
     modifier: Modifier
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by remember(viewModel) {
+        viewModel.uiState
+            .map { it.toVlcScreenSlice() }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toVlcScreenSlice())
+
     VlcScreen(
         state = state,
         actions = actions,
@@ -140,7 +259,12 @@ internal fun DialogOverlayHost(
     onDismissDashboardQrScan: () -> Unit
 ) {
     if (showConnectionDialog) {
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        val state by remember(viewModel) {
+            viewModel.uiState
+                .map { it.toConnectionDialogSlice() }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toConnectionDialogSlice())
+
         ConnectionStatusDialog(
             state = state,
             onRefresh = { viewModel.refreshConnectionStatus(isManual = true) },
@@ -163,7 +287,12 @@ internal fun DialogOverlayHost(
             animationSpec = tween(200, easing = FastOutLinearInEasing)
         ) { it / 10 }
     ) {
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        val state by remember(viewModel) {
+            viewModel.uiState
+                .map { it.toSettingsDialogSlice() }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toSettingsDialogSlice())
+
         SettingsDialog(
             state = state,
             isDarkTheme = isDarkTheme,
