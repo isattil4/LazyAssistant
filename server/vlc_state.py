@@ -3,6 +3,8 @@ import http.client
 import threading
 import time
 
+from server.config import logger
+
 from server.vlc_pool import (  # noqa: F401
     _VLC_CONN_POOLS,
     _VLC_POOL_LOCK,
@@ -133,7 +135,7 @@ def ensure_vlc_normal_rate(
                 clear_vlc_rate_reset(vlc_port)
         return data
 
-    active_fetch = fetch_fn or _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    active_fetch = fetch_fn or _resolve_active_fetch_vlc_http()
     req_kwargs = {
         "params": {"command": "rate", "val": "1"},
         "vlc_port": vlc_port,
@@ -173,16 +175,16 @@ def _apply_vlc_runtime_state(vlc_port, data):
             if key in data and data[key] is not None:
                 try:
                     entry[key] = int(data[key])
-                except Exception:
-                    pass
+                except (TypeError, ValueError) as exc:
+                    logger.debug("[VLC State] Ignoring invalid %s=%r: %s", key, data[key], exc)
             elif entry[key] is not None:
                 data[key] = entry[key]
 
         if "sub_text_scale" in data and data["sub_text_scale"] is not None:
             try:
                 entry["sub_text_scale"] = _clamp_sub_scale(data["sub_text_scale"])
-            except Exception:
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug("[VLC State] Ignoring invalid sub_text_scale=%r: %s", data["sub_text_scale"], exc)
         else:
             data["sub_text_scale"] = entry["sub_text_scale"]
 
@@ -190,8 +192,8 @@ def _apply_vlc_runtime_state(vlc_port, data):
             if wire_key in data and data[wire_key] is not None:
                 try:
                     entry[state_key] = _clamp_delay_ms(round(float(data[wire_key]) * 1000))
-                except Exception:
-                    pass
+                except (TypeError, ValueError) as exc:
+                    logger.debug("[VLC State] Ignoring invalid %s=%r: %s", wire_key, data[wire_key], exc)
             data[state_key] = int(entry[state_key])
 
         if "aspectratio" in data:
@@ -215,14 +217,14 @@ def _record_vlc_command(vlc_port, req_params, data=None):
         if cmd in ("audio_track", "subtitle_track") and val is not None:
             try:
                 entry[cmd] = int(val)
-            except Exception:
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug("[VLC State] Ignoring invalid command %s=%r: %s", cmd, val, exc)
         elif cmd in ("audiodelay", "subdelay") and val is not None:
             state_key = "audio_delay_ms" if cmd == "audiodelay" else "subtitle_delay_ms"
             try:
                 entry[state_key] = _clamp_delay_ms(round(float(val) * 1000))
-            except Exception:
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug("[VLC State] Ignoring invalid delay %s=%r: %s", cmd, val, exc)
         elif cmd == "aspectratio" and val is not None:
             entry["aspect_ratio"] = _normalize_aspect_ratio(val)
         elif cmd == "key" and val is not None:
@@ -325,34 +327,77 @@ def _with_pooled_vlc_conn(vlc_port, vlc_pass, fn):
     return _with_vlc_conn(vlc_port, vlc_pass, fn, pooled=True)
 
 
+_SUB_SCALE_COALESCE_LOCK = threading.Lock()
+_SUB_SCALE_ACTIVE = {}
+
+
 def _execute_vlc_subtitle_scale(target_percent, vlc_port, vlc_pass):
     try:
         target = _clamp_sub_scale(target_percent)
     except Exception:
         target = 100
 
+    port_key = int(vlc_port)
+    with _SUB_SCALE_COALESCE_LOCK:
+        st = _SUB_SCALE_ACTIVE.get(port_key)
+        if st is None:
+            st = {"active": True, "desired": target}
+            _SUB_SCALE_ACTIVE[port_key] = st
+            is_owner = True
+        elif st["active"]:
+            st["desired"] = target
+            is_owner = False
+        else:
+            st["active"] = True
+            st["desired"] = target
+            is_owner = True
+
+    if not is_owner:
+        with _vlc_runtime_lock:
+            _get_vlc_runtime_entry(port_key)["sub_text_scale"] = target
+        return _apply_vlc_runtime_state(port_key, {"sub_text_scale": target}), 200
+
+    final_target = target
+
     def _run(send_req):
+        nonlocal final_target
         data, code = send_req({"command": "key", "val": "subtitle-text-scale-normal"})
         if code >= 400:
             return data, code
 
-        steps = int(round((target - 100) / 10.0))
-        if steps != 0:
-            step_key = "subtitle-text-scale-up" if steps > 0 else "subtitle-text-scale-down"
-            for _ in range(min(40, abs(steps))):
-                time.sleep(0.02)
-                data, code = send_req({"command": "key", "val": step_key})
-                if code >= 400:
-                    break
+        current_steps = 0
+        steps_executed = 0
+        while steps_executed < 80:
+            with _SUB_SCALE_COALESCE_LOCK:
+                final_target = int(_SUB_SCALE_ACTIVE[port_key]["desired"])
+            desired_steps = max(-40, min(40, int(round((final_target - 100) / 10.0))))
+            if current_steps == desired_steps:
+                break
+            step_delta = 1 if desired_steps > current_steps else -1
+            step_key = "subtitle-text-scale-up" if step_delta > 0 else "subtitle-text-scale-down"
+            time.sleep(0.02)
+            data, code = send_req({"command": "key", "val": step_key})
+            if code >= 400:
+                break
+            current_steps += step_delta
+            steps_executed += 1
         return data, code
 
-    data, code = _with_vlc_conn(vlc_port, vlc_pass, _run, pooled=False)
+    try:
+        data, code = _with_vlc_conn(port_key, vlc_pass, _run, pooled=False)
+    finally:
+        with _SUB_SCALE_COALESCE_LOCK:
+            entry = _SUB_SCALE_ACTIVE.get(port_key)
+            if entry is not None:
+                final_target = int(entry["desired"])
+                entry["active"] = False
 
     with _vlc_runtime_lock:
-        _get_vlc_runtime_entry(vlc_port)["sub_text_scale"] = target
+        _get_vlc_runtime_entry(port_key)["sub_text_scale"] = final_target
 
     if isinstance(data, dict):
-        _apply_vlc_runtime_state(vlc_port, data)
+        _apply_vlc_runtime_state(port_key, data)
+        data["sub_text_scale"] = final_target
     return data, code
 
 

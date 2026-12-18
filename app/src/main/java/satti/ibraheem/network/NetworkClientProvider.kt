@@ -272,7 +272,7 @@ object NetworkClientProvider {
             .dispatcher(sseDispatcher)
             .connectionPool(sseConnectionPool)
             .connectTimeout(3000, TimeUnit.MILLISECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(28_000, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }

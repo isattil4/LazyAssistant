@@ -87,7 +87,6 @@ fun VlcEndActionSheet(
     show: Boolean,
     vlc: VlcStatus,
     isAdmin: Boolean,
-    isSimulatedMode: Boolean,
     onDismiss: () -> Unit,
     onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit,
     onCancelEndAction: () -> Unit
@@ -101,8 +100,6 @@ fun VlcEndActionSheet(
         mutableStateOf(vlc.endAction.action ?: PowerAction.SLEEP)
     }
 
-    @Suppress("UNUSED_VARIABLE")
-    val simulatedUnused = isSimulatedMode
     val canSchedule = isAdmin
     val repeatOneWarn = stringResource(R.string.vlc_end_sheet_repeat_one_warn)
     val repeatLoopWarn = stringResource(R.string.vlc_end_sheet_repeat_loop_warn)

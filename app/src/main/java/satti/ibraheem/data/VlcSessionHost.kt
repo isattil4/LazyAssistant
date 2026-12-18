@@ -24,6 +24,7 @@ internal interface VlcSessionHost {
     val currentStatus: VlcStatus get() = statusFlow.value
     val activeProfile: PcProfile?
     val isSimulatedMode: Boolean
+    val isCompanionOnline: Boolean
     val isStreamActive: Boolean
     val seekSeconds: Int
     val canCancelEndAction: Boolean

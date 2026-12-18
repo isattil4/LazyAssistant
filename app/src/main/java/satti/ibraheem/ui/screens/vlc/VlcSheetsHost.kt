@@ -63,7 +63,6 @@ internal fun VlcSheetsHost(
             show = true,
             vlc = staticVlc,
             isAdmin = isAdmin,
-            isSimulatedMode = state.isSimulatedMode,
             onDismiss = onDismissEndActionSheet,
             onArmEndAction = { selectedAction, selectedMode ->
                 if (state.scheduledShutdownSecondsRemaining != null) {

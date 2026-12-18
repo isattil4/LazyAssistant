@@ -82,6 +82,16 @@ def notify_web_subscribers(event_type="state_changed", payload=None):
         for sq in stale:
             if sq in _web_event_subscribers:
                 _web_event_subscribers.remove(sq)
+    _notify_tray_async()
+
+
+def _notify_tray_async():
+    try:
+        from server.tray import notify_tray_state_changed
+
+        notify_tray_state_changed()
+    except Exception:
+        pass
 
 
 def broadcast_system_event(event_type, payload, source_device_id=None):
@@ -115,4 +125,28 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
         "token_rotated",
     ):
         notify_web_subscribers(event_type, payload)
+    elif event_type in ("power_action", "vlc_end_action"):
+        _notify_tray_async()
     return version
+
+
+def wake_all_web_subscribers():
+    """Push a wake sentinel to every web SSE subscriber so generators notice shutdown immediately."""
+    with _web_subscribers_lock:
+        queues = list(_web_event_subscribers)
+    for q in queues:
+        try:
+            q.put_nowait(None)
+        except Exception:
+            pass
+
+
+def wake_all_system_subscribers():
+    """Push a wake sentinel to every mobile /events subscriber so generators notice shutdown immediately."""
+    with _subscribers_lock:
+        queues = list(_system_event_subscribers)
+    for q in queues:
+        try:
+            q.put_nowait(None)
+        except Exception:
+            pass

@@ -55,6 +55,9 @@ internal class BackgroundTimerSyncRunner(
             while (isActive && hasActiveLiveWork()) {
                 try {
                     systemRepo.streamSystemEvents(profile, devId, devName).collect { event ->
+                        if (event.event == "stream_disconnected") {
+                            return@collect
+                        }
                         backoffMs = INITIAL_BACKOFF_MS
                         handleBackgroundEvent(event, profile, devId)
                     }
@@ -136,6 +139,9 @@ internal class BackgroundTimerSyncRunner(
         profile: PcProfile,
         devId: String
     ) {
+        if (event.event == "stream_disconnected") {
+            return
+        }
         if (event.event == "auth_rejected" || (event.event == "client_revoked" && event.targetDeviceId == devId)) {
             clearAllRemoteTimers()
             return

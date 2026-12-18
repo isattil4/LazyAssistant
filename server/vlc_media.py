@@ -275,7 +275,7 @@ def enqueue_folder_media(folder_path, media_kind="all", vlc_port=None, vlc_pass=
         if not launch_res.get("launched"):
             return {"error": launch_res.get("error", "Could not launch VLC"), "vlc_installed": False}, 502
 
-    active_fetch = _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    active_fetch = _resolve_active_fetch_vlc_http()
     if active_fetch is not _raw_fetch_vlc_http:
         data, code = {}, 200
         for idx, uri in enumerate(to_enqueue):

@@ -25,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +38,7 @@ import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
@@ -98,7 +98,7 @@ fun VlcOfflineLaunchCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
-                        contentColor = Color(0xFF04101D)
+                        contentColor = PulseOnCyan
                     ),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -107,7 +107,7 @@ fun VlcOfflineLaunchCard(
                     if (isLaunching) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            color = Color(0xFF04101D),
+                            color = PulseOnCyan,
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.size(6.dp))

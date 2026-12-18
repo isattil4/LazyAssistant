@@ -76,6 +76,12 @@ internal class VlcStreamManager(
 
                 if (!isActive || !streamFailed) break
 
+                if (!host.isCompanionOnline) {
+                    _reconnectionState.value = ReconnectionState()
+                    onError(failureReason)
+                    break
+                }
+
                 if (isAuthFailure(failureReason)) {
                     _reconnectionState.value = ReconnectionState(
                         isReconnecting = false,
@@ -104,12 +110,15 @@ internal class VlcStreamManager(
                     )
 
                     for (sec in delaySeconds downTo 1) {
-                        if (!isActive) break
+                        if (!isActive || !host.isCompanionOnline) break
                         _reconnectionState.update { it.copy(nextRetrySeconds = sec) }
                         delay(1000L)
                     }
 
-                    if (!isActive) break
+                    if (!isActive || !host.isCompanionOnline) {
+                        if (!host.isCompanionOnline) _reconnectionState.value = ReconnectionState()
+                        break
+                    }
                     _reconnectionState.update { it.copy(nextRetrySeconds = 0) }
                 } else {
                     _reconnectionState.value = ReconnectionState(

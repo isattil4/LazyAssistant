@@ -10,6 +10,7 @@ import pathlib
 import secrets
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -427,8 +428,9 @@ class ServerIntegrationTests(unittest.TestCase):
         self.client = _AutoSigningClient(self.raw_client)
 
     def tearDown(self):
-        from server.auth import reset_security_state_for_tests
+        from server.auth import flush_client_persist_executor, reset_security_state_for_tests
 
+        flush_client_persist_executor(timeout=1.0)
         reset_security_state_for_tests()
         server_vlc.reset_watch_history_caches_for_tests()
         runtime_state.set_tls_serving(getattr(self, "_orig_tls_serving", False))
@@ -791,7 +793,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         with patch("server.vlc_desktop._count_vlc_processes_and_owner", return_value=(2, 4321)):
             with patch(
-                "server.routes_mobile._fetch_vlc_http",
+                "server.vlc._fetch_vlc_http",
                 return_value=({"state": "playing", "time": 10, "length": 100, "volume": 256}, 200),
             ):
                 resp_ok = self.client.get("/vlc/status", headers=auth_headers, environ_base={"REMOTE_ADDR": "192.168.1.30"})
@@ -803,7 +805,7 @@ class ServerIntegrationTests(unittest.TestCase):
                 self.assertIn("PID 4321", ok_json["vlc_instance_warning"])
 
             with patch(
-                "server.routes_mobile._fetch_vlc_http",
+                "server.vlc._fetch_vlc_http",
                 return_value=({"error": "Cannot reach VLC at 127.0.0.1:8080"}, 502),
             ):
                 resp_down = self.client.get(
@@ -1023,7 +1025,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertIn("vlc_end_action", state_json)
 
         with patch(
-            "server.routes_web.set_autostart_enabled",
+            "server.autostart.set_autostart_enabled",
             return_value={"enabled": True, "supported": True, "platform": "windows", "path": "HKCU", "command": "cmd"},
         ) as mock_set:
             post_resp = self.client.post(
@@ -1583,7 +1585,7 @@ class ServerIntegrationTests(unittest.TestCase):
     def test_web_vlc_folder_picker_endpoint(self):
         with tempfile.TemporaryDirectory() as picked_dir:
             # 1. Cancelled dialog returns cancelled=True without modifying folders
-            with patch("server.routes_web.pick_media_folder_dialog", return_value=None):
+            with patch("server.vlc.pick_media_folder_dialog", return_value=None):
                 cancel_resp = self.client.post(
                     "/api/web/vlc/folders/pick",
                     headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
@@ -1593,7 +1595,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertTrue(cancel_resp.get_json()["cancelled"])
 
             # 2. Chosen folder is automatically added to allowlist
-            with patch("server.routes_web.pick_media_folder_dialog", return_value=picked_dir):
+            with patch("server.vlc.pick_media_folder_dialog", return_value=picked_dir):
                 ok_resp = self.client.post(
                     "/api/web/vlc/folders/pick",
                     headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
@@ -1605,7 +1607,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertIn(os.path.realpath(picked_dir), ok_data["vlc_media_folders"])
 
             # 3. Headless unavailable dialog returns 501 with picker_unavailable flag
-            with patch("server.routes_web.pick_media_folder_dialog", side_effect=RuntimeError("no display")):
+            with patch("server.vlc.pick_media_folder_dialog", side_effect=RuntimeError("no display")):
                 err_resp = self.client.post(
                     "/api/web/vlc/folders/pick",
                     headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
@@ -1938,7 +1940,7 @@ class ServerIntegrationTests(unittest.TestCase):
             )
 
         with patch("server.vlc_state._fetch_vlc_http", side_effect=fake_vlc_http) as mock_vlc_http, patch(
-            "server.routes_mobile._fetch_vlc_http", side_effect=fake_vlc_http
+            "server.vlc._fetch_vlc_http", side_effect=fake_vlc_http
         ) as mock_route_http, patch.object(server_vlc.vlc_event_broker, "notify_command"):
             aspect_resp = self.client.get(
                 "/vlc/command?command=aspectratio&val=16:9",
@@ -2985,7 +2987,7 @@ class ServerIntegrationTests(unittest.TestCase):
             captured_calls.append((subpath, vlc_port, vlc_pass))
             return {"state": "paused"}, 200
 
-        with patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_fetch):
+        with patch("server.vlc._fetch_vlc_http", side_effect=fake_fetch):
             res = self.client.get(
                 "/vlc/status?vlc_port=5000&vlc_password=attacker_pw",
                 headers={
@@ -3055,7 +3057,7 @@ class ServerIntegrationTests(unittest.TestCase):
             "X-LazyAssistant-Nonce": nonce,
             "X-LazyAssistant-Signature": sig,
         }
-        with patch("server.routes_mobile._fetch_vlc_http", return_value=({"state": "paused"}, 200)):
+        with patch("server.vlc._fetch_vlc_http", return_value=({"state": "paused"}, 200)):
             r_ok = self.raw_client.get(
                 "/vlc/command?val=1&command=pl_pause",
                 headers=headers,
@@ -3111,7 +3113,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertEqual(r_pin.status_code, 200)
             new_pin = r_pin.get_json()["pin"]
 
-            with patch("server.routes_web.autoconfig_vlc_lua_http", return_value=("vlc_secret_99", 8080, "/tmp/vlcrc", False)):
+            with patch("server.vlc.autoconfig_vlc_lua_http", return_value=("vlc_secret_99", 8080, "/tmp/vlcrc", False)):
                 r_vlc = self.raw_client.post(
                     "/api/web/vlc/autoconfig",
                     json={"port": 8080},
@@ -3133,7 +3135,7 @@ class ServerIntegrationTests(unittest.TestCase):
             captured_calls.append((subpath, params))
             return {"state": "playing"}, 200
 
-        with patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_fetch):
+        with patch("server.vlc._fetch_vlc_http", side_effect=fake_fetch):
             # 1. /vlc/status strips query params so VLC cannot execute commands via /vlc/status?command=...
             r_status = self.client.get(
                 "/vlc/status?command=in_play&input=file:///etc/passwd",
@@ -3821,15 +3823,14 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertNotIn(q_sys, event_broker._system_event_subscribers)
 
     def test_vlc_fetch_resolver_respects_all_module_patches(self):
-        from server.routes_mobile_vlc import _fetch_via_routes_mobile
+        from server.routes_mobile_vlc import _fetch_active_vlc_http
 
         for target in (
-            "server.routes_mobile._fetch_vlc_http",
             "server.vlc._fetch_vlc_http",
             "server.vlc_state._fetch_vlc_http",
         ):
             with patch(target, return_value=({"patched_target": target}, 200)):
-                data, code = _fetch_via_routes_mobile("status.json", vlc_port=19999)
+                data, code = _fetch_active_vlc_http("status.json", vlc_port=19999)
                 self.assertEqual(code, 200)
                 self.assertEqual(data["patched_target"], target)
 
@@ -5206,10 +5207,10 @@ class ServerIntegrationTests(unittest.TestCase):
             self.assertIn(expected, html_txt)
 
         header_segment = html_txt.split("</header>", 1)[0]
-        self.assertIn("shutdownServer()", header_segment)
+        self.assertIn('data-action="shutdownServer"', header_segment)
         self.assertNotIn('id="serverPowerFooter"', html_txt)
         vlc_banner_segment = html_txt.split('id="vlcAlertBanner"', 1)[1].split('<div class="grid">', 1)[0]
-        self.assertNotIn("shutdownServer()", vlc_banner_segment)
+        self.assertNotIn('data-action="shutdownServer"', vlc_banner_segment)
 
         # Tray update check & visual state indicator
         ctrl = server_tray.TrayController(server_port=5000)
@@ -5478,7 +5479,7 @@ class ServerIntegrationTests(unittest.TestCase):
                 with (
                     patch("server.vlc.check_vlc_http_running", return_value=True),
                     patch("server.vlc_pool._fetch_vlc_http", side_effect=fake_enqueue_http),
-                    patch("server.routes_mobile._fetch_vlc_http", side_effect=fake_enqueue_http),
+                    patch("server.vlc._fetch_vlc_http", side_effect=fake_enqueue_http),
                     patch.object(server_vlc.vlc_event_broker, "notify_command"),
                 ):
                     q_resp = self.client.post(
@@ -5645,9 +5646,201 @@ class ServerIntegrationTests(unittest.TestCase):
             'id="guideStep1Badge"',
             'id="faqFirewallCmdCode"',
             'id="faqSearchInput"',
-            'runReachabilityFromHelpModal()',
+            'data-action="runReachabilityFromHelpModal"',
         ):
             self.assertIn(token, html_text)
+
+    def test_autostart_cache_ttl_and_invalidation(self):
+        from server import autostart
+
+        autostart.invalidate_autostart_cache()
+        try:
+            with patch("server.autostart.get_launch_command_str", return_value="/usr/bin/python3 app.py") as mock_cmd:
+                first = autostart.get_autostart_status()
+                second = autostart.get_autostart_status()
+                self.assertEqual(first, second)
+                self.assertEqual(mock_cmd.call_count, 1)
+
+                autostart.invalidate_autostart_cache()
+                third = autostart.get_autostart_status()
+                self.assertEqual(third, first)
+                self.assertEqual(mock_cmd.call_count, 2)
+        finally:
+            autostart.invalidate_autostart_cache()
+
+    def test_runtime_state_snapshot_helpers_and_shutdown_wakes_subscribers(self):
+        from server import event_broker
+
+        orig_snap = runtime_state.get_network_snapshot()
+        orig_port, orig_pin, orig_token = runtime_state.get_pairing_config()
+        runtime_state.shutdown_event.clear()
+
+        sub_q = event_broker.subscribe_system()
+        web_q = event_broker.subscribe_web()
+        try:
+            self.assertEqual(runtime_state.get_admin_pin(), orig_pin)
+            self.assertEqual(runtime_state.get_master_token(), orig_token)
+            self.assertGreater(orig_port, 0)
+
+            runtime_state.apply_monitored_adapter({"name": "EthTest", "ip": "10.20.30.40", "subnet_prefix": 24})
+            net_snap = runtime_state.get_network_snapshot()
+            self.assertEqual(net_snap["adapter_name"], "EthTest")
+            self.assertEqual(net_snap["active_ip"], "10.20.30.40")
+            self.assertEqual(net_snap["selected_adapter"]["subnet_prefix"], 24)
+
+            runtime_state.request_server_shutdown()
+            self.assertTrue(runtime_state.shutdown_event.is_set())
+            self.assertIsNone(sub_q.get_nowait())
+            self.assertIsNone(web_q.get_nowait())
+        finally:
+            event_broker.unsubscribe_system(sub_q)
+            event_broker.unsubscribe_web(web_q)
+            runtime_state.shutdown_event.clear()
+            if orig_snap.get("selected_adapter"):
+                runtime_state.set_adapter(orig_snap["selected_adapter"])
+            runtime_state.dismiss_ip_alert()
+
+    def test_dashboard_csp_header_no_inline_handlers_and_no_baked_secrets(self):
+        import re
+
+        resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 200)
+        csp = resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("script-src 'self'", csp)
+        self.assertIn("style-src 'self'", csp)
+
+        html_text = (
+            resp.get_data(as_text=True)
+            if hasattr(resp, "get_data")
+            else resp._data.decode("utf-8")
+        )
+        self.assertIsNone(
+            re.search(r'\bon(?:click|change|input|toggle)\s*=', html_text, re.IGNORECASE)
+        )
+        self.assertNotIn("__INITIAL_PIN__", html_text)
+        self.assertNotIn("__INITIAL_TOKEN__", html_text)
+        token = runtime_state.get_master_token()
+        if token:
+            self.assertNotIn(token, html_text)
+
+    def test_vlc_end_action_countdown_wakes_immediately_on_cancel(self):
+        from server import vlc_end_action
+
+        cancel_ev = threading.Event()
+        with vlc_end_action._vlc_end_action_lock:
+            vlc_end_action._vlc_end_countdown_gen += 1
+            gen = vlc_end_action._vlc_end_countdown_gen
+            vlc_end_action._vlc_end_action_state.update(
+                {
+                    "armed": True,
+                    "action": "sleep",
+                    "mode": "after_playlist",
+                    "grace_seconds": 10,
+                    "countdown_remaining": 10,
+                    "vlc_port": 8080,
+                    "vlc_pass": "vlcpass",
+                    "countdown_event": cancel_ev,
+                }
+            )
+
+        with (
+            patch("server.tray.notify_tray"),
+            patch("server.vlc_end_action._emit_vlc_end_action_update"),
+            patch("server.vlc_end_action._execute_vlc_end_power_action") as mock_exec,
+        ):
+            t0 = time.monotonic()
+            countdown_thread = threading.Thread(
+                target=vlc_end_action._run_end_action_countdown,
+                args=(gen, "sleep", "after_playlist", 10, 8080, "vlcpass"),
+                kwargs={"cancel_event": cancel_ev},
+                daemon=True,
+            )
+            countdown_thread.start()
+            time.sleep(0.05)
+            vlc_end_action.cancel_vlc_end_action(source_device_id="unit-test")
+            countdown_thread.join(timeout=0.5)
+            elapsed = time.monotonic() - t0
+
+        self.assertFalse(countdown_thread.is_alive())
+        self.assertLess(elapsed, 0.5)
+        mock_exec.assert_not_called()
+
+    def test_api_web_state_uses_cached_vlc_http_status_without_reprobing(self):
+        with (
+            patch("server.vlc_broker.VlcEventBroker.get_cached_http_status", return_value=True),
+            patch("server.vlc.check_vlc_http_running") as mock_probe,
+        ):
+            resp = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+
+        self.assertEqual(resp.status_code, 200)
+        payload = json.loads(
+            resp.get_data(as_text=True) if hasattr(resp, "get_data") else resp._data.decode("utf-8")
+        )
+        self.assertTrue(payload.get("vlc", {}).get("running"))
+        mock_probe.assert_not_called()
+
+    def test_vlc_subtitle_scale_coalesces_concurrent_requests(self):
+        from server import vlc_state
+
+        sent_keys = []
+        normal_entered = threading.Event()
+        allow_continue = threading.Event()
+
+        def fake_with_vlc_conn(vlc_port, vlc_pass, fn, pooled=True):
+            def send_req(params=None):
+                val = (params or {}).get("val")
+                sent_keys.append(val)
+                if val == "subtitle-text-scale-normal":
+                    normal_entered.set()
+                    allow_continue.wait(timeout=1.5)
+                return {"sub_text_scale": 100}, 200
+
+            return fn(send_req)
+
+        with vlc_state._SUB_SCALE_COALESCE_LOCK:
+            vlc_state._SUB_SCALE_ACTIVE.clear()
+
+        owner_result = {}
+
+        def run_owner():
+            owner_result["res"] = vlc_state._execute_vlc_subtitle_scale(120, 8080, "vlcpass")
+
+        with patch("server.vlc_state._with_vlc_conn", side_effect=fake_with_vlc_conn):
+            owner_thread = threading.Thread(target=run_owner, daemon=True)
+            owner_thread.start()
+            self.assertTrue(normal_entered.wait(timeout=1.0))
+
+            coalesced_data, coalesced_code = vlc_state._execute_vlc_subtitle_scale(140, 8080, "vlcpass")
+            allow_continue.set()
+            owner_thread.join(timeout=2.0)
+
+        self.assertEqual(coalesced_code, 200)
+        self.assertEqual(coalesced_data.get("sub_text_scale"), 140)
+        self.assertIn("res", owner_result)
+        final_data, final_code = owner_result["res"]
+        self.assertEqual(final_code, 200)
+        self.assertEqual(final_data.get("sub_text_scale"), 140)
+        self.assertEqual(sent_keys.count("subtitle-text-scale-normal"), 1)
+        self.assertEqual(sent_keys.count("subtitle-text-scale-up"), 4)
+
+    def test_dashboard_modular_qr_and_help_assets_and_csp(self):
+        resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 200)
+        csp = resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("script-src 'self'", csp)
+        html_text = (
+            resp.get_data(as_text=True)
+            if hasattr(resp, "get_data")
+            else resp._data.decode("utf-8")
+        )
+        self.assertIn("/static/dashboard_qr.js", html_text)
+        self.assertIn("/static/dashboard_help.js", html_text)
+
+        for asset_path in ("/static/dashboard_qr.js", "/static/dashboard_help.js"):
+            asset_resp = self.client.get(asset_path, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(asset_resp.status_code, 200)
+            self.assertIn("javascript", (asset_resp.mimetype or "").lower())
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import os
 
 from flask import Response, jsonify, request
 
-from server.autostart import set_autostart_enabled
+import server.autostart as autostart_mod
 from server.config import LOG_FILE, notify_web_subscribers, runtime_state
 from server.config_backup import export_server_config, import_server_config
 from server.network import detect_adapters, run_network_reachability_check
@@ -22,7 +22,7 @@ def register_web_system_routes(app, resolve_dep, schedule_shutdown_fn, read_logs
         if not isinstance(data, dict) or "enabled" not in data:
             return jsonify({"error": "Missing 'enabled' boolean field"}), 400
         try:
-            autostart_fn = resolve_dep("set_autostart_enabled", set_autostart_enabled)
+            autostart_fn = resolve_dep("set_autostart_enabled", autostart_mod.set_autostart_enabled)
             res = autostart_fn(bool(data.get("enabled")))
             return jsonify({"status": "ok", "autostart": res})
         except Exception as e:
@@ -45,9 +45,7 @@ def register_web_system_routes(app, resolve_dep, schedule_shutdown_fn, read_logs
         adapters = resolve_dep("detect_adapters", detect_adapters)(force=force)
         net = runtime_state.get_network_snapshot()
         active_ip = net.get("active_ip") or (adapters[0]["ip"] if adapters else "")
-        with runtime_state._lock:
-            server_port = runtime_state.port
-            vlc_port = runtime_state.vlc_port
+        server_port, vlc_port = runtime_state.get_port_config()
         result = run_network_reachability_check(
             port=server_port,
             active_ip=active_ip,

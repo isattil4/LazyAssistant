@@ -1,5 +1,8 @@
 package satti.ibraheem.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class ConnectedClient(
     val deviceId: String,
     val name: String,

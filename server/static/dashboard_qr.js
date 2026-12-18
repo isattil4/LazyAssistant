@@ -1,0 +1,75 @@
+function renderManualPairingDetails(data) {
+  const hostEl = document.getElementById('manualHostVal');
+  const portEl = document.getElementById('manualPortVal');
+  const pinEl = document.getElementById('manualPinVal');
+  if (hostEl) hostEl.textContent = (data && data.active_ip) || '-';
+  if (portEl) portEl.textContent = (data && data.port) ? String(data.port) : '-';
+  if (pinEl) {
+    pinEl.textContent = secretRevealed.pin ? ((data && data.admin_pin) || '----') : '\u2022\u2022\u2022\u2022';
+  }
+}
+
+function renderQrCode() {
+  if (!currentState) return;
+  const payloadStr = currentRole === 'admin' ? currentState.admin_qr : currentState.guest_qr;
+  const qrDiv = document.getElementById('qrcode');
+  if (!qrDiv) return;
+  qrDiv.innerHTML = '';
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(payloadStr, 'Byte');
+    qr.make();
+    let svgTag = qr.createSvgTag({ cellSize: 8, margin: 4, scalable: true });
+    svgTag = svgTag.replace('<svg ', '<svg shape-rendering="crispEdges" role="img" aria-label="Lazy Assistant pairing QR code" ');
+    qrDiv.innerHTML = svgTag;
+    qrInstance = qr;
+  } catch (e) {
+    console.error('QR render error:', e);
+    qrDiv.textContent = 'Failed to generate QR code';
+  }
+}
+
+function renderQrCountdownNow() {
+  const badge = document.getElementById('qrExpiryBadge');
+  const textEl = document.getElementById('qrExpiryText');
+  if (!badge || !textEl) return;
+
+  if (!qrExpiresAtLocalMs) {
+    textEl.textContent = '--:--';
+    badge.classList.remove('is-warning', 'is-expired');
+    return;
+  }
+
+  const remainingSec = Math.max(0, Math.ceil((qrExpiresAtLocalMs - Date.now()) / 1000));
+  if (remainingSec <= 0) {
+    textEl.textContent = 'Refreshing…';
+    badge.classList.remove('is-warning');
+    badge.classList.add('is-expired');
+    if (!qrAutoRefreshTriggered && !document.hidden) {
+      qrAutoRefreshTriggered = true;
+      fetchState(true);
+    }
+    return;
+  }
+
+  textEl.textContent = formatCountdownMmSs(remainingSec);
+  badge.classList.remove('is-expired');
+  badge.classList.toggle('is-warning', remainingSec <= 60);
+}
+
+function updateQrCountdown(expiresInSec) {
+  if (qrCountdownInterval) {
+    clearInterval(qrCountdownInterval);
+    qrCountdownInterval = null;
+  }
+  if (expiresInSec === undefined || expiresInSec === null) {
+    qrExpiresAtLocalMs = 0;
+    renderQrCountdownNow();
+    return;
+  }
+  const sec = Math.max(0, Number(expiresInSec) || 0);
+  qrExpiresAtLocalMs = Date.now() + sec * 1000;
+  qrAutoRefreshTriggered = false;
+  renderQrCountdownNow();
+  qrCountdownInterval = setInterval(renderQrCountdownNow, 1000);
+}

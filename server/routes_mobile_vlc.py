@@ -68,10 +68,10 @@ _ALLOWED_VLC_HOTKEYS = frozenset({
 })
 
 
-def _fetch_via_routes_mobile(subpath, params=None, vlc_port=8080, vlc_pass=""):
+def _fetch_active_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass=""):
     from server.vlc_pool import _resolve_active_fetch_vlc_http
 
-    fetch_fn = _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    fetch_fn = _resolve_active_fetch_vlc_http()
     return fetch_fn(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 
@@ -102,7 +102,7 @@ def register_mobile_vlc_routes(app):
             code,
             vlc_port,
             vlc_pass,
-            fetch_fn=_fetch_via_routes_mobile,
+            fetch_fn=_fetch_active_vlc_http,
             record_params=record_params,
             rate_check=(cmd != "rate"),
             from_initial_command=(cmd == "pl_play"),
@@ -116,7 +116,7 @@ def register_mobile_vlc_routes(app):
     @app.route("/vlc/status", methods=["GET"])
     def vlc_proxy_status():
         vlc_port, vlc_pass = _resolve_vlc_target()
-        data, code = _fetch_via_routes_mobile("status.json", params=None, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        data, code = _fetch_active_vlc_http("status.json", params=None, vlc_port=vlc_port, vlc_pass=vlc_pass)
         return _finalize_vlc_response(data, code, vlc_port, vlc_pass, notify_sse=False)
 
     @app.route("/vlc/command", methods=["GET", "POST"])
@@ -166,7 +166,7 @@ def register_mobile_vlc_routes(app):
         elif cmd == "rate":
             clear_vlc_rate_reset(vlc_port)
 
-        data, code = _fetch_via_routes_mobile("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        data, code = _fetch_active_vlc_http("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
         if code < 400:
             _record_vlc_action(f"VLC: {cmd}")
         return _finalize_vlc_response(
@@ -369,18 +369,18 @@ def register_mobile_vlc_routes(app):
         def event_stream():
             runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
             try:
-                while True:
+                while not runtime_state.shutdown_event.is_set():
                     if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                         break
                     try:
                         payload_str = client_queue.get(timeout=15.0)
-                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        if runtime_state.shutdown_event.is_set() or runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                             break
                         if payload_str is None:
                             continue
                         yield f"data: {payload_str}\n\n"
                     except queue.Empty:
-                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        if runtime_state.shutdown_event.is_set() or runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                             break
                         yield ": keep-alive\n\n"
             finally:

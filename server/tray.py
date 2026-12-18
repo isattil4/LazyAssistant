@@ -57,6 +57,14 @@ def stop_active_tray():
         ctrl.stop_icon()
 
 
+def notify_tray_state_changed():
+    """Wake the active tray controller to refresh icon/tooltip immediately on state changes."""
+    with _active_tray_lock:
+        ctrl = _active_tray_controller
+    if ctrl is not None:
+        ctrl.notify_visual_change()
+
+
 class TrayController:
     """Manages the pystray icon, dynamic status labels, quick actions, and clean server quit."""
 
@@ -67,8 +75,12 @@ class TrayController:
         self._stopping = False
         self._icon_image_cache = {}
         self._last_visual_state = None
+        self._visual_wake = threading.Event()
         self._update_check_lock = threading.Lock()
         self._update_checking = False
+
+    def notify_visual_change(self):
+        self._visual_wake.set()
 
     def _status_header(self, _item=None):
         net = runtime_state.get_network_snapshot()
@@ -76,8 +88,7 @@ class TrayController:
         return f"Lazy Assistant • {ip}:{self.server_port}"
 
     def _pin_and_clients_label(self, _item=None):
-        with runtime_state._lock:
-            pin = runtime_state.admin_pin or "----"
+        pin = runtime_state.get_admin_pin() or "----"
         active_cnt = len(get_active_clients())
         return f"Admin PIN: {pin} • {active_cnt} active"
 
@@ -145,8 +156,7 @@ class TrayController:
     def show_qr_and_pin(self, _icon=None, _item=None):
         net = runtime_state.get_network_snapshot()
         ip = net.get("active_ip") or "127.0.0.1"
-        with runtime_state._lock:
-            pin = runtime_state.admin_pin or "----"
+        pin = runtime_state.get_admin_pin() or "----"
         self._launch_dashboard_url(anchor="/#pairing")
         self.notify(
             "Lazy Assistant Pairing",
@@ -154,8 +164,7 @@ class TrayController:
         )
 
     def copy_admin_pin(self, _icon=None, _item=None):
-        with runtime_state._lock:
-            pin = runtime_state.admin_pin or ""
+        pin = runtime_state.get_admin_pin() or ""
         if copy_text_to_clipboard(pin):
             self.notify("Admin PIN Copied", f"Admin PIN {pin} copied to clipboard.")
         else:
@@ -258,24 +267,26 @@ class TrayController:
 
     def stop_icon(self):
         self._stopping = True
+        self._visual_wake.set()
         target_icon = self._icon
         if target_icon is not None and hasattr(target_icon, "stop"):
             try:
                 target_icon.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Tray] Ignoring stop_icon error: %s", exc)
 
     def quit_app(self, icon=None, _item=None):
         if self._stopping:
             return
         self._stopping = True
+        self._visual_wake.set()
         logger.info("[Tray] Quit requested from system tray. Shutting down safely...")
         target_icon = icon or self._icon
         if target_icon is not None and hasattr(target_icon, "stop"):
             try:
                 target_icon.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Tray] Ignoring icon stop error during quit: %s", exc)
         try:
             self.shutdown_callback()
         except Exception as e:
@@ -286,8 +297,8 @@ class TrayController:
             return
         try:
             self._icon.notify(str(message), str(title))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Tray] Desktop notification failed: %s", exc)
 
     def _build_menu(self):
         import pystray  # type: ignore
@@ -382,18 +393,20 @@ class TrayController:
             icon.title = title
             if hasattr(icon, "update_menu"):
                 icon.update_menu()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Tray] Visual state refresh failed: %s", exc)
 
     def _start_visual_monitor(self):
         def _worker():
-            while not self._stopping and not runtime_state.shutdown_event.wait(timeout=2.0):
-                if self._icon is None:
+            while not self._stopping and not runtime_state.shutdown_event.is_set():
+                self._visual_wake.wait(timeout=10.0)
+                self._visual_wake.clear()
+                if self._stopping or runtime_state.shutdown_event.is_set() or self._icon is None:
                     break
                 try:
                     self._refresh_visual_state()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("[Tray] Visual monitor refresh failed: %s", exc)
 
         threading.Thread(target=_worker, daemon=True, name="TrayStatusMonitor").start()
 

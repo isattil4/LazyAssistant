@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,6 +116,15 @@ private fun ConnectionStatusCardContent(
     onOpenDetails: () -> Unit,
     onFindMovedPc: () -> Unit
 ) {
+    val borderColor = PulseBorder
+    val cardBorderBrush = remember(borderColor) {
+        Brush.horizontalGradient(
+            listOf(
+                borderColor,
+                borderColor.copy(alpha = 0.5f)
+            )
+        )
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -123,14 +133,7 @@ private fun ConnectionStatusCardContent(
             .testTag("connection_status_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = Brush.horizontalGradient(
-                listOf(
-                    PulseBorder,
-                    PulseBorder.copy(alpha = 0.5f)
-                )
-            )
-        )
+        border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(

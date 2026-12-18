@@ -425,11 +425,23 @@ internal object CompanionHttpHelper {
                 onFailure?.invoke(err)?.let { emit(it) }
                 return@flow
             }
-            val source = response.body?.source() ?: return@flow
+            val source = response.body?.source() ?: run {
+                onFailure?.invoke("SSE response body missing")?.let { emit(it) }
+                return@flow
+            }
             while (currentCoroutineContext().isActive) {
                 val line = try {
-                    source.readUtf8Line() ?: break
-                } catch (_: Exception) {
+                    source.readUtf8Line()
+                } catch (e: Exception) {
+                    if (currentCoroutineContext().isActive) {
+                        onFailure?.invoke(formatConnectionException(e, profile.host))?.let { emit(it) }
+                    }
+                    break
+                }
+                if (line == null) {
+                    if (currentCoroutineContext().isActive) {
+                        onFailure?.invoke("Stream closed by ${profile.host}")?.let { emit(it) }
+                    }
                     break
                 }
                 if (line.startsWith("data:")) {

@@ -151,13 +151,8 @@ def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None)
     )
 
 
-def _resolve_active_fetch_vlc_http(include_routes_mobile=False):
-    mod_names = (
-        ("server.routes_mobile", "server.vlc", "server.vlc_state")
-        if include_routes_mobile
-        else ("server.vlc", "server.vlc_state")
-    )
-    for mod_name in mod_names:
+def _resolve_active_fetch_vlc_http():
+    for mod_name in ("server.vlc", "server.vlc_state"):
         mod = sys.modules.get(mod_name)
         candidate = getattr(mod, "_fetch_vlc_http", None) if mod is not None else None
         if candidate is not None and candidate is not _fetch_vlc_http:
@@ -167,7 +162,7 @@ def _resolve_active_fetch_vlc_http(include_routes_mobile=False):
 
 def _proxy_to_vlc(subpath, params=None, port=None, password=None):
     vlc_port, vlc_pass = _resolve_vlc_target(port=port, password=password)
-    fetch_fn = _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    fetch_fn = _resolve_active_fetch_vlc_http()
     return fetch_fn(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 

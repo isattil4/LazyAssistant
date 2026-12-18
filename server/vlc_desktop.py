@@ -92,7 +92,8 @@ def check_vlc_http_running(port=8080):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.settimeout(0.6)
             return s.connect_ex(("127.0.0.1", int(port))) == 0
-    except Exception:
+    except Exception as exc:
+        logger.debug("[VLC] Port %s HTTP probe failed: %s", port, exc)
         return False
 
 
@@ -203,7 +204,8 @@ def close_extra_vlc_windows(vlc_port=None):
             proc.terminate()
             closed_pids.append(pid)
             procs_to_wait.append(proc)
-        except Exception:
+        except Exception as exc:
+            logger.debug("[VLC] Failed terminating extra VLC PID %s: %s", pid, exc)
             continue
 
     if procs_to_wait:
@@ -214,10 +216,10 @@ def close_extra_vlc_windows(vlc_port=None):
             for proc in alive:
                 try:
                     proc.kill()
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:
+                    logger.debug("[VLC] Failed killing remaining VLC process: %s", exc)
+        except Exception as exc:
+            logger.debug("[VLC] psutil wait_procs cleanup error: %s", exc)
 
     invalidate_vlc_caches()
     updated = get_vlc_instance_info(vlc_port=port, force=True)
@@ -225,8 +227,8 @@ def close_extra_vlc_windows(vlc_port=None):
         from server.vlc import vlc_event_broker
 
         vlc_event_broker.notify_command(port)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[VLC] Could not notify VLC broker after closing extras: %s", exc)
     notify_web_subscribers("vlc_changed", {"port": port, "closed_extra_pids": closed_pids})
     if closed_pids:
         logger.info("[VLC] Closed extra VLC process(es) %s; preserved HTTP owner PID %s.", closed_pids, owner_pid)

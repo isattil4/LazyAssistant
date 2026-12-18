@@ -1,5 +1,8 @@
 package satti.ibraheem.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class ReconnectionState(
     val isReconnecting: Boolean = false,
     val attempt: Int = 0,

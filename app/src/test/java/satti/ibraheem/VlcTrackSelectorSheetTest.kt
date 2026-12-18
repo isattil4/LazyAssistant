@@ -207,7 +207,6 @@ class VlcTrackSelectorSheetTest {
                     show = true,
                     vlc = VlcStatus(isConnected = true, repeatEnabled = true),
                     isAdmin = false,
-                    isSimulatedMode = false,
                     onDismiss = {},
                     onArmEndAction = { _, _ -> },
                     onCancelEndAction = {}
@@ -231,7 +230,6 @@ class VlcTrackSelectorSheetTest {
                     show = true,
                     vlc = VlcStatus(isConnected = true, loopEnabled = true),
                     isAdmin = true,
-                    isSimulatedMode = false,
                     onDismiss = {},
                     onArmEndAction = { action, mode ->
                         armedAction = action
@@ -1381,7 +1379,6 @@ class VlcTrackSelectorSheetTest {
                         )
                     ),
                     isAdmin = false,
-                    isSimulatedMode = true,
                     onDismiss = {},
                     onArmEndAction = { _, _ -> },
                     onCancelEndAction = {}

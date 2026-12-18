@@ -1,5 +1,6 @@
 package satti.ibraheem.network
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.Flow
 import okhttp3.OkHttpClient
 import org.json.JSONObject
@@ -40,6 +41,7 @@ data class CompanionStatusResult(
     val supportsRepeatMode: Boolean = false
 )
 
+@Immutable
 data class CompanionUpdateInfo(
     val version: String,
     val channel: String = "stable",
@@ -370,7 +372,11 @@ class PcCompanionClient(
                     powerAction = errMsg
                 )
             } else {
-                null
+                SystemBroadcastEvent(
+                    version = 0L,
+                    event = "stream_disconnected",
+                    powerAction = errMsg
+                )
             }
         }
     )

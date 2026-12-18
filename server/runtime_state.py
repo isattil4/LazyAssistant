@@ -6,7 +6,11 @@ import threading
 import time
 import uuid
 
-from server.event_broker import notify_web_subscribers
+from server.event_broker import (
+    notify_web_subscribers,
+    wake_all_system_subscribers,
+    wake_all_web_subscribers,
+)
 
 DEFAULT_USE_HTTPS = True
 DEFAULT_TOKEN = ""
@@ -370,6 +374,61 @@ class RuntimeState:
         with self._lock:
             return self.vlc_port, self.vlc_password
 
+    def get_master_token(self):
+        with self._lock:
+            return self.auth_token
+
+    def get_pairing_config(self):
+        with self._lock:
+            return self.port, self.admin_pin, self.auth_token
+
+    def get_server_runtime_snapshot(self):
+        with self._lock:
+            return {
+                "port": self.port,
+                "vlc_port": self.vlc_port,
+                "auth_token": self.auth_token,
+                "admin_pin": self.admin_pin,
+                "server_id": self.server_id,
+            }
+
+    def get_port_config(self):
+        with self._lock:
+            return self.port, self.vlc_port
+
+    def get_admin_pin(self):
+        with self._lock:
+            return self.admin_pin
+
+    def get_redact_secrets(self):
+        with self._lock:
+            return self.auth_token, self.vlc_password, self.admin_pin
+
+    def apply_monitored_adapter(self, adapter_dict):
+        """Update active adapter from network monitor; returns (changed, shifted_from_prev_ip)."""
+        if not adapter_dict:
+            return False, False
+        new_ip = adapter_dict.get("ip", "")
+        with self._lock:
+            prev_ip = self.current_active_ip
+            if prev_ip and new_ip != prev_ip:
+                self.ip_changed = True
+                self.new_detected_ip = new_ip
+                self.set_adapter(adapter_dict)
+                return True, True
+            if not prev_ip:
+                self.set_adapter(adapter_dict)
+                return True, False
+        return False, False
+
+    def dismiss_ip_alert(self):
+        with self._lock:
+            self.ip_changed = False
+
+    def has_wsgi_server(self):
+        with self._lock:
+            return self._wsgi_server is not None
+
     def set_wsgi_server(self, server):
         with self._lock:
             self._wsgi_server = server
@@ -379,6 +438,16 @@ class RuntimeState:
             srv = self._wsgi_server
             self._wsgi_server = None
         self.shutdown_event.set()
+        wake_all_web_subscribers()
+        wake_all_system_subscribers()
+        try:
+            from server.vlc_broker import vlc_event_broker
+            from server.vlc_end_action import wake_vlc_end_countdown
+
+            wake_vlc_end_countdown()
+            vlc_event_broker.wake_all_subscribers()
+        except Exception:
+            pass
         if srv is not None:
             for fn in (srv.shutdown, srv.server_close):
                 try:

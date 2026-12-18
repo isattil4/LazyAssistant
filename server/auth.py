@@ -38,7 +38,6 @@ from server.config import (
     cli_args,
     get_clients_snapshot,
     get_device_role,
-    load_clients_data,
     load_settings,
     logger,
     record_client_activity,
@@ -150,13 +149,11 @@ def _is_qr_timestamp_valid(ts_raw, now=None):
 def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
     if not sig or not _is_qr_timestamp_valid(ts, now=now):
         return False
-    with runtime_state._lock:
-        master_token = runtime_state.auth_token
-        server_port = runtime_state.port
+    server_port, _admin_pin, master_token = runtime_state.get_pairing_config()
 
     # Never accept the low-entropy 4-digit admin_pin as an HMAC signing secret.
     candidate_secrets = {master_token} if master_token else set()
-    cdata = load_clients_data()
+    cdata = get_clients_snapshot()
     for dev in cdata.get("devices", {}).values():
         if dev.get("role") == "admin" and dev.get("token"):
             candidate_secrets.add(dev["token"])
@@ -173,8 +170,9 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
 
     server_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
     clean_req_fp = str(cert_fp or "").strip().lower()
+    raw_fps = (clean_req_fp, server_fp) if clean_req_fp else (server_fp, "")
     candidate_fps = []
-    for cfp in (clean_req_fp, server_fp, ""):
+    for cfp in raw_fps:
         if cfp not in candidate_fps:
             candidate_fps.append(cfp)
 
@@ -295,8 +293,7 @@ def register_auth_hooks(app):
         custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token")
         token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else (custom_token.strip() if custom_token else "")
 
-        with runtime_state._lock:
-            master_token = runtime_state.auth_token
+        master_token = runtime_state.get_master_token()
 
         cdata = get_clients_snapshot()
         known_devices = cdata.get("devices", {})

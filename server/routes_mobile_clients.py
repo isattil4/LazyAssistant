@@ -87,9 +87,7 @@ def register_mobile_client_routes(app):
         except (ValueError, TypeError):
             req_ts = 0
 
-        with runtime_state._lock:
-            server_port = runtime_state.port
-            admin_pin = runtime_state.admin_pin
+        server_port, admin_pin, _master_tok = runtime_state.get_pairing_config()
 
         req_host = str(data.get("host", "")).strip()
         try:
@@ -168,8 +166,7 @@ def register_mobile_client_routes(app):
     def list_clients():
         cdata = get_clients_snapshot()
         client_role = getattr(request, "_client_role", "guest")
-        with runtime_state._lock:
-            admin_pin = runtime_state.admin_pin
+        admin_pin = runtime_state.get_admin_pin()
         return jsonify(
             {
                 "clients": _serialize_clients(cdata.get("devices", {})),

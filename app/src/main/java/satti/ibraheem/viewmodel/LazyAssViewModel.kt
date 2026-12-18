@@ -93,7 +93,8 @@ class LazyAssViewModel(
         onTriggerSuccessHaptic = ::triggerSuccessHaptic,
         onTriggerErrorHaptic = ::triggerErrorHaptic,
         onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
-        onShowNotification = ::showNotification
+        onShowNotification = ::showNotification,
+        appContext = application
     )
 
     private val profileCoordinator = ProfileCoordinator(
@@ -320,7 +321,6 @@ class LazyAssViewModel(
     fun checkForCompanionUpdate() = connectionCoordinator.checkForCompanionUpdate()
     fun checkForAppUpdate() = updateCoordinator.checkForAppUpdate(isManual = true)
     fun dismissUpdateBanner() = updateCoordinator.dismissUpdateBanner()
-    fun dismissModeMismatchWarning() = _uiState.update { it.copy(modeMismatchWarning = null) }
     fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) = connectionCoordinator.startSystemEventStream(profile, forceRestart)
     fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) = connectionCoordinator.pairDevice(pin, requestedRole, sig, ts)
     fun connectFromQrPayload(payload: QrConnectionPayload) = connectionCoordinator.connectFromQrPayload(payload)
@@ -359,7 +359,6 @@ class LazyAssViewModel(
 
     // --- VLC PLAYER DELEGATES ---
 
-    fun syncVlcNotification() = vlcControlCoordinator.syncNotification()
     fun vlcTogglePlayPause() = vlcControlCoordinator.togglePlayPause()
     fun vlcStop() = vlcControlCoordinator.stop()
     fun vlcNext() = vlcControlCoordinator.next()

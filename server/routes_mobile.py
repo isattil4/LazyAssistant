@@ -40,7 +40,7 @@ from server.system_controls import (
     set_system_volume,
 )
 from server.updates import update_checker
-from server.vlc import _fetch_vlc_http, cancel_vlc_end_action, get_vlc_end_action_state  # noqa: F401
+from server.vlc import cancel_vlc_end_action, get_vlc_end_action_state
 
 
 def _resolve_mobile_dep(attr_name, fallback):
@@ -165,22 +165,26 @@ def register_mobile_routes(app):
                 }
                 yield f"data: {json.dumps(snapshot)}\n\n"
 
-                while True:
+                while not runtime_state.shutdown_event.is_set():
                     if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                         while True:
                             try:
                                 pending_msg = client_queue.get_nowait()
-                                yield f"data: {pending_msg}\n\n"
+                                if pending_msg is not None:
+                                    yield f"data: {pending_msg}\n\n"
                             except queue.Empty:
                                 break
                         break
                     try:
                         raw_msg = client_queue.get(timeout=15.0)
-                        yield f"data: {raw_msg}\n\n"
+                        if runtime_state.shutdown_event.is_set():
+                            break
+                        if raw_msg is not None:
+                            yield f"data: {raw_msg}\n\n"
                         if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                             break
                     except queue.Empty:
-                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        if runtime_state.shutdown_event.is_set() or runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                             break
                         yield ": keep-alive\n\n"
             finally:

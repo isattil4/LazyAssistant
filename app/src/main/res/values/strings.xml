@@ -456,7 +456,6 @@
     <string name="profiles_count">%1$d saved computer profiles</string>
     <string name="profiles_backup_cd">Backup or Restore Profiles</string>
     <string name="profiles_scan_qr">Scan QR</string>
-    <string name="profiles_add">Add</string>
     <string name="profiles_add_cd">Add PC Manually</string>
     <string name="backup_title">PROFILE BACKUP &amp; RESTORE</string>
     <string name="backup_subtitle">Export and import your configured PC setups via JSON</string>
@@ -867,12 +866,40 @@
 
     <!-- VLC Batch Actions, Playlist Search & Resume Clear -->
     <string name="vlc_media_queue_folder">Queue Folder (%1$d)</string>
-    <string name="vlc_folder_queued_toast">Queued %1$d item(s) to VLC</string>
     <string name="vlc_playlist_search_toggle_cd">Search playlist</string>
     <string name="vlc_playlist_search_placeholder">Filter playlist tracks…</string>
     <string name="vlc_playlist_search_clear_cd">Clear playlist search</string>
     <string name="vlc_playlist_search_empty">No playlist items match your search.</string>
     <string name="vlc_playlist_filtered_count">Showing %1$d of %2$d items</string>
     <string name="vlc_resume_clear_cd">Clear saved resume point for %1$s</string>
-    <string name="vlc_resume_cleared">Cleared resume point</string>
+
+    <!-- Dashboard Section Lock & Reorder Menu -->
+    <string name="dashboard_section_locked">LOCKED</string>
+    <string name="dashboard_section_locked_cd">Locked section</string>
+    <string name="dashboard_move_up_menu">Move Up</string>
+    <string name="dashboard_move_down_menu">Move Down</string>
+    <string name="dashboard_reset_order_menu">Reset Order</string>
+    <string name="dashboard_drag_reorder_cd">Drag to reorder %1$s</string>
+
+    <!-- Coordinator Notification Strings -->
+    <string name="notif_no_pc_selected">No PC selected. Add or select a computer first.</string>
+    <string name="notif_sim_connection_active">Connection active: 8ms latency [Simulator]</string>
+    <string name="notif_server_rejection">⚠️ Server Rejection: %1$s</string>
+    <string name="notif_admin_required_update">Admin role required to trigger a PC companion update check.</string>
+    <string name="notif_connect_pc_for_update">Connect to your PC companion first to check for updates.</string>
+    <string name="notif_update_check_failed">Failed to check PC companion updates</string>
+    <string name="notif_playlist_cleared">Playlist cleared</string>
+    <string name="notif_audio_track_named">Audio: %1$s</string>
+    <string name="notif_audio_track_changed">Audio track changed</string>
+    <string name="notif_subtitles_disabled">Subtitles disabled</string>
+    <string name="notif_subtitles_named">Subtitles: %1$s</string>
+    <string name="notif_subtitle_track_changed">Subtitle track changed</string>
+    <string name="notif_subtitle_scale_pct">Subtitle scale: %1$d%%</string>
+    <string name="notif_subtitle_scale_reset">Subtitle scale reset to 100%</string>
+    <string name="notif_aspect_ratio">Aspect ratio: %1$s</string>
+    <string name="notif_recent_cleared">Recent list cleared</string>
+    <string name="notif_enter_valid_stream_url">Enter a valid stream URL.</string>
+    <string name="notif_admin_required_power">Admin role required to schedule PC power actions.</string>
+    <string name="notif_admin_required_vlc_end_cancel">Admin role required to cancel VLC finish actions.</string>
+    <string name="notif_cancel_power_failed">Failed to cancel scheduled power action</string>
 </resources>

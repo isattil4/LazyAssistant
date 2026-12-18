@@ -55,6 +55,9 @@ data class LazyAssColors(
     val rose: Color,
     val indigo: Color,
     val guestPillText: Color,
+    val skyAccent: Color,
+    val guidePurple: Color,
+    val guideBlue: Color,
     val isDark: Boolean
 )
 
@@ -75,6 +78,9 @@ val DarkLazyAssColors = LazyAssColors(
     rose = RawPulseRoseDark,
     indigo = Color(0xFF818CF8),
     guestPillText = Color(0xFFFDE68A),
+    skyAccent = Color(0xFF38BDF8),
+    guidePurple = Color(0xFFA855F7),
+    guideBlue = Color(0xFF3B82F6),
     isDark = true
 )
 
@@ -96,6 +102,9 @@ val AmoledLazyAssColors = LazyAssColors(
     rose = RawPulseRoseDark,
     indigo = Color(0xFF818CF8),
     guestPillText = Color(0xFFFDE68A),
+    skyAccent = Color(0xFF38BDF8),
+    guidePurple = Color(0xFFA855F7),
+    guideBlue = Color(0xFF3B82F6),
     isDark = true
 )
 
@@ -116,6 +125,9 @@ val LightLazyAssColors = LazyAssColors(
     rose = RawPulseRoseLight,
     indigo = Color(0xFF4F46E5),
     guestPillText = RawPulseAmberLight,
+    skyAccent = Color(0xFF0284C7),
+    guidePurple = Color(0xFF9333EA),
+    guideBlue = Color(0xFF2563EB),
     isDark = false
 )
 
@@ -201,5 +213,20 @@ val PulseGuestPillText: Color
     @Composable
     @ReadOnlyComposable
     get() = LocalLazyAssColors.current.guestPillText
+
+val PulseSkyAccent: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalLazyAssColors.current.skyAccent
+
+val PulseGuidePurple: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalLazyAssColors.current.guidePurple
+
+val PulseGuideBlue: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalLazyAssColors.current.guideBlue
 
 val PulsePurple: Color = RawPulsePurple

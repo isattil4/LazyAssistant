@@ -1,11 +1,15 @@
 package satti.ibraheem.model
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class DisplayMonitor(
     val id: String,
     val name: String,
     val brightness: Int
 )
 
+@Immutable
 data class DisplayBrightnessState(
     val isSupported: Boolean = true,
     val currentBrightness: Int = 80,

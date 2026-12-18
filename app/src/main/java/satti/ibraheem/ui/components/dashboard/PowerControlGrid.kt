@@ -57,6 +57,7 @@ import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseIndigo
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -213,7 +214,7 @@ fun PowerControlGrid(
             CompactPowerButton(
                 title = stringResource(R.string.power_sleep),
                 icon = Icons.Default.NightlightRound,
-                accentColor = Color(0xFF818CF8),
+                accentColor = PulseIndigo,
                 enabled = enabled,
                 modifier = Modifier.testTag("power_sleep_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.SLEEP) }
@@ -231,7 +232,7 @@ fun PowerControlGrid(
             CompactPowerButton(
                 title = stringResource(R.string.power_lock_pc),
                 icon = Icons.Default.Lock,
-                accentColor = Color(0xFF94A3B8),
+                accentColor = TextSecondaryDark,
                 enabled = enabled,
                 modifier = Modifier.testTag("power_lock_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }

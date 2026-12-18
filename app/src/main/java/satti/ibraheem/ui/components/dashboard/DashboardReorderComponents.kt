@@ -120,12 +120,12 @@ fun SectionHeader(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
-                                contentDescription = "Locked section",
+                                contentDescription = stringResource(R.string.dashboard_section_locked_cd),
                                 tint = TextMutedDark,
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
-                                text = "LOCKED",
+                                text = stringResource(R.string.dashboard_section_locked),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
@@ -279,7 +279,7 @@ fun ReorderDragHandle(
                 ) {
                     Icon(
                         imageVector = Icons.Default.DragHandle,
-                        contentDescription = "Drag to reorder ${element.title}",
+                        contentDescription = stringResource(R.string.dashboard_drag_reorder_cd, element.title),
                         tint = if (isBeingDragged) PulseOnCyan else PulseCyan,
                         modifier = Modifier.size(20.dp)
                     )
@@ -295,7 +295,10 @@ fun ReorderDragHandle(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (isTwoColumnGrid) stringResource(R.string.dashboard_move_earlier_menu) else "Move Up",
+                                text = stringResource(
+                                    if (isTwoColumnGrid) R.string.dashboard_move_earlier_menu
+                                    else R.string.dashboard_move_up_menu
+                                ),
                                 color = TextPrimaryDark
                             )
                         },
@@ -316,7 +319,10 @@ fun ReorderDragHandle(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (isTwoColumnGrid) stringResource(R.string.dashboard_move_later_menu) else "Move Down",
+                                text = stringResource(
+                                    if (isTwoColumnGrid) R.string.dashboard_move_later_menu
+                                    else R.string.dashboard_move_down_menu
+                                ),
                                 color = TextPrimaryDark
                             )
                         },
@@ -334,7 +340,7 @@ fun ReorderDragHandle(
                     )
                 }
                 DropdownMenuItem(
-                    text = { Text("Reset Order", color = TextSecondaryDark) },
+                    text = { Text(stringResource(R.string.dashboard_reset_order_menu), color = TextSecondaryDark) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.RestartAlt,

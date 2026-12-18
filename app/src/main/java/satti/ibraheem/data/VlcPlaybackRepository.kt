@@ -62,6 +62,9 @@ class VlcPlaybackRepository internal constructor(
         private set
 
     @Volatile
+    private var companionOnline: Boolean = true
+
+    @Volatile
     var seekSeconds: Int = 10
         private set
 
@@ -91,6 +94,7 @@ class VlcPlaybackRepository internal constructor(
         activeProfileProvider = { activeProfile },
         cacheActiveProfileCallback = { activeProfile = it },
         isSimulatedModeProvider = { isSimulatedMode },
+        isCompanionOnlineProvider = { companionOnline },
         isStreamActiveProvider = { streamManager.isStreamActive() },
         seekSecondsProvider = { seekSeconds },
         canCancelEndActionProvider = { canCancelEndAction },
@@ -187,6 +191,13 @@ class VlcPlaybackRepository internal constructor(
         if (id.isNotBlank()) deviceId = id
         if (name.isNotBlank()) deviceName = name
         CompanionHttpHelper.setDefaultDeviceIdentity(deviceId, deviceName)
+    }
+
+    fun setCompanionOnline(online: Boolean) {
+        companionOnline = online
+        if (!online) {
+            streamManager.stopStream()
+        }
     }
 
     fun setSupportsAtomicRepeatMode(supported: Boolean) {
@@ -306,6 +317,12 @@ class VlcPlaybackRepository internal constructor(
     fun updateEndActionFromSystemEvent(endAction: VlcEndActionState) {
         updateStatusState { it.copy(endAction = endAction) }
         notificationSync.syncEndActionNotification(endAction)
+    }
+
+    fun markDisconnected() {
+        updateStatusState { it.copy(isConnected = false, latencyMs = null) }
+        ensureTickerState()
+        notificationSync.syncIfNeeded(_vlcStatus.value)
     }
 
     private fun ensureTickerState() = playbackTicker.syncWithStatus(_vlcStatus.value)

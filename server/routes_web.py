@@ -21,7 +21,7 @@ from server.auth import (
     revoke_client_by_id,
     set_client_role_by_id,
 )
-from server.autostart import get_autostart_status, set_autostart_enabled  # noqa: F401
+from server.autostart import get_autostart_status
 from server.config import (
     API_VERSION,
     HOST_NAME,
@@ -51,14 +51,13 @@ from server.system_controls import get_scheduled_power_state
 from server.tray import stop_active_tray
 from server.updates import update_checker
 from server.vlc import (
-    autoconfig_vlc_lua_http,  # noqa: F401
     check_vlc_http_running,
     check_vlc_installed,
     get_allowed_media_folders,
     get_allowed_media_folders_status,
     get_vlc_end_action_state,
     get_vlc_instance_info,
-    pick_media_folder_dialog,  # noqa: F401
+    vlc_event_broker,
 )
 from server.web_helpers import (
     build_pairing_qr_payload,
@@ -144,12 +143,7 @@ def _get_cached_pairing_qrs(
 
 def _read_sanitized_log_tail(tail_lines=150):
     """Read the last N lines of the server log file with current secrets redacted."""
-    with runtime_state._lock:
-        secrets_to_redact = (
-            runtime_state.auth_token,
-            runtime_state.vlc_password,
-            runtime_state.admin_pin,
-        )
+    secrets_to_redact = runtime_state.get_redact_secrets()
     return read_sanitized_log_tail(
         _resolve_web_dep("LOG_FILE", LOG_FILE),
         tail_lines=tail_lines,
@@ -210,18 +204,20 @@ def register_web_routes(app):
 
     @app.route("/", methods=["GET"])
     def web_dashboard_index():
-        with runtime_state._lock:
-            cur_pin = runtime_state.admin_pin
-            cur_token = runtime_state.auth_token
         rendered = render_dashboard_html(
             csrf_token=runtime_state.dashboard_csrf_token,
-            initial_pin=cur_pin,
-            initial_token=cur_token,
         )
         return Response(
             rendered,
             mimetype="text/html",
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Content-Security-Policy": (
+                    "default-src 'self'; script-src 'self'; style-src 'self'; "
+                    "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+                    "base-uri 'self'; frame-ancestors 'none'"
+                ),
+            },
         )
 
     @app.route("/api/web/events", methods=["GET"])
@@ -232,9 +228,11 @@ def register_web_routes(app):
             try:
                 init_payload = json.dumps({"event": "connected", "timestamp": time.time()})
                 yield f"data: {init_payload}\n\n"
-                while True:
+                while not runtime_state.shutdown_event.is_set():
                     try:
                         raw_msg = sub_queue.get(timeout=15.0)
+                        if raw_msg is None:
+                            continue
                         yield f"data: {raw_msg}\n\n"
                     except queue.Empty:
                         yield ": keep-alive\n\n"
@@ -258,7 +256,12 @@ def register_web_routes(app):
         st = load_settings()
         vlc_port, vlc_pass = runtime_state.get_vlc_config()
         vlc_inst = check_vlc_installed()
-        vlc_run = check_vlc_http_running(vlc_port)
+        cached_vlc_run = vlc_event_broker.get_cached_http_status(vlc_port)
+        vlc_run = (
+            cached_vlc_run
+            if cached_vlc_run is not None
+            else _resolve_web_dep("check_vlc_http_running", check_vlc_http_running)(vlc_port)
+        )
         vlc_diag = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=vlc_run)
         cdata = get_clients_snapshot()
         net = runtime_state.get_network_snapshot()
@@ -275,11 +278,11 @@ def register_web_routes(app):
         force_qr = request.args.get("refresh_qr") == "1"
         ts_now = runtime_state.get_or_refresh_qr_ts(active_ip, force_refresh=force_qr, cert_fp=cert_fp)
 
-        with runtime_state._lock:
-            server_port = runtime_state.port
-            auth_token = runtime_state.auth_token
-            admin_pin = runtime_state.admin_pin
-            server_id = runtime_state.server_id
+        rt = runtime_state.get_server_runtime_snapshot()
+        server_port = rt["port"]
+        auth_token = rt["auth_token"]
+        admin_pin = rt["admin_pin"]
+        server_id = rt["server_id"]
 
         hostname_val = HOST_NAME or "PC"
         admin_qr, guest_qr = _get_cached_pairing_qrs(
@@ -480,7 +483,6 @@ def register_web_routes(app):
 
     @app.route("/api/web/dismiss-ip-alert", methods=["POST"])
     def api_web_dismiss_ip():
-        with runtime_state._lock:
-            runtime_state.ip_changed = False
+        runtime_state.dismiss_ip_alert()
         notify_web_subscribers("ip_alert_dismissed")
         return jsonify({"status": "ok"})

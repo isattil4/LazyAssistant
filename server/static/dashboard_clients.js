@@ -198,3 +198,112 @@ function highlightPairingCardFromHash() {
   if (window.location.hash !== '#pairing') return;
   jumpToSection('pairingCard');
 }
+
+function formatRelativeSeen(tsSeconds) {
+  const ts = Number(tsSeconds || 0);
+  if (!ts || ts <= 0) return '';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diffSec < 45) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function renderClients(clients) {
+  const tbody = document.getElementById('devicesTableBody');
+  const revokeGuestsBtn = document.getElementById('btnRevokeAllGuests');
+  const clientList = clients || [];
+  const guestCount = clientList.filter(c => c && c.role !== 'admin').length;
+  if (revokeGuestsBtn) {
+    revokeGuestsBtn.textContent = guestCount > 0 ? `Revoke All Guests (${guestCount})` : 'Revoke All Guests';
+    setElementVisible(revokeGuestsBtn, guestCount > 0);
+  }
+  if (!tbody) return;
+  const clientsSig = clientList.length === 0
+    ? 'empty'
+    : clientList.map(c => `${c.device_id || ''}|${c.name || ''}|${c.role || ''}|${c.last_ip || ''}|${c.is_active ? 1 : 0}|${Math.floor((Number(c.last_seen) || 0) / 30)}`).join(';');
+  if (tbody.dataset.clientsSig === clientsSig) return;
+  tbody.dataset.clientsSig = clientsSig;
+  tbody.innerHTML = '';
+  if (clientList.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'table-empty-cell';
+    td.textContent = 'No devices paired yet.';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  clientList.forEach(c => {
+    const tr = document.createElement('tr');
+    const displayName = c.name || c.device_id || 'Device';
+
+    const tdName = document.createElement('td');
+    tdName.setAttribute('data-label', 'Device');
+    const nameWrap = document.createElement('div');
+    nameWrap.className = 'device-name-wrap';
+    const strong = document.createElement('strong');
+    strong.textContent = displayName;
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'btn-ghost-xs';
+    renameBtn.textContent = 'Rename';
+    renameBtn.title = `Rename ${displayName}`;
+    renameBtn.setAttribute('aria-label', `Rename ${displayName}`);
+    renameBtn.addEventListener('click', () => renameClientPrompt(c.device_id, displayName));
+    nameWrap.append(strong, renameBtn);
+    tdName.appendChild(nameWrap);
+
+    const tdRole = document.createElement('td');
+    tdRole.setAttribute('data-label', 'Role');
+    const roleSelect = document.createElement('select');
+    const normalizedRole = c.role === 'admin' ? 'admin' : 'guest';
+    roleSelect.className = 'role-select ' + (normalizedRole === 'admin' ? 'role-admin' : 'role-guest');
+    roleSelect.setAttribute('aria-label', `Role for ${displayName}`);
+    const optAdmin = document.createElement('option');
+    optAdmin.value = 'admin';
+    optAdmin.textContent = 'Admin';
+    const optGuest = document.createElement('option');
+    optGuest.value = 'guest';
+    optGuest.textContent = 'Guest';
+    roleSelect.append(optAdmin, optGuest);
+    roleSelect.value = normalizedRole;
+    roleSelect.addEventListener('change', () => changeClientRole(c.device_id, roleSelect.value, normalizedRole, roleSelect));
+    tdRole.appendChild(roleSelect);
+
+    const tdIp = document.createElement('td');
+    tdIp.setAttribute('data-label', 'IP Address');
+    const ipSpan = document.createElement('span');
+    ipSpan.className = 'mono';
+    ipSpan.textContent = c.last_ip || '-';
+    tdIp.appendChild(ipSpan);
+
+    const tdStatus = document.createElement('td');
+    tdStatus.setAttribute('data-label', 'Status');
+    const stSpan = document.createElement('span');
+    const relSeen = formatRelativeSeen(c.last_seen);
+    stSpan.className = c.is_active ? 'text-success' : 'text-muted';
+    stSpan.textContent = c.is_active ? '\u25CF Active' : (relSeen ? `Idle • ${relSeen}` : 'Idle');
+    const tipParts = [];
+    if (c.last_seen) tipParts.push(`Last seen: ${new Date(c.last_seen * 1000).toLocaleString()}`);
+    if (c.paired_at) tipParts.push(`Paired: ${new Date(c.paired_at * 1000).toLocaleString()}`);
+    if (tipParts.length) tdStatus.title = tipParts.join('\n');
+    tdStatus.appendChild(stSpan);
+
+    const tdAction = document.createElement('td');
+    tdAction.setAttribute('data-label', 'Action');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-danger btn-sm';
+    btn.textContent = 'Revoke';
+    btn.setAttribute('aria-label', `Revoke access for ${displayName}`);
+    btn.addEventListener('click', () => revokeClient(c.device_id, c.name));
+    tdAction.appendChild(btn);
+
+    tr.append(tdName, tdRole, tdIp, tdStatus, tdAction);
+    tbody.appendChild(tr);
+  });
+}
+

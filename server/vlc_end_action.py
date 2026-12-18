@@ -1,11 +1,11 @@
 # VLC end-of-playback power action scheduler (Sleep, Shutdown, Hibernate, Lock after track or playlist).
 import threading
-import time
 
 from server.config import (
     broadcast_system_event,
     logger,
     notify_web_subscribers,
+    runtime_state,
 )
 
 VALID_VLC_END_ACTIONS = ("sleep", "shutdown", "hibernate", "lock")
@@ -25,10 +25,22 @@ _vlc_end_action_state = {
     "vlc_pass": "",
     "target_media_key": None,
     "saw_active_playback": False,
+    "countdown_event": None,
 }
 
 
+def wake_vlc_end_countdown():
+    """Signal any active VLC end-action countdown thread to wake up and exit immediately."""
+    with _vlc_end_action_lock:
+        ev = _vlc_end_action_state.get("countdown_event")
+    if ev is not None:
+        ev.set()
+
+
 def _reset_end_action_fields_unlocked():
+    prev_ev = _vlc_end_action_state.get("countdown_event")
+    if prev_ev is not None:
+        prev_ev.set()
     _vlc_end_action_state.update(
         {
             "armed": False,
@@ -39,6 +51,7 @@ def _reset_end_action_fields_unlocked():
             "armed_by": None,
             "target_media_key": None,
             "saw_active_playback": False,
+            "countdown_event": None,
         }
     )
 
@@ -111,8 +124,13 @@ def _execute_vlc_end_power_action(action):
         return None
 
 
-def _run_end_action_countdown(gen, action, mode, grace_seconds, vlc_port, vlc_pass):
+def _run_end_action_countdown(gen, action, mode, grace_seconds, vlc_port, vlc_pass, cancel_event=None):
     from server.tray import notify_tray
+
+    wait_event = cancel_event
+    if wait_event is None:
+        with _vlc_end_action_lock:
+            wait_event = _vlc_end_action_state.get("countdown_event") or threading.Event()
 
     action_label = str(action).capitalize()
     notify_tray(
@@ -123,7 +141,8 @@ def _run_end_action_countdown(gen, action, mode, grace_seconds, vlc_port, vlc_pa
 
     remaining = int(grace_seconds)
     while remaining > 0:
-        time.sleep(1.0)
+        if wait_event.wait(timeout=1.0) or runtime_state.shutdown_event.is_set():
+            return
         with _vlc_end_action_lock:
             if not _vlc_end_action_state["armed"] or _vlc_end_countdown_gen != gen:
                 return
@@ -189,6 +208,9 @@ def arm_vlc_end_action(
 
     with _vlc_end_action_lock:
         _vlc_end_countdown_gen += 1
+        prev_ev = _vlc_end_action_state.get("countdown_event")
+        if prev_ev is not None:
+            prev_ev.set()
         _vlc_end_action_state.update(
             {
                 "armed": True,
@@ -202,6 +224,7 @@ def arm_vlc_end_action(
                 "vlc_pass": resolved_pass,
                 "target_media_key": target_key,
                 "saw_active_playback": True,
+                "countdown_event": None,
             }
         )
 
@@ -281,15 +304,18 @@ def _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=
         trigger_gen = _vlc_end_countdown_gen
 
         if trigger_grace <= 0 and dispatch_countdown:
+            cancel_event = None
             _reset_end_action_fields_unlocked()
         else:
+            cancel_event = threading.Event()
             _vlc_end_action_state["countdown_remaining"] = trigger_grace
+            _vlc_end_action_state["countdown_event"] = cancel_event
 
     if pause_vlc_first:
         try:
             _fetch_vlc_http("status.json", params={"command": "pl_pause"}, vlc_port=vlc_port, vlc_pass=vlc_pass)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[VLC End-Action] Pause before countdown failed: %s", exc)
 
     if dispatch_countdown:
         if trigger_grace <= 0:
@@ -298,7 +324,7 @@ def _evaluate_vlc_end_action(vlc_port, vlc_pass, data, code, dispatch_countdown=
         else:
             threading.Thread(
                 target=_run_end_action_countdown,
-                args=(trigger_gen, trigger_action, trigger_mode, trigger_grace, vlc_port, vlc_pass),
+                args=(trigger_gen, trigger_action, trigger_mode, trigger_grace, vlc_port, vlc_pass, cancel_event),
                 daemon=True,
             ).start()
     return True

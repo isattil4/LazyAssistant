@@ -23,6 +23,7 @@ internal class VlcPlaybackSessionHost(
     private val activeProfileProvider: () -> PcProfile?,
     private val cacheActiveProfileCallback: (PcProfile) -> Unit,
     private val isSimulatedModeProvider: () -> Boolean,
+    private val isCompanionOnlineProvider: () -> Boolean,
     private val isStreamActiveProvider: () -> Boolean,
     private val seekSecondsProvider: () -> Int,
     private val canCancelEndActionProvider: () -> Boolean,
@@ -37,6 +38,7 @@ internal class VlcPlaybackSessionHost(
 ) : VlcSessionHost {
     override val activeProfile: PcProfile? get() = activeProfileProvider()
     override val isSimulatedMode: Boolean get() = isSimulatedModeProvider()
+    override val isCompanionOnline: Boolean get() = isCompanionOnlineProvider()
     override val isStreamActive: Boolean get() = isStreamActiveProvider()
     override val seekSeconds: Int get() = seekSecondsProvider()
     override val canCancelEndAction: Boolean get() = canCancelEndActionProvider()

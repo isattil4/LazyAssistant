@@ -147,19 +147,3 @@ fun LazyAssTheme(
         )
     }
 }
-
-// Backwards-compatible alias if needed
-@Composable
-fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    amoledDark: Boolean = false,
-    dynamicColor: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    LazyAssTheme(
-        darkTheme = darkTheme,
-        amoledDark = amoledDark,
-        dynamicColor = dynamicColor,
-        content = content
-    )
-}

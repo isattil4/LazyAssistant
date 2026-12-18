@@ -32,14 +32,15 @@
           <span id="sseStatusText">Connecting…</span>
         </div>
         <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Color theme">
-          <button type="button" class="theme-btn" data-theme-choice="dark" onclick="setThemePreference('dark')"
+          <button type="button" class="theme-btn" data-theme-choice="dark"
             aria-pressed="true">Dark</button>
-          <button type="button" class="theme-btn" data-theme-choice="light" onclick="setThemePreference('light')"
+          <button type="button" class="theme-btn" data-theme-choice="light"
             aria-pressed="false">Light</button>
-          <button type="button" class="theme-btn" data-theme-choice="system" onclick="setThemePreference('system')"
+          <button type="button" class="theme-btn" data-theme-choice="system"
             aria-pressed="false">Auto</button>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenHelpModal" onclick="openHelpModal('guide')">
+        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenHelpModal"
+          data-action="openHelpModal" data-tab="guide">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10" />
@@ -49,7 +50,7 @@
           Setup &amp; FAQ
           <span class="help-btn-dot is-hidden" id="helpBtnAlertDot" aria-hidden="true"></span>
         </button>
-        <button type="button" class="btn btn-danger btn-sm" id="btnShutdownServer" onclick="shutdownServer()">
+        <button type="button" class="btn btn-danger btn-sm" id="btnShutdownServer" data-action="shutdownServer">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
@@ -61,28 +62,22 @@
     </header>
 
     <nav class="quick-nav" id="quickNav" aria-label="Dashboard sections">
-      <button type="button" class="quick-nav-link active" data-jump-target="pairingCard"
-        onclick="jumpToSection('pairingCard')">Pairing</button>
-      <button type="button" class="quick-nav-link" data-jump-target="adapterCard"
-        onclick="jumpToSection('adapterCard')">
+      <button type="button" class="quick-nav-link active" data-jump-target="pairingCard">Pairing</button>
+      <button type="button" class="quick-nav-link" data-jump-target="adapterCard">
         Network
         <span class="nav-alert-dot is-hidden" id="navNetworkAlertDot" aria-hidden="true"></span>
       </button>
-      <button type="button" class="quick-nav-link" data-jump-target="securityCard"
-        onclick="jumpToSection('securityCard')">Security</button>
-      <button type="button" class="quick-nav-link" data-jump-target="vlcCard" onclick="jumpToSection('vlcCard')">VLC
+      <button type="button" class="quick-nav-link" data-jump-target="securityCard">Security</button>
+      <button type="button" class="quick-nav-link" data-jump-target="vlcCard">VLC
         Setup</button>
-      <button type="button" class="quick-nav-link" data-jump-target="devicesCard"
-        onclick="jumpToSection('devicesCard')">Devices</button>
-      <button type="button" class="quick-nav-link" data-jump-target="updatesCard"
-        onclick="jumpToSection('updatesCard')">Updates</button>
-      <button type="button" class="quick-nav-link" data-jump-target="logsCard"
-        onclick="jumpToSection('logsCard')">Logs</button>
+      <button type="button" class="quick-nav-link" data-jump-target="devicesCard">Devices</button>
+      <button type="button" class="quick-nav-link" data-jump-target="updatesCard">Updates</button>
+      <button type="button" class="quick-nav-link" data-jump-target="logsCard">Logs</button>
     </nav>
 
     <div class="stats-strip" id="statsStrip">
       <button type="button" class="stat-tile stat-tile-interactive" data-jump-target="adapterCard"
-        onclick="jumpToSection('adapterCard')" title="Jump to Network Adapter Selection">
+        title="Jump to Network Adapter Selection">
         <div class="stat-icon" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -102,7 +97,7 @@
         </div>
       </button>
       <button type="button" class="stat-tile stat-tile-interactive" data-jump-target="securityCard"
-        onclick="jumpToSection('securityCard')" title="Jump to Security & Access Controls">
+        title="Jump to Security & Access Controls">
         <div class="stat-icon emerald" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -118,7 +113,7 @@
         </div>
       </button>
       <button type="button" class="stat-tile stat-tile-interactive" data-jump-target="vlcCard"
-        onclick="jumpToSection('vlcCard')" title="Jump to VLC Remote Connection Setup">
+        title="Jump to VLC Remote Connection Setup">
         <div class="stat-icon amber" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -134,7 +129,7 @@
         </div>
       </button>
       <button type="button" class="stat-tile stat-tile-interactive" data-jump-target="devicesCard"
-        onclick="jumpToSection('devicesCard')" title="Jump to Paired Mobile Devices">
+        title="Jump to Paired Mobile Devices">
         <div class="stat-icon blue" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -167,7 +162,7 @@
         </div>
       </div>
       <div class="banner-actions">
-        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissIpAlert()">Dismiss</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="dismissIpAlert">Dismiss</button>
       </div>
     </div>
 
@@ -186,10 +181,11 @@
       </div>
       <div class="banner-actions">
         <button type="button" class="btn btn-secondary btn-sm"
-          onclick="runNetworkReachabilityCheck(true)">Re-test</button>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="openHelpModal('faq', 'firewall')">Setup &amp;
+          data-action="runNetworkReachabilityCheck">Re-test</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="openHelpModal" data-tab="faq"
+          data-faq-query="firewall">Setup &amp;
           FAQ</button>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="dismissNetworkAlert()">Dismiss</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="dismissNetworkAlert">Dismiss</button>
       </div>
     </div>
 
@@ -207,7 +203,7 @@
       </div>
       <div class="banner-actions">
         <button type="button" class="btn btn-danger btn-sm" id="btnCancelPowerTimer"
-          onclick="cancelWebPowerTimer()">Cancel Timer</button>
+          data-action="cancelWebPowerTimer">Cancel Timer</button>
       </div>
     </div>
 
@@ -224,7 +220,7 @@
         </div>
       </div>
       <div class="banner-actions">
-        <button type="button" class="btn btn-danger btn-sm" onclick="cancelWebVlcEndAction()">Cancel Finish
+        <button type="button" class="btn btn-danger btn-sm" data-action="cancelWebVlcEndAction">Cancel Finish
           Timer</button>
       </div>
     </div>
@@ -245,7 +241,7 @@
       <div class="banner-actions">
         <a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener noreferrer"
           class="btn btn-primary btn-sm">Download VLC</a>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="skipVlcSetup()">Skip VLC Setup</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="skipVlcSetup">Skip VLC Setup</button>
       </div>
     </div>
 
@@ -269,7 +265,7 @@
                 <div class="card-subtitle">Auto-configures Host IP, Subnet, Port, HTTPS, Tokens &amp; Role</div>
               </div>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshQr" onclick="refreshQrCode()"
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshQr" data-action="refreshQrCode"
               title="Generate a fresh QR signature now">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -282,7 +278,7 @@
 
           <div class="qr-tab-bar" role="tablist" aria-label="Pairing role">
             <button type="button" class="qr-tab active" id="tabAdmin" role="tab" aria-selected="true"
-              aria-controls="qrPanel" onclick="setQrRole('admin')">
+              aria-controls="qrPanel" data-action="setQrRole" data-role="admin">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -290,7 +286,7 @@
               Admin (Full Access)
             </button>
             <button type="button" class="qr-tab" id="tabGuest" role="tab" aria-selected="false" aria-controls="qrPanel"
-              onclick="setQrRole('guest')">
+              data-action="setQrRole" data-role="guest">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -318,7 +314,7 @@
           <div class="pairing-manual-box" id="manualPairingBox">
             <div class="pairing-manual-header">
               <span class="pairing-manual-title">Manual Pairing Details</span>
-              <button type="button" class="btn-ghost-xs" onclick="jumpToSection('securityCard')">Manage PIN &amp; Tokens
+              <button type="button" class="btn-ghost-xs" data-jump-target="securityCard">Manage PIN &amp; Tokens
                 &rarr;</button>
             </div>
             <div class="pairing-manual-grid">
@@ -327,7 +323,7 @@
                   <span class="pairing-manual-label">Host IP</span>
                   <code id="manualHostVal">-</code>
                 </div>
-                <button type="button" class="btn-ghost-xs" onclick="copyManualPairingField('host')"
+                <button type="button" class="btn-ghost-xs" data-action="copyManualPairingField" data-field="host"
                   aria-label="Copy Host IP">Copy</button>
               </div>
               <div class="pairing-manual-item">
@@ -335,7 +331,7 @@
                   <span class="pairing-manual-label">Port</span>
                   <code id="manualPortVal">-</code>
                 </div>
-                <button type="button" class="btn-ghost-xs" onclick="copyManualPairingField('port')"
+                <button type="button" class="btn-ghost-xs" data-action="copyManualPairingField" data-field="port"
                   aria-label="Copy Server Port">Copy</button>
               </div>
               <div class="pairing-manual-item">
@@ -345,9 +341,9 @@
                 </div>
                 <div class="flex-row-gap-xs">
                   <button type="button" class="btn-ghost-xs" id="btnRevealManualPin"
-                    onclick="togglePinVisibility()">Show</button>
-                  <button type="button" class="btn-ghost-xs" onclick="copyFieldValue('pinInput', 'Admin PIN')"
-                    aria-label="Copy Admin PIN">Copy</button>
+                    data-action="togglePinVisibility">Show</button>
+                  <button type="button" class="btn-ghost-xs" data-action="copyFieldValue" data-input-id="pinInput"
+                    data-label="Admin PIN" aria-label="Copy Admin PIN">Copy</button>
                 </div>
               </div>
             </div>
@@ -376,14 +372,14 @@
               </div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnRunNetworkCheck"
-              onclick="runNetworkReachabilityCheck(true)">Test Firewall &amp; Reachability</button>
+              data-action="runNetworkReachabilityCheck">Test Firewall &amp; Reachability</button>
           </div>
 
           <div class="form-group">
             <label for="adapterSelect">Active Host Interface / IP</label>
             <div class="input-with-button">
               <select id="adapterSelect"></select>
-              <button type="button" class="btn btn-primary" onclick="applyAdapter()">Apply</button>
+              <button type="button" class="btn btn-primary" data-action="applyAdapter">Apply</button>
             </div>
           </div>
 
@@ -412,7 +408,7 @@
               </div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnCheckUpdates"
-              onclick="checkForUpdatesNow()">Check for Updates</button>
+              data-action="checkForUpdatesNow">Check for Updates</button>
           </div>
 
           <div class="update-meta-row">
@@ -428,7 +424,7 @@
               <strong id="updateAvailableTitle" class="update-callout-title">Update Available</strong>
               <div class="flex-row-gap-sm flex-wrap">
                 <button type="button" id="btnInstallUpdate" class="btn btn-primary btn-sm is-hidden"
-                  onclick="installUpdateNow()">1-Click Install</button>
+                  data-action="installUpdateNow">1-Click Install</button>
                 <a id="updateDownloadLink" href="#" target="_blank" rel="noopener noreferrer"
                   class="btn btn-secondary btn-sm">Download Update</a>
               </div>
@@ -440,14 +436,14 @@
           <div class="update-controls-grid">
             <div class="form-group form-group-flush">
               <label for="updateChannelSelect">Release Channel</label>
-              <select id="updateChannelSelect" onchange="saveUpdateConfig()">
+              <select id="updateChannelSelect" data-change="saveUpdateConfig">
                 <option value="stable">Stable (Default)</option>
                 <option value="beta">Beta</option>
               </select>
             </div>
             <div class="form-group form-group-flush">
               <label for="updatePolicySelect">Check Policy</label>
-              <select id="updatePolicySelect" onchange="saveUpdateConfig()">
+              <select id="updatePolicySelect" data-change="saveUpdateConfig">
                 <option value="notify">Notify every 24h</option>
                 <option value="manual">Manual Only</option>
               </select>
@@ -474,7 +470,7 @@
                   placeholder="32-byte raw or SPKI Ed25519 public key">
               </div>
               <div class="flex-end-row">
-                <button type="button" class="btn btn-secondary btn-sm" onclick="saveUpdateConfig()">Save Update
+                <button type="button" class="btn btn-secondary btn-sm" data-action="saveUpdateConfig">Save Update
                   Source</button>
               </div>
             </div>
@@ -482,7 +478,7 @@
         </div>
 
         <div class="card" id="logsCard">
-          <details class="logs-details" id="logsCardDetails" ontoggle="onLogsToggle(this.open)">
+          <details class="logs-details" id="logsCardDetails">
             <summary>
               <div class="card-title-row">
                 <div class="card-icon" aria-hidden="true">
@@ -511,37 +507,34 @@
                   <code id="logsDirPath" class="mono logs-dir-path">-</code>
                 </div>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnOpenLogsFolder"
-                  onclick="openLogsFolder()">Open Logs Folder</button>
+                  data-action="openLogsFolder">Open Logs Folder</button>
               </div>
               <div class="logs-toolbar">
                 <div class="logs-filters-left">
                   <select id="logsTailSelect" class="logs-tail-select" aria-label="Number of log lines"
-                    onchange="loadServerLogs()">
+                    data-change="loadServerLogs">
                     <option value="100">Last 100</option>
                     <option value="150" selected>Last 150</option>
                     <option value="300">Last 300</option>
                     <option value="500">Last 500</option>
                   </select>
                   <input type="search" id="logsSearchInput" class="logs-search-input" placeholder="Filter logs..."
-                    aria-label="Filter log lines" oninput="applyLogsFilter()">
+                    aria-label="Filter log lines" data-input="applyLogsFilter">
                   <div class="logs-level-pills" role="group" aria-label="Log severity filter">
-                    <button type="button" class="level-pill active" data-log-level="all" aria-pressed="true"
-                      onclick="setLogsSeverityFilter('all')">All</button>
-                    <button type="button" class="level-pill" data-log-level="warn" aria-pressed="false"
-                      onclick="setLogsSeverityFilter('warn')">WARN+</button>
-                    <button type="button" class="level-pill" data-log-level="error" aria-pressed="false"
-                      onclick="setLogsSeverityFilter('error')">ERROR</button>
+                    <button type="button" class="level-pill active" data-log-level="all" aria-pressed="true">All</button>
+                    <button type="button" class="level-pill" data-log-level="warn" aria-pressed="false">WARN+</button>
+                    <button type="button" class="level-pill" data-log-level="error" aria-pressed="false">ERROR</button>
                   </div>
                 </div>
                 <div class="logs-actions-right">
                   <label class="logs-auto-toggle" for="logsAutoRefreshToggle">
-                    <input type="checkbox" id="logsAutoRefreshToggle" onchange="toggleLogsAutoRefresh(this.checked)">
+                    <input type="checkbox" id="logsAutoRefreshToggle" data-change="toggleLogsAutoRefresh">
                     <span>Auto-tail (3s)</span>
                   </label>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="loadServerLogs()">Refresh</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="copyServerLogs()">Copy Logs</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="loadServerLogs">Refresh</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="copyServerLogs">Copy Logs</button>
                   <button type="button" class="btn btn-secondary btn-sm"
-                    onclick="downloadServerLogs()">Download</button>
+                    data-action="downloadServerLogs">Download</button>
                 </div>
               </div>
               <div class="logs-status-line" id="logsMatchCount" role="status" aria-live="polite">Open this panel to load
@@ -576,12 +569,12 @@
               <span class="label-hint">Used for PIN pairing</span>
             </label>
             <div class="input-with-button">
-              <input type="password" id="pinInput" class="mono" value="__INITIAL_PIN__" readonly>
+              <input type="password" id="pinInput" class="mono" value="" readonly>
               <button type="button" class="btn btn-secondary btn-sm" id="btnRevealPin"
-                onclick="togglePinVisibility()">Reveal</button>
+                data-action="togglePinVisibility">Reveal</button>
               <button type="button" class="btn btn-secondary btn-sm"
-                onclick="copyFieldValue('pinInput', 'Admin PIN')">Copy</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="randomizePin()">Randomize</button>
+                data-action="copyFieldValue" data-input-id="pinInput" data-label="Admin PIN">Copy</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="randomizePin">Randomize</button>
             </div>
           </div>
 
@@ -591,12 +584,12 @@
               <span class="label-hint">48-char hex secret</span>
             </label>
             <div class="input-with-button">
-              <input type="password" id="tokenInput" class="mono" value="__INITIAL_TOKEN__" readonly>
+              <input type="password" id="tokenInput" class="mono" value="" readonly>
               <button type="button" class="btn btn-secondary btn-sm" id="btnRevealToken"
-                onclick="toggleTokenVisibility()">Reveal</button>
+                data-action="toggleTokenVisibility">Reveal</button>
               <button type="button" class="btn btn-secondary btn-sm"
-                onclick="copyFieldValue('tokenInput', 'Master Token')">Copy</button>
-              <button type="button" class="btn btn-primary btn-sm" onclick="rotateToken()">Rotate Token</button>
+                data-action="copyFieldValue" data-input-id="tokenInput" data-label="Master Token">Copy</button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="rotateToken">Rotate Token</button>
             </div>
           </div>
 
@@ -606,7 +599,7 @@
               <div class="autostart-sub" id="autostartSubtitle">Checking startup registration...</div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnToggleAutostart"
-              onclick="toggleWebAutostart()">Checking...</button>
+              data-action="toggleWebAutostart">Checking...</button>
           </div>
 
           <div class="autostart-row policy-row">
@@ -616,7 +609,7 @@
                 &amp; VLC</div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnToggleGuestPolicy"
-              onclick="toggleGuestVlcOnly()">Off</button>
+              data-action="toggleGuestVlcOnly">Off</button>
           </div>
 
           <div class="autostart-row policy-row">
@@ -625,7 +618,7 @@
               <div class="autostart-sub">Automatically revoke unused guest devices after inactivity</div>
             </div>
             <select id="guestExpireSelect" class="policy-select" aria-label="Auto-expire idle guests"
-              onchange="updateGuestAutoExpirePolicy(this.value)">
+              data-change="updateGuestAutoExpirePolicy">
               <option value="0">Never</option>
               <option value="7">After 7 days</option>
               <option value="30">After 30 days</option>
@@ -640,11 +633,11 @@
               </div>
               <div class="backup-actions">
                 <button type="button" class="btn btn-secondary btn-sm" id="btnExportConfig"
-                  onclick="exportServerConfig()">Export JSON</button>
+                  data-action="exportServerConfig">Export JSON</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnImportConfig"
-                  onclick="triggerImportServerConfig()">Import JSON</button>
+                  data-action="triggerImportServerConfig">Import JSON</button>
                 <input type="file" id="configImportFileInput" accept=".json,application/json" class="is-hidden"
-                  onchange="handleConfigImportFileChange(event)">
+                  data-change="handleConfigImportFileChange">
               </div>
             </div>
             <label class="backup-secret-toggle" for="chkExportSecrets">
@@ -685,7 +678,7 @@
                   Generates a secure password and configures VLC Lua HTTP automatically.
                 </div>
               </div>
-              <button type="button" class="btn btn-primary btn-sm" onclick="autoconfigVlc()"
+              <button type="button" class="btn btn-primary btn-sm" data-action="autoconfigVlc"
                 id="btnAutoconfigVlc">Auto-Configure VLC</button>
             </div>
             <div id="vlcAutoconfigAlert" class="vlc-autoconfig-alert is-hidden" role="status" aria-live="polite"></div>
@@ -695,9 +688,9 @@
             <div id="vlcInstanceWarningText"></div>
             <div class="vlc-instance-actions">
               <button type="button" class="btn btn-secondary btn-sm is-hidden" id="btnFocusHttpVlc"
-                onclick="focusHttpVlc()">Focus HTTP VLC</button>
+                data-action="focusHttpVlc">Focus HTTP VLC</button>
               <button type="button" class="btn btn-danger btn-sm is-hidden" id="btnCloseExtraVlc"
-                onclick="closeExtraVlcWindows()">Close Extra Windows</button>
+                data-action="closeExtraVlcWindows">Close Extra Windows</button>
             </div>
           </div>
 
@@ -711,14 +704,14 @@
               <div class="input-with-button">
                 <input type="password" id="vlcPasswordInput" placeholder="Password from VLC / Auto-config">
                 <button type="button" class="btn btn-secondary btn-sm" id="btnRevealVlc"
-                  onclick="toggleVlcPasswordVisibility()">Reveal</button>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="copyVlcPassword()">Copy</button>
+                  data-action="toggleVlcPasswordVisibility">Reveal</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-action="copyVlcPassword">Copy</button>
               </div>
             </div>
           </div>
 
           <div class="flex-end-row vlc-save-row">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="saveVlcConfig()">Save Custom
+            <button type="button" class="btn btn-secondary btn-sm" data-action="saveVlcConfig">Save Custom
               Settings</button>
           </div>
 
@@ -731,13 +724,13 @@
                 </div>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="btnPickMediaFolder"
-                onclick="pickAndAddMediaFolder()">Select Folder...</button>
+                data-action="pickAndAddMediaFolder">Select Folder...</button>
             </div>
             <div class="input-group media-folder-input-row" id="vlcMediaFolderFallback">
               <input type="text" id="vlcMediaFolderInput"
                 placeholder="Or paste folder path, e.g. D:\Movies or /home/user/Videos" autocomplete="off">
               <button type="button" class="btn btn-secondary btn-sm" id="btnAddMediaFolder"
-                onclick="addMediaFolder()">Add Folder</button>
+                data-action="addMediaFolder">Add Folder</button>
             </div>
             <div id="vlcMediaFoldersList" class="media-folders-list"></div>
           </div>
@@ -777,7 +770,7 @@
               </div>
             </div>
             <button type="button" class="btn btn-danger btn-sm is-hidden" id="btnRevokeAllGuests"
-              onclick="revokeAllGuests()">Revoke All Guests</button>
+              data-action="revokeAllGuests">Revoke All Guests</button>
           </div>
 
           <div class="table-wrap">
@@ -821,7 +814,7 @@
           </div>
         </div>
         <button type="button" class="btn btn-secondary btn-sm modal-close-btn" id="helpModalCloseBtn"
-          onclick="closeHelpModal()" aria-label="Close Setup Guide and FAQ">
+          data-action="closeHelpModal" aria-label="Close Setup Guide and FAQ">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" />
@@ -833,9 +826,9 @@
       <div class="modal-tabs-wrap">
         <div class="qr-tab-bar modal-tab-bar" role="tablist" aria-label="Help sections">
           <button type="button" class="qr-tab active" id="tabHelpGuide" role="tab" aria-selected="true"
-            aria-controls="helpGuidePanel" onclick="setHelpModalTab('guide')">Setup Guide</button>
+            aria-controls="helpGuidePanel" data-action="setHelpModalTab" data-tab="guide">Setup Guide</button>
           <button type="button" class="qr-tab" id="tabHelpFaq" role="tab" aria-selected="false"
-            aria-controls="helpFaqPanel" onclick="setHelpModalTab('faq')">FAQ &amp; Troubleshooting</button>
+            aria-controls="helpFaqPanel" data-action="setHelpModalTab" data-tab="faq">FAQ &amp; Troubleshooting</button>
         </div>
       </div>
 
@@ -847,7 +840,7 @@
               <span id="helpLiveSummary">Run a reachability check to verify your LAN adapter, port, and firewall.</span>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btnHelpTestReachability"
-              onclick="runReachabilityFromHelpModal()">Test Reachability</button>
+              data-action="runReachabilityFromHelpModal">Test Reachability</button>
           </div>
 
           <ol class="guide-steps">
@@ -863,8 +856,8 @@
                   Windows, use a <strong>Private</strong> network profile or allow inbound TCP port <code
                     id="helpGuidePort">5000</code> and UDP port <code id="helpGuideUdpPort">5001</code>.</p>
                 <div class="guide-step-actions">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('adapterCard')">Open
-                    Network Card</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="jumpFromHelpModal"
+                    data-target="adapterCard">Open Network Card</button>
                 </div>
               </div>
             </li>
@@ -879,8 +872,8 @@
                   HTTP bridge is enabled. Add the folders you want to browse from your phone under <strong>Allowed Media
                     Folders</strong>.</p>
                 <div class="guide-step-actions">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('vlcCard')">Open VLC
-                    Setup</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="jumpFromHelpModal"
+                    data-target="vlcCard">Open VLC Setup</button>
                 </div>
               </div>
             </li>
@@ -895,8 +888,8 @@
                   Assistant on your phone and tap <strong>Scan QR</strong>. You can also connect manually using the Host
                   IP, Port, and 4-digit Admin PIN.</p>
                 <div class="guide-step-actions">
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="jumpFromHelpModal('pairingCard')">Open
-                    Pairing QR</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="jumpFromHelpModal"
+                    data-target="pairingCard">Open Pairing QR</button>
                 </div>
               </div>
             </li>
@@ -912,8 +905,8 @@
                   automatically. You can export your settings and folders anytime with <strong>Config Backup &amp;
                     Restore</strong>.</p>
                 <div class="guide-step-actions">
-                  <button type="button" class="btn btn-secondary btn-sm"
-                    onclick="jumpFromHelpModal('securityCard')">Open Security</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="jumpFromHelpModal"
+                    data-target="securityCard">Open Security</button>
                 </div>
               </div>
             </li>
@@ -924,7 +917,7 @@
           <div class="faq-search-row">
             <input type="search" id="faqSearchInput"
               placeholder="Search FAQ (e.g. firewall, VLC, folders, QR, HTTPS)..." aria-label="Search FAQ"
-              oninput="filterFaqItems(this.value)">
+              data-input="filterFaqItems">
           </div>
           <div id="faqEmptyState" class="faq-empty is-hidden">No FAQ entries match your search.</div>
           <div class="faq-list" id="faqList">
@@ -947,8 +940,8 @@
                 <div class="fw-cmd-box" id="faqFirewallCmdBox">
                   <div class="fw-cmd-head">
                     <span>Windows PowerShell (Run as Administrator):</span>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="copyFirewallRuleCommand()">Copy
-                      Command</button>
+                    <button type="button" class="btn btn-secondary btn-sm"
+                      data-action="copyFirewallRuleCommand">Copy Command</button>
                   </div>
                   <code class="fw-cmd-code mono" id="faqFirewallCmdCode">New-NetFirewallRule -DisplayName "Lazy Assistant Companion" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow; New-NetFirewallRule -DisplayName "Lazy Assistant Discovery" -Direction Inbound -Protocol UDP -LocalPort 5001 -Action Allow</code>
                 </div>
@@ -1032,10 +1025,12 @@
 
   <script src="/static/qrcode.min.js"></script>
   <script src="/static/dashboard_render.js"></script>
+  <script src="/static/dashboard_qr.js"></script>
   <script src="/static/dashboard_modal_api.js"></script>
   <script src="/static/dashboard_clients.js"></script>
   <script src="/static/dashboard_vlc.js"></script>
   <script src="/static/dashboard_diagnostics.js"></script>
+  <script src="/static/dashboard_help.js"></script>
   <script src="/static/dashboard.js"></script>
 </body>
 

@@ -4,6 +4,8 @@ import platform
 import shlex
 import subprocess
 import sys
+import threading
+import time
 from xml.sax.saxutils import escape as xml_escape
 
 from server.config import BASE_DIR, OS_NAME, logger, notify_web_subscribers
@@ -14,6 +16,16 @@ AUTOSTART_REG_VALUE = "LazyAssistantCompanion"
 MAC_PLIST_LABEL = "com.lazyassistant.server"
 LINUX_DESKTOP_FILENAME = "lazy-assistant.desktop"
 _STARTUP_APPROVED_ENABLED_BYTES = b"\x02" + b"\x00" * 11
+_AUTOSTART_CACHE_TTL_SECONDS = 10.0
+_autostart_cache_lock = threading.Lock()
+_autostart_status_cache = {"expires_at": 0.0, "status": None}
+
+
+def invalidate_autostart_cache():
+    """Clear the cached Launch-at-Login status so the next query re-reads OS state."""
+    with _autostart_cache_lock:
+        _autostart_status_cache["expires_at"] = 0.0
+        _autostart_status_cache["status"] = None
 
 
 def _normalize_os(os_name=None):
@@ -95,7 +107,8 @@ def _is_windows_startup_approved(reg):
             reg.CloseKey(key)
     except FileNotFoundError:
         return True
-    except Exception:
+    except Exception as exc:
+        logger.debug("[Autostart] Could not read StartupApproved registry entry: %s", exc)
         return True
 
 
@@ -118,8 +131,8 @@ def _set_windows_startup_approved(reg, enabled):
                     pass
         finally:
             reg.CloseKey(key)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[Autostart] Could not update StartupApproved registry entry: %s", exc)
 
 
 def _inspect_windows_autostart(winreg_module=None, executable=None, frozen=None, entry_script=None):
@@ -168,8 +181,8 @@ def _inspect_windows_autostart(winreg_module=None, executable=None, frozen=None,
             details["diagnostic"] = (
                 f"Startup currently points to a different build ({target_path}). Toggle off and on to update."
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[Autostart] Failed inspecting Windows Run registry entry: %s", exc)
     return details
 
 
@@ -243,6 +256,19 @@ def _build_linux_desktop(cmd_str, working_dir):
 
 
 def get_autostart_status(os_name=None, winreg_module=None, home_dir=None, xdg_config_home=None):
+    use_cache = (
+        os_name is None
+        and winreg_module is None
+        and home_dir is None
+        and xdg_config_home is None
+    )
+    if use_cache:
+        now = time.monotonic()
+        with _autostart_cache_lock:
+            cached = _autostart_status_cache["status"]
+            if cached is not None and now < _autostart_status_cache["expires_at"]:
+                return dict(cached)
+
     plat = _normalize_os(os_name)
     supported = is_autostart_supported(plat)
     diagnostic = ""
@@ -263,7 +289,7 @@ def get_autostart_status(os_name=None, winreg_module=None, home_dir=None, xdg_co
             if supported
             else False
         )
-    return {
+    status = {
         "enabled": bool(enabled),
         "supported": bool(supported),
         "platform": plat or platform.system().lower(),
@@ -272,6 +298,11 @@ def get_autostart_status(os_name=None, winreg_module=None, home_dir=None, xdg_co
         "registered_command": registered_command,
         "diagnostic": diagnostic,
     }
+    if use_cache:
+        with _autostart_cache_lock:
+            _autostart_status_cache["status"] = dict(status)
+            _autostart_status_cache["expires_at"] = time.monotonic() + _AUTOSTART_CACHE_TTL_SECONDS
+    return status
 
 
 def set_autostart_enabled(
@@ -332,6 +363,7 @@ def set_autostart_enabled(
             if os.path.isfile(target_path):
                 os.unlink(target_path)
 
+    invalidate_autostart_cache()
     status = get_autostart_status(
         os_name=plat,
         winreg_module=winreg_module,

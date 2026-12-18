@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from server.config import runtime_state
+from server.config import logger, runtime_state
 from server.vlc_desktop import (
     attach_vlc_instance_metadata,
     check_vlc_installed,
@@ -80,6 +80,8 @@ class VlcEventBroker:
                 "last_snapshot": None,
                 "running": True,
                 "wake_event": threading.Event(),
+                "http_reachable": None,
+                "http_probe_ts": 0.0,
             }
             self._channels[key] = ch
             t = threading.Thread(target=self._poll_loop, args=(key, ch), daemon=True)
@@ -136,6 +138,18 @@ class VlcEventBroker:
                 port == target_port and bool(ch.get("running"))
                 for (port, _), ch in self._channels.items()
             )
+
+    def get_cached_http_status(self, vlc_port, max_age=2.5):
+        target_port = int(vlc_port)
+        now = time.time()
+        with self._lock:
+            for (port, _), ch in self._channels.items():
+                if port == target_port and bool(ch.get("running")):
+                    reachable = ch.get("http_reachable")
+                    ts = float(ch.get("http_probe_ts") or 0.0)
+                    if reachable is not None and (now - ts) <= max_age:
+                        return bool(reachable)
+        return None
 
     def notify_command(self, vlc_port, vlc_pass=""):
         target_port = int(vlc_port)
@@ -197,6 +211,7 @@ class VlcEventBroker:
         cached_next_ep_valid = False
         cached_next_ep_ts = 0.0
         cached_next_ep_finished = False
+        offline_streak = 0
         conn = None
 
         try:
@@ -215,6 +230,10 @@ class VlcEventBroker:
                 fetch_fn = _vlc_facade("_fetch_vlc_http", _fetch_vlc_http)
 
                 if code == 200 and isinstance(data, dict):
+                    with self._lock:
+                        ch["http_reachable"] = True
+                        ch["http_probe_ts"] = now
+                    offline_streak = 0
                     data = _vlc_facade("ensure_vlc_normal_rate", ensure_vlc_normal_rate)(
                         vlc_port,
                         vlc_pass,
@@ -376,6 +395,9 @@ class VlcEventBroker:
                         last_push_time = now
                         self._broadcast(ch, json.dumps(data, separators=(",", ":")))
                 else:
+                    with self._lock:
+                        ch["http_reachable"] = False
+                        ch["http_probe_ts"] = now
                     inst_info = _vlc_facade("get_vlc_instance_info", get_vlc_instance_info)(
                         vlc_port=vlc_port, http_reachable=False
                     )
@@ -424,15 +446,18 @@ class VlcEventBroker:
                         if curr_instance_warning:
                             err_dict["vlc_instance_warning"] = curr_instance_warning
                         self._broadcast(ch, json.dumps(err_dict, separators=(",", ":")))
+                    offline_streak += 1
 
-                ch["wake_event"].wait(timeout=0.5)
+                wait_timeout = 0.5 if offline_streak == 0 else min(2.0, 0.5 * (2 ** min(offline_streak, 2)))
+                if ch["wake_event"].wait(timeout=wait_timeout):
+                    offline_streak = 0
                 ch["wake_event"].clear()
         finally:
             if conn is not None:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("[VLC Broker] Failed closing polling connection cleanly: %s", exc)
 
 
 vlc_event_broker = VlcEventBroker()

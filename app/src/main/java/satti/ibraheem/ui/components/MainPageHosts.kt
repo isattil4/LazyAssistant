@@ -161,6 +161,117 @@ private fun LazyAssUiState.toSettingsDialogSlice(): LazyAssUiState = LazyAssUiSt
     logLevel = logLevel
 )
 
+private fun LazyAssUiState.sameProfilesSlice(other: LazyAssUiState): Boolean =
+    profiles == other.profiles &&
+        selectedProfile == other.selectedProfile &&
+        deviceRole == other.deviceRole &&
+        isSimulatedMode == other.isSimulatedMode
+
+private fun LazyAssUiState.sameDashboardSlice(other: LazyAssUiState): Boolean =
+    profiles == other.profiles &&
+        selectedProfile == other.selectedProfile &&
+        isCompanionOnline == other.isCompanionOnline &&
+        companionLatencyMs == other.companionLatencyMs &&
+        companionUpdateAvailable == other.companionUpdateAvailable &&
+        appUpdateAvailable == other.appUpdateAvailable &&
+        dismissedAppUpdateCode == other.dismissedAppUpdateCode &&
+        dismissedCompanionUpdateVersion == other.dismissedCompanionUpdateVersion &&
+        isVlcOnline == other.isVlcOnline &&
+        vlcLatencyMs == other.vlcLatencyMs &&
+        isCheckingConnection == other.isCheckingConnection &&
+        isManualRefreshing == other.isManualRefreshing &&
+        isSearchingMovedPc == other.isSearchingMovedPc &&
+        modeMismatchWarning == other.modeMismatchWarning &&
+        systemAudio == other.systemAudio &&
+        displayBrightness == other.displayBrightness &&
+        displayBrightnessState == other.displayBrightnessState &&
+        vlcStatus == other.vlcStatus &&
+        isSimulatedMode == other.isSimulatedMode &&
+        scheduledShutdownSecondsRemaining == other.scheduledShutdownSecondsRemaining &&
+        scheduledPowerAction == other.scheduledPowerAction &&
+        vlcSeekSeconds == other.vlcSeekSeconds &&
+        controlOrder == other.controlOrder &&
+        deviceRole == other.deviceRole &&
+        guestVlcOnly == other.guestVlcOnly
+
+private fun LazyAssUiState.sameVlcSlice(other: LazyAssUiState): Boolean =
+    selectedProfile == other.selectedProfile &&
+        isCompanionOnline == other.isCompanionOnline &&
+        isVlcOnline == other.isVlcOnline &&
+        vlcLatencyMs == other.vlcLatencyMs &&
+        isCheckingConnection == other.isCheckingConnection &&
+        isManualRefreshing == other.isManualRefreshing &&
+        isSearchingMovedPc == other.isSearchingMovedPc &&
+        reconnectionState == other.reconnectionState &&
+        vlcStatus == other.vlcStatus &&
+        vlcPlaylist == other.vlcPlaylist &&
+        isLoadingPlaylist == other.isLoadingPlaylist &&
+        vlcMediaBrowse == other.vlcMediaBrowse &&
+        isBrowsingVlcMedia == other.isBrowsingVlcMedia &&
+        isLaunchingVlc == other.isLaunchingVlc &&
+        isSimulatedMode == other.isSimulatedMode &&
+        scheduledShutdownSecondsRemaining == other.scheduledShutdownSecondsRemaining &&
+        scheduledPowerAction == other.scheduledPowerAction &&
+        vlcSeekSeconds == other.vlcSeekSeconds &&
+        deviceId == other.deviceId &&
+        deviceName == other.deviceName &&
+        deviceRole == other.deviceRole
+
+private fun LazyAssUiState.sameConnectionDialogSlice(other: LazyAssUiState): Boolean =
+    selectedProfile == other.selectedProfile &&
+        isCompanionOnline == other.isCompanionOnline &&
+        companionLatencyMs == other.companionLatencyMs &&
+        companionServerVersion == other.companionServerVersion &&
+        companionUpdateAvailable == other.companionUpdateAvailable &&
+        isVlcOnline == other.isVlcOnline &&
+        vlcLatencyMs == other.vlcLatencyMs &&
+        isCheckingConnection == other.isCheckingConnection &&
+        isSearchingMovedPc == other.isSearchingMovedPc &&
+        lastCheckedTimestamp == other.lastCheckedTimestamp &&
+        modeMismatchWarning == other.modeMismatchWarning &&
+        isSimulatedMode == other.isSimulatedMode &&
+        autoHeartbeatEnabled == other.autoHeartbeatEnabled &&
+        heartbeatIntervalSeconds == other.heartbeatIntervalSeconds
+
+private fun LazyAssUiState.sameSettingsDialogSlice(other: LazyAssUiState): Boolean =
+    selectedProfile == other.selectedProfile &&
+        isCompanionOnline == other.isCompanionOnline &&
+        companionServerVersion == other.companionServerVersion &&
+        companionApiVersion == other.companionApiVersion &&
+        companionUpdateAvailable == other.companionUpdateAvailable &&
+        isCheckingCompanionUpdate == other.isCheckingCompanionUpdate &&
+        lastCompanionUpdateCheckStatus == other.lastCompanionUpdateCheckStatus &&
+        appUpdateAvailable == other.appUpdateAvailable &&
+        isCheckingAppUpdate == other.isCheckingAppUpdate &&
+        lastAppUpdateCheckStatus == other.lastAppUpdateCheckStatus &&
+        lastAppUpdateCheckMs == other.lastAppUpdateCheckMs &&
+        isVlcOnline == other.isVlcOnline &&
+        isSimulatedMode == other.isSimulatedMode &&
+        hapticEnabled == other.hapticEnabled &&
+        hapticIntensity == other.hapticIntensity &&
+        hapticOnButtons == other.hapticOnButtons &&
+        hapticOnSliders == other.hapticOnSliders &&
+        hapticOnPowerActions == other.hapticOnPowerActions &&
+        autoHeartbeatEnabled == other.autoHeartbeatEnabled &&
+        heartbeatIntervalSeconds == other.heartbeatIntervalSeconds &&
+        vlcSeekSeconds == other.vlcSeekSeconds &&
+        themeMode == other.themeMode &&
+        isAmoledDark == other.isAmoledDark &&
+        isDynamicColor == other.isDynamicColor &&
+        isPortraitLocked == other.isPortraitLocked &&
+        quickTilesRequireUnlock == other.quickTilesRequireUnlock &&
+        quickTilesShutdownDelaySeconds == other.quickTilesShutdownDelaySeconds &&
+        quickTilesRestartDelaySeconds == other.quickTilesRestartDelaySeconds &&
+        deviceId == other.deviceId &&
+        deviceName == other.deviceName &&
+        deviceRole == other.deviceRole &&
+        connectedClients == other.connectedClients &&
+        stateVersion == other.stateVersion &&
+        isSseConnected == other.isSseConnected &&
+        volumeKeysControlRemote == other.volumeKeysControlRemote &&
+        isDebugMode == other.isDebugMode &&
+        logLevel == other.logLevel
+
 @Composable
 internal fun TopBarHost(
     viewModel: LazyAssViewModel,
@@ -196,8 +307,8 @@ internal fun DashboardPageHost(
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
+            .distinctUntilChanged { old, new -> old.sameDashboardSlice(new) }
             .map { it.toDashboardScreenSlice() }
-            .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toDashboardScreenSlice())
 
     DashboardScreen(
@@ -216,8 +327,8 @@ internal fun VlcPageHost(
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
+            .distinctUntilChanged { old, new -> old.sameVlcSlice(new) }
             .map { it.toVlcScreenSlice() }
-            .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toVlcScreenSlice())
 
     VlcScreen(
@@ -235,8 +346,8 @@ internal fun ProfilesPageHost(
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
+            .distinctUntilChanged { old, new -> old.sameProfilesSlice(new) }
             .map { it.toProfilesScreenSlice() }
-            .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toProfilesScreenSlice())
 
     ProfilesScreen(
@@ -261,8 +372,8 @@ internal fun DialogOverlayHost(
     if (showConnectionDialog) {
         val state by remember(viewModel) {
             viewModel.uiState
+                .distinctUntilChanged { old, new -> old.sameConnectionDialogSlice(new) }
                 .map { it.toConnectionDialogSlice() }
-                .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toConnectionDialogSlice())
 
         ConnectionStatusDialog(
@@ -289,8 +400,8 @@ internal fun DialogOverlayHost(
     ) {
         val state by remember(viewModel) {
             viewModel.uiState
+                .distinctUntilChanged { old, new -> old.sameSettingsDialogSlice(new) }
                 .map { it.toSettingsDialogSlice() }
-                .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toSettingsDialogSlice())
 
         SettingsDialog(

@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import androidx.compose.runtime.Immutable
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.ConnectedClient
@@ -16,6 +17,7 @@ import satti.ibraheem.network.AppUpdateInfo
 import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.util.HapticIntensity
 
+@Immutable
 data class UiNotification(
     val id: Long = System.currentTimeMillis(),
     val message: String,
@@ -29,6 +31,7 @@ enum class OverallConnectionStatus {
     SIMULATED     // In interactive simulation demo mode
 }
 
+@Immutable
 data class LazyAssUiState(
     val profiles: List<PcProfile> = emptyList(),
     val selectedProfile: PcProfile? = null,

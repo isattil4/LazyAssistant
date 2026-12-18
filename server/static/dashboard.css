@@ -505,7 +505,6 @@ th {
 td { padding: 12px 12px; border-bottom: 1px solid var(--border); color: var(--text-main); vertical-align: middle; }
 tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: var(--surface-row-hover); }
-.device-submeta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
 @media (min-width: 641px) {
   .devices-table th:last-child,
   .devices-table td[data-label="Action"] {

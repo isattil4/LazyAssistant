@@ -9,7 +9,9 @@ STATIC_ASSET_MIME_TYPES = {
     "dashboard.js": "application/javascript; charset=utf-8",
     "dashboard_clients.js": "application/javascript; charset=utf-8",
     "dashboard_diagnostics.js": "application/javascript; charset=utf-8",
+    "dashboard_help.js": "application/javascript; charset=utf-8",
     "dashboard_modal_api.js": "application/javascript; charset=utf-8",
+    "dashboard_qr.js": "application/javascript; charset=utf-8",
     "dashboard_render.js": "application/javascript; charset=utf-8",
     "dashboard_vlc.js": "application/javascript; charset=utf-8",
     "qrcode.min.js": "application/javascript; charset=utf-8",
@@ -112,11 +114,6 @@ def _read_template(name, fallback=""):
 DASHBOARD_HTML_TEMPLATE = _read_template("dashboard.html", "")
 
 
-def render_dashboard_html(csrf_token, initial_pin="", initial_token=""):
+def render_dashboard_html(csrf_token):
     template = _read_template("dashboard.html", DASHBOARD_HTML_TEMPLATE)
-    return (
-        template
-        .replace("__CSRF_TOKEN__", html.escape(csrf_token or "", quote=True))
-        .replace("__INITIAL_PIN__", html.escape(initial_pin or "", quote=True))
-        .replace("__INITIAL_TOKEN__", html.escape(initial_token or "", quote=True))
-    )
+    return template.replace("__CSRF_TOKEN__", html.escape(csrf_token or "", quote=True))

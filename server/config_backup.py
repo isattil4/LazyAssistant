@@ -27,11 +27,10 @@ _PIN_RE = re.compile(r"^\d{4}$")
 def export_server_config(include_secrets=False):
     """Build a portable JSON-serializable server configuration backup."""
     st = load_settings()
-    with runtime_state._lock:
-        master_token = runtime_state.auth_token
-        vlc_port = runtime_state.vlc_port
-        vlc_password = runtime_state.vlc_password
-        admin_pin = runtime_state.admin_pin
+    rt = runtime_state.get_server_runtime_snapshot()
+    vlc_port, vlc_password = runtime_state.get_vlc_config()
+    master_token = rt["auth_token"]
+    admin_pin = rt["admin_pin"]
 
     payload = {
         "schema": CONFIG_BACKUP_SCHEMA,

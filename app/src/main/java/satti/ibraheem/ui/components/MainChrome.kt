@@ -379,11 +379,36 @@ private fun NavTabIconWithBadge(
 }
 
 @Composable
+private fun NavTabLabel(
+    tab: LazyAssNavTab,
+    isSelected: Boolean,
+    isLargeFontScale: Boolean
+) {
+    Text(
+        text = stringResource(tab.titleRes),
+        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+        fontSize = 11.sp,
+        maxLines = if (isLargeFontScale) 2 else 1,
+        softWrap = isLargeFontScale,
+        textAlign = TextAlign.Center,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
 fun LazyAssNavRail(
     currentTab: LazyAssNavTab,
     showDevicesBadge: Boolean,
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
+    val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
+    val itemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = PulseCyan,
+        selectedTextColor = PulseCyan,
+        indicatorColor = PulseCyan.copy(alpha = 0.16f),
+        unselectedIconColor = TextSecondaryDark,
+        unselectedTextColor = TextMutedDark
+    )
     Row(modifier = Modifier.fillMaxHeight()) {
         NavigationRail(
             containerColor = PulseCardBg,
@@ -393,7 +418,6 @@ fun LazyAssNavRail(
                 .fillMaxHeight()
                 .testTag("lazyass_navigation_rail")
         ) {
-            val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
             Spacer(modifier = Modifier.weight(1f))
             LazyAssNavTab.entries.forEach { tab ->
                 val isSelected = currentTab == tab
@@ -408,23 +432,13 @@ fun LazyAssNavRail(
                         )
                     },
                     label = {
-                        Text(
-                            text = stringResource(tab.titleRes),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.sp,
-                            maxLines = if (isLargeFontScale) 2 else 1,
-                            softWrap = isLargeFontScale,
-                            textAlign = TextAlign.Center,
-                            overflow = TextOverflow.Ellipsis
+                        NavTabLabel(
+                            tab = tab,
+                            isSelected = isSelected,
+                            isLargeFontScale = isLargeFontScale
                         )
                     },
-                    colors = NavigationRailItemDefaults.colors(
-                        selectedIconColor = PulseCyan,
-                        selectedTextColor = PulseCyan,
-                        indicatorColor = PulseCyan.copy(alpha = 0.16f),
-                        unselectedIconColor = TextSecondaryDark,
-                        unselectedTextColor = TextMutedDark
-                    ),
+                    colors = itemColors,
                     modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
                 )
             }
@@ -441,6 +455,13 @@ fun LazyAssBottomNav(
     onSelectTab: (LazyAssNavTab) -> Unit
 ) {
     val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = PulseCyan,
+        selectedTextColor = PulseCyan,
+        indicatorColor = PulseCyan.copy(alpha = 0.16f),
+        unselectedIconColor = TextSecondaryDark,
+        unselectedTextColor = TextMutedDark
+    )
     Column {
         HorizontalDivider(color = PulseBorder, thickness = 1.dp)
         NavigationBar(
@@ -451,7 +472,6 @@ fun LazyAssBottomNav(
         ) {
             LazyAssNavTab.entries.forEach { tab ->
                 val isSelected = currentTab == tab
-
                 NavigationBarItem(
                     selected = isSelected,
                     onClick = { onSelectTab(tab) },
@@ -463,23 +483,13 @@ fun LazyAssBottomNav(
                         )
                     },
                     label = {
-                        Text(
-                            text = stringResource(tab.titleRes),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.sp,
-                            maxLines = if (isLargeFontScale) 2 else 1,
-                            softWrap = isLargeFontScale,
-                            textAlign = TextAlign.Center,
-                            overflow = TextOverflow.Ellipsis
+                        NavTabLabel(
+                            tab = tab,
+                            isSelected = isSelected,
+                            isLargeFontScale = isLargeFontScale
                         )
                     },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = PulseCyan,
-                        selectedTextColor = PulseCyan,
-                        indicatorColor = PulseCyan.copy(alpha = 0.16f),
-                        unselectedIconColor = TextSecondaryDark,
-                        unselectedTextColor = TextMutedDark
-                    ),
+                    colors = itemColors,
                     modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
                 )
             }

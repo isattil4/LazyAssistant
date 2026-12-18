@@ -155,3 +155,90 @@ async function removeMediaFolder(folderPath) {
     await fetchState();
   }
 }
+
+function renderVlcSection(vlc) {
+  const vlcBanner = document.getElementById('vlcAlertBanner');
+  const vlcSubtitle = document.getElementById('vlcStatusSubtitle');
+  const metricVlc = document.getElementById('metricVlc');
+  const warnBox = document.getElementById('vlcInstanceWarningBox');
+  const warnText = document.getElementById('vlcInstanceWarningText');
+  const focusBtn = document.getElementById('btnFocusHttpVlc');
+  const closeBtn = document.getElementById('btnCloseExtraVlc');
+
+  if (!vlc.installed && !vlc.skipped) {
+    setElementVisible(vlcBanner, true);
+    if (vlcSubtitle) {
+      vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
+      vlcSubtitle.style.color = 'var(--rose-text)';
+    }
+    if (metricVlc) metricVlc.textContent = 'Not Installed';
+    setElementVisible(warnBox, false);
+    return;
+  }
+  setElementVisible(vlcBanner, false);
+  if (vlc.instance_warning) {
+    if (vlcSubtitle) {
+      vlcSubtitle.textContent = vlc.instance_warning;
+      vlcSubtitle.style.color = 'var(--amber-text)';
+    }
+    if (metricVlc) {
+      metricVlc.textContent = vlc.running
+        ? `${vlc.instance_count || 1} Windows :${vlc.port}`
+        : `No HTTP (${vlc.instance_count || 1} open)`;
+    }
+    if (warnBox && warnText) {
+      warnText.textContent = vlc.instance_warning;
+      setElementVisible(warnBox, true);
+      setElementVisible(focusBtn, Boolean(vlc.running));
+      const canCloseExtra = Boolean(vlc.running && Number(vlc.instance_count || 0) > 1 && vlc.http_owner_pid);
+      setElementVisible(closeBtn, canCloseExtra);
+    }
+  } else {
+    setElementVisible(warnBox, false);
+    if (vlc.running) {
+      if (vlcSubtitle) {
+        vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${vlc.port}`;
+        vlcSubtitle.style.color = 'var(--emerald-text)';
+      }
+      if (metricVlc) metricVlc.textContent = `Active :${vlc.port}`;
+    } else if (vlc.installed) {
+      if (vlcSubtitle) {
+        vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${vlc.port}`;
+        vlcSubtitle.style.color = 'var(--amber-text)';
+      }
+      if (metricVlc) metricVlc.textContent = `Idle :${vlc.port}`;
+    } else {
+      if (vlcSubtitle) {
+        vlcSubtitle.textContent = 'VLC Setup Skipped';
+        vlcSubtitle.style.color = 'var(--text-muted)';
+      }
+      if (metricVlc) metricVlc.textContent = 'Skipped';
+    }
+  }
+}
+
+function renderVlcEndActionBanner(endAct) {
+  const banner = document.getElementById('vlcEndActionBanner');
+  const titleEl = document.getElementById('vlcEndActionTitle');
+  const textEl = document.getElementById('vlcEndActionText');
+  if (!banner) return;
+  if (!endAct || !endAct.armed) {
+    setElementVisible(banner, false);
+    return;
+  }
+  const actionMap = { sleep: 'Sleep', shutdown: 'Shutdown', hibernate: 'Hibernate', lock: 'Lock PC' };
+  const modeMap = { after_track: 'After Current Track', after_playlist: 'After Playlist Ends' };
+  const actionLabel = actionMap[endAct.action] || (endAct.action || 'Action');
+  const modeLabel = modeMap[endAct.mode] || (endAct.mode || '');
+  if (endAct.countdown_remaining !== null && endAct.countdown_remaining !== undefined) {
+    titleEl.textContent = `${actionLabel} in ${endAct.countdown_remaining}s:`;
+    textEl.textContent = `VLC finished (${modeLabel}). Click Cancel to abort.`;
+  } else {
+    titleEl.textContent = `On VLC Finish: ${actionLabel} Armed`;
+    textEl.textContent = endAct.warning
+      ? `${modeLabel} — ${endAct.warning}`
+      : `Waiting for ${modeLabel.toLowerCase()} (${endAct.grace_seconds || 30}s grace timer).`;
+  }
+  setElementVisible(banner, true);
+}
+

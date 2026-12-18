@@ -283,7 +283,102 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
+function initDashboardEventDelegation() {
+  const clickHandlers = {
+    openHelpModal: el => openHelpModal(el.dataset.tab || 'guide', el.dataset.faqQuery || ''),
+    closeHelpModal: () => closeHelpModal(),
+    setHelpModalTab: el => setHelpModalTab(el.dataset.tab || 'guide'),
+    runReachabilityFromHelpModal: () => runReachabilityFromHelpModal(),
+    jumpFromHelpModal: el => jumpFromHelpModal(el.dataset.target || ''),
+    shutdownServer: () => shutdownServer(),
+    dismissIpAlert: () => dismissIpAlert(),
+    runNetworkReachabilityCheck: () => runNetworkReachabilityCheck(true),
+    dismissNetworkAlert: () => dismissNetworkAlert(),
+    cancelWebPowerTimer: () => cancelWebPowerTimer(),
+    cancelWebVlcEndAction: () => cancelWebVlcEndAction(),
+    skipVlcSetup: () => skipVlcSetup(),
+    refreshQrCode: () => refreshQrCode(),
+    setQrRole: el => setQrRole(el.dataset.role || 'admin'),
+    copyManualPairingField: el => copyManualPairingField(el.dataset.field || ''),
+    togglePinVisibility: () => togglePinVisibility(),
+    toggleTokenVisibility: () => toggleTokenVisibility(),
+    copyFieldValue: el => copyFieldValue(el.dataset.inputId || '', el.dataset.label || ''),
+    applyAdapter: () => applyAdapter(),
+    checkForUpdatesNow: () => checkForUpdatesNow(),
+    installUpdateNow: () => installUpdateNow(),
+    saveUpdateConfig: () => saveUpdateConfig(),
+    openLogsFolder: () => openLogsFolder(),
+    loadServerLogs: () => loadServerLogs(),
+    copyServerLogs: () => copyServerLogs(),
+    downloadServerLogs: () => downloadServerLogs(),
+    randomizePin: () => randomizePin(),
+    rotateToken: () => rotateToken(),
+    toggleWebAutostart: () => toggleWebAutostart(),
+    toggleGuestVlcOnly: () => toggleGuestVlcOnly(),
+    exportServerConfig: () => exportServerConfig(),
+    triggerImportServerConfig: () => triggerImportServerConfig(),
+    autoconfigVlc: () => autoconfigVlc(),
+    focusHttpVlc: () => focusHttpVlc(),
+    closeExtraVlcWindows: () => closeExtraVlcWindows(),
+    toggleVlcPasswordVisibility: () => toggleVlcPasswordVisibility(),
+    copyVlcPassword: () => copyVlcPassword(),
+    saveVlcConfig: () => saveVlcConfig(),
+    pickAndAddMediaFolder: () => pickAndAddMediaFolder(),
+    addMediaFolder: () => addMediaFolder(),
+    revokeAllGuests: () => revokeAllGuests(),
+    copyFirewallRuleCommand: () => copyFirewallRuleCommand()
+  };
+
+  document.addEventListener('click', ev => {
+    const themeBtn = ev.target.closest('[data-theme-choice]');
+    if (themeBtn) {
+      setThemePreference(themeBtn.dataset.themeChoice);
+      return;
+    }
+    const jumpBtn = ev.target.closest('[data-jump-target]');
+    if (jumpBtn) {
+      jumpToSection(jumpBtn.dataset.jumpTarget);
+      return;
+    }
+    const levelBtn = ev.target.closest('[data-log-level]');
+    if (levelBtn) {
+      setLogsSeverityFilter(levelBtn.dataset.logLevel);
+      return;
+    }
+    const actionBtn = ev.target.closest('[data-action]');
+    if (actionBtn) {
+      const handler = clickHandlers[actionBtn.dataset.action];
+      if (handler) handler(actionBtn);
+    }
+  });
+
+  document.addEventListener('change', ev => {
+    const target = ev.target.closest('[data-change]');
+    if (!target) return;
+    const action = target.dataset.change;
+    if (action === 'saveUpdateConfig') saveUpdateConfig();
+    else if (action === 'loadServerLogs') loadServerLogs();
+    else if (action === 'toggleLogsAutoRefresh') toggleLogsAutoRefresh(target.checked);
+    else if (action === 'updateGuestAutoExpirePolicy') updateGuestAutoExpirePolicy(target.value);
+    else if (action === 'handleConfigImportFileChange') handleConfigImportFileChange(ev);
+  });
+
+  document.addEventListener('input', ev => {
+    const target = ev.target.closest('[data-input]');
+    if (!target) return;
+    const action = target.dataset.input;
+    if (action === 'applyLogsFilter') applyLogsFilter();
+    else if (action === 'filterFaqItems') filterFaqItems(target.value);
+  });
+
+  const logsDetails = document.getElementById('logsCardDetails');
+  if (logsDetails) {
+    logsDetails.addEventListener('toggle', () => onLogsToggle(logsDetails.open));
+  }
+}
+
 initThemePreference();
+initDashboardEventDelegation();
 initDashboardAccessibilityAndNav();
 fetchState();
 startWebEventStream();

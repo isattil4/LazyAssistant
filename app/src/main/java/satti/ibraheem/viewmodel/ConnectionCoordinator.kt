@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import satti.ibraheem.R
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcDiscoveryRepository
 import satti.ibraheem.data.PcProfileDao
@@ -45,6 +46,7 @@ internal class ConnectionCoordinator(
     private var pingJob: Job? = null
     private var heartbeatJob: Job? = null
     private var wakeReconnectJob: Job? = null
+    private var powerOffRecheckJob: Job? = null
 
     @Volatile
     private var lastKnownStateVersion: Long = 0L
@@ -104,7 +106,10 @@ internal class ConnectionCoordinator(
             onTriggerClickHaptic = onTriggerClickHaptic,
             onTriggerSuccessHaptic = onTriggerSuccessHaptic,
             onTriggerErrorHaptic = onTriggerErrorHaptic,
-            onShowNotification = onShowNotification
+            onShowNotification = onShowNotification,
+            onImmediatePowerOff = ::handleImmediatePowerOff,
+            onStreamDisconnected = { refreshConnectionStatus(isManual = false) },
+            appContext = appContext
         )
     }
 
@@ -148,6 +153,8 @@ internal class ConnectionCoordinator(
         lastKnownStateVersion = 0L
         wakeReconnectJob?.cancel()
         wakeReconnectJob = null
+        powerOffRecheckJob?.cancel()
+        powerOffRecheckJob = null
         streamController.resetForProfileSwitch()
         uiState.update {
             it.copy(
@@ -166,7 +173,32 @@ internal class ConnectionCoordinator(
         heartbeatJob = null
         wakeReconnectJob?.cancel()
         wakeReconnectJob = null
+        powerOffRecheckJob?.cancel()
+        powerOffRecheckJob = null
         streamController.stopAllStreams()
+    }
+
+    private fun handleImmediatePowerOff() {
+        if (uiState.value.isSimulatedMode) return
+        streamController.stopAllStreams()
+        vlcPlaybackRepo.setCompanionOnline(false)
+        vlcPlaybackRepo.markDisconnected()
+        uiState.update {
+            it.copy(
+                isCompanionOnline = false,
+                companionLatencyMs = null,
+                isVlcOnline = false,
+                vlcLatencyMs = null,
+                isSseConnected = false
+            )
+        }
+        powerOffRecheckJob?.cancel()
+        powerOffRecheckJob = scope.launch {
+            delay(2500L)
+            if (isAppInForeground.value && !uiState.value.isSimulatedMode && uiState.value.selectedProfile != null) {
+                refreshConnectionStatus(isManual = false)
+            }
+        }
     }
 
     fun startWakeReconnectPolling() {
@@ -221,7 +253,13 @@ internal class ConnectionCoordinator(
         val profile = uiState.value.selectedProfile
         if (!isSimulated && profile == null) {
             uiState.update { it.copy(isCheckingConnection = false, isManualRefreshing = false) }
-            if (isManual) onShowNotification("No PC selected. Add or select a computer first.", false)
+            if (isManual) {
+                onShowNotification(
+                    appContext?.getString(R.string.notif_no_pc_selected)
+                        ?: "No PC selected. Add or select a computer first.",
+                    false
+                )
+            }
             return
         }
 
@@ -241,7 +279,11 @@ internal class ConnectionCoordinator(
                     populateDemoTelemetry(forceDefaults = false)
                     if (isManual) {
                         onTriggerSuccessHaptic()
-                        onShowNotification("Connection active: 8ms latency [Simulator]", false)
+                        onShowNotification(
+                            appContext?.getString(R.string.notif_sim_connection_active)
+                                ?: "Connection active: 8ms latency [Simulator]",
+                            false
+                        )
                     }
                     return@launch
                 }
@@ -271,19 +313,25 @@ internal class ConnectionCoordinator(
                 }
 
                 val isRevoked = statusResult.isRevoked && targetProfile.authToken.isNotBlank()
+                vlcPlaybackRepo.setCompanionOnline(online && !isRevoked)
                 if (online && !isRevoked) {
                     vlcPlaybackRepo.setSupportsAtomicRepeatMode(statusResult.supportsRepeatMode)
                 }
-                if (!vlcStreamAlreadyActive && !isRevoked) {
+                if (!online) {
+                    streamController.stopSystemEventStream()
+                    streamController.stopVlcEventStream()
+                    vlcPlaybackRepo.markDisconnected()
+                } else if (!vlcStreamAlreadyActive && !isRevoked) {
                     vlcPlaybackRepo.updateStatus(vlcRes)
                 }
-                val effectiveVlcRes = if (!vlcStreamAlreadyActive && !isRevoked && vlcRes.isConnected) {
-                    vlcPlaybackRepo.vlcStatus.value
-                } else {
-                    vlcRes
+                val effectiveVlcStreamActive = online && vlcStreamAlreadyActive
+                val effectiveVlcRes = when {
+                    !online -> vlcPlaybackRepo.vlcStatus.value.copy(isConnected = false, latencyMs = null)
+                    !vlcStreamAlreadyActive && !isRevoked && vlcRes.isConnected -> vlcPlaybackRepo.vlcStatus.value
+                    else -> vlcRes
                 }
 
-                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, effectiveVlcRes, vlcStreamAlreadyActive) }
+                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, effectiveVlcRes, effectiveVlcStreamActive) }
 
                 if (isRevoked) {
                     pairingCoordinator.handleCurrentDeviceRevoked(targetProfile, modeMismatch)
@@ -306,6 +354,8 @@ internal class ConnectionCoordinator(
                 if (online) {
                     wakeReconnectJob?.cancel()
                     wakeReconnectJob = null
+                    powerOffRecheckJob?.cancel()
+                    powerOffRecheckJob = null
                     if (isManual || !sseAlreadyActive) {
                         fetchOnlineTelemetrySnapshot(targetProfile, devId, devName, systemRepo, uiState, ::handleRejectionError)
                     }
@@ -313,13 +363,12 @@ internal class ConnectionCoordinator(
                         streamController.startSystemEventStream(targetProfile, forceRestart = isManual)
                     }
                 } else {
-                    streamController.stopSystemEventStream()
                     if (!statusResult.isAuthRejected && !statusResult.isRevoked) {
                         hostRebindCoordinator?.onTargetUnreachable(targetProfile, isManualRefresh = isManual)
                     }
                 }
 
-                if (vlcRes.isConnected) {
+                if (online && effectiveVlcRes.isConnected) {
                     if (!streamController.isVlcStreamActiveFor(profileKey) || isManual) {
                         streamController.startVlcEventStream(targetProfile)
                     }
@@ -363,7 +412,9 @@ internal class ConnectionCoordinator(
         }
         uiState.update { applyRejectionState(it, msg, isAuthFail) }
         onTriggerErrorHaptic()
-        onShowNotification("⚠️ Server Rejection: $msg", true)
+        val formattedMsg = appContext?.getString(R.string.notif_server_rejection, msg)
+            ?: "⚠️ Server Rejection: $msg"
+        onShowNotification(formattedMsg, true)
     }
 
     fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) =
@@ -391,6 +442,7 @@ internal class ConnectionCoordinator(
         pingJob?.cancel()
         heartbeatJob?.cancel()
         wakeReconnectJob?.cancel()
+        powerOffRecheckJob?.cancel()
         hostRebindCoordinator?.onCleared()
         pairingCoordinator.onCleared()
     }

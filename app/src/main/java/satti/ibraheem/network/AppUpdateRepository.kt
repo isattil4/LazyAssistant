@@ -1,5 +1,6 @@
 package satti.ibraheem.network
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
@@ -13,6 +14,7 @@ import satti.ibraheem.util.Ed25519Verifier
 import satti.ibraheem.util.ReleaseUrlResolver
 import java.io.IOException
 
+@Immutable
 data class AppUpdateInfo(
     val versionName: String,
     val versionCode: Int,
@@ -45,9 +47,6 @@ class AppUpdateRepository(
         private val SEMVER_REGEX = Regex(
             """^\s*[vV]?(\d+(?:\.\d+)+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?\s*$"""
         )
-
-        fun isNewerSemver(candidate: String, current: String): Boolean =
-            (compareSemver(candidate, current) ?: 0) > 0
 
         fun compareSemver(candidate: String, current: String): Int? {
             val cand = parseSemver(candidate) ?: return null
