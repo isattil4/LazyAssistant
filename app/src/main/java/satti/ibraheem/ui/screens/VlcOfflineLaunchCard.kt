@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
@@ -53,14 +54,18 @@ fun VlcOfflineLaunchCard(
     isSearchingMovedPc: Boolean = false,
     onFindMovedPc: () -> Unit = {}
 ) {
+    val cyanColor = PulseCyan
+    val borderColor = PulseBorder
+    val borderBrush = remember(cyanColor, borderColor) {
+        Brush.verticalGradient(listOf(cyanColor.copy(alpha = 0.55f), borderColor))
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vlc_offline_launch_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.45f), PulseBorder)))
+        border = CardDefaults.outlinedCardBorder().copy(brush = borderBrush)
     ) {
         Column(
             modifier = Modifier

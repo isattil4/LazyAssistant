@@ -36,9 +36,11 @@ import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 @Composable
 internal fun ServiceStatusRow(
@@ -54,7 +56,7 @@ internal fun ServiceStatusRow(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
         border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+            .copy(brush = Brush.verticalGradient(listOf(PulseSurfaceHighlight, PulseBorder)))
     ) {
         Row(
             modifier = Modifier
@@ -97,7 +99,7 @@ internal fun ServiceStatusRow(
                     )
                     Text(
                         text = endpoint,
-                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                        style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -121,7 +123,7 @@ internal fun ServiceStatusRow(
                     } else {
                         stringResource(R.string.common_offline)
                     },
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                         color = accent,
                         fontWeight = FontWeight.Bold
                     ),

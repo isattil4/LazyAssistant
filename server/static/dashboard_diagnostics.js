@@ -77,17 +77,23 @@ function _buildNetworkCheckSignature(check) {
 function renderNetworkCheck(check) {
   const resultBox = document.getElementById('networkCheckResult');
   const metricPill = document.getElementById('metricNetworkHealth');
+  const netTile = document.getElementById('statTileNetwork');
   updateHelpModalLiveStatus(check);
   if (currentState) updateHelpGuideChecklist(currentState);
   renderNetworkAlertBanner(check);
   if (!check) {
     if (resultBox) resultBox.dataset.networkCheckSig = '';
+    if (netTile) netTile.classList.remove('is-warn', 'is-error');
     setElementVisible(resultBox, false);
     setElementVisible(metricPill, false);
     return;
   }
 
   const overall = String(check.overall || 'ok').toLowerCase();
+  if (netTile) {
+    netTile.classList.toggle('is-warn', overall === 'warn');
+    netTile.classList.toggle('is-error', overall === 'error');
+  }
   if (metricPill) {
     if (overall === 'error' || overall === 'warn') {
       metricPill.textContent = overall === 'error' ? 'Reachability issue' : 'Firewall unconfirmed';

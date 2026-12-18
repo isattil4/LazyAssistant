@@ -160,6 +160,7 @@ function renderVlcSection(vlc) {
   const vlcBanner = document.getElementById('vlcAlertBanner');
   const vlcSubtitle = document.getElementById('vlcStatusSubtitle');
   const metricVlc = document.getElementById('metricVlc');
+  const vlcTile = document.getElementById('statTileVlc');
   const warnBox = document.getElementById('vlcInstanceWarningBox');
   const warnText = document.getElementById('vlcInstanceWarningText');
   const focusBtn = document.getElementById('btnFocusHttpVlc');
@@ -167,6 +168,10 @@ function renderVlcSection(vlc) {
 
   if (!vlc.installed && !vlc.skipped) {
     setElementVisible(vlcBanner, true);
+    if (vlcTile) {
+      vlcTile.classList.remove('is-warn');
+      vlcTile.classList.add('is-error');
+    }
     if (vlcSubtitle) {
       vlcSubtitle.textContent = 'VLC Not Detected (Remote features disabled)';
       vlcSubtitle.style.color = 'var(--rose-text)';
@@ -177,6 +182,10 @@ function renderVlcSection(vlc) {
   }
   setElementVisible(vlcBanner, false);
   if (vlc.instance_warning) {
+    if (vlcTile) {
+      vlcTile.classList.remove('is-error');
+      vlcTile.classList.add('is-warn');
+    }
     if (vlcSubtitle) {
       vlcSubtitle.textContent = vlc.instance_warning;
       vlcSubtitle.style.color = 'var(--amber-text)';
@@ -196,18 +205,24 @@ function renderVlcSection(vlc) {
   } else {
     setElementVisible(warnBox, false);
     if (vlc.running) {
+      if (vlcTile) vlcTile.classList.remove('is-warn', 'is-error');
       if (vlcSubtitle) {
         vlcSubtitle.textContent = `VLC HTTP Interface Active on port ${vlc.port}`;
         vlcSubtitle.style.color = 'var(--emerald-text)';
       }
       if (metricVlc) metricVlc.textContent = `Active :${vlc.port}`;
     } else if (vlc.installed) {
+      if (vlcTile) {
+        vlcTile.classList.remove('is-error');
+        vlcTile.classList.add('is-warn');
+      }
       if (vlcSubtitle) {
         vlcSubtitle.textContent = `VLC Installed • HTTP Interface Stopped on port ${vlc.port}`;
         vlcSubtitle.style.color = 'var(--amber-text)';
       }
       if (metricVlc) metricVlc.textContent = `Idle :${vlc.port}`;
     } else {
+      if (vlcTile) vlcTile.classList.remove('is-warn', 'is-error');
       if (vlcSubtitle) {
         vlcSubtitle.textContent = 'VLC Setup Skipped';
         vlcSubtitle.style.color = 'var(--text-muted)';

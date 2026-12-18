@@ -16,7 +16,11 @@ STATIC_ASSET_MIME_TYPES = {
     "dashboard_vlc.js": "application/javascript; charset=utf-8",
     "qrcode.min.js": "application/javascript; charset=utf-8",
     "app_icon.ico": "image/x-icon",
+    "plus_jakarta_sans.ttf": "font/ttf",
+    "jetbrains_mono.ttf": "font/ttf",
 }
+
+_BINARY_ASSET_EXTENSIONS = (".ico", ".ttf")
 
 _FALLBACK_FAVICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -98,6 +102,9 @@ def load_static_asset(filename):
     full_path = os.path.join(STATIC_DIR, clean_name)
     if not os.path.isfile(full_path):
         return None, None
+    if clean_name.lower().endswith(_BINARY_ASSET_EXTENSIONS):
+        with open(full_path, "rb") as f:
+            return f.read(), mimetype
     with open(full_path, "r", encoding="utf-8") as f:
         return f.read(), mimetype
 

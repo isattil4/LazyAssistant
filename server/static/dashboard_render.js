@@ -229,6 +229,77 @@ function getFilteredLogLines(lines) {
   });
 }
 
+function _appendLogSpan(parent, className, text) {
+  if (!text) return;
+  const span = document.createElement('span');
+  span.className = className;
+  span.textContent = text;
+  parent.appendChild(span);
+}
+
+function _classifyLogLevel(rawLevel) {
+  const upper = String(rawLevel || '').toUpperCase();
+  if (upper === 'ERROR' || upper === 'CRITICAL' || upper === 'FATAL') return 'error';
+  if (upper === 'WARNING' || upper === 'WARN') return 'warn';
+  if (upper === 'DEBUG') return 'debug';
+  if (upper === 'INFO') return 'info';
+  return '';
+}
+
+function _buildColoredLogLine(rawLine) {
+  const text = String(rawLine || '');
+  const lineEl = document.createElement('span');
+  lineEl.className = 'log-line';
+
+  // Common companion formats:
+  // "22:02:05 [INFO] [Tag] message" or "2026-01-01 12:00:00,123 [INFO] [Tag] message"
+  const structuredMatch = text.match(/^((?:\d{4}-\d{2}-\d{2}[ T])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+(\[?(?:INFO|WARNING|WARN|ERROR|CRITICAL|FATAL|DEBUG)\]?)(.*)$/i);
+  if (structuredMatch) {
+    const ts = structuredMatch[1];
+    const lvlToken = structuredMatch[2];
+    const cleanLvl = lvlToken.replace(/[\[\]]/g, '');
+    const levelKind = _classifyLogLevel(cleanLvl);
+    if (levelKind === 'warn') lineEl.classList.add('is-warn');
+    if (levelKind === 'error') lineEl.classList.add('is-error');
+
+    _appendLogSpan(lineEl, 'log-ts', ts + ' ');
+    _appendLogSpan(lineEl, 'log-lvl ' + (levelKind ? `log-lvl-${levelKind}` : 'log-msg'), lvlToken);
+
+    const rest = structuredMatch[3] || '';
+    const tagMatch = rest.match(/^(\s+\[[^\]]+\])(.*)$/);
+    if (tagMatch) {
+      _appendLogSpan(lineEl, 'log-tag', tagMatch[1]);
+      _appendLogSpan(lineEl, 'log-msg', tagMatch[2]);
+    } else {
+      _appendLogSpan(lineEl, 'log-msg', rest);
+    }
+    return lineEl;
+  }
+
+  const bracketLevelMatch = text.match(/^(\[(?:INFO|WARNING|WARN|ERROR|CRITICAL|FATAL|DEBUG)\])(.*)$/i);
+  if (bracketLevelMatch) {
+    const lvlToken = bracketLevelMatch[1];
+    const levelKind = _classifyLogLevel(lvlToken.replace(/[\[\]]/g, ''));
+    if (levelKind === 'warn') lineEl.classList.add('is-warn');
+    if (levelKind === 'error') lineEl.classList.add('is-error');
+    _appendLogSpan(lineEl, 'log-lvl ' + (levelKind ? `log-lvl-${levelKind}` : 'log-msg'), lvlToken);
+    _appendLogSpan(lineEl, 'log-msg', bracketLevelMatch[2] || '');
+    return lineEl;
+  }
+
+  const upper = text.toUpperCase();
+  if (upper.includes('[ERROR]') || upper.includes('TRACEBACK') || upper.includes('EXCEPTION') || /\bERROR\b/.test(upper)) {
+    lineEl.classList.add('is-error');
+    _appendLogSpan(lineEl, 'log-lvl-error', text);
+  } else if (upper.includes('[WARNING]') || /\bWARNING\b|\bWARN\b/.test(upper)) {
+    lineEl.classList.add('is-warn');
+    _appendLogSpan(lineEl, 'log-lvl-warn', text);
+  } else {
+    _appendLogSpan(lineEl, 'log-msg', text);
+  }
+  return lineEl;
+}
+
 function renderLogsOutput(lines) {
   const pre = document.getElementById('serverLogsPre');
   const countEl = document.getElementById('logsMatchCount');
@@ -250,7 +321,11 @@ function renderLogsOutput(lines) {
     return;
   }
   const wasNearBottom = (pre.scrollHeight - pre.scrollTop - pre.clientHeight) < 36;
-  pre.textContent = filtered.join('\n');
+  const frag = document.createDocumentFragment();
+  filtered.forEach(line => {
+    frag.appendChild(_buildColoredLogLine(line));
+  });
+  pre.replaceChildren(frag);
   if (wasNearBottom || !pre.dataset.hasRendered) {
     pre.scrollTop = pre.scrollHeight;
     pre.dataset.hasRendered = '1';

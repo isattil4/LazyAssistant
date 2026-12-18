@@ -60,6 +60,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
@@ -96,7 +97,7 @@ private fun LastCheckedLabel(timestampMs: Long) {
         } else {
             stringResource(R.string.conn_checked_ago, secondsAgo)
         },
-        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+        style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark)
     )
 }
 
@@ -122,6 +123,8 @@ fun ConnectionStatusDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("connection_status_dialog"),
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp,
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(
@@ -229,7 +232,7 @@ fun ConnectionStatusDialog(
                         } else {
                             stringResource(R.string.conn_heartbeat_paused)
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                        style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark)
                     )
 
                     state.lastCheckedTimestamp?.let { ts ->

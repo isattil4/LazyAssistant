@@ -1,5 +1,11 @@
 package satti.ibraheem.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.OndemandVideo
@@ -48,13 +54,18 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.annotation.StringRes
@@ -75,10 +86,14 @@ import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSkyAccent
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
@@ -134,7 +149,7 @@ internal fun LazyAssTopBarContent(
 ) {
     var expandedDropdown by rememberSaveable { mutableStateOf(false) }
 
-    val (statusColor, statusText) = when (overallStatus) {
+    val (targetStatusColor, statusText) = when (overallStatus) {
         OverallConnectionStatus.SIMULATED -> Pair(PulseCyan, stringResource(R.string.common_demo))
         OverallConnectionStatus.ONLINE -> Pair(
             PulseEmerald,
@@ -143,6 +158,14 @@ internal fun LazyAssTopBarContent(
         OverallConnectionStatus.PARTIAL -> Pair(PulseAmber, stringResource(R.string.common_partial))
         OverallConnectionStatus.OFFLINE -> Pair(PulseRose, stringResource(R.string.common_offline))
     }
+    val statusColor by animateColorAsState(
+        targetValue = targetStatusColor,
+        animationSpec = tween(durationMillis = 260),
+        label = "topbar_status_color"
+    )
+    val shouldPulseDot = overallStatus == OverallConnectionStatus.ONLINE ||
+        overallStatus == OverallConnectionStatus.PARTIAL
+    val dotAlphaState = rememberPulseDotAlpha(shouldPulseDot)
 
     Column {
         TopAppBar(
@@ -154,14 +177,19 @@ internal fun LazyAssTopBarContent(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(PulseCyan.copy(alpha = 0.2f)),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(PulseCyan, PulseSkyAccent)
+                            )
+                        )
+                        .border(1.dp, PulseSurfaceHighlight, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Computer,
+                        imageVector = Icons.Default.Bolt,
                         contentDescription = stringResource(R.string.topbar_logo_cd),
-                        tint = PulseCyan,
+                        tint = PulseOnCyan,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -276,12 +304,13 @@ internal fun LazyAssTopBarContent(
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
+                                .alpha(dotAlphaState.value)
                                 .clip(CircleShape)
                                 .background(statusColor)
                         )
                         Text(
                             text = statusText,
-                            style = MaterialTheme.typography.labelSmall.copy(
+                            style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                                 color = statusColor,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
@@ -321,6 +350,23 @@ internal fun LazyAssTopBarContent(
     )
         HorizontalDivider(color = PulseBorder, thickness = 1.dp)
     }
+}
+
+@Composable
+private fun rememberPulseDotAlpha(shouldPulse: Boolean): State<Float> {
+    if (!shouldPulse) {
+        return remember { mutableFloatStateOf(1f) }
+    }
+    val pulseTransition = rememberInfiniteTransition(label = "status_dot_pulse")
+    return pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "status_dot_alpha"
+    )
 }
 
 @Composable

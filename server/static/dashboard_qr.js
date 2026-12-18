@@ -32,19 +32,32 @@ function renderQrCode() {
 function renderQrCountdownNow() {
   const badge = document.getElementById('qrExpiryBadge');
   const textEl = document.getElementById('qrExpiryText');
+  const fillEl = document.getElementById('qrExpiryFill');
   if (!badge || !textEl) return;
 
   if (!qrExpiresAtLocalMs) {
     textEl.textContent = '--:--';
     badge.classList.remove('is-warning', 'is-expired');
+    if (fillEl) {
+      fillEl.style.width = '100%';
+      fillEl.classList.remove('is-warning', 'is-expired');
+    }
     return;
   }
 
+  const totalTtlSec = Math.max(1, Number((currentState && currentState.qr_ttl_seconds) || 600));
   const remainingSec = Math.max(0, Math.ceil((qrExpiresAtLocalMs - Date.now()) / 1000));
+  const pct = Math.max(0, Math.min(100, (remainingSec / totalTtlSec) * 100));
+
   if (remainingSec <= 0) {
     textEl.textContent = 'Refreshing…';
     badge.classList.remove('is-warning');
     badge.classList.add('is-expired');
+    if (fillEl) {
+      fillEl.style.width = '0%';
+      fillEl.classList.remove('is-warning');
+      fillEl.classList.add('is-expired');
+    }
     if (!qrAutoRefreshTriggered && !document.hidden) {
       qrAutoRefreshTriggered = true;
       fetchState(true);
@@ -52,9 +65,15 @@ function renderQrCountdownNow() {
     return;
   }
 
+  const isWarning = remainingSec <= 60;
   textEl.textContent = formatCountdownMmSs(remainingSec);
   badge.classList.remove('is-expired');
-  badge.classList.toggle('is-warning', remainingSec <= 60);
+  badge.classList.toggle('is-warning', isWarning);
+  if (fillEl) {
+    fillEl.style.width = `${pct.toFixed(1)}%`;
+    fillEl.classList.remove('is-expired');
+    fillEl.classList.toggle('is-warning', isWarning);
+  }
 }
 
 function updateQrCountdown(expiresInSec) {

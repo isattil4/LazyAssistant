@@ -56,9 +56,11 @@ import satti.ibraheem.ui.components.AdaptiveChipGrid
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
+import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseIndigo
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -216,6 +218,7 @@ fun PowerControlGrid(
                 icon = Icons.Default.NightlightRound,
                 accentColor = PulseIndigo,
                 enabled = enabled,
+                containerColor = PulseCardBgElevated,
                 modifier = Modifier.testTag("power_sleep_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.SLEEP) }
             )
@@ -225,6 +228,8 @@ fun PowerControlGrid(
                 icon = Icons.Default.RestartAlt,
                 accentColor = PulseCyan,
                 enabled = enabled,
+                containerColor = PulseCardBgElevated,
+                borderColor = PulseCyan.copy(alpha = 0.38f),
                 modifier = Modifier.testTag("power_restart_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.RESTART) }
             )
@@ -234,6 +239,7 @@ fun PowerControlGrid(
                 icon = Icons.Default.Lock,
                 accentColor = TextSecondaryDark,
                 enabled = enabled,
+                containerColor = PulseCardBgElevated,
                 modifier = Modifier.testTag("power_lock_button"),
                 onClick = { if (enabled) onActionSelected(PowerAction.LOCK) }
             )
@@ -267,7 +273,7 @@ private fun PowerActionButton(
             brush = if (enabled) {
                 Brush.verticalGradient(
                     listOf(
-                        accentColor.copy(alpha = 0.5f),
+                        accentColor.copy(alpha = 0.65f),
                         PulseBorder
                     )
                 )
@@ -284,6 +290,18 @@ private fun PowerActionButton(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(
+                    if (enabled) {
+                        Brush.verticalGradient(
+                            listOf(
+                                accentColor.copy(alpha = 0.10f),
+                                Color.Transparent
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                    }
+                )
                 .padding(16.dp)
         ) {
             Row(
@@ -361,7 +379,11 @@ private fun CompactPowerButton(
         border = CardDefaults.outlinedCardBorder().copy(
             brush = Brush.verticalGradient(
                 listOf(
-                    effectiveBorderColor.copy(alpha = if (enabled) 1f else 0.3f),
+                    if (enabled) {
+                        if (borderColor != null) borderColor else PulseSurfaceHighlight
+                    } else {
+                        effectiveBorderColor.copy(alpha = 0.3f)
+                    },
                     effectiveBorderColor.copy(alpha = if (enabled) 1f else 0.3f)
                 )
             )

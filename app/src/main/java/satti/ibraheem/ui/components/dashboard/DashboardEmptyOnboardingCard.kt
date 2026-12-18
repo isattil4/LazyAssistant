@@ -2,6 +2,7 @@ package satti.ibraheem.ui.components.dashboard
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
@@ -26,9 +27,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +43,8 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseOnCyan
+import satti.ibraheem.ui.theme.PulseSkyAccent
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -52,13 +57,18 @@ fun DashboardEmptyOnboardingCard(
     onTryDemo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val borderColor = PulseBorder
+    val highlightColor = PulseSurfaceHighlight
+    val cardBorderBrush = remember(borderColor, highlightColor) {
+        Brush.verticalGradient(listOf(highlightColor, borderColor))
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("dashboard_empty_onboarding_card"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = BorderStroke(1.dp, PulseBorder)
+        border = BorderStroke(1.dp, cardBorderBrush)
     ) {
         Column(
             modifier = Modifier
@@ -70,14 +80,15 @@ fun DashboardEmptyOnboardingCard(
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(PulseCyan.copy(alpha = 0.16f)),
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(PulseCyan, PulseSkyAccent)))
+                    .border(1.dp, PulseSurfaceHighlight, RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Computer,
+                    imageVector = Icons.Default.Bolt,
                     contentDescription = null,
-                    tint = PulseCyan,
+                    tint = PulseOnCyan,
                     modifier = Modifier.size(34.dp)
                 )
             }

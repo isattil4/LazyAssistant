@@ -3741,6 +3741,51 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(resp_304.status_code, 304)
 
+    def test_dashboard_studio_visual_assets_and_csp(self):
+        from server.dashboard_ui import load_static_asset
+
+        for font_name in ("plus_jakarta_sans.ttf", "jetbrains_mono.ttf"):
+            resp = self.client.get(
+                f"/static/{font_name}",
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            )
+            self.assertEqual(resp.status_code, 200, f"Font {font_name} failed")
+            self.assertEqual(resp.mimetype, "font/ttf")
+            font_bytes = resp.get_data() if hasattr(resp, "get_data") else b"".join(resp.response)
+            self.assertGreater(len(font_bytes), 1024, f"Font {font_name} unexpectedly small")
+
+        html_resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(html_resp.status_code, 200)
+        csp = html_resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("default-src 'self'", csp)
+        html_txt = (
+            html_resp.get_data(as_text=True)
+            if hasattr(html_resp, "get_data")
+            else b"".join(html_resp.response).decode("utf-8")
+        )
+        for token in (
+            'class="btn btn-shutdown-quiet btn-sm"',
+            'class="qr-corner qr-corner-tl"',
+            'id="qrExpiryFill"',
+            'id="statTileNetwork"',
+            'id="statTileVlc"',
+        ):
+            self.assertIn(token, html_txt)
+        self.assertNotIn("fonts.googleapis.com", html_txt)
+
+        css_txt, _ = load_static_asset("dashboard.css")
+        self.assertNotIn("fonts.googleapis.com", css_txt)
+        self.assertIn("@font-face", css_txt)
+        self.assertIn("prefers-reduced-motion", css_txt)
+
+        render_js, _ = load_static_asset("dashboard_render.js")
+        fn_start = render_js.index("function _buildColoredLogLine")
+        fn_end = render_js.index("function formatFolderHealthSummary")
+        log_section = render_js[fn_start:fn_end]
+        self.assertNotIn("innerHTML", log_section)
+        self.assertIn("replaceChildren", log_section)
+
+
     def test_read_sanitized_log_tail_eof_seek_and_redaction(self):
         from server.web_helpers import read_sanitized_log_tail
 

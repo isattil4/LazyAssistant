@@ -65,9 +65,11 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 private val VLC_VOLUME_STEP_DELTAS = listOf(
     -10 to "-10%",
@@ -134,7 +136,7 @@ internal fun VlcVolumeControlCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
         border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+            .copy(brush = Brush.verticalGradient(listOf(PulseSurfaceHighlight, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             AdaptiveOverflowPair(
@@ -187,7 +189,7 @@ internal fun VlcVolumeControlCard(
                     } else {
                         stringResource(R.string.common_percent, displayVolume)
                     },
-                    style = MaterialTheme.typography.titleMedium.copy(
+                    style = MaterialTheme.typography.titleMedium.withMonoNumerals().copy(
                         fontWeight = FontWeight.Bold,
                         color = accentColor
                     ),
@@ -253,7 +255,7 @@ internal fun VlcVolumeControlCard(
 
             AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalSpacing = 6.dp,
+                horizontalSpacing = 4.dp,
                 verticalSpacing = 6.dp
             ) {
                 VLC_VOLUME_PRESETS.forEach { vol ->
@@ -270,6 +272,7 @@ internal fun VlcVolumeControlCard(
                         selectedContainerColor = accent.copy(alpha = 0.25f),
                         selectedContentColor = accent,
                         unselectedContentColor = TextMutedDark,
+                        horizontalPadding = 4.dp,
                         fontSize = 10.sp,
                         selectableRole = Role.Tab,
                         onClick = {
@@ -353,7 +356,8 @@ internal fun VlcControlChip(
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = fgColor,
                     fontWeight = if (isSelected) FontWeight.Bold else unselectedFontWeight,
-                    fontSize = fontSize
+                    fontSize = fontSize,
+                    letterSpacing = 0.sp
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

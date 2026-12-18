@@ -41,6 +41,7 @@ import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.TextMutedDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 @Composable
 fun VlcTimelineScrubber(
@@ -89,7 +90,7 @@ fun VlcTimelineScrubber(
             ) {
                 Text(
                     text = stringResource(R.string.vlc_timeline_seeking_to, formattedCurrentTime),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                         color = PulseAmber,
                         fontWeight = FontWeight.Bold
                     )
@@ -131,7 +132,7 @@ fun VlcTimelineScrubber(
         ) {
             Text(
                 text = formattedCurrentTime,
-                style = MaterialTheme.typography.labelSmall.copy(
+                style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                     color = if (isUserScrubbing) PulseAmber else TextMutedDark,
                     fontWeight = if (isUserScrubbing) FontWeight.Bold else FontWeight.Medium
                 )
@@ -153,7 +154,7 @@ fun VlcTimelineScrubber(
             ) {
                 Text(
                     text = remainingText,
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                    style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark)
                 )
             }
         }

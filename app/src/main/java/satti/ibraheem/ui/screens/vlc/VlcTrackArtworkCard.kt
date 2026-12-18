@@ -69,8 +69,10 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 internal val VLC_VIDEO_EXTENSIONS = listOf(
     ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv"
@@ -98,14 +100,24 @@ internal fun VlcTrackArtworkCard(
     val vinylRotationState = rememberVinylRotationState(shouldSpin = shouldSpinVinyl)
     val accent = if (isVideoMedia) PulseCyan else PulseAmber
 
+    val borderColor = PulseBorder
+    val highlightColor = PulseSurfaceHighlight
+    val cardBorderBrush = remember(isPlaying, accent, borderColor, highlightColor) {
+        Brush.verticalGradient(
+            listOf(
+                if (isPlaying) accent.copy(alpha = 0.45f) else highlightColor,
+                borderColor
+            )
+        )
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vlc_track_info_card"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+        border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {
         Column(
             modifier = Modifier
@@ -127,9 +139,18 @@ internal fun VlcTrackArtworkCard(
                 }
                 val mediaTitleForCd = vlc.title.ifBlank { stringResource(R.string.vlc_player_name) }
 
+                val haloColor = if (isPlaying) accent.copy(alpha = 0.22f) else Color.Transparent
+                val haloShape = if (isVideoMedia && validArtwork != null) {
+                    RoundedCornerShape(20.dp)
+                } else {
+                    CircleShape
+                }
                 Box(
                     modifier = Modifier
-                        .size(artworkSize)
+                        .size(artworkSize + 8.dp)
+                        .clip(haloShape)
+                        .background(haloColor)
+                        .padding(4.dp)
                         .clip(artworkShape)
                         .background(PulseCardBgElevated)
                         .border(
@@ -368,7 +389,7 @@ private fun VlcQuickActionChip(
             ) {
                 Text(
                     text = badgeCount.toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                         color = iconTint,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp

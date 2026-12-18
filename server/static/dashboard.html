@@ -50,7 +50,7 @@
           Setup &amp; FAQ
           <span class="help-btn-dot is-hidden" id="helpBtnAlertDot" aria-hidden="true"></span>
         </button>
-        <button type="button" class="btn btn-danger btn-sm" id="btnShutdownServer" data-action="shutdownServer">
+        <button type="button" class="btn btn-shutdown-quiet btn-sm" id="btnShutdownServer" data-action="shutdownServer">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
@@ -76,7 +76,7 @@
     </nav>
 
     <div class="stats-strip" id="statsStrip">
-      <button type="button" class="stat-tile stat-tile-interactive" data-jump-target="adapterCard"
+      <button type="button" class="stat-tile stat-tile-interactive" id="statTileNetwork" data-jump-target="adapterCard"
         title="Jump to Network Adapter Selection">
         <div class="stat-icon" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -90,7 +90,10 @@
         <div class="min-w-0 flex-1">
           <div class="stat-label-row">
             <span class="stat-label">Host Endpoint</span>
-            <span class="stat-jump-hint" aria-hidden="true">Network &nearr;</span>
+            <span class="stat-jump-hint" aria-hidden="true">Network
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></svg>
+            </span>
           </div>
           <div class="stat-value" id="metricEndpoint">-</div>
           <div class="stat-substatus is-hidden" id="metricNetworkHealth"></div>
@@ -107,12 +110,15 @@
         <div class="min-w-0 flex-1">
           <div class="stat-label-row">
             <span class="stat-label">Transport &amp; Auth</span>
-            <span class="stat-jump-hint" aria-hidden="true">Security &nearr;</span>
+            <span class="stat-jump-hint" aria-hidden="true">Security
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></svg>
+            </span>
           </div>
           <div class="stat-value">TLS 1.2+ &bull; HMAC</div>
         </div>
       </button>
-      <button type="button" class="stat-tile stat-tile-interactive" data-jump-target="vlcCard"
+      <button type="button" class="stat-tile stat-tile-interactive" id="statTileVlc" data-jump-target="vlcCard"
         title="Jump to VLC Remote Connection Setup">
         <div class="stat-icon amber" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -123,7 +129,10 @@
         <div class="min-w-0 flex-1">
           <div class="stat-label-row">
             <span class="stat-label">VLC Bridge</span>
-            <span class="stat-jump-hint" aria-hidden="true">Setup &nearr;</span>
+            <span class="stat-jump-hint" aria-hidden="true">Setup
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></svg>
+            </span>
           </div>
           <div class="stat-value" id="metricVlc">Checking...</div>
         </div>
@@ -140,7 +149,10 @@
         <div class="min-w-0 flex-1">
           <div class="stat-label-row">
             <span class="stat-label">Connected Clients</span>
-            <span class="stat-jump-hint" aria-hidden="true">Devices &nearr;</span>
+            <span class="stat-jump-hint" aria-hidden="true">Devices
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></svg>
+            </span>
           </div>
           <div class="stat-value"><span id="activeDeviceCount">0</span> active</div>
         </div>
@@ -299,9 +311,17 @@
           </div>
 
           <div class="qr-stage" id="qrPanel" role="tabpanel" aria-labelledby="tabAdmin">
+            <span class="qr-corner qr-corner-tl" aria-hidden="true"></span>
+            <span class="qr-corner qr-corner-tr" aria-hidden="true"></span>
+            <span class="qr-corner qr-corner-bl" aria-hidden="true"></span>
+            <span class="qr-corner qr-corner-br" aria-hidden="true"></span>
             <div class="qr-container">
               <div id="qrcode"></div>
             </div>
+          </div>
+
+          <div class="qr-expiry-track" aria-hidden="true">
+            <div class="qr-expiry-fill" id="qrExpiryFill"></div>
           </div>
 
           <div class="info-chips">

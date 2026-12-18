@@ -1,5 +1,7 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,9 +64,11 @@ import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseGuestPillText
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
@@ -117,11 +122,23 @@ private fun ConnectionStatusCardContent(
     onFindMovedPc: () -> Unit
 ) {
     val borderColor = PulseBorder
-    val cardBorderBrush = remember(borderColor) {
-        Brush.horizontalGradient(
+    val highlightColor = PulseSurfaceHighlight
+    val targetStatusTint = when (overallStatus) {
+        OverallConnectionStatus.ONLINE -> PulseEmerald
+        OverallConnectionStatus.PARTIAL -> PulseAmber
+        OverallConnectionStatus.OFFLINE -> PulseRose
+        OverallConnectionStatus.SIMULATED -> PulseCyan
+    }
+    val statusIconTint by animateColorAsState(
+        targetValue = targetStatusTint,
+        animationSpec = tween(durationMillis = 260),
+        label = "connection_card_status_tint"
+    )
+    val cardBorderBrush = remember(borderColor, highlightColor) {
+        Brush.verticalGradient(
             listOf(
-                borderColor,
-                borderColor.copy(alpha = 0.5f)
+                highlightColor,
+                borderColor
             )
         )
     }
@@ -146,17 +163,12 @@ private fun ConnectionStatusCardContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val statusIconTint = when (overallStatus) {
-                        OverallConnectionStatus.ONLINE -> PulseEmerald
-                        OverallConnectionStatus.PARTIAL -> PulseAmber
-                        OverallConnectionStatus.OFFLINE -> PulseRose
-                        OverallConnectionStatus.SIMULATED -> PulseCyan
-                    }
                     Box(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(statusIconTint.copy(alpha = 0.15f)),
+                            .background(statusIconTint.copy(alpha = 0.15f))
+                            .border(1.dp, statusIconTint.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -211,7 +223,14 @@ private fun ConnectionStatusCardContent(
                         }
                         Text(
                             text = metaSubtitle,
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                            style = if (profile != null) {
+                                MaterialTheme.typography.bodySmall.withMonoNumerals().copy(
+                                    color = TextSecondaryDark,
+                                    fontSize = 11.sp
+                                )
+                            } else {
+                                MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -439,7 +458,7 @@ private fun StatusPillBadge(
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
+                style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                     color = color,
                     fontWeight = FontWeight.Bold
                 ),
