@@ -46,7 +46,6 @@ internal class ConnectionCoordinator(
     private var pingJob: Job? = null
     private var heartbeatJob: Job? = null
     private var wakeReconnectJob: Job? = null
-    private var powerOffRecheckJob: Job? = null
 
     @Volatile
     private var lastKnownStateVersion: Long = 0L
@@ -107,7 +106,6 @@ internal class ConnectionCoordinator(
             onTriggerSuccessHaptic = onTriggerSuccessHaptic,
             onTriggerErrorHaptic = onTriggerErrorHaptic,
             onShowNotification = onShowNotification,
-            onImmediatePowerOff = ::handleImmediatePowerOff,
             onStreamDisconnected = { refreshConnectionStatus(isManual = false) },
             appContext = appContext
         )
@@ -153,8 +151,6 @@ internal class ConnectionCoordinator(
         lastKnownStateVersion = 0L
         wakeReconnectJob?.cancel()
         wakeReconnectJob = null
-        powerOffRecheckJob?.cancel()
-        powerOffRecheckJob = null
         streamController.resetForProfileSwitch()
         uiState.update {
             it.copy(
@@ -173,32 +169,7 @@ internal class ConnectionCoordinator(
         heartbeatJob = null
         wakeReconnectJob?.cancel()
         wakeReconnectJob = null
-        powerOffRecheckJob?.cancel()
-        powerOffRecheckJob = null
         streamController.stopAllStreams()
-    }
-
-    private fun handleImmediatePowerOff() {
-        if (uiState.value.isSimulatedMode) return
-        streamController.stopAllStreams()
-        vlcPlaybackRepo.setCompanionOnline(false)
-        vlcPlaybackRepo.markDisconnected()
-        uiState.update {
-            it.copy(
-                isCompanionOnline = false,
-                companionLatencyMs = null,
-                isVlcOnline = false,
-                vlcLatencyMs = null,
-                isSseConnected = false
-            )
-        }
-        powerOffRecheckJob?.cancel()
-        powerOffRecheckJob = scope.launch {
-            delay(2500L)
-            if (isAppInForeground.value && !uiState.value.isSimulatedMode && uiState.value.selectedProfile != null) {
-                refreshConnectionStatus(isManual = false)
-            }
-        }
     }
 
     fun startWakeReconnectPolling() {
@@ -354,8 +325,6 @@ internal class ConnectionCoordinator(
                 if (online) {
                     wakeReconnectJob?.cancel()
                     wakeReconnectJob = null
-                    powerOffRecheckJob?.cancel()
-                    powerOffRecheckJob = null
                     if (isManual || !sseAlreadyActive) {
                         fetchOnlineTelemetrySnapshot(targetProfile, devId, devName, systemRepo, uiState, ::handleRejectionError)
                     }
@@ -442,7 +411,6 @@ internal class ConnectionCoordinator(
         pingJob?.cancel()
         heartbeatJob?.cancel()
         wakeReconnectJob?.cancel()
-        powerOffRecheckJob?.cancel()
         hostRebindCoordinator?.onCleared()
         pairingCoordinator.onCleared()
     }

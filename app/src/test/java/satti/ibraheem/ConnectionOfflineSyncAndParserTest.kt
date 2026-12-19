@@ -34,6 +34,7 @@ import satti.ibraheem.data.VlcStatusMerger
 import satti.ibraheem.data.VlcStreamManager
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PlaybackState
+import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.ReconnectionState
 import satti.ibraheem.model.SystemBroadcastEvent
 import satti.ibraheem.model.VlcEndActionState
@@ -110,72 +111,69 @@ class ConnectionOfflineSyncAndParserTest {
     }
 
     @Test
-    fun applySystemEventToState_triggersImmediatePowerOff_onHibernateSleepAndImmediateShutdown() {
+    fun applySystemEventToState_keepsOnline_onImmediatePowerActions_andHandlesTimers() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = VlcPlaybackRepository(app)
-        val uiState = MutableStateFlow(LazyAssUiState(selectedProfile = testProfile, isCompanionOnline = true))
+        repo.updateStatus(VlcStatus(isConnected = true, latencyMs = 15L))
+        val uiState = MutableStateFlow(
+            LazyAssUiState(
+                selectedProfile = testProfile,
+                isCompanionOnline = true,
+                isVlcOnline = true,
+                isSseConnected = true
+            )
+        )
 
-        var immediateOffCalls = 0
-        var scheduledCalls = 0
+        val scheduledEvents = mutableListOf<Pair<PowerAction, Int>>()
         var cancelledCalls = 0
+        var version = 10L
 
-        listOf("hibernate", "sleep", "shutdown", "restart").forEach { actionName ->
-            applySystemEventToState(
+        fun dispatch(eventType: String, actionName: String, delaySeconds: Int = 0) {
+            version = applySystemEventToState(
                 event = SystemBroadcastEvent(
-                    version = 10L + immediateOffCalls,
-                    event = "power_action",
+                    version = version + 1L,
+                    event = eventType,
                     powerAction = actionName,
-                    powerDelaySeconds = 0
+                    powerDelaySeconds = delaySeconds
                 ),
-                lastKnownStateVersion = 0L,
+                lastKnownStateVersion = version,
                 uiState = uiState,
                 vlcPlaybackRepo = repo,
-                onPowerTimerScheduled = { _, _ -> scheduledCalls++ },
+                onPowerTimerScheduled = { action, delay -> scheduledEvents += action to delay },
                 onPowerTimerCancelled = { cancelledCalls++ },
-                onRefreshConnectedClients = {},
-                onImmediatePowerOff = { immediateOffCalls++ }
+                onRefreshConnectedClients = {}
             )
         }
-        assertEquals(4, immediateOffCalls)
-        assertEquals(0, scheduledCalls)
+
+        listOf("hibernate", "sleep", "shutdown", "restart", "lock").forEach { actionName ->
+            dispatch("power_action", actionName)
+            assertTrue(uiState.value.isCompanionOnline)
+            assertTrue(uiState.value.isVlcOnline)
+            assertTrue(uiState.value.isSseConnected)
+            assertTrue(repo.vlcStatus.value.isConnected)
+        }
+        assertTrue(scheduledEvents.isEmpty())
         assertEquals(0, cancelledCalls)
 
-        // Delayed shutdown schedules countdown instead of forcing immediate offline
-        applySystemEventToState(
-            event = SystemBroadcastEvent(
-                version = 20L,
-                event = "power_action",
-                powerAction = "shutdown",
-                powerDelaySeconds = 60
-            ),
-            lastKnownStateVersion = 13L,
-            uiState = uiState,
-            vlcPlaybackRepo = repo,
-            onPowerTimerScheduled = { _, _ -> scheduledCalls++ },
-            onPowerTimerCancelled = { cancelledCalls++ },
-            onRefreshConnectedClients = {},
-            onImmediatePowerOff = { immediateOffCalls++ }
-        )
-        assertEquals(4, immediateOffCalls)
-        assertEquals(1, scheduledCalls)
+        // Delayed shutdown and restart still schedule countdown timers
+        dispatch("power_action", "shutdown", delaySeconds = 60)
+        dispatch("power_action", "restart", delaySeconds = 90)
+        assertEquals(listOf(PowerAction.SHUTDOWN to 60, PowerAction.RESTART to 90), scheduledEvents)
+        assertTrue(uiState.value.isCompanionOnline)
 
-        // initial_state should not misfire immediate power-off
-        applySystemEventToState(
-            event = SystemBroadcastEvent(
-                version = 21L,
-                event = "initial_state",
-                powerAction = "hibernate",
-                powerDelaySeconds = 0
-            ),
-            lastKnownStateVersion = 20L,
-            uiState = uiState,
-            vlcPlaybackRepo = repo,
-            onPowerTimerScheduled = { _, _ -> scheduledCalls++ },
-            onPowerTimerCancelled = { cancelledCalls++ },
-            onRefreshConnectedClients = {},
-            onImmediatePowerOff = { immediateOffCalls++ }
-        )
-        assertEquals(4, immediateOffCalls)
+        // cancel clears active countdown timer
+        dispatch("power_action", "cancel")
+        assertEquals(1, cancelledCalls)
+
+        // initial_state clears stale shutdown timer while staying online
+        dispatch("initial_state", "shutdown")
+        assertEquals(2, cancelledCalls)
+
+        // initial_state with hibernate keeps online state intact
+        dispatch("initial_state", "hibernate")
+        assertTrue(uiState.value.isCompanionOnline)
+        assertTrue(uiState.value.isVlcOnline)
+        assertTrue(uiState.value.isSseConnected)
     }
 
     @Test
@@ -531,7 +529,6 @@ class ConnectionOfflineSyncAndParserTest {
                         onTriggerSuccessHaptic = {},
                         onTriggerErrorHaptic = {},
                         onShowNotification = { _, _ -> },
-                        onImmediatePowerOff = {},
                         onStreamDisconnected = {
                             disconnectedCalls.incrementAndGet()
                             completedLatch.countDown()

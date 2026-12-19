@@ -91,8 +91,7 @@ internal fun applySystemEventToState(
     onPowerTimerScheduled: (PowerAction, Int) -> Unit,
     onPowerTimerCancelled: () -> Unit,
     onRefreshConnectedClients: () -> Unit,
-    devId: String = "",
-    onImmediatePowerOff: () -> Unit = {}
+    devId: String = ""
 ): Long {
     uiState.update { it.copy(isSseConnected = true) }
     if (event.version < lastKnownStateVersion) return lastKnownStateVersion
@@ -135,24 +134,17 @@ internal fun applySystemEventToState(
         vlcPlaybackRepo.updateEndActionFromSystemEvent(event.vlcEndAction)
     }
     if (event.event == "power_action" || event.event == "initial_state") {
-        when (event.powerAction?.lowercase()) {
+        val actionName = event.powerAction?.lowercase()
+        val delaySec = event.powerDelaySeconds ?: 0
+        when (actionName) {
             "cancel" -> onPowerTimerCancelled()
-            "shutdown" -> if ((event.powerDelaySeconds ?: 0) > 0) {
-                onPowerTimerScheduled(PowerAction.SHUTDOWN, event.powerDelaySeconds!!)
-            } else if (event.event == "initial_state") {
-                onPowerTimerCancelled()
-            } else {
-                onImmediatePowerOff()
-            }
-            "restart" -> if ((event.powerDelaySeconds ?: 0) > 0) {
-                onPowerTimerScheduled(PowerAction.RESTART, event.powerDelaySeconds!!)
-            } else if (event.event == "initial_state") {
-                onPowerTimerCancelled()
-            } else {
-                onImmediatePowerOff()
-            }
-            "hibernate", "sleep" -> if (event.event == "power_action") {
-                onImmediatePowerOff()
+            "shutdown", "restart" -> {
+                val targetAction = if (actionName == "shutdown") PowerAction.SHUTDOWN else PowerAction.RESTART
+                if (delaySec > 0) {
+                    onPowerTimerScheduled(targetAction, delaySec)
+                } else if (event.event == "initial_state") {
+                    onPowerTimerCancelled()
+                }
             }
             null -> if (event.event == "initial_state") {
                 onPowerTimerCancelled()
@@ -292,8 +284,7 @@ internal suspend fun handleSystemEventItem(
     pairingCoordinator: DevicePairingCoordinator,
     onPowerTimerScheduled: (PowerAction, Int) -> Unit,
     onPowerTimerCancelled: () -> Unit,
-    onRefreshConnectedClients: () -> Unit,
-    onImmediatePowerOff: () -> Unit = {}
+    onRefreshConnectedClients: () -> Unit
 ): Long = when {
     event.event == "stream_disconnected" -> {
         uiState.update { it.copy(isSseConnected = false) }
@@ -315,8 +306,7 @@ internal suspend fun handleSystemEventItem(
         onPowerTimerScheduled = onPowerTimerScheduled,
         onPowerTimerCancelled = onPowerTimerCancelled,
         onRefreshConnectedClients = onRefreshConnectedClients,
-        devId = devId,
-        onImmediatePowerOff = onImmediatePowerOff
+        devId = devId
     )
 }
 

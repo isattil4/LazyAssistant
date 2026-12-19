@@ -37,7 +37,6 @@ internal class SystemStreamController(
     private val onTriggerSuccessHaptic: () -> Unit,
     private val onTriggerErrorHaptic: () -> Unit,
     private val onShowNotification: (String, Boolean) -> Unit,
-    private val onImmediatePowerOff: () -> Unit = {},
     private val onStreamDisconnected: () -> Unit = {},
     private val appContext: Context? = null
 ) {
@@ -146,8 +145,7 @@ internal class SystemStreamController(
                         pairingCoordinator = pairingCoordinator,
                         onPowerTimerScheduled = onPowerTimerScheduled,
                         onPowerTimerCancelled = onPowerTimerCancelled,
-                        onRefreshConnectedClients = onRefreshConnectedClients,
-                        onImmediatePowerOff = onImmediatePowerOff
+                        onRefreshConnectedClients = onRefreshConnectedClients
                     )
                     updateLastKnownStateVersion(nextVersion)
                 }
