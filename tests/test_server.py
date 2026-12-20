@@ -5251,6 +5251,10 @@ class ServerIntegrationTests(unittest.TestCase):
         ):
             self.assertIn(expected, html_txt)
 
+        quick_nav_segment = html_txt.split('id="quickNav"', 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn("quick-nav-link active", quick_nav_segment)
+        self.assertNotIn('aria-current="location"', quick_nav_segment)
+
         header_segment = html_txt.split("</header>", 1)[0]
         self.assertIn('data-action="shutdownServer"', header_segment)
         self.assertNotIn('id="serverPowerFooter"', html_txt)

@@ -254,18 +254,23 @@ function initDashboardAccessibilityAndNav() {
   wireTablistKeyboard('#helpModal', targetTab => setHelpModalTab(targetTab.id === 'tabHelpFaq' ? 'faq' : 'guide'));
 
   if (typeof IntersectionObserver !== 'undefined') {
-    const sections = ['pairingCard', 'adapterCard', 'updatesCard', 'securityCard', 'vlcCard', 'devicesCard', 'logsCard']
+    const sections = ['pairingCard', 'adapterCard', 'securityCard', 'vlcCard', 'devicesCard', 'updatesCard', 'logsCard']
       .map(id => document.getElementById(id))
       .filter(Boolean);
-    const observer = new IntersectionObserver(entries => {
-      const visible = entries
-        .filter(e => e.isIntersecting)
-        .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-      if (visible.length > 0 && visible[0].target && visible[0].target.id) {
-        setActiveQuickNav(visible[0].target.id);
-      }
-    }, { rootMargin: '-18% 0px -65% 0px', threshold: [0.1, 0.35] });
-    sections.forEach(sec => observer.observe(sec));
+    if (sections.length > 0) {
+      window.addEventListener('scroll', () => {
+        const observer = new IntersectionObserver(entries => {
+          if (window.scrollY <= 10) return;
+          const top = entries
+            .filter(e => e.isIntersecting)
+            .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+          if (top && top.target && top.target.id) {
+            setActiveQuickNav(top.target.id);
+          }
+        }, { rootMargin: '-18% 0px -65% 0px', threshold: [0.1, 0.35] });
+        sections.forEach(sec => observer.observe(sec));
+      }, { passive: true, once: true });
+    }
   }
 }
 
