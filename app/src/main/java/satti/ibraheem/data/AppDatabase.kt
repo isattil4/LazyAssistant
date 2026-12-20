@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [PcProfileEntity::class], version = 1, exportSchema = false)
+@Database(entities = [PcProfileEntity::class], version = 1, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun pcProfileDao(): PcProfileDao
 
@@ -19,9 +19,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "lazyass_db"
-                )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
-                    .build()
+                ).build()
                 INSTANCE = instance
                 instance
             }

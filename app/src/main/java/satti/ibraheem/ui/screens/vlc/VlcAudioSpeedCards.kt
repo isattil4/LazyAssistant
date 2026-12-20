@@ -121,9 +121,10 @@ internal fun VlcVolumeControlCard(
         }
     }
 
+    val committedVolume = pendingCommittedVolume
     val displayVolume = when {
         isUserDraggingVolume -> localVolume.roundToInt()
-        pendingCommittedVolume != null -> pendingCommittedVolume!!
+        committedVolume != null -> committedVolume
         else -> volumePercent
     }
     val isBoosted = displayVolume > 100

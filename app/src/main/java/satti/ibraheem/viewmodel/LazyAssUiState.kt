@@ -137,8 +137,10 @@ data class LazyAssUiState(
         get() = appUpdateAvailable != null && appUpdateAvailable.versionCode > dismissedAppUpdateCode
 
     val isCompanionUpdateBannerVisible: Boolean
-        get() = activeCompanionUpdate != null &&
-            !activeCompanionUpdate!!.version.equals(dismissedCompanionUpdateVersion, ignoreCase = true)
+        get() {
+            val active = activeCompanionUpdate ?: return false
+            return !active.version.equals(dismissedCompanionUpdateVersion, ignoreCase = true)
+        }
 
     val showDashboardUpdateBanner: Boolean
         get() = isAppUpdateBannerVisible || isCompanionUpdateBannerVisible

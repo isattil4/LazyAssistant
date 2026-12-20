@@ -99,8 +99,9 @@ fun LoggingDialog(
     }
 
     val filteredLogs = remember(logs, selectedFilterLevel, debouncedQuery) {
+        val activeFilter = selectedFilterLevel
         logs.filter { entry ->
-            val matchesLevel = selectedFilterLevel == null || entry.level.priority >= selectedFilterLevel!!.priority
+            val matchesLevel = activeFilter == null || entry.level.priority >= activeFilter.priority
             val matchesSearch = debouncedQuery.isBlank() ||
                 entry.message.contains(debouncedQuery, ignoreCase = true) ||
                 entry.tag.contains(debouncedQuery, ignoreCase = true) ||

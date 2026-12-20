@@ -42,7 +42,7 @@ from server.config import (
     subscribe_web,
     unsubscribe_web,
 )
-from server.dashboard_ui import load_favicon_bytes, load_static_asset, render_dashboard_html
+from server.dashboard_ui import load_favicon_bytes, load_static_asset_with_etag, render_dashboard_html
 from server.network import detect_adapters, get_cached_network_check, get_cert_sha256_fingerprint
 from server.routes_web_system import register_web_system_routes
 from server.routes_web_vlc import register_web_vlc_routes
@@ -61,7 +61,6 @@ from server.vlc import (
 )
 from server.web_helpers import (
     build_pairing_qr_payload,
-    compute_etag,
     etag_matches,
     perform_graceful_shutdown_impl,
     read_sanitized_log_tail,
@@ -189,17 +188,19 @@ def register_web_routes(app):
 
     @app.route("/static/<path:asset_name>", methods=["GET"])
     def web_static_asset(asset_name):
-        content, mimetype = load_static_asset(asset_name)
+        content, mimetype, etag = load_static_asset_with_etag(asset_name)
         if content is None:
             return Response("Not found", status=404, mimetype="text/plain")
-        etag = compute_etag(content)
+        is_immutable_font = str(asset_name).strip().lower().endswith(".ttf")
+        cache_control = "public, max-age=604800, immutable" if is_immutable_font else "no-cache"
+        headers = {"Cache-Control": cache_control, "ETag": etag}
         if etag_matches(request.headers.get("If-None-Match", ""), etag):
-            return Response(status=304, headers={"Cache-Control": "no-cache", "ETag": etag})
+            return Response(status=304, headers=headers)
         return Response(
             content,
             status=200,
             mimetype=mimetype,
-            headers={"Cache-Control": "no-cache", "ETag": etag},
+            headers=headers,
         )
 
     @app.route("/", methods=["GET"])

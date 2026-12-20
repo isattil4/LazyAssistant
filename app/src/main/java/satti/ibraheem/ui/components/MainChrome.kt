@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -41,17 +39,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailDefaults
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -69,11 +59,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.annotation.StringRes
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -370,7 +358,7 @@ private fun rememberPulseDotAlpha(shouldPulse: Boolean): State<Float> {
 }
 
 @Composable
-private fun CornerDotIcon(
+internal fun CornerDotIcon(
     imageVector: ImageVector,
     contentDescription: String?,
     tint: Color = LocalContentColor.current,
@@ -405,140 +393,5 @@ private fun CornerDotIcon(
                 .border(1.dp, PulseCardBg, CircleShape)
                 .let { base -> if (dotTestTag != null) base.testTag(dotTestTag) else base }
         )
-    }
-}
-
-@Composable
-private fun NavTabIconWithBadge(
-    tab: LazyAssNavTab,
-    isSelected: Boolean,
-    showDevicesBadge: Boolean
-) {
-    val showDot = tab == LazyAssNavTab.PROFILES && showDevicesBadge
-    CornerDotIcon(
-        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-        contentDescription = stringResource(tab.titleRes),
-        dotColor = if (showDot) PulseCyan else null,
-        dotSize = 7.dp,
-        dotTestTag = if (showDot) "nav_tab_devices_badge" else null
-    )
-}
-
-@Composable
-private fun NavTabLabel(
-    tab: LazyAssNavTab,
-    isSelected: Boolean,
-    isLargeFontScale: Boolean
-) {
-    Text(
-        text = stringResource(tab.titleRes),
-        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-        fontSize = 11.sp,
-        maxLines = if (isLargeFontScale) 2 else 1,
-        softWrap = isLargeFontScale,
-        textAlign = TextAlign.Center,
-        overflow = TextOverflow.Ellipsis
-    )
-}
-
-@Composable
-fun LazyAssNavRail(
-    currentTab: LazyAssNavTab,
-    showDevicesBadge: Boolean,
-    onSelectTab: (LazyAssNavTab) -> Unit
-) {
-    val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
-    val itemColors = NavigationRailItemDefaults.colors(
-        selectedIconColor = PulseCyan,
-        selectedTextColor = PulseCyan,
-        indicatorColor = PulseCyan.copy(alpha = 0.16f),
-        unselectedIconColor = TextSecondaryDark,
-        unselectedTextColor = TextMutedDark
-    )
-    Row(modifier = Modifier.fillMaxHeight()) {
-        NavigationRail(
-            containerColor = PulseCardBg,
-            contentColor = TextPrimaryDark,
-            windowInsets = NavigationRailDefaults.windowInsets,
-            modifier = Modifier
-                .fillMaxHeight()
-                .testTag("lazyass_navigation_rail")
-        ) {
-            Spacer(modifier = Modifier.weight(1f))
-            LazyAssNavTab.entries.forEach { tab ->
-                val isSelected = currentTab == tab
-                NavigationRailItem(
-                    selected = isSelected,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        NavTabIconWithBadge(
-                            tab = tab,
-                            isSelected = isSelected,
-                            showDevicesBadge = showDevicesBadge
-                        )
-                    },
-                    label = {
-                        NavTabLabel(
-                            tab = tab,
-                            isSelected = isSelected,
-                            isLargeFontScale = isLargeFontScale
-                        )
-                    },
-                    colors = itemColors,
-                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-        }
-        VerticalDivider(color = PulseBorder, thickness = 1.dp)
-    }
-}
-
-@Composable
-fun LazyAssBottomNav(
-    currentTab: LazyAssNavTab,
-    showDevicesBadge: Boolean,
-    onSelectTab: (LazyAssNavTab) -> Unit
-) {
-    val isLargeFontScale = LocalDensity.current.fontScale > 1.15f
-    val itemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = PulseCyan,
-        selectedTextColor = PulseCyan,
-        indicatorColor = PulseCyan.copy(alpha = 0.16f),
-        unselectedIconColor = TextSecondaryDark,
-        unselectedTextColor = TextMutedDark
-    )
-    Column {
-        HorizontalDivider(color = PulseBorder, thickness = 1.dp)
-        NavigationBar(
-            containerColor = PulseCardBg,
-            contentColor = TextPrimaryDark,
-            tonalElevation = 0.dp,
-            modifier = Modifier.testTag("lazyass_bottom_navigation")
-        ) {
-            LazyAssNavTab.entries.forEach { tab ->
-                val isSelected = currentTab == tab
-                NavigationBarItem(
-                    selected = isSelected,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        NavTabIconWithBadge(
-                            tab = tab,
-                            isSelected = isSelected,
-                            showDevicesBadge = showDevicesBadge
-                        )
-                    },
-                    label = {
-                        NavTabLabel(
-                            tab = tab,
-                            isSelected = isSelected,
-                            isLargeFontScale = isLargeFontScale
-                        )
-                    },
-                    colors = itemColors,
-                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                )
-            }
-        }
     }
 }

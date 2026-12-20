@@ -71,7 +71,7 @@ fun UpdateBannerCard(
             companionUpdate.version
         )
         appUpdate != null -> stringResource(R.string.dashboard_update_app_title, appUpdate.versionName)
-        else -> stringResource(R.string.dashboard_update_pc_title, companionUpdate!!.version)
+        else -> stringResource(R.string.dashboard_update_pc_title, companionUpdate?.version.orEmpty())
     }
 
     val notes = (appUpdate?.releaseNotes?.takeIf { it.isNotBlank() }

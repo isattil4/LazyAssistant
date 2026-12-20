@@ -58,17 +58,10 @@ def unsubscribe_system(client_queue):
             _system_event_subscribers.remove(client_queue)
 
 
-def notify_web_subscribers(event_type="state_changed", payload=None):
-    msg_text = json.dumps(
-        {
-            "event": event_type,
-            "data": payload if payload is not None else {},
-            "timestamp": time.time(),
-        }
-    )
-    with _web_subscribers_lock:
+def _fanout_event(lock, subscribers, msg_text):
+    with lock:
         stale = []
-        for q in _web_event_subscribers:
+        for q in subscribers:
             try:
                 q.put_nowait(msg_text)
             except queue.Full:
@@ -80,8 +73,29 @@ def notify_web_subscribers(event_type="state_changed", payload=None):
             except Exception:
                 stale.append(q)
         for sq in stale:
-            if sq in _web_event_subscribers:
-                _web_event_subscribers.remove(sq)
+            if sq in subscribers:
+                subscribers.remove(sq)
+
+
+def _wake_subscribers(lock, subscribers):
+    with lock:
+        queues = list(subscribers)
+    for q in queues:
+        try:
+            q.put_nowait(None)
+        except Exception:
+            pass
+
+
+def notify_web_subscribers(event_type="state_changed", payload=None):
+    msg_text = json.dumps(
+        {
+            "event": event_type,
+            "data": payload if payload is not None else {},
+            "timestamp": time.time(),
+        }
+    )
+    _fanout_event(_web_subscribers_lock, _web_event_subscribers, msg_text)
     _notify_tray_async()
 
 
@@ -104,18 +118,7 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
         "timestamp": time.time(),
     }
     msg_text = json.dumps(event_envelope)
-    with _subscribers_lock:
-        stale = []
-        for q in _system_event_subscribers:
-            try:
-                q.put_nowait(msg_text)
-            except queue.Full:
-                pass
-            except Exception:
-                stale.append(q)
-        for sq in stale:
-            if sq in _system_event_subscribers:
-                _system_event_subscribers.remove(sq)
+    _fanout_event(_subscribers_lock, _system_event_subscribers, msg_text)
     if event_type in (
         "client_paired",
         "client_revoked",
@@ -132,21 +135,9 @@ def broadcast_system_event(event_type, payload, source_device_id=None):
 
 def wake_all_web_subscribers():
     """Push a wake sentinel to every web SSE subscriber so generators notice shutdown immediately."""
-    with _web_subscribers_lock:
-        queues = list(_web_event_subscribers)
-    for q in queues:
-        try:
-            q.put_nowait(None)
-        except Exception:
-            pass
+    _wake_subscribers(_web_subscribers_lock, _web_event_subscribers)
 
 
 def wake_all_system_subscribers():
     """Push a wake sentinel to every mobile /events subscriber so generators notice shutdown immediately."""
-    with _subscribers_lock:
-        queues = list(_system_event_subscribers)
-    for q in queues:
-        try:
-            q.put_nowait(None)
-        except Exception:
-            pass
+    _wake_subscribers(_subscribers_lock, _system_event_subscribers)

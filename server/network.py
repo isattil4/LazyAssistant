@@ -313,9 +313,14 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
     try:
         from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
+        TLS_PEEK_TIMEOUT_SEC = 2.0
+        TLS_HANDSHAKE_TIMEOUT_SEC = 5.0
+        SOCKET_IO_TIMEOUT_SEC = 30.0
+
         class CustomWSGIRequestHandler(WSGIRequestHandler):
             protocol_version = "HTTP/1.1"
             disable_nagle_algorithm = True
+            timeout = SOCKET_IO_TIMEOUT_SEC
 
             def setup(self):
                 super().setup()
@@ -369,11 +374,12 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                     logger.debug("[Server] TCP_NODELAY skipped on accepted socket: %s", exc)
                 if self._tls_context is not None:
                     try:
-                        active_sock.settimeout(2.0)
+                        active_sock.settimeout(TLS_PEEK_TIMEOUT_SEC)
                         peek = active_sock.recv(1, socket.MSG_PEEK)
-                        active_sock.settimeout(None)
                         if peek == b"\x16":
+                            active_sock.settimeout(TLS_HANDSHAKE_TIMEOUT_SEC)
                             active_sock = self._tls_context.wrap_socket(active_sock, server_side=True)
+                        active_sock.settimeout(SOCKET_IO_TIMEOUT_SEC)
                     except (OSError, ssl.SSLError) as exc:
                         logger.debug("[Server] TLS peek/wrap aborted for %s: %s", client_address, exc)
                         try:
@@ -381,6 +387,11 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                         except OSError:
                             pass
                         return
+                else:
+                    try:
+                        active_sock.settimeout(SOCKET_IO_TIMEOUT_SEC)
+                    except OSError as exc:
+                        logger.debug("[Server] Socket timeout skipped for %s: %s", client_address, exc)
                 super().process_request_thread(active_sock, client_address)
 
         server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)

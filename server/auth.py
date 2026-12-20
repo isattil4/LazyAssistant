@@ -226,9 +226,28 @@ def register_auth_hooks(app):
     def handle_unauthorized_error(e):
         return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or PIN required.")}), 401
 
+    @app.errorhandler(404)
+    def handle_not_found_error(_e):
+        return jsonify({"error": "Endpoint not found."}), 404
+
+    @app.errorhandler(405)
+    def handle_method_not_allowed_error(_e):
+        return jsonify({"error": "HTTP method not allowed for this endpoint."}), 405
+
+    @app.errorhandler(413)
+    def handle_payload_too_large_error(_e):
+        return jsonify({"error": "Request payload too large."}), 413
+
     @app.errorhandler(500)
     def handle_internal_error(e):
         return jsonify({"error": "Internal server error occurred on PC companion."}), 500
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     @app.before_request
     def guard_web_dashboard():

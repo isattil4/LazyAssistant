@@ -155,7 +155,7 @@ def _install_flask_test_shim_if_missing():
         def __init__(self, app):
             self.app = app
 
-        def open(self, path, method="GET", json=None, headers=None, environ_base=None, buffered=True):
+        def open(self, path, method="GET", json=None, data=None, headers=None, environ_base=None, buffered=True):
             remote_addr = (environ_base or {}).get("REMOTE_ADDR", "127.0.0.1")
             clean_path, _, query_string = path.partition("?")
             req = _FakeRequest(
@@ -167,17 +167,41 @@ def _install_flask_test_shim_if_missing():
                 query_string=query_string,
                 environ_base=environ_base,
             )
+            if data is not None:
+                raw_bytes = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+                req._raw_body = raw_bytes.decode("utf-8", errors="replace")
+                req.content_length = len(raw_bytes)
             request_proxy._set(req)
             try:
+                def _finalize(resp_obj):
+                    resp = _normalize_response(resp_obj)
+                    for after_hook in self.app._after_request_funcs:
+                        resp = after_hook(resp) or resp
+                    return resp
+
+                max_len = self.app.config.get("MAX_CONTENT_LENGTH")
+                if max_len is not None and req.content_length > max_len:
+                    eh_413 = self.app._errorhandlers.get(413)
+                    if eh_413 is not None:
+                        return _finalize(eh_413(Exception("Payload too large")))
+                    return _finalize((json_err("Payload too large"), 413))
                 for hook in self.app._before_request_funcs:
                     hook_res = hook()
                     if hook_res is not None:
-                        return _normalize_response(hook_res)
+                        return _finalize(hook_res)
                 handler, kwargs = self.app._match_route(clean_path, req.method)
                 if handler is None:
-                    return Response(json_err("Not found"), status=404, mimetype="application/json")
+                    if self.app._path_exists(clean_path):
+                        eh_405 = self.app._errorhandlers.get(405)
+                        if eh_405 is not None:
+                            return _finalize(eh_405(Exception("Method not allowed")))
+                        return _finalize(Response(json_err("Method not allowed"), status=405, mimetype="application/json"))
+                    eh_404 = self.app._errorhandlers.get(404)
+                    if eh_404 is not None:
+                        return _finalize(eh_404(Exception("Not found")))
+                    return _finalize(Response(json_err("Not found"), status=404, mimetype="application/json"))
                 result = handler(**kwargs)
-                return _normalize_response(result)
+                return _finalize(result)
             finally:
                 request_proxy._set(None)
 
@@ -213,7 +237,9 @@ def _install_flask_test_shim_if_missing():
         def __init__(self, import_name, static_folder="static", static_url_path="/static"):
             self.import_name = import_name
             self.static_folder = static_folder
+            self.config = {}
             self._before_request_funcs = []
+            self._after_request_funcs = []
             self._routes = []
             self._errorhandlers = {}
             if static_folder is not None:
@@ -226,6 +252,10 @@ def _install_flask_test_shim_if_missing():
 
         def before_request(self, fn):
             self._before_request_funcs.append(fn)
+            return fn
+
+        def after_request(self, fn):
+            self._after_request_funcs.append(fn)
             return fn
 
         def errorhandler(self, code):
@@ -243,6 +273,17 @@ def _install_flask_test_shim_if_missing():
                 return fn
 
             return decorator
+
+        def _path_exists(self, path):
+            for rule, _method_set, _fn in self._routes:
+                if rule == path:
+                    return True
+                if "<path:" in rule:
+                    prefix, _, rest = rule.partition("<path:")
+                    _param_name, _, suffix = rest.partition(">")
+                    if path.startswith(prefix) and path.endswith(suffix):
+                        return True
+            return False
 
         def _match_route(self, path, method):
             for rule, method_set, fn in self._routes:
@@ -5890,6 +5931,87 @@ class ServerIntegrationTests(unittest.TestCase):
             asset_resp = self.client.get(asset_path, environ_base={"REMOTE_ADDR": "127.0.0.1"})
             self.assertEqual(asset_resp.status_code, 200)
             self.assertIn("javascript", (asset_resp.mimetype or "").lower())
+
+    def test_security_headers_json_errors_and_payload_limit(self):
+        self.assertEqual(
+            lazy_assistant_server.app.config.get("MAX_CONTENT_LENGTH"),
+            lazy_assistant_server.MAX_REQUEST_BODY_BYTES,
+        )
+
+        # Global security headers are applied to standard API responses
+        health_resp = self.client.get("/health", environ_base={"REMOTE_ADDR": "192.168.1.40"})
+        self.assertEqual(health_resp.status_code, 200)
+        self.assertEqual(health_resp.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(health_resp.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(health_resp.headers.get("Referrer-Policy"), "no-referrer")
+
+        # Remote unauthenticated request to unknown route fails closed (401) with security headers
+        unauth_resp = self.client.get("/does/not/exist", environ_base={"REMOTE_ADDR": "192.168.1.40"})
+        self.assertEqual(unauth_resp.status_code, 401)
+        self.assertEqual(unauth_resp.headers.get("X-Content-Type-Options"), "nosniff")
+
+        # Missing endpoint returns JSON 404 with security headers on localhost
+        not_found_resp = self.client.get("/api/web/does_not_exist", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(not_found_resp.status_code, 404)
+        self.assertEqual(not_found_resp.get_json().get("error"), "Endpoint not found.")
+        self.assertEqual(not_found_resp.headers.get("X-Content-Type-Options"), "nosniff")
+
+        # Disallowed method returns JSON 405
+        method_resp = self.client.post("/health", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(method_resp.status_code, 405)
+        self.assertIn("error", method_resp.get_json())
+
+        # Oversized request body returns JSON 413
+        oversized = "x" * (lazy_assistant_server.MAX_REQUEST_BODY_BYTES + 128)
+        too_large_resp = self.client.post(
+            "/pair",
+            data=oversized,
+            environ_base={"REMOTE_ADDR": "192.168.1.40"},
+        )
+        self.assertEqual(too_large_resp.status_code, 413)
+        self.assertIn("error", too_large_resp.get_json())
+
+    def test_static_asset_caching_and_font_cache_control(self):
+        from server import dashboard_ui
+
+        dashboard_ui.clear_static_asset_cache()
+        content1, mime1, etag1 = dashboard_ui.load_static_asset_with_etag("dashboard.js")
+        self.assertIsNotNone(content1)
+        self.assertTrue(mime1.startswith("application/javascript"))
+        self.assertTrue(bool(etag1))
+
+        # Second load hits the mtime-aware cache without re-reading from disk
+        with patch("builtins.open", side_effect=AssertionError("expected cached static asset")):
+            content2, mime2, etag2 = dashboard_ui.load_static_asset_with_etag("dashboard.js")
+        self.assertEqual(content1, content2)
+        self.assertEqual(mime1, mime2)
+        self.assertEqual(etag1, etag2)
+
+        # Font assets are served with long-lived immutable caching; CSS/JS use no-cache + ETag
+        font_resp = self.client.get("/static/plus_jakarta_sans.ttf", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(font_resp.status_code, 200)
+        self.assertEqual(font_resp.headers.get("Cache-Control"), "public, max-age=604800, immutable")
+        self.assertTrue(bool(font_resp.headers.get("ETag")))
+
+        css_resp = self.client.get("/static/dashboard.css", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(css_resp.status_code, 200)
+        self.assertEqual(css_resp.headers.get("Cache-Control"), "no-cache")
+        self.assertTrue(bool(css_resp.headers.get("ETag")))
+
+    def test_mobile_sse_queue_full_evicts_oldest_event(self):
+        from server import event_broker
+
+        sub_q = event_broker.subscribe_system(maxsize=2)
+        try:
+            event_broker.broadcast_system_event("volume_changed", {"volume": 10})
+            event_broker.broadcast_system_event("volume_changed", {"volume": 20})
+            event_broker.broadcast_system_event("volume_changed", {"volume": 30})
+
+            events = [json.loads(sub_q.get_nowait()), json.loads(sub_q.get_nowait())]
+            self.assertEqual([e["data"]["volume"] for e in events], [20, 30])
+            self.assertTrue(sub_q.empty())
+        finally:
+            event_broker.unsubscribe_system(sub_q)
 
 
 if __name__ == "__main__":
