@@ -133,7 +133,33 @@ internal class DevicePairingCoordinator(
                 onRefreshConnectionStatus(false)
             }.onFailure { err ->
                 onTriggerErrorHaptic()
-                onShowNotification("Pairing failed: ${err.message}", true)
+                onShowNotification(formatPairingErrorMessage(err.message, profile.host), true)
+            }
+        }
+    }
+
+    internal companion object {
+        fun formatPairingErrorMessage(rawMessage: String?, host: String): String {
+            val detail = rawMessage?.trim().orEmpty()
+            val lower = detail.lowercase()
+            return when {
+                lower.contains("expired") || (lower.contains("signature") && lower.contains("qr")) ->
+                    "Pairing failed: QR code expired. Click Refresh QR on your PC dashboard and scan again."
+                lower.contains("invalid pin") || lower.contains("wrong pin") || lower.contains("incorrect pin") ->
+                    "Pairing failed: Invalid PIN. Click Show next to Admin PIN on your PC dashboard and retry."
+                lower.contains("rate limit") || lower.contains("too many") || lower.contains("locked") ->
+                    "Pairing failed: Too many attempts. Wait a minute, then retry or scan a fresh QR code."
+                lower.contains("certificate") || lower.contains("tls") || lower.contains("ssl") ->
+                    "Pairing failed: Certificate mismatch for $host. Scan a fresh QR code from the PC dashboard to re-trust."
+                lower.contains("timeout") || lower.contains("timed out") || lower.contains("failed to connect") ||
+                    lower.contains("refused") || lower.contains("unreachable") ->
+                    "Pairing failed: Can't reach $host. Check both devices share Wi-Fi and allow the server port through the PC firewall."
+                lower.contains("invalid signature") || lower.contains("unauthorized") ->
+                    "Pairing failed: Code no longer valid. Refresh the QR code on your PC or enter the 4-digit Admin PIN."
+                detail.isNotBlank() ->
+                    "Pairing failed: $detail"
+                else ->
+                    "Pairing failed: Unable to complete pairing with $host. Refresh the PC QR code and try again."
             }
         }
     }

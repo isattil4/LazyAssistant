@@ -249,7 +249,8 @@ fun VlcScreen(
                         item(key = "vlc_timeline_scrubber") {
                             VlcTimelineScrubber(
                                 vlc = vlc,
-                                onSeekPosition = actions.onSeekPosition
+                                onSeekPosition = actions.onSeekPosition,
+                                onScrubHaptic = actions.onTimelineScrubHaptic
                             )
                         }
 
@@ -366,7 +367,8 @@ fun VlcScreen(
                     item(key = "vlc_timeline_scrubber") {
                         VlcTimelineScrubber(
                             vlc = vlc,
-                            onSeekPosition = actions.onSeekPosition
+                            onSeekPosition = actions.onSeekPosition,
+                            onScrubHaptic = actions.onTimelineScrubHaptic
                         )
                     }
 

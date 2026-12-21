@@ -163,7 +163,8 @@ fun DashboardScreen(
                             isDark = isDark,
                             onScanQr = actions.onOpenQrScan,
                             onManageComputers = actions.onNavigateToProfiles,
-                            onTryDemo = actions.onTryDemo
+                            onTryDemo = actions.onTryDemo,
+                            onOpenGuide = actions.onOpenGuide
                         )
                     }
                 } else {

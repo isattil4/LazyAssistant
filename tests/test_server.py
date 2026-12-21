@@ -6013,6 +6013,31 @@ class ServerIntegrationTests(unittest.TestCase):
         finally:
             event_broker.unsubscribe_system(sub_q)
 
+    def test_pairing_card_readiness_strip_and_three_step_guide(self):
+        resp = self.client.get("/", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        self.assertEqual(resp.status_code, 200)
+        html = (
+            resp.get_data(as_text=True)
+            if hasattr(resp, "get_data")
+            else b"".join(resp.response).decode("utf-8")
+        )
+
+        for marker in (
+            'id="pairingReadinessStrip"',
+            'id="pairingReadyServer"',
+            'id="pairingReadyFirewall"',
+            'id="pairingReadyPaired"',
+            'id="pairingStepsGuide"',
+            "Same Wi-Fi:",
+            "Scan QR:",
+            "Confirm or Manual:",
+        ):
+            self.assertIn(marker, html)
+
+        csp = resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn('onclick="', html.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

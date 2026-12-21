@@ -1,5 +1,13 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -175,13 +184,27 @@ fun VlcPlayerControls(
                             .size(68.dp)
                             .testTag("vlc_full_play_pause_button")
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = stringResource(
-                                if (isPlaying) R.string.vlc_pause else R.string.vlc_play
-                            ),
-                            modifier = Modifier.size(38.dp)
-                        )
+                        AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(150)) + scaleIn(
+                                    initialScale = 0.78f,
+                                    animationSpec = tween(180)
+                                )) togetherWith (fadeOut(tween(120)) + scaleOut(
+                                    targetScale = 0.78f,
+                                    animationSpec = tween(140)
+                                ))
+                            },
+                            label = "vlc_play_pause_morph"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = stringResource(
+                                    if (playing) R.string.vlc_pause else R.string.vlc_play
+                                ),
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
                     }
 
                     IconButton(
@@ -462,20 +485,34 @@ private fun VlcFullscreenIconButton(
     isFullscreen: Boolean,
     onClick: () -> Unit
 ) {
+    val iconTint by animateColorAsState(
+        targetValue = if (isFullscreen) PulseAmber else TextSecondaryDark,
+        animationSpec = tween(180),
+        label = "vlc_fullscreen_tint"
+    )
     IconButton(
         onClick = onClick,
         modifier = Modifier.testTag("vlc_fullscreen_button")
     ) {
-        Icon(
-            imageVector = if (isFullscreen) {
-                Icons.Default.FullscreenExit
-            } else {
-                Icons.Default.Fullscreen
+        AnimatedContent(
+            targetState = isFullscreen,
+            transitionSpec = {
+                (fadeIn(tween(140)) + scaleIn(initialScale = 0.85f, animationSpec = tween(160))) togetherWith
+                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.85f, animationSpec = tween(120)))
             },
-            contentDescription = stringResource(R.string.vlc_ctrl_fullscreen_cd),
-            tint = if (isFullscreen) PulseAmber else TextSecondaryDark,
-            modifier = Modifier.size(28.dp)
-        )
+            label = "vlc_fullscreen_morph"
+        ) { fullscreen ->
+            Icon(
+                imageVector = if (fullscreen) {
+                    Icons.Default.FullscreenExit
+                } else {
+                    Icons.Default.Fullscreen
+                },
+                contentDescription = stringResource(R.string.vlc_ctrl_fullscreen_cd),
+                tint = iconTint,
+                modifier = Modifier.size(28.dp)
+            )
+        }
     }
 }
 

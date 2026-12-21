@@ -200,6 +200,16 @@ class LazyAssViewModel(
 
     fun triggerVolumeKeyHoldEndHaptic() = triggerSliderTickHaptic()
 
+    fun triggerTimelineScrubHaptic(isEndpoint: Boolean) {
+        val state = _uiState.value
+        if (!state.hapticEnabled || !state.hapticOnSliders) return
+        if (isEndpoint) {
+            hapticManager.performClick(true, state.hapticIntensity)
+        } else {
+            hapticManager.performSliderTick(true, state.hapticIntensity)
+        }
+    }
+
     fun triggerSuccessHaptic() {
         val state = _uiState.value
         if (state.hapticEnabled) hapticManager.performSuccess(true, state.hapticIntensity)

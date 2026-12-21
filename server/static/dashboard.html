@@ -288,6 +288,21 @@
             </button>
           </div>
 
+          <div class="pairing-readiness" id="pairingReadinessStrip" role="status" aria-live="polite">
+            <span class="readiness-pill is-ok" id="pairingReadyServer">
+              <span class="readiness-dot" aria-hidden="true"></span>
+              <span id="pairingReadyServerText">Server: Ready</span>
+            </span>
+            <span class="readiness-pill" id="pairingReadyFirewall">
+              <span class="readiness-dot" aria-hidden="true"></span>
+              <span id="pairingReadyFirewallText">Firewall: Checking…</span>
+            </span>
+            <span class="readiness-pill" id="pairingReadyPaired">
+              <span class="readiness-dot" aria-hidden="true"></span>
+              <span id="pairingReadyPairedText">Paired: 0 devices</span>
+            </span>
+          </div>
+
           <div class="qr-tab-bar" role="tablist" aria-label="Pairing role">
             <button type="button" class="qr-tab active" id="tabAdmin" role="tab" aria-selected="true"
               aria-controls="qrPanel" data-action="setQrRole" data-role="admin">
@@ -369,9 +384,20 @@
             </div>
           </div>
 
-          <div class="helper-note">
-            Open the Lazy Assistant mobile app and tap <strong>Scan QR</strong> to import this profile instantly.
-          </div>
+          <ol class="pairing-steps" id="pairingStepsGuide" aria-label="Pairing steps">
+            <li class="pairing-step">
+              <span class="pairing-step-num" aria-hidden="true">1</span>
+              <span class="pairing-step-copy"><strong>Same Wi-Fi:</strong> Connect your phone and this PC to the same local network.</span>
+            </li>
+            <li class="pairing-step">
+              <span class="pairing-step-num" aria-hidden="true">2</span>
+              <span class="pairing-step-copy"><strong>Scan QR:</strong> Open Lazy Assistant on your phone and tap <strong>Scan QR</strong>.</span>
+            </li>
+            <li class="pairing-step">
+              <span class="pairing-step-num" aria-hidden="true">3</span>
+              <span class="pairing-step-copy"><strong>Confirm or Manual:</strong> Pair automatically, or enter the Host IP, Port &amp; Admin PIN above.</span>
+            </li>
+          </ol>
         </div>
 
         <div class="card" id="adapterCard">

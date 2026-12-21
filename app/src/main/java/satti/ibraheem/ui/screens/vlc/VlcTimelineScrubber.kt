@@ -1,6 +1,8 @@
 package satti.ibraheem.ui.screens.vlc
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -21,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,14 +46,20 @@ import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.withMonoNumerals
 
+private const val SCRUB_HAPTIC_BUCKETS = 20 // 5% intervals
+private const val SCRUB_ENDPOINT_EPSILON = 0.005f
+
 @Composable
 fun VlcTimelineScrubber(
     vlc: VlcStatus,
     onSeekPosition: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onScrubHaptic: (isEndpoint: Boolean) -> Unit = {}
 ) {
     var isUserScrubbing by remember { mutableStateOf(false) }
     var scrubPosition by remember { mutableFloatStateOf(0f) }
+    var lastHapticBucket by remember { mutableIntStateOf(-1) }
+    var lastHitEndpoint by remember { mutableStateOf<Boolean?>(null) }
     var showRemainingTime by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -106,12 +115,42 @@ fun VlcTimelineScrubber(
 
         Slider(
             value = currentFraction,
-            onValueChange = {
+            onValueChange = { rawValue ->
+                val clamped = rawValue.coerceIn(0f, 1f)
+                val wasScrubbing = isUserScrubbing
                 isUserScrubbing = true
-                scrubPosition = it
+                scrubPosition = clamped
+
+                val atStart = clamped <= SCRUB_ENDPOINT_EPSILON
+                val atEnd = clamped >= 1f - SCRUB_ENDPOINT_EPSILON
+                val bucket = (clamped * SCRUB_HAPTIC_BUCKETS).toInt()
+                    .coerceIn(0, SCRUB_HAPTIC_BUCKETS)
+
+                when {
+                    atStart && lastHitEndpoint != false -> {
+                        lastHitEndpoint = false
+                        lastHapticBucket = 0
+                        onScrubHaptic(true)
+                    }
+                    atEnd && lastHitEndpoint != true -> {
+                        lastHitEndpoint = true
+                        lastHapticBucket = SCRUB_HAPTIC_BUCKETS
+                        onScrubHaptic(true)
+                    }
+                    !atStart && !atEnd -> {
+                        lastHitEndpoint = null
+                        if (wasScrubbing && bucket != lastHapticBucket) {
+                            onScrubHaptic(false)
+                        }
+                        lastHapticBucket = bucket
+                    }
+                }
             },
             onValueChangeFinished = {
                 isUserScrubbing = false
+                lastHapticBucket = -1
+                lastHitEndpoint = null
+                onScrubHaptic(true)
                 onSeekPosition(scrubPosition)
             },
             modifier = Modifier
@@ -125,6 +164,12 @@ fun VlcTimelineScrubber(
             )
         )
 
+        val currentTimeColor by animateColorAsState(
+            targetValue = if (isUserScrubbing) PulseAmber else TextMutedDark,
+            animationSpec = tween(160),
+            label = "vlc_scrub_time_color"
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -133,7 +178,7 @@ fun VlcTimelineScrubber(
             Text(
                 text = formattedCurrentTime,
                 style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
-                    color = if (isUserScrubbing) PulseAmber else TextMutedDark,
+                    color = currentTimeColor,
                     fontWeight = if (isUserScrubbing) FontWeight.Bold else FontWeight.Medium
                 )
             )

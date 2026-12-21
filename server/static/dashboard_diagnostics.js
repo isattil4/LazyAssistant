@@ -80,6 +80,9 @@ function renderNetworkCheck(check) {
   const netTile = document.getElementById('statTileNetwork');
   updateHelpModalLiveStatus(check);
   if (currentState) updateHelpGuideChecklist(currentState);
+  if (typeof renderPairingReadiness === 'function' && currentState) {
+    renderPairingReadiness(Object.assign({}, currentState, { network_check: check }));
+  }
   renderNetworkAlertBanner(check);
   if (!check) {
     if (resultBox) resultBox.dataset.networkCheckSig = '';

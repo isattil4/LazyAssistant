@@ -281,6 +281,9 @@ async function fetchState(forceQr = false) {
     const tokenInputEl = document.getElementById('tokenInput');
     if (tokenInputEl) tokenInputEl.value = data.auth_token || '';
     renderManualPairingDetails(data);
+    if (typeof renderPairingReadiness === 'function') {
+      renderPairingReadiness(data);
+    }
 
     const vlcPwdEl = document.getElementById('vlcPasswordInput');
     if (!secretRevealed.vlc && vlcPwdEl && document.activeElement !== vlcPwdEl && data.vlc && data.vlc.password !== undefined) {

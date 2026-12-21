@@ -490,3 +490,54 @@ function updatePowerTimerBanner(sched) {
     renderPowerTimerBannerNow();
   }
 }
+
+function setReadinessPillState(pillId, textId, stateClass, label) {
+  const pill = document.getElementById(pillId);
+  const textEl = document.getElementById(textId);
+  if (pill) {
+    pill.className = 'readiness-pill' + (stateClass ? ` ${stateClass}` : '');
+  }
+  if (textEl) textEl.textContent = label;
+}
+
+function renderPairingReadiness(data) {
+  if (!data) return;
+  const hasIpAndPort = Boolean(data.active_ip && data.port);
+  setReadinessPillState(
+    'pairingReadyServer',
+    'pairingReadyServerText',
+    hasIpAndPort ? 'is-ok' : 'is-warn',
+    hasIpAndPort ? `Listening :${data.port}` : 'Waiting for LAN IP'
+  );
+
+  const check = data.network_check || null;
+  if (!check) {
+    setReadinessPillState('pairingReadyFirewall', 'pairingReadyFirewallText', '', 'Firewall: Not checked');
+  } else {
+    const fw = String(check.firewall_status || 'unknown').toLowerCase();
+    const overall = String(check.overall || 'ok').toLowerCase();
+    if (fw === 'allowed' && overall !== 'error') {
+      setReadinessPillState('pairingReadyFirewall', 'pairingReadyFirewallText', 'is-ok', 'Firewall: Ready');
+    } else if (fw === 'blocked' || overall === 'error') {
+      setReadinessPillState('pairingReadyFirewall', 'pairingReadyFirewallText', 'is-error', 'Firewall: Action needed');
+    } else if (fw === 'unsupported') {
+      setReadinessPillState('pairingReadyFirewall', 'pairingReadyFirewallText', 'is-ok', 'Firewall: N/A');
+    } else {
+      setReadinessPillState('pairingReadyFirewall', 'pairingReadyFirewallText', 'is-warn', 'Firewall: Verify port');
+    }
+  }
+
+  const activeCount = (typeof data.active_clients_count === 'number')
+    ? data.active_clients_count
+    : (Array.isArray(data.clients) ? data.clients.filter(c => c && !c.revoked).length : 0);
+  const pairedLabel = activeCount === 1
+    ? 'Paired: 1 device'
+    : `Paired: ${activeCount} devices`;
+  setReadinessPillState(
+    'pairingReadyPaired',
+    'pairingReadyPairedText',
+    activeCount > 0 ? 'is-ok' : '',
+    pairedLabel
+  );
+}
+

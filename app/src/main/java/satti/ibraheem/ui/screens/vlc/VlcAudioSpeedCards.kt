@@ -1,5 +1,7 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -317,18 +319,35 @@ internal fun VlcControlChip(
         )
         else -> Modifier.clickable(onClick = onClick)
     }
-    val fgColor = if (isSelected) selectedContentColor else unselectedContentColor
+    val targetContainerColor = if (isSelected) selectedContainerColor else PulseCardBgElevated
+    val targetBorderColor = if (showSelectedBorder && isSelected) selectedContentColor else Color.Transparent
+    val targetFgColor = if (isSelected) selectedContentColor else unselectedContentColor
+    val containerColor by animateColorAsState(
+        targetValue = targetContainerColor,
+        animationSpec = tween(180),
+        label = "vlc_chip_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = tween(180),
+        label = "vlc_chip_border"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = targetFgColor,
+        animationSpec = tween(180),
+        label = "vlc_chip_fg"
+    )
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(if (isSelected) selectedContainerColor else PulseCardBgElevated)
+            .background(containerColor)
             .then(
                 if (showSelectedBorder) {
                     Modifier.border(
                         1.dp,
-                        if (isSelected) selectedContentColor else Color.Transparent,
+                        borderColor,
                         shape
                     )
                 } else {

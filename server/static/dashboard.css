@@ -686,6 +686,49 @@ tbody tr:hover td { background: var(--surface-row-hover); }
   font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; display: block; line-height: 1.1;
 }
 
+/* Pairing Readiness Strip & 3-Step Guide */
+.pairing-readiness {
+  display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px;
+}
+.readiness-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+  background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-sub);
+  line-height: 1.2;
+}
+.readiness-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0;
+}
+.readiness-pill.is-ok {
+  background: var(--emerald-soft); border-color: rgba(16, 185, 129, 0.34); color: var(--emerald-text);
+}
+.readiness-pill.is-ok .readiness-dot { background: var(--emerald); }
+.readiness-pill.is-warn {
+  background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.34); color: var(--amber-text);
+}
+.readiness-pill.is-warn .readiness-dot { background: var(--amber); }
+.readiness-pill.is-error {
+  background: var(--rose-soft); border-color: rgba(239, 68, 68, 0.34); color: var(--rose-text);
+}
+.readiness-pill.is-error .readiness-dot { background: var(--rose); }
+
+.pairing-steps {
+  list-style: none; margin: 12px 0 0; padding: 10px 12px;
+  border-radius: var(--radius-md); background: var(--surface-subtle); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.pairing-step {
+  display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.35; color: var(--text-sub);
+}
+.pairing-step strong { color: var(--text-strong); }
+.pairing-step-num {
+  width: 19px; height: 19px; border-radius: 50%; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10.5px; font-weight: 800; color: var(--primary-bright);
+  background: rgba(6, 182, 212, 0.14); border: 1px solid rgba(6, 182, 212, 0.34);
+  margin-top: 1px;
+}
+
 /* Inline Device Controls */
 .device-name-wrap { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; min-width: 0; }
 .device-name-wrap strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
