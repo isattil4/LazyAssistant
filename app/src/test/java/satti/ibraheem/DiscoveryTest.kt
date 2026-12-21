@@ -141,11 +141,12 @@ class DiscoveryTest {
 
     @Test
     fun testParseGuestAndAdminStandardQrPayloads() {
-        val guestJson = """{"type":"lazyass_connection","v":1,"name":"IT09","host":"192.168.100.17","subnet_prefix":23,"port":5000,"https":true,"role":"guest","os":"WINDOWS","ts":1794479834209,"sig":"7a78e70bb442447b3547757ddc4f3c94d60fa243b9d5b25565553aeabfd0a8df"}"""
+        val syntheticSig = "0".repeat(64)
+        val guestJson = """{"type":"lazyass_connection","v":1,"name":"Workstation","host":"192.168.1.50","subnet_prefix":23,"port":5000,"https":true,"role":"guest","os":"WINDOWS","ts":1700000000000,"sig":"$syntheticSig"}"""
         val guestPayload = satti.ibraheem.util.QrConnectionPayload.fromString(guestJson)
         assertNotNull(guestPayload)
-        assertEquals("IT09", guestPayload!!.name)
-        assertEquals("192.168.100.17", guestPayload.host)
+        assertEquals("Workstation", guestPayload!!.name)
+        assertEquals("192.168.1.50", guestPayload.host)
         assertEquals(23, guestPayload.subnetPrefixLength)
         assertEquals(5000, guestPayload.port)
         assertEquals("guest", guestPayload.role)
@@ -154,16 +155,17 @@ class DiscoveryTest {
         assertFalse(guestPayload.isAdmin)
         assertEquals(23, guestPayload.toDomainProfile().subnetPrefixLength)
 
-        val adminJson = """{"type":"lazyass_connection","v":1,"name":"IT09","host":"192.168.100.17","port":5000,"vlc_port":8080,"https":true,"role":"admin","token":"9728deaef6b78923ea5f6cff48731daf6869761ddcb3d333","os":"WINDOWS","ts":1794479854644,"sig":"03191d69f94a40fa9222f3e6f138f92a97dc554a73310bed5e4924d71144142b"}"""
+        val adminToken = "test_admin_token_placeholder_0000"
+        val adminJson = """{"type":"lazyass_connection","v":1,"name":"Workstation","host":"192.168.1.50","port":5000,"vlc_port":8080,"https":true,"role":"admin","token":"$adminToken","os":"WINDOWS","ts":1700000000000,"sig":"$syntheticSig"}"""
         val adminPayload = satti.ibraheem.util.QrConnectionPayload.fromString(adminJson)
         assertNotNull(adminPayload)
-        assertEquals("IT09", adminPayload!!.name)
-        assertEquals("192.168.100.17", adminPayload.host)
+        assertEquals("Workstation", adminPayload!!.name)
+        assertEquals("192.168.1.50", adminPayload.host)
         assertEquals(24, adminPayload.subnetPrefixLength)
         assertEquals(5000, adminPayload.port)
         assertEquals(8080, adminPayload.vlcPort)
         assertEquals("admin", adminPayload.role)
-        assertEquals("9728deaef6b78923ea5f6cff48731daf6869761ddcb3d333", adminPayload.token)
+        assertEquals(adminToken, adminPayload.token)
         assertTrue(adminPayload.isAdmin)
 
         // URI form also preserves subnet_prefix

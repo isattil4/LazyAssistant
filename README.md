@@ -1,5 +1,7 @@
 # Lazy Assistant (Lazy Ass)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Lazy Assistant** is a native **Android** remote control and telemetry app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS** — operating completely over your local network (LAN) with no cloud backend.
 
 ---
@@ -56,8 +58,8 @@ Tap **Try Interactive Demo** from the onboarding screen or toggle **Demo Simulat
 Requires **Python 3.10+** (64-bit):
 
 ```bash
-pip install flask psutil pycaw comtypes cryptography screen_brightness_control pystray pillow
-python lazy_assistant_server.py
+pip install -r requirements.txt
+python3 lazy_assistant_server.py
 ```
 
 The server starts on port `5000`, opens `http://localhost:5000` automatically, and displays QR codes for **Admin** and **Guest** pairing along with your 4-digit PIN and **1-Click VLC Auto-Configure**.
@@ -83,11 +85,11 @@ python3 -m unittest discover -s tests -v
 
 ### Android Unit & Robolectric Tests
 ```bash
-gradle :app:testDebugUnitTest
-gradle :app:assembleDebug
+./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleDebug
 ```
 
-*(Note: Always invoke `gradle` directly in environments without the wrapper script.)*
+On Windows, run `gradlew.bat` instead of `./gradlew` (or invoke `gradle` directly in environments without the wrapper script).
 
 ---
 
@@ -99,3 +101,9 @@ gradle :app:assembleDebug
 - **[BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md)** — Step-by-step PyInstaller (`--onedir`), Inno Setup (`installer.iss`), and Authenticode code signing instructions.
 - **[SERVER_UPDATE_STRATEGY.md](SERVER_UPDATE_STRATEGY.md)** — Signed `latest.json` update architecture and user-data separation.
 - **[UPDATES_SETUP_GUIDE.md](UPDATES_SETUP_GUIDE.md)** — Simple step-by-step guide to set up and publish signed releases via `LazyAssistant_Updates`.
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** — Local setup, testing checklist, and pull request guidelines.
+- **[SECURITY.md](SECURITY.md)** — Responsible vulnerability reporting and security model overview.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
