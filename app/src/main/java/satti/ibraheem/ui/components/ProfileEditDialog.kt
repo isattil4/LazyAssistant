@@ -90,7 +90,10 @@ fun ProfileEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("profile_edit_dialog"),
+        properties = DialogSizing.UnconstrainedWidthProperties,
+        modifier = Modifier
+            .standardDialogWidth()
+            .testTag("profile_edit_dialog"),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(

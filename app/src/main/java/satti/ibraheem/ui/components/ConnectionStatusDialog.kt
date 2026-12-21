@@ -122,7 +122,10 @@ fun ConnectionStatusDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("connection_status_dialog"),
+        properties = DialogSizing.UnconstrainedWidthProperties,
+        modifier = Modifier
+            .standardDialogWidth()
+            .testTag("connection_status_dialog"),
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp,
         containerColor = MaterialTheme.colorScheme.surface,

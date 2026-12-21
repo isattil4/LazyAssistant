@@ -28,9 +28,11 @@ import satti.ibraheem.R
 import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.SettingsActions
+import satti.ibraheem.ui.components.DialogSizing
 import satti.ibraheem.ui.components.LoggingDialog
 import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
+import satti.ibraheem.ui.components.standardDialogWidth
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseOnCyan
@@ -58,6 +60,10 @@ internal fun SettingsModalHosts(
     if (showEditNameDialog) {
         AlertDialog(
             onDismissRequest = onDismissEditNameDialog,
+            properties = DialogSizing.UnconstrainedWidthProperties,
+            modifier = Modifier
+                .standardDialogWidth()
+                .testTag("edit_device_name_dialog"),
             title = {
                 Text(
                     text = stringResource(R.string.settings_edit_device_name_title),

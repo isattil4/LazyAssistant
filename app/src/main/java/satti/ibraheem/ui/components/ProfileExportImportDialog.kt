@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -62,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.theme.PulseBorder
@@ -140,7 +138,7 @@ fun ProfileExportImportDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogSizing.UnconstrainedWidthProperties
     ) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth(),
@@ -160,9 +158,8 @@ fun ProfileExportImportDialog(
             ) {
                 Card(
                     modifier = Modifier
-                        .widthIn(max = 600.dp)
-                        .fillMaxWidth()
-                        .heightIn(max = (maxHeight * 0.92f).coerceAtMost(640.dp))
+                        .wideDialogWidth()
+                        .heightIn(max = maxHeight)
                         .animateContentSize(
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioNoBouncy,

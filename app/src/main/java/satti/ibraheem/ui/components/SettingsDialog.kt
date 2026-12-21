@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -149,9 +148,8 @@ fun SettingsDialog(
                 val containerModifier = if (isWideScreen) {
                     Modifier
                         .padding(horizontal = 24.dp, vertical = 24.dp)
-                        .widthIn(max = 720.dp)
+                        .wideDialogWidth()
                         .heightIn(max = wideMaxHeight)
-                        .fillMaxWidth()
                 } else {
                     Modifier.fillMaxSize()
                 }

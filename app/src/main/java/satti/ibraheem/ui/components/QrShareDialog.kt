@@ -122,7 +122,10 @@ fun QrShareDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("qr_share_dialog"),
+        properties = DialogSizing.UnconstrainedWidthProperties,
+        modifier = Modifier
+            .standardDialogWidth()
+            .testTag("qr_share_dialog"),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(

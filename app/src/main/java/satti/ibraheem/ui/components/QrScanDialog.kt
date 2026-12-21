@@ -165,7 +165,10 @@ fun QrScanDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("qr_scan_dialog"),
+        properties = DialogSizing.UnconstrainedWidthProperties,
+        modifier = Modifier
+            .standardDialogWidth()
+            .testTag("qr_scan_dialog"),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(

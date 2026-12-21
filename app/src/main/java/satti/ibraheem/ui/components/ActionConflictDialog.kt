@@ -49,7 +49,10 @@ fun ActionConflictDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("action_conflict_dialog"),
+        properties = DialogSizing.UnconstrainedWidthProperties,
+        modifier = Modifier
+            .standardDialogWidth()
+            .testTag("action_conflict_dialog"),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(

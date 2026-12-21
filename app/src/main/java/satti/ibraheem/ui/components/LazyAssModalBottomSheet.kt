@@ -61,6 +61,7 @@ internal fun LazyAssModalBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetMaxWidth = DialogSizing.SheetMaxWidth,
         containerColor = PulseCardBg,
         contentColor = TextPrimaryDark,
         sheetState = sheetState
