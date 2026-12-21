@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,8 +49,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 
-private val POWER_TIMER_OPTIONS = listOf(
-    0 to R.string.power_timer_now,
+private val POWER_TIMER_GRID_OPTIONS = listOf(
     15 to R.string.power_timer_15m,
     30 to R.string.power_timer_30m,
     60 to R.string.power_timer_1h
@@ -59,7 +57,6 @@ private val POWER_TIMER_OPTIONS = listOf(
 
 internal const val MAX_CUSTOM_TIMER_MINUTES = 1440
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PowerTimerSelectorSection(
     selectedDelayMinutes: Int,
@@ -81,27 +78,67 @@ internal fun PowerTimerSelectorSection(
     )
     Spacer(modifier = Modifier.height(8.dp))
 
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        POWER_TIMER_OPTIONS.forEach { (mins, labelRes) ->
-            val isSelected = !isCustomSelected && selectedDelayMinutes == mins
+    val immediateLabel = stringResource(R.string.power_timer_now)
+    val customLabel = stringResource(R.string.power_timer_custom)
+    val gridItems = listOf(
+        Triple(POWER_TIMER_GRID_OPTIONS[0].first, stringResource(POWER_TIMER_GRID_OPTIONS[0].second), false),
+        Triple(POWER_TIMER_GRID_OPTIONS[1].first, stringResource(POWER_TIMER_GRID_OPTIONS[1].second), false),
+        Triple(POWER_TIMER_GRID_OPTIONS[2].first, stringResource(POWER_TIMER_GRID_OPTIONS[2].second), false),
+        Triple(-1, customLabel, true)
+    )
+    val gridLabels = gridItems.map { it.second }
+    val chipMeasureStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val minGridChipWidth = remember(gridLabels, chipMeasureStyle, density) {
+        with(density) {
+            val widest = gridLabels.maxOfOrNull { label ->
+                textMeasurer.measure(label, style = chipMeasureStyle).size.width.toDp()
+            } ?: 0.dp
+            widest + 32.dp
+        }
+    }
+
+    val chipSpacing = 8.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val useTwoColumns = density.fontScale < 1.35f && (maxWidth - chipSpacing) / 2 >= minGridChipWidth
+        val renderGridChip: @Composable (Triple<Int, String, Boolean>, Modifier) -> Unit = { (mins, label, isCustomItem), chipMod ->
             PowerTimerOptionChip(
-                label = stringResource(labelRes),
-                isSelected = isSelected,
-                testTag = "power_timer_option_$mins",
-                onClick = { onSelectPreset(mins) }
+                label = label,
+                isSelected = if (isCustomItem) isCustomSelected else (!isCustomSelected && selectedDelayMinutes == mins),
+                testTag = if (isCustomItem) "power_timer_option_custom" else "power_timer_option_$mins",
+                allowWrap = !useTwoColumns,
+                onClick = { if (isCustomItem) onSelectCustom() else onSelectPreset(mins) },
+                modifier = chipMod
             )
         }
 
-        PowerTimerOptionChip(
-            label = stringResource(R.string.power_timer_custom),
-            isSelected = isCustomSelected,
-            testTag = "power_timer_option_custom",
-            onClick = onSelectCustom
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(chipSpacing)
+        ) {
+            PowerTimerOptionChip(
+                label = immediateLabel,
+                isSelected = !isCustomSelected && selectedDelayMinutes == 0,
+                testTag = "power_timer_option_0",
+                allowWrap = !useTwoColumns,
+                onClick = { onSelectPreset(0) },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (useTwoColumns) {
+                gridItems.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(chipSpacing)
+                    ) {
+                        rowItems.forEach { item -> renderGridChip(item, Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                gridItems.forEach { item -> renderGridChip(item, Modifier.fillMaxWidth()) }
+            }
+        }
     }
 
     if (isCustomSelected) {
@@ -139,10 +176,12 @@ private fun PowerTimerOptionChip(
     label: String,
     isSelected: Boolean,
     testTag: String,
-    onClick: () -> Unit
+    allowWrap: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
@@ -161,8 +200,9 @@ private fun PowerTimerOptionChip(
                 color = if (isSelected) PulseCyan else TextMutedDark,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
             ),
-            maxLines = 1,
-            softWrap = false
+            textAlign = TextAlign.Center,
+            maxLines = if (allowWrap) 2 else 1,
+            softWrap = allowWrap
         )
     }
 }

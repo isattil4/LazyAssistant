@@ -4,13 +4,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,7 +23,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -27,6 +30,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,14 +41,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
@@ -78,6 +88,7 @@ fun PowerConfirmationDialog(
         PowerAction.LOCK
     )
     val isRestrictedByRole = isRestrictedPowerAction && !deviceRole.equals("admin", ignoreCase = true)
+    val isConfirmEnabled = !isRestrictedByRole && (!isCustomSelected || parsedCustomMinutes != null)
 
     val (actionColor, actionIcon) = when (action) {
         PowerAction.SHUTDOWN -> Pair(PulseRose, Icons.Default.PowerSettingsNew)
@@ -92,139 +103,209 @@ fun PowerConfirmationDialog(
         PowerAction.WAKE_ON_LAN -> Pair(PulseEmerald, Icons.Default.PowerSettingsNew)
     }
 
-    AlertDialog(
+    val confirmLabel = when {
+        isRestrictedByRole -> stringResource(R.string.power_admin_privileges_required)
+        effectiveDelayMinutes > 0 -> stringResource(R.string.power_confirm_schedule)
+        action == PowerAction.SHUTDOWN -> stringResource(R.string.power_confirm_shutdown_short)
+        action == PowerAction.RESTART -> stringResource(R.string.power_confirm_restart_short)
+        else -> action.title
+    }
+    val cancelLabel = stringResource(R.string.common_cancel)
+    val callerDensity = LocalDensity.current
+
+    Dialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("power_confirmation_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(actionColor.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = actionIcon,
-                        contentDescription = null,
-                        tint = actionColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = stringResource(R.string.power_confirm_title, action.title),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                    Text(
-                        text = stringResource(R.string.power_confirm_target, pcName),
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                    )
-                }
-            }
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides callerDensity) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .widthIn(max = 420.dp)
+                .testTag("power_confirmation_dialog"),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp)
             ) {
-                if (isRestrictedByRole) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = PulseRose.copy(alpha = 0.12f)
-                        ),
-                        border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(actionColor.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Lock,
+                                imageVector = actionIcon,
                                 contentDescription = null,
-                                tint = PulseRose,
-                                modifier = Modifier.size(20.dp)
+                                tint = actionColor,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = stringResource(R.string.power_admin_req_title),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = PulseRose
-                                    )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.power_confirm_title, action.title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimaryDark
                                 )
-                                Text(
-                                    text = stringResource(R.string.power_admin_req_body, action.title),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = TextSecondaryDark,
-                                        lineHeight = 16.sp
-                                    )
+                            )
+                            Text(
+                                text = stringResource(R.string.power_confirm_target, pcName),
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (isRestrictedByRole) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = PulseRose.copy(alpha = 0.12f)
+                            ),
+                            border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = PulseRose,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.power_admin_req_title),
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = PulseRose
+                                        )
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.power_admin_req_body, action.title),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            lineHeight = 16.sp
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
+
+                    Text(
+                        text = stringResource(
+                            when (action) {
+                                PowerAction.SHUTDOWN -> R.string.power_confirm_shutdown
+                                PowerAction.HIBERNATE -> R.string.power_confirm_hibernate
+                                PowerAction.SLEEP -> R.string.power_confirm_sleep
+                                PowerAction.RESTART -> R.string.power_confirm_restart
+                                PowerAction.LOCK -> R.string.power_confirm_lock
+                                PowerAction.WAKE_ON_LAN -> R.string.power_confirm_wol
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = TextSecondaryDark,
+                            lineHeight = 20.sp
+                        )
+                    )
+
+                    if (action.supportsTimer && !isRestrictedByRole) {
+                        PowerTimerSelectorSection(
+                            selectedDelayMinutes = selectedDelayMinutes,
+                            isCustomSelected = isCustomSelected,
+                            customMinutesText = customMinutesText,
+                            parsedCustomMinutes = parsedCustomMinutes,
+                            onSelectPreset = { mins ->
+                                isCustomSelected = false
+                                selectedDelayMinutes = mins
+                            },
+                            onSelectCustom = {
+                                isCustomSelected = true
+                                if (parsedCustomMinutes == null) {
+                                    customMinutesText = "10"
+                                }
+                            },
+                            onCustomMinutesChange = { customMinutesText = it }
+                        )
+                    }
                 }
 
-                Text(
-                    text = stringResource(
-                        when (action) {
-                            PowerAction.SHUTDOWN -> R.string.power_confirm_shutdown
-                            PowerAction.HIBERNATE -> R.string.power_confirm_hibernate
-                            PowerAction.SLEEP -> R.string.power_confirm_sleep
-                            PowerAction.RESTART -> R.string.power_confirm_restart
-                            PowerAction.LOCK -> R.string.power_confirm_lock
-                            PowerAction.WAKE_ON_LAN -> R.string.power_confirm_wol
+                Spacer(modifier = Modifier.height(24.dp))
+
+                PowerDialogActionFooter(
+                    cancelLabel = cancelLabel,
+                    confirmLabel = confirmLabel,
+                    actionColor = actionColor,
+                    isConfirmEnabled = isConfirmEnabled,
+                    isRestrictedByRole = isRestrictedByRole,
+                    onConfirmClick = {
+                        if (isConfirmEnabled) {
+                            onConfirm(effectiveDelayMinutes)
+                            onDismiss()
                         }
-                    ),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = TextSecondaryDark,
-                        lineHeight = 20.sp
-                    )
+                    },
+                    onDismiss = onDismiss
                 )
-
-                if (action.supportsTimer && !isRestrictedByRole) {
-                    PowerTimerSelectorSection(
-                        selectedDelayMinutes = selectedDelayMinutes,
-                        isCustomSelected = isCustomSelected,
-                        customMinutesText = customMinutesText,
-                        parsedCustomMinutes = parsedCustomMinutes,
-                        onSelectPreset = { mins ->
-                            isCustomSelected = false
-                            selectedDelayMinutes = mins
-                        },
-                        onSelectCustom = {
-                            isCustomSelected = true
-                            if (parsedCustomMinutes == null) {
-                                customMinutesText = "10"
-                            }
-                        },
-                        onCustomMinutesChange = { customMinutesText = it }
-                    )
-                }
             }
-        },
-        confirmButton = {
-            val isConfirmEnabled = !isRestrictedByRole && (!isCustomSelected || parsedCustomMinutes != null)
+        }
+        }
+    }
+}
+
+@Composable
+private fun PowerDialogActionFooter(
+    cancelLabel: String,
+    confirmLabel: String,
+    actionColor: Color,
+    isConfirmEnabled: Boolean,
+    isRestrictedByRole: Boolean,
+    onConfirmClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val requiredPerButton = remember(cancelLabel, confirmLabel, labelStyle, density) {
+        with(density) {
+            val cancelW = textMeasurer.measure(cancelLabel, style = labelStyle).size.width.toDp()
+            val confirmW = textMeasurer.measure(confirmLabel, style = labelStyle).size.width.toDp()
+            maxOf(cancelW, confirmW) + 28.dp
+        }
+    }
+
+    val buttonSpacing = 12.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val useSideBySide = !isRestrictedByRole &&
+            density.fontScale < 1.35f &&
+            (maxWidth - buttonSpacing) / 2 >= requiredPerButton
+
+        val confirmButton: @Composable (Modifier, Boolean) -> Unit = { mod, allowWrap ->
             Button(
-                onClick = {
-                    if (isConfirmEnabled) {
-                        onConfirm(effectiveDelayMinutes)
-                        onDismiss()
-                    }
-                },
+                onClick = onConfirmClick,
                 enabled = isConfirmEnabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = actionColor,
@@ -234,36 +315,57 @@ fun PowerConfirmationDialog(
                 ),
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier
+                modifier = mod
                     .heightIn(min = 48.dp)
                     .testTag("confirm_power_action_button")
             ) {
                 Text(
-                    text = when {
-                        isRestrictedByRole -> stringResource(R.string.power_admin_privileges_required)
-                        effectiveDelayMinutes > 0 -> stringResource(R.string.power_schedule_action, action.title)
-                        else -> stringResource(R.string.power_execute_action, action.title)
-                    },
+                    text = confirmLabel,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (allowWrap) 2 else 1,
+                    softWrap = allowWrap,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        },
-        dismissButton = {
+        }
+
+        val cancelButton: @Composable (Modifier, Boolean) -> Unit = { mod, allowWrap ->
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = mod
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_power_action_button")
             ) {
                 Text(
-                    text = stringResource(R.string.common_cancel),
-                    maxLines = 1,
+                    text = cancelLabel,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (allowWrap) 2 else 1,
+                    softWrap = allowWrap,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-    )
+
+        if (useSideBySide) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(buttonSpacing)
+            ) {
+                cancelButton(Modifier.weight(1f), false)
+                confirmButton(Modifier.weight(1f), false)
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                confirmButton(Modifier.fillMaxWidth(), true)
+                cancelButton(Modifier.fillMaxWidth(), true)
+            }
+        }
+    }
 }

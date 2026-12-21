@@ -213,6 +213,7 @@
     <string name="conn_test_connection">Test Connection</string>
     <string name="conn_setup_guide">Setup Guide</string>
     <string name="conn_latency_ms">%1$d ms</string>
+    <string name="conn_online">Online</string>
     <string name="conn_api_security_title">API Security</string>
     <string name="conn_tier_https">HTTPS TLS</string>
     <string name="conn_tier_token">TOKEN AUTH</string>
@@ -304,8 +305,9 @@
     <string name="power_timer_exec_m">Executes in %1$d min</string>
     <string name="power_timer_range_error">Enter 1–1440 min (up to 24 hours)</string>
     <string name="power_admin_privileges_required">Admin Privileges Required</string>
-    <string name="power_schedule_action">Schedule %1$s</string>
-    <string name="power_execute_action">Execute %1$s</string>
+    <string name="power_confirm_schedule">Schedule</string>
+    <string name="power_confirm_shutdown_short">Shut Down</string>
+    <string name="power_confirm_restart_short">Restart</string>
 
     <!-- Volume, Brightness, Media & Quick VLC Dashboard Cards -->
     <string name="volume_icon_cd">System Volume Icon</string>

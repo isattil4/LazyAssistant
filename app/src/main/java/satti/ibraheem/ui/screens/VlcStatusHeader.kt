@@ -45,7 +45,6 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 internal fun VlcTargetHeader(
     profileLabel: String,
     isOnline: Boolean,
-    latencyMs: Long?,
     isCheckingConnection: Boolean,
     onOpenDetails: () -> Unit,
     onRefresh: () -> Unit
@@ -88,16 +87,6 @@ internal fun VlcTargetHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (isOnline && latencyMs != null) {
-                Text(
-                    text = stringResource(R.string.topbar_latency_ms, latencyMs),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = PulseAmber,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    modifier = Modifier.clickable(onClick = onOpenDetails)
-                )
-            }
             Text(
                 text = stringResource(if (isOnline) R.string.vlc_ready else R.string.common_offline),
                 style = MaterialTheme.typography.labelSmall.copy(

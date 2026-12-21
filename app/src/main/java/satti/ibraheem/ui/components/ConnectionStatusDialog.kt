@@ -199,7 +199,8 @@ fun ConnectionStatusDialog(
                     endpoint = companionEndpoint,
                     isOnline = state.isCompanionOnline,
                     latencyMs = state.companionLatencyMs,
-                    icon = Icons.Default.Terminal
+                    icon = Icons.Default.Terminal,
+                    badgeTestTag = "conn_companion_status_badge"
                 )
 
                 val companionUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
@@ -212,7 +213,9 @@ fun ConnectionStatusDialog(
                     endpoint = stringResource(R.string.conn_vlc_proxied, profile?.agentPort ?: 5000),
                     isOnline = state.isVlcOnline,
                     latencyMs = state.vlcLatencyMs,
-                    icon = Icons.Default.OndemandVideo
+                    icon = Icons.Default.OndemandVideo,
+                    showLatency = false,
+                    badgeTestTag = "conn_vlc_status_badge"
                 )
 
                 ApiSecurityCard(

@@ -216,7 +216,6 @@ fun VlcScreen(
                             VlcTargetHeader(
                                 profileLabel = profile?.name ?: (profile?.host ?: "127.0.0.1"),
                                 isOnline = state.isVlcOnline,
-                                latencyMs = state.vlcLatencyMs,
                                 isCheckingConnection = state.isCheckingConnection,
                                 onOpenDetails = actions.onOpenConnectionDetails,
                                 onRefresh = actions.onRefreshConnection
@@ -322,7 +321,6 @@ fun VlcScreen(
                         VlcTargetHeader(
                             profileLabel = profile?.name ?: (profile?.host ?: "127.0.0.1"),
                             isOnline = state.isVlcOnline,
-                            latencyMs = state.vlcLatencyMs,
                             isCheckingConnection = state.isCheckingConnection,
                             onOpenDetails = actions.onOpenConnectionDetails,
                             onRefresh = actions.onRefreshConnection
