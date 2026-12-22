@@ -68,10 +68,21 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 @Composable
 fun PowerControlGrid(
     isGuest: Boolean = false,
+    isGuestExpanded: Boolean? = null,
+    onGuestExpandedChange: ((Boolean) -> Unit)? = null,
     onActionSelected: (PowerAction) -> Unit
 ) {
     val enabled = !isGuest
-    var guestExpanded by remember(isGuest) { mutableStateOf(false) }
+    var localGuestExpanded by remember(isGuest) { mutableStateOf(false) }
+    val guestExpanded = isGuestExpanded ?: localGuestExpanded
+    val toggleGuestExpanded = {
+        val next = !guestExpanded
+        if (onGuestExpandedChange != null) {
+            onGuestExpandedChange(next)
+        } else {
+            localGuestExpanded = next
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (isGuest) {
@@ -80,7 +91,7 @@ fun PowerControlGrid(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { guestExpanded = !guestExpanded }
+                    .clickable { toggleGuestExpanded() }
                     .testTag("power_restricted_guest_banner"),
                 shape = RoundedCornerShape(10.dp),
                 color = PulseRose.copy(alpha = 0.12f),

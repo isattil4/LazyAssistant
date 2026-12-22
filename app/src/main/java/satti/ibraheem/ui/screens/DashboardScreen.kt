@@ -1,10 +1,14 @@
 package satti.ibraheem.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -73,6 +77,7 @@ fun DashboardScreen(
     val isDark = LocalLazyAssColors.current.isDark
     val isGuest = !state.deviceRole.equals("admin", ignoreCase = true)
     val isGuestSystemControlsLocked = state.isGuestSystemControlsLocked
+    var guestPowerExpanded by rememberSaveable(isGuest) { mutableStateOf(false) }
 
     val clearDragState = {
         draggedElement = null
@@ -104,6 +109,7 @@ fun DashboardScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val useTwoColumns = maxWidth >= 680.dp && !isGuestSystemControlsLocked
+        val useSideBySideHero = maxWidth >= 680.dp && (!isGuest || guestPowerExpanded)
         LaunchedEffect(useTwoColumns) {
             clearDragState()
         }
@@ -198,49 +204,80 @@ fun DashboardScreen(
                         }
                     }
 
-                    item(key = "connection_status_card_section") {
-                        ConnectionStatusCard(
-                            state = state,
-                            onRefresh = actions.onRefreshConnection,
-                            onWakeOnLan = actions.onSendWakeOnLan,
-                            onChangeTarget = actions.onNavigateToProfiles,
-                            onOpenDetails = actions.onOpenConnectionDetails,
-                            onFindMovedPc = actions.onFindMovedPc
-                        )
-                    }
-
-                    if (state.scheduledShutdownSecondsRemaining != null) {
-                        item(key = "shutdown_timer_banner") {
-                            ShutdownTimerBanner(
-                                secondsRemaining = state.scheduledShutdownSecondsRemaining,
-                                action = state.scheduledPowerAction,
-                                onCancel = actions.onCancelShutdown,
-                                canCancel = !isGuest
-                            )
+                    val onPowerActionSelected: (PowerAction) -> Unit = { action ->
+                        if (!isGuest) {
+                            if (action.confirmationRequired) {
+                                pendingPowerAction = action
+                            } else {
+                                actions.onExecutePowerAction(action, 0)
+                            }
                         }
                     }
 
-                    item(key = "power_control_section") {
-                        SectionHeader(
-                            title = stringResource(R.string.dashboard_power_header),
-                            subtitle = stringResource(
-                                if (isGuest) R.string.dashboard_power_guest_sub else R.string.dashboard_power_admin_sub
-                            ),
-                            isLocked = true,
-                            dragHandle = null
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        PowerControlGrid(
-                            isGuest = isGuest,
-                            onActionSelected = { action ->
-                                if (isGuest) return@PowerControlGrid
-                                if (action.confirmationRequired) {
-                                    pendingPowerAction = action
-                                } else {
-                                    actions.onExecutePowerAction(action, 0)
+                    if (useSideBySideHero) {
+                        item(key = "dashboard_hero_row") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(0.45f)) {
+                                    ConnectionStatusCard(
+                                        state = state,
+                                        onRefresh = actions.onRefreshConnection,
+                                        onWakeOnLan = actions.onSendWakeOnLan,
+                                        onChangeTarget = actions.onNavigateToProfiles,
+                                        onOpenDetails = actions.onOpenConnectionDetails,
+                                        onFindMovedPc = actions.onFindMovedPc
+                                    )
+                                    AnimatedHeroTimerBanner(
+                                        secondsRemaining = state.scheduledShutdownSecondsRemaining,
+                                        action = state.scheduledPowerAction,
+                                        onCancel = actions.onCancelShutdown,
+                                        canCancel = !isGuest
+                                    )
                                 }
+                                PowerControlSection(
+                                    isGuest = isGuest,
+                                    isGuestExpanded = guestPowerExpanded,
+                                    onGuestExpandedChange = { guestPowerExpanded = it },
+                                    onActionSelected = onPowerActionSelected,
+                                    modifier = Modifier.weight(0.55f)
+                                )
                             }
-                        )
+                        }
+                    } else {
+                        item(key = "connection_status_card_section") {
+                            ConnectionStatusCard(
+                                state = state,
+                                onRefresh = actions.onRefreshConnection,
+                                onWakeOnLan = actions.onSendWakeOnLan,
+                                onChangeTarget = actions.onNavigateToProfiles,
+                                onOpenDetails = actions.onOpenConnectionDetails,
+                                onFindMovedPc = actions.onFindMovedPc
+                            )
+                        }
+
+                        if (state.scheduledShutdownSecondsRemaining != null) {
+                            item(key = "shutdown_timer_banner") {
+                                ShutdownTimerBanner(
+                                    secondsRemaining = state.scheduledShutdownSecondsRemaining,
+                                    action = state.scheduledPowerAction,
+                                    onCancel = actions.onCancelShutdown,
+                                    canCancel = !isGuest
+                                )
+                            }
+                        }
+
+                        item(key = "power_control_section") {
+                            PowerControlSection(
+                                isGuest = isGuest,
+                                isGuestExpanded = guestPowerExpanded,
+                                onGuestExpandedChange = { guestPowerExpanded = it },
+                                onActionSelected = onPowerActionSelected,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
 
                     item(key = "dashboard_controls_toolbar") {
@@ -336,3 +373,60 @@ fun DashboardScreen(
         onDismissConflict = { pendingConflictPowerAction = null }
     )
 }
+
+@Composable
+private fun AnimatedHeroTimerBanner(
+    secondsRemaining: Int?,
+    action: PowerAction,
+    onCancel: () -> Unit,
+    canCancel: Boolean
+) {
+    var lastSeconds by remember { mutableStateOf(secondsRemaining) }
+    LaunchedEffect(secondsRemaining) {
+        if (secondsRemaining != null) {
+            lastSeconds = secondsRemaining
+        }
+    }
+    AnimatedVisibility(visible = secondsRemaining != null) {
+        val displayedSeconds = secondsRemaining ?: lastSeconds
+        if (displayedSeconds != null) {
+            Column {
+                Spacer(modifier = Modifier.height(12.dp))
+                ShutdownTimerBanner(
+                    secondsRemaining = displayedSeconds,
+                    action = action,
+                    onCancel = onCancel,
+                    canCancel = canCancel
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerControlSection(
+    isGuest: Boolean,
+    isGuestExpanded: Boolean,
+    onGuestExpandedChange: (Boolean) -> Unit,
+    onActionSelected: (PowerAction) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        SectionHeader(
+            title = stringResource(R.string.dashboard_power_header),
+            subtitle = stringResource(
+                if (isGuest) R.string.dashboard_power_guest_sub else R.string.dashboard_power_admin_sub
+            ),
+            isLocked = true,
+            dragHandle = null
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        PowerControlGrid(
+            isGuest = isGuest,
+            isGuestExpanded = isGuestExpanded,
+            onGuestExpandedChange = onGuestExpandedChange,
+            onActionSelected = onActionSelected
+        )
+    }
+}
+
