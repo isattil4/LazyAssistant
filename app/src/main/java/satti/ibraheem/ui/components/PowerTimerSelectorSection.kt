@@ -1,5 +1,13 @@
 package satti.ibraheem.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
@@ -56,6 +66,8 @@ private val POWER_TIMER_GRID_OPTIONS = listOf(
 )
 
 internal const val MAX_CUSTOM_TIMER_MINUTES = 1440
+private const val CUSTOM_TIMER_ANIM_DURATION_MS = 220
+private const val TIMER_CHIP_COLOR_ANIM_DURATION_MS = 180
 
 @Composable
 internal fun PowerTimerSelectorSection(
@@ -141,33 +153,49 @@ internal fun PowerTimerSelectorSection(
         }
     }
 
-    if (isCustomSelected) {
-        Spacer(modifier = Modifier.height(12.dp))
-        CustomTimerInputRow(
-            customMinutesText = customMinutesText,
-            parsedCustomMinutes = parsedCustomMinutes,
-            onCustomMinutesChange = onCustomMinutesChange
-        )
+    val sizeSpec = tween<IntSize>(
+        durationMillis = CUSTOM_TIMER_ANIM_DURATION_MS,
+        easing = FastOutSlowInEasing
+    )
+    val fadeSpec = tween<Float>(
+        durationMillis = CUSTOM_TIMER_ANIM_DURATION_MS,
+        easing = FastOutSlowInEasing
+    )
+    AnimatedVisibility(
+        visible = isCustomSelected,
+        enter = expandVertically(animationSpec = sizeSpec, expandFrom = Alignment.Top) +
+            fadeIn(animationSpec = fadeSpec),
+        exit = shrinkVertically(animationSpec = sizeSpec, shrinkTowards = Alignment.Top) +
+            fadeOut(animationSpec = fadeSpec)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            CustomTimerInputRow(
+                customMinutesText = customMinutesText,
+                parsedCustomMinutes = parsedCustomMinutes,
+                onCustomMinutesChange = onCustomMinutesChange
+            )
 
-        Spacer(modifier = Modifier.height(6.dp))
-        val customHelper = if (parsedCustomMinutes != null) {
-            val hours = parsedCustomMinutes / 60
-            val mins = parsedCustomMinutes % 60
-            if (hours > 0) {
-                stringResource(R.string.power_timer_exec_hm, hours, mins, parsedCustomMinutes)
+            Spacer(modifier = Modifier.height(6.dp))
+            val customHelper = if (parsedCustomMinutes != null) {
+                val hours = parsedCustomMinutes / 60
+                val mins = parsedCustomMinutes % 60
+                if (hours > 0) {
+                    stringResource(R.string.power_timer_exec_hm, hours, mins, parsedCustomMinutes)
+                } else {
+                    stringResource(R.string.power_timer_exec_m, parsedCustomMinutes)
+                }
             } else {
-                stringResource(R.string.power_timer_exec_m, parsedCustomMinutes)
+                stringResource(R.string.power_timer_range_error)
             }
-        } else {
-            stringResource(R.string.power_timer_range_error)
+            Text(
+                text = customHelper,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = if (parsedCustomMinutes != null) PulseCyan else PulseRose
+                ),
+                modifier = Modifier.testTag("power_timer_custom_helper")
+            )
         }
-        Text(
-            text = customHelper,
-            style = MaterialTheme.typography.bodySmall.copy(
-                color = if (parsedCustomMinutes != null) PulseCyan else PulseRose
-            ),
-            modifier = Modifier.testTag("power_timer_custom_helper")
-        )
     }
 }
 
@@ -180,11 +208,22 @@ private fun PowerTimerOptionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated,
+        animationSpec = tween(durationMillis = TIMER_CHIP_COLOR_ANIM_DURATION_MS),
+        label = "power_timer_chip_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isSelected) PulseCyan else TextMutedDark,
+        animationSpec = tween(durationMillis = TIMER_CHIP_COLOR_ANIM_DURATION_MS),
+        label = "power_timer_chip_text"
+    )
+
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
+            .background(bgColor)
             .semantics {
                 role = Role.RadioButton
                 selected = isSelected
@@ -197,7 +236,7 @@ private fun PowerTimerOptionChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                color = if (isSelected) PulseCyan else TextMutedDark,
+                color = textColor,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
             ),
             textAlign = TextAlign.Center,

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -181,6 +182,65 @@ class PowerDialogAndVlcLatencyUiTest {
             "Expected Cancel stacked below Restart at 2.0x font scale (confirm=$confirmBounds, cancel=$cancelBounds)",
             cancelBounds.top >= confirmBounds.bottom - 1f
         )
-        assertTrue("Expected stacked footer buttons to share equal full width", abs(confirmBounds.width - cancelBounds.width) <= 2f)
+        assertTrue(
+            "Expected stacked footer buttons to share equal full width",
+            abs(confirmBounds.width - cancelBounds.width) <= 2f
+        )
+    }
+
+    @Test
+    fun powerConfirmationDialog_customTimer_expandsAndRetractsWithAnimation() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = PowerAction.SHUTDOWN,
+                    pcName = "Workstation",
+                    deviceRole = "admin",
+                    onConfirm = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        val collapsedHeight = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .fetchSemanticsNode().boundsInRoot.height
+        assertTrue(composeRule.onAllNodesWithTag("power_timer_custom_input").fetchSemanticsNodes().isEmpty())
+
+        // Start expanding Custom
+        composeRule.onNodeWithTag("power_timer_option_custom").performClick()
+        composeRule.mainClock.advanceTimeBy(110L)
+        val midExpandHeight = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .fetchSemanticsNode().boundsInRoot.height
+
+        composeRule.mainClock.advanceTimeBy(250L)
+        val expandedHeight = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .fetchSemanticsNode().boundsInRoot.height
+
+        assertTrue(
+            "Expected smooth intermediate expand height (collapsed=$collapsedHeight, mid=$midExpandHeight, expanded=$expandedHeight)",
+            midExpandHeight > collapsedHeight && midExpandHeight < expandedHeight
+        )
+        composeRule.onNodeWithTag("power_timer_custom_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("power_timer_custom_helper").assertIsDisplayed()
+
+        // Start retracting Custom
+        composeRule.onNodeWithTag("power_timer_option_15").performClick()
+        composeRule.mainClock.advanceTimeBy(110L)
+        val midShrinkHeight = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .fetchSemanticsNode().boundsInRoot.height
+
+        composeRule.mainClock.advanceTimeBy(250L)
+        val finalCollapsedHeight = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .fetchSemanticsNode().boundsInRoot.height
+
+        assertTrue(
+            "Expected smooth intermediate shrink height (expanded=$expandedHeight, mid=$midShrinkHeight, final=$finalCollapsedHeight)",
+            midShrinkHeight < expandedHeight && midShrinkHeight > finalCollapsedHeight
+        )
+        assertTrue(composeRule.onAllNodesWithTag("power_timer_custom_input").fetchSemanticsNodes().isEmpty())
+        assertTrue(abs(finalCollapsedHeight - collapsedHeight) <= 1f)
     }
 }
+
