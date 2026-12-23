@@ -1,9 +1,22 @@
 package satti.ibraheem
 
+import android.view.View
+import android.view.ViewGroup
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.concurrent.Executors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -14,8 +27,10 @@ import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.ActionConflictDialog
 import satti.ibraheem.ui.components.ConnectionStatusDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
+import satti.ibraheem.ui.components.QrCameraScannerBox
 import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
+import satti.ibraheem.ui.components.mergeSafeDrawingPadding
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.viewmodel.LazyAssUiState
 
@@ -52,6 +67,10 @@ class DialogSafeBoundsUiTest {
         assertTrue("Expected landscape QR dialog <= 560dp ($dialogBounds)", dialogBounds.width <= 561f)
         assertTrue("Expected landscape QR dialog within 360dp height ($dialogBounds)", dialogBounds.height <= 360f)
         assertTrue(
+            "Expected scanner/permission box to remain square ($permBounds)",
+            kotlin.math.abs(permBounds.width - permBounds.height) <= 2f
+        )
+        assertTrue(
             "Expected scanner/permission box left of Cancel button ($permBounds vs $cancelBounds)",
             permBounds.right <= cancelBounds.left
         )
@@ -63,6 +82,92 @@ class DialogSafeBoundsUiTest {
             "Expected scanner/permission box fully inside dialog bounds ($permBounds vs $dialogBounds)",
             permBounds.top >= dialogBounds.top - 1f && permBounds.bottom <= dialogBounds.bottom + 1f
         )
+    }
+
+    @Test
+    fun qrCameraScannerBox_compactSquare_scalesReticleProportionallyInsideFrame() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            composeRule.setContent {
+                val lifecycleOwner = LocalLifecycleOwner.current
+                LazyAssTheme {
+                    QrCameraScannerBox(
+                        lifecycleOwner = lifecycleOwner,
+                        cameraExecutor = executor,
+                        onQrScanned = {},
+                        onScanError = {},
+                        onDismiss = {},
+                        modifier = Modifier.size(160.dp)
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            val previewBounds = composeRule.onNodeWithTag("camera_preview_view")
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            val reticleBounds = composeRule.onNodeWithTag("qr_scanner_reticle")
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+
+            assertTrue(
+                "Expected reticle to stay strictly inside 160dp preview box ($reticleBounds vs $previewBounds)",
+                reticleBounds.width < previewBounds.width &&
+                    reticleBounds.height < previewBounds.height &&
+                    reticleBounds.left > previewBounds.left &&
+                    reticleBounds.right < previewBounds.right &&
+                    reticleBounds.top > previewBounds.top &&
+                    reticleBounds.bottom < previewBounds.bottom
+            )
+            val expectedReticlePx = 160f * 0.74f
+            assertTrue(
+                "Expected reticle scaled near 74% of box ($reticleBounds vs ~$expectedReticlePx)",
+                kotlin.math.abs(reticleBounds.width - expectedReticlePx) <= 2f
+            )
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun qrCameraScannerBox_usesCompatibleTexturePreviewMode() {
+        val executor = Executors.newSingleThreadExecutor()
+        var rootView: View? = null
+        try {
+            composeRule.setContent {
+                rootView = LocalView.current.rootView
+                val lifecycleOwner = LocalLifecycleOwner.current
+                LazyAssTheme {
+                    QrCameraScannerBox(
+                        lifecycleOwner = lifecycleOwner,
+                        cameraExecutor = executor,
+                        onQrScanned = {},
+                        onScanError = {},
+                        onDismiss = {},
+                        modifier = Modifier.size(180.dp)
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            val previewView = findPreviewView(rootView)
+            assertTrue("Expected a real PreviewView in QrCameraScannerBox hierarchy", previewView != null)
+            assertEquals(PreviewView.ImplementationMode.COMPATIBLE, previewView?.implementationMode)
+            assertEquals(PreviewView.ScaleType.FILL_CENTER, previewView?.scaleType)
+            composeRule.onNodeWithTag("camera_preview_view").assertIsDisplayed()
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun findPreviewView(view: View?): PreviewView? {
+        if (view is PreviewView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findPreviewView(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
     }
 
     @Test
@@ -90,11 +195,13 @@ class DialogSafeBoundsUiTest {
             .fetchSemanticsNode().boundsInRoot
 
         val maxHeightPx = with(composeRule.density) { 915.dp.toPx() }
+        val minTouchPx = with(composeRule.density) { 48.dp.toPx() }
         assertTrue("Expected portrait profile dialog within screen height ($dialogBounds vs $maxHeightPx)", dialogBounds.height <= maxHeightPx)
         assertTrue(
             "Expected Save and Cancel inside dialog bounds ($saveBounds, $cancelBounds vs $dialogBounds)",
             saveBounds.bottom <= dialogBounds.bottom + 1f && cancelBounds.bottom <= dialogBounds.bottom + 1f
         )
+        assertTrue("Expected 48dp min touch targets ($saveBounds, $cancelBounds)", saveBounds.height >= minTouchPx - 1f && cancelBounds.height >= minTouchPx - 1f)
     }
 
     @Test
@@ -181,5 +288,22 @@ class DialogSafeBoundsUiTest {
         val conflictConfirm = composeRule.onNodeWithTag("action_conflict_confirm_button").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("ActionConflictDialog exceeded height ($conflictDialog)", conflictDialog.height <= 360f)
         assertTrue("ActionConflictDialog button clipped ($conflictConfirm vs $conflictDialog)", conflictConfirm.bottom <= conflictDialog.bottom + 1f)
+    }
+
+    @Test
+    fun mergeSafeDrawingPadding_keepsHostBarsAndLargerDialogIme() {
+        val host = PaddingValues(start = 28.dp, top = 42.dp, end = 0.dp, bottom = 24.dp)
+        val dialogWithEmptyBarsAndIme = PaddingValues(start = 0.dp, top = 0.dp, end = 0.dp, bottom = 260.dp)
+
+        val merged = mergeSafeDrawingPadding(host, dialogWithEmptyBarsAndIme, LayoutDirection.Ltr)
+
+        assertEquals(28.dp, merged.calculateStartPadding(LayoutDirection.Ltr))
+        assertEquals(42.dp, merged.calculateTopPadding())
+        assertEquals(0.dp, merged.calculateEndPadding(LayoutDirection.Ltr))
+        assertEquals(260.dp, merged.calculateBottomPadding())
+
+        val dialogAllZero = PaddingValues(0.dp)
+        val mergedNoIme = mergeSafeDrawingPadding(host, dialogAllZero, LayoutDirection.Ltr)
+        assertEquals(24.dp, mergedNoIme.calculateBottomPadding())
     }
 }

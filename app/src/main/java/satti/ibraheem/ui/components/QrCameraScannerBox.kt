@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,16 +57,23 @@ internal fun QrCameraScannerBox(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier.size(260.dp)
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color.Black)
             .border(2.dp, PulseCyan, RoundedCornerShape(16.dp)),
         contentAlignment = Alignment.Center
     ) {
+        val minSide = minOf(maxWidth, maxHeight)
+        val reticleSize = (minSide * 0.74f).coerceAtLeast(minOf(80.dp, minSide))
+        val laserTravelDp = (reticleSize - 8.dp).coerceAtLeast(0.dp)
+
         AndroidView(
             factory = { ctx ->
-                val previewView = PreviewView(ctx)
+                val previewView = PreviewView(ctx).apply {
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                }
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 val hasDispatchedScan = AtomicBoolean(false)
 
@@ -256,28 +264,31 @@ internal fun QrCameraScannerBox(
         )
 
         val infiniteTransition = rememberInfiniteTransition(label = "scanner_laser")
-        val laserOffsetDp by infiniteTransition.animateFloat(
-            initialValue = 4f,
-            targetValue = 182f,
+        val laserProgress by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(1800, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "laser_y"
+            label = "laser_progress"
         )
         val density = LocalDensity.current
+        val travelPx = with(density) { laserTravelDp.toPx() }
+        val topOffsetPx = with(density) { 4.dp.toPx() }
 
         Box(
             modifier = Modifier
-                .size(190.dp)
+                .size(reticleSize)
                 .border(2.dp, PulseCyan.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                .testTag("qr_scanner_reticle")
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
                     .graphicsLayer {
-                        translationY = with(density) { laserOffsetDp.dp.toPx() }
+                        translationY = topOffsetPx + travelPx * laserProgress
                     }
                     .background(PulseCyan)
             )

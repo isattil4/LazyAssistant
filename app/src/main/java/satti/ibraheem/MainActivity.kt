@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -162,7 +164,24 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val initialUiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val initialIsDark = when (viewModel.uiState.value.themeMode) {
+            AppThemeMode.SYSTEM -> initialUiMode == Configuration.UI_MODE_NIGHT_YES
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.DARK -> true
+        }
+        val initialBarStyle = if (initialIsDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle
+        )
         NetworkClientProvider.init(applicationContext)
 
         savedInstanceState?.getString(KEY_CURRENT_TAB_NAME)?.let { savedTab ->
@@ -190,20 +209,16 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
 
-            // Keep system status bar & navigation bar icon colors synced with forced Light/Dark theme
+            // Keep system status bar & navigation bar icon colors synced without re-running full edge-to-edge setup
             LaunchedEffect(isDarkTheme) {
-                val barStyle = if (isDarkTheme) {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    )
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                val useLightIcons = !isDarkTheme
+                if (insetsController.isAppearanceLightStatusBars != useLightIcons) {
+                    insetsController.isAppearanceLightStatusBars = useLightIcons
                 }
-                this@MainActivity.enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle
-                )
+                if (insetsController.isAppearanceLightNavigationBars != useLightIcons) {
+                    insetsController.isAppearanceLightNavigationBars = useLightIcons
+                }
             }
 
             // Pause heartbeat and SSE streams while app is backgrounded
@@ -317,10 +332,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(shellState.isPortraitLocked) {
-                    requestedOrientation = if (shellState.isPortraitLocked) {
+                    val targetOrientation = if (shellState.isPortraitLocked) {
                         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    if (requestedOrientation != targetOrientation) {
+                        requestedOrientation = targetOrientation
                     }
                 }
 

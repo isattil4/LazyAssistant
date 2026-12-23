@@ -89,6 +89,7 @@ fun ProfileEditDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("profile_edit_dialog"),
         expandInCompactHeight = true,
+        strictSafeBounds = true,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -189,10 +190,10 @@ fun ProfileEditDialog(
                 )
             }
         }
-    ) { _, _ ->
+    ) { isCompactHeight, _ ->
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp)
         ) {
 
                 OutlinedTextField(

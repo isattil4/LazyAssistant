@@ -13,20 +13,19 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -292,10 +291,7 @@ fun QrScanDialog(
         AnimatedContent(
             targetState = showManualPasteInput to hasCameraPermission,
             transitionSpec = {
-                (fadeIn(tween(200)) + scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                )) togetherWith fadeOut(tween(140)) using SizeTransform(clip = false)
+                fadeIn(tween(180)) togetherWith fadeOut(tween(140)) using SizeTransform(clip = true)
             },
             label = "qr_scan_mode_transition"
         ) { (manualMode, camGranted) ->
@@ -446,56 +442,62 @@ fun QrScanDialog(
     LazyAssSafeDialogFrame(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("qr_scan_dialog"),
-        expandInCompactHeight = true
+        expandInCompactHeight = true,
+        strictSafeBounds = true
     ) { isCompactHeight, safeMaxHeight, contentPadding ->
         if (isCompactHeight) {
-            val cameraSize = (safeMaxHeight - contentPadding * 2 - 24.dp).coerceIn(150.dp, 260.dp)
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(contentPadding),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(contentPadding)
             ) {
-                if (showManualPasteInput) {
-                    Box(modifier = Modifier.weight(1.1f)) {
+                val cameraSize = minOf(maxHeight, maxWidth * 0.48f, 260.dp).coerceAtLeast(0.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showManualPasteInput) {
+                        Box(modifier = Modifier.weight(1.1f)) {
+                            scanModeContent(cameraSize, true)
+                        }
+                    } else {
                         scanModeContent(cameraSize, true)
                     }
-                } else {
-                    scanModeContent(cameraSize, true)
-                }
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    headerContent()
-                    errorBanner()
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        galleryButton(Modifier.fillMaxWidth())
-                        pasteToggleButton(Modifier.fillMaxWidth())
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        cancelButton()
+                        headerContent()
+                        errorBanner()
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            galleryButton(Modifier.fillMaxWidth())
+                            pasteToggleButton(Modifier.fillMaxWidth())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            cancelButton()
+                        }
                     }
                 }
             }
         } else {
+            val portraitBoxSize = minOf(260.dp, safeMaxHeight * 0.45f).coerceAtLeast(160.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(contentPadding)
             ) {
                 headerContent()
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -511,7 +513,7 @@ fun QrScanDialog(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     errorBanner()
-                    scanModeContent(260.dp, false)
+                    scanModeContent(portraitBoxSize, false)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
