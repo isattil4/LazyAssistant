@@ -19,15 +19,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -120,15 +117,11 @@ fun ConnectionStatusDialog(
         OverallConnectionStatus.SIMULATED -> PulseCyan
     }
 
-    AlertDialog(
+    LazyAssDialogShell(
         onDismissRequest = onDismiss,
-        properties = DialogSizing.UnconstrainedWidthProperties,
-        modifier = Modifier
-            .standardDialogWidth()
-            .testTag("connection_status_dialog"),
+        modifier = Modifier.testTag("connection_status_dialog"),
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -164,19 +157,70 @@ fun ConnectionStatusDialog(
                 }
             }
         },
-        text = {
-            Column(
+        confirmButton = {
+            Button(
+                onClick = onRefresh,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = PulseOnCyan
+                ),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                enabled = !state.isCheckingConnection,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("test_connection_dialog_button")
             ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            rotationZ = if (state.isCheckingConnection) spinAngleState.value else 0f
+                        }
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(
+                        if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onOpenGuide()
+                },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.conn_setup_guide),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    ) { _, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
                 val targetHost = profile?.host ?: stringResource(R.string.conn_banner_target_host)
                 ConnectionOverallStatusBanner(
                     overallStatus = state.overallStatus,
@@ -257,59 +301,6 @@ fun ConnectionStatusDialog(
                 if (state.overallStatus == OverallConnectionStatus.OFFLINE) {
                     ConnectionChecklistCard()
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onRefresh,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = PulseOnCyan
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                enabled = !state.isCheckingConnection,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("test_connection_dialog_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .graphicsLayer {
-                            rotationZ = if (state.isCheckingConnection) spinAngleState.value else 0f
-                        }
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(
-                        if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = {
-                    onDismiss()
-                    onOpenGuide()
-                },
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.conn_setup_guide),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
-    )
+    }
 }

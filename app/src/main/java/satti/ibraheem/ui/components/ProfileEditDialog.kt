@@ -11,13 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -88,13 +85,10 @@ fun ProfileEditDialog(
 
     val fallbackPcName = stringResource(R.string.profile_edit_fallback_pc_name)
 
-    AlertDialog(
+    LazyAssDialogShell(
         onDismissRequest = onDismiss,
-        properties = DialogSizing.UnconstrainedWidthProperties,
-        modifier = Modifier
-            .standardDialogWidth()
-            .testTag("profile_edit_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("profile_edit_dialog"),
+        expandInCompactHeight = true,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -129,13 +123,77 @@ fun ProfileEditDialog(
                 )
             }
         },
-        text = {
-            Column(
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (host.isBlank()) {
+                        hostError = true
+                        return@Button
+                    }
+                    val validAgentPort = agentPort.toIntOrNull() ?: 5000
+                    val validPrefix = subnetPrefixLength.toIntOrNull()?.coerceIn(1, 32) ?: 24
+
+                    val profile = PcProfile(
+                        id = initialProfile?.id ?: 0L,
+                        name = name.ifBlank { fallbackPcName },
+                        host = host,
+                        agentPort = validAgentPort,
+                        vlcPort = initialProfile?.vlcPort ?: 8080,
+                        vlcPassword = initialProfile?.vlcPassword ?: "",
+                        macAddress = macAddress,
+                        isWolEnabled = isWolEnabled,
+                        osType = osType,
+                        isDefault = isDefault,
+                        authToken = authToken.trim(),
+                        useHttps = true,
+                        role = initialProfile?.role ?: "admin",
+                        subnetPrefixLength = validPrefix,
+                        serverId = preservedServerId,
+                        discoveryKey = preservedDiscoveryKey
+                    )
+                    onSave(profile)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = PulseOnCyan
+                ),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("save_profile_button")
             ) {
+                Text(
+                    text = stringResource(R.string.profile_edit_save),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_profile_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.common_cancel),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    ) { _, _ ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
                 OutlinedTextField(
                     value = name,
@@ -295,70 +353,5 @@ fun ProfileEditDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (host.isBlank()) {
-                        hostError = true
-                        return@Button
-                    }
-                    val validAgentPort = agentPort.toIntOrNull() ?: 5000
-                    val validPrefix = subnetPrefixLength.toIntOrNull()?.coerceIn(1, 32) ?: 24
-
-                    val profile = PcProfile(
-                        id = initialProfile?.id ?: 0L,
-                        name = name.ifBlank { fallbackPcName },
-                        host = host,
-                        agentPort = validAgentPort,
-                        vlcPort = initialProfile?.vlcPort ?: 8080,
-                        vlcPassword = initialProfile?.vlcPassword ?: "",
-                        macAddress = macAddress,
-                        isWolEnabled = isWolEnabled,
-                        osType = osType,
-                        isDefault = isDefault,
-                        authToken = authToken.trim(),
-                        useHttps = true,
-                        role = initialProfile?.role ?: "admin",
-                        subnetPrefixLength = validPrefix,
-                        serverId = preservedServerId,
-                        discoveryKey = preservedDiscoveryKey
-                    )
-                    onSave(profile)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = PulseOnCyan
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("save_profile_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.profile_edit_save),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.common_cancel),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    )
+    }
 }

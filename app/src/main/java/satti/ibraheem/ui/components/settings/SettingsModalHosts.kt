@@ -9,7 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -23,16 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.R
 import satti.ibraheem.model.LogLevel
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.SettingsActions
-import satti.ibraheem.ui.components.DialogSizing
+import satti.ibraheem.ui.components.LazyAssDialogShell
 import satti.ibraheem.ui.components.LoggingDialog
 import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
-import satti.ibraheem.ui.components.standardDialogWidth
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseOnCyan
@@ -58,35 +58,15 @@ internal fun SettingsModalHosts(
     onDismissLoggingDialog: () -> Unit
 ) {
     if (showEditNameDialog) {
-        AlertDialog(
+        LazyAssDialogShell(
             onDismissRequest = onDismissEditNameDialog,
-            properties = DialogSizing.UnconstrainedWidthProperties,
-            modifier = Modifier
-                .standardDialogWidth()
-                .testTag("edit_device_name_dialog"),
+            modifier = Modifier.testTag("edit_device_name_dialog"),
             title = {
                 Text(
                     text = stringResource(R.string.settings_edit_device_name_title),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryDark
-                    )
-                )
-            },
-            text = {
-                OutlinedTextField(
-                    value = editedDeviceName,
-                    onValueChange = onEditedDeviceNameChange,
-                    label = { Text(stringResource(R.string.settings_device_friendly_name_label)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_device_name_input"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PulseCyan,
-                        unfocusedBorderColor = PulseBorder,
-                        focusedTextColor = TextPrimaryDark,
-                        unfocusedTextColor = TextPrimaryDark
                     )
                 )
             },
@@ -101,17 +81,37 @@ internal fun SettingsModalHosts(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
                         contentColor = PulseOnCyan
-                    )
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(stringResource(R.string.common_save), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = onDismissEditNameDialog) {
+                OutlinedButton(
+                    onClick = onDismissEditNameDialog,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(stringResource(R.string.common_cancel), color = TextSecondaryDark)
                 }
             }
-        )
+        ) { _, _ ->
+            OutlinedTextField(
+                value = editedDeviceName,
+                onValueChange = onEditedDeviceNameChange,
+                label = { Text(stringResource(R.string.settings_device_friendly_name_label)) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_device_name_input"),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PulseCyan,
+                    unfocusedBorderColor = PulseBorder,
+                    focusedTextColor = TextPrimaryDark,
+                    unfocusedTextColor = TextPrimaryDark
+                )
+            )
+        }
     }
 
     if (showQrShareDialog &&

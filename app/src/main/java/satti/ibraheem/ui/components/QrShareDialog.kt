@@ -16,16 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -120,13 +117,9 @@ fun QrShareDialog(
         }
     }
 
-    AlertDialog(
+    LazyAssDialogShell(
         onDismissRequest = onDismiss,
-        properties = DialogSizing.UnconstrainedWidthProperties,
-        modifier = Modifier
-            .standardDialogWidth()
-            .testTag("qr_share_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("qr_share_dialog"),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -162,13 +155,26 @@ fun QrShareDialog(
                 }
             }
         },
-        text = {
-            Column(
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("qr_share_done_button")
             ) {
+                Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold)
+            }
+        }
+    ) { _, _ ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
                 Text(
                     text = stringResource(R.string.qr_share_access_header),
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -332,24 +338,8 @@ fun QrShareDialog(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                     )
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("qr_share_done_button")
-            ) {
-                Text(stringResource(R.string.common_done), fontWeight = FontWeight.Bold)
-            }
         }
-    )
+    }
 }
 
 @Composable

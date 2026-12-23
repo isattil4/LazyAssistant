@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -163,289 +163,373 @@ fun QrScanDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogSizing.UnconstrainedWidthProperties,
-        modifier = Modifier
-            .standardDialogWidth()
-            .testTag("qr_scan_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+    val headerContent: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PulseCyan.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
             ) {
+                Icon(
+                    imageVector = Icons.Default.QrCodeScanner,
+                    contentDescription = null,
+                    tint = PulseCyan,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Column {
+                Text(
+                    text = stringResource(R.string.qr_scan_title),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimaryDark
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.qr_scan_subtitle),
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+    val errorBanner: @Composable () -> Unit = {
+        AnimatedVisibility(
+            visible = scanErrorMessage != null,
+            enter = fadeIn(tween(180)) + expandVertically(),
+            exit = fadeOut(tween(140)) + shrinkVertically()
+        ) {
+            val errorText = scanErrorMessage
+            if (errorText != null) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PulseCyan.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PulseRose.copy(alpha = 0.15f))
+                        .border(1.dp, PulseRose.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                        .padding(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.QrCodeScanner,
-                        contentDescription = null,
-                        tint = PulseCyan,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Column {
                     Text(
-                        text = stringResource(R.string.qr_scan_title),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                    Text(
-                        text = stringResource(R.string.qr_scan_subtitle),
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                        text = errorText,
+                        color = PulseRose,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)
                     )
                 }
             }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                AnimatedVisibility(
-                    visible = scanErrorMessage != null,
-                    enter = fadeIn(tween(180)) + expandVertically(),
-                    exit = fadeOut(tween(140)) + shrinkVertically()
+        }
+    }
+
+    val galleryButton: @Composable (Modifier) -> Unit = { btnModifier ->
+        OutlinedButton(
+            onClick = {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            modifier = btnModifier
+                .heightIn(min = 48.dp)
+                .testTag("pick_qr_from_gallery_button"),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.qr_scan_from_gallery),
+                color = PulseCyan,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    val pasteToggleButton: @Composable (Modifier) -> Unit = { btnModifier ->
+        OutlinedButton(
+            onClick = { showManualPasteInput = !showManualPasteInput },
+            modifier = btnModifier
+                .heightIn(min = 48.dp)
+                .testTag("toggle_manual_paste_button"),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(
+                    if (showManualPasteInput) R.string.qr_scan_use_camera else R.string.qr_scan_paste_code
+                ),
+                color = PulseCyan,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    val cancelButton: @Composable () -> Unit = {
+        OutlinedButton(
+            onClick = onDismiss,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("qr_scan_cancel_button")
+        ) {
+            Text(stringResource(R.string.common_cancel))
+        }
+    }
+
+    val scanModeContent: @Composable (Dp, Boolean) -> Unit = { boxSize, isCompact ->
+        AnimatedContent(
+            targetState = showManualPasteInput to hasCameraPermission,
+            transitionSpec = {
+                (fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.96f,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                )) togetherWith fadeOut(tween(140)) using SizeTransform(clip = false)
+            },
+            label = "qr_scan_mode_transition"
+        ) { (manualMode, camGranted) ->
+            if (camGranted && !manualMode) {
+                QrCameraScannerBox(
+                    lifecycleOwner = lifecycleOwner,
+                    cameraExecutor = cameraExecutor,
+                    onQrScanned = onQrScanned,
+                    onScanError = { scanErrorMessage = it },
+                    onDismiss = onDismiss,
+                    modifier = Modifier
+                        .size(boxSize)
+                        .testTag("qr_camera_scanner_box")
+                )
+            } else if (!camGranted && !manualMode) {
+                Box(
+                    modifier = Modifier
+                        .size(boxSize)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(PulseCardBgElevated)
+                        .border(1.dp, PulseBorder, RoundedCornerShape(16.dp))
+                        .padding(if (isCompact) 12.dp else 20.dp)
+                        .testTag("qr_scan_permission_box"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    val errorText = scanErrorMessage
-                    if (errorText != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(PulseRose.copy(alpha = 0.15f))
-                                .border(1.dp, PulseRose.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                                .padding(8.dp)
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.CameraAlt,
+                            contentDescription = null,
+                            tint = PulseCyan,
+                            modifier = Modifier.size(if (isCompact) 28.dp else 36.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.qr_scan_cam_perm_title),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimaryDark
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = stringResource(R.string.qr_scan_cam_perm_body),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextSecondaryDark,
+                                fontSize = 11.sp
+                            ),
+                            textAlign = TextAlign.Center,
+                            maxLines = if (isCompact) 3 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Button(
+                            onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PulseCyan,
+                                contentColor = PulseOnCyan
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(
-                                text = errorText,
-                                color = PulseRose,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)
+                                text = stringResource(R.string.qr_scan_grant_perm),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-
-                AnimatedContent(
-                    targetState = showManualPasteInput to hasCameraPermission,
-                    transitionSpec = {
-                        (fadeIn(tween(200)) + scaleIn(
-                            initialScale = 0.96f,
-                            animationSpec = tween(220, easing = FastOutSlowInEasing)
-                        )) togetherWith fadeOut(tween(140)) using SizeTransform(clip = false)
-                    },
-                    label = "qr_scan_mode_transition"
-                ) { (manualMode, camGranted) ->
-                    if (camGranted && !manualMode) {
-                        QrCameraScannerBox(
-                            lifecycleOwner = lifecycleOwner,
-                            cameraExecutor = cameraExecutor,
-                            onQrScanned = onQrScanned,
-                            onScanError = { scanErrorMessage = it },
-                            onDismiss = onDismiss
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.qr_scan_paste_header),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = TextSecondaryDark,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    } else if (!camGranted && !manualMode) {
-                    Box(
+                    )
+                    OutlinedTextField(
+                        value = manualPayloadText,
+                        onValueChange = { manualPayloadText = it },
+                        placeholder = { Text(stringResource(R.string.qr_scan_paste_placeholder)) },
                         modifier = Modifier
-                            .size(260.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(PulseCardBgElevated)
-                            .border(1.dp, PulseBorder, RoundedCornerShape(16.dp))
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .fillMaxWidth()
+                            .height(if (isCompact) 96.dp else 120.dp)
+                            .testTag("manual_qr_payload_input"),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PulseCyan,
+                            unfocusedBorderColor = PulseBorder,
+                            focusedTextColor = TextPrimaryDark,
+                            unfocusedTextColor = TextPrimaryDark
+                        )
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val clip = ClipboardUtil.readText(context)
+                                if (!clip.isNullOrBlank()) {
+                                    manualPayloadText = clip
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
                         ) {
-                            Icon(
-                                Icons.Default.CameraAlt,
-                                contentDescription = null,
-                                tint = PulseCyan,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.qr_scan_paste_clip), fontSize = 11.sp)
+                        }
+
+                        Button(
+                            onClick = {
+                                val payload = QrConnectionPayload.fromString(manualPayloadText)
+                                if (payload != null) {
+                                    onQrScanned(payload)
+                                    onDismiss()
+                                } else {
+                                    scanErrorMessage = context.getString(R.string.qr_scan_invalid_format)
+                                }
+                            },
+                            enabled = manualPayloadText.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PulseCyan,
+                                contentColor = PulseOnCyan
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
                             Text(
-                                text = stringResource(R.string.qr_scan_cam_perm_title),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimaryDark
-                                )
+                                text = stringResource(R.string.qr_scan_apply),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
                             )
-                            Text(
-                                text = stringResource(R.string.qr_scan_cam_perm_body),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = TextSecondaryDark,
-                                    fontSize = 11.sp
-                                ),
-                                textAlign = TextAlign.Center
-                            )
-                            Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PulseCyan,
-                                    contentColor = PulseOnCyan
-                                ),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(stringResource(R.string.qr_scan_grant_perm))
-                            }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    LazyAssSafeDialogFrame(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("qr_scan_dialog"),
+        expandInCompactHeight = true
+    ) { isCompactHeight, safeMaxHeight, contentPadding ->
+        if (isCompactHeight) {
+            val cameraSize = (safeMaxHeight - contentPadding * 2 - 24.dp).coerceIn(150.dp, 260.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showManualPasteInput) {
+                    Box(modifier = Modifier.weight(1.1f)) {
+                        scanModeContent(cameraSize, true)
+                    }
                 } else {
+                    scanModeContent(cameraSize, true)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    headerContent()
+                    errorBanner()
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.qr_scan_paste_header),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = TextSecondaryDark,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                        OutlinedTextField(
-                            value = manualPayloadText,
-                            onValueChange = { manualPayloadText = it },
-                            placeholder = { Text(stringResource(R.string.qr_scan_paste_placeholder)) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                                .testTag("manual_qr_payload_input"),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = PulseCyan,
-                                unfocusedBorderColor = PulseBorder,
-                                focusedTextColor = TextPrimaryDark,
-                                unfocusedTextColor = TextPrimaryDark
-                            )
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    val clip = ClipboardUtil.readText(context)
-                                    if (!clip.isNullOrBlank()) {
-                                        manualPayloadText = clip
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.qr_scan_paste_clip), fontSize = 11.sp)
-                            }
-
-                            Button(
-                                onClick = {
-                                    val payload = QrConnectionPayload.fromString(manualPayloadText)
-                                    if (payload != null) {
-                                        onQrScanned(payload)
-                                        onDismiss()
-                                    } else {
-                                        scanErrorMessage = context.getString(R.string.qr_scan_invalid_format)
-                                    }
-                                },
-                                enabled = manualPayloadText.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PulseCyan,
-                                    contentColor = PulseOnCyan
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.qr_scan_apply),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
+                        galleryButton(Modifier.fillMaxWidth())
+                        pasteToggleButton(Modifier.fillMaxWidth())
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        cancelButton()
                     }
                 }
-
-                // Alternative Actions Row: Android Photo Picker & Toggle Manual Input
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding)
+            ) {
+                headerContent()
+                Spacer(modifier = Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    errorBanner()
+                    scanModeContent(260.dp, false)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        galleryButton(Modifier.weight(1f))
+                        pasteToggleButton(Modifier.weight(1f))
+                    }
+                }
+                Spacer(modifier = Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("pick_qr_from_gallery_button"),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.qr_scan_from_gallery),
-                            color = PulseCyan,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { showManualPasteInput = !showManualPasteInput },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("toggle_manual_paste_button"),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = PulseCyan)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(
-                                if (showManualPasteInput) R.string.qr_scan_use_camera else R.string.qr_scan_paste_code
-                            ),
-                            color = PulseCyan,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    cancelButton()
                 }
             }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-        confirmButton = {}
-    )
+        }
+    }
 }
+
 

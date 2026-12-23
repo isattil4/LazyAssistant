@@ -53,11 +53,11 @@ internal fun QrCameraScannerBox(
     cameraExecutor: ExecutorService,
     onQrScanned: (QrConnectionPayload) -> Unit,
     onScanError: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier.size(260.dp)
 ) {
     Box(
-        modifier = Modifier
-            .size(260.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color.Black)
             .border(2.dp, PulseCyan, RoundedCornerShape(16.dp)),
