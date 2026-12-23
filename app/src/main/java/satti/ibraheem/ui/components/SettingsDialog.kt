@@ -94,7 +94,8 @@ fun SettingsDialog(
     state: LazyAssUiState,
     isDarkTheme: Boolean,
     actions: SettingsActions,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenQrScan: (() -> Unit)? = null
 ) {
     var showEditNameDialog by rememberSaveable { mutableStateOf(false) }
     var editedDeviceName by rememberSaveable(state.deviceName) { mutableStateOf(state.deviceName) }
@@ -261,7 +262,13 @@ fun SettingsDialog(
                                         },
                                         onPairWithPin = actions.onPairWithPin,
                                         onShowQrShare = { showQrShareDialog = true },
-                                        onShowQrScan = { showQrScanDialog = true },
+                                        onShowQrScan = {
+                                            if (onOpenQrScan != null) {
+                                                onOpenQrScan()
+                                            } else {
+                                                showQrScanDialog = true
+                                            }
+                                        },
                                         onRefreshClients = actions.onRefreshClients,
                                         onRevokeClient = actions.onRevokeClient
                                     )

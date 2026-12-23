@@ -280,9 +280,14 @@ class MainActivity : ComponentActivity() {
                 var isDashboardReorderActive by rememberSaveable { mutableStateOf(false) }
                 var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
                 var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+                var showProfileEditOverlay by rememberSaveable { mutableStateOf(false) }
+                var editingProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
                 var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
 
-                val anyOverlayOpen = showConnectionDialog || showSettingsDialog || showDashboardQrScan
+                val anyOverlayOpen = showConnectionDialog ||
+                    showSettingsDialog ||
+                    showProfileEditOverlay ||
+                    showDashboardQrScan
                 LaunchedEffect(anyOverlayOpen) {
                     isModalOverlayOpen = anyOverlayOpen
                     if (anyOverlayOpen) {
@@ -434,7 +439,16 @@ class MainActivity : ComponentActivity() {
                                                     LazyAssNavTab.PROFILES -> ProfilesPageHost(
                                                         viewModel = viewModel,
                                                         actions = uiActions.profiles,
-                                                        modifier = contentModifier
+                                                        modifier = contentModifier,
+                                                        onOpenAddProfile = {
+                                                            editingProfileId = null
+                                                            showProfileEditOverlay = true
+                                                        },
+                                                        onOpenEditProfile = { profileId ->
+                                                            editingProfileId = profileId
+                                                            showProfileEditOverlay = true
+                                                        },
+                                                        onOpenQrScan = { showDashboardQrScan = true }
                                                     )
 
                                                     LazyAssNavTab.GUIDE -> GuideScreen(
@@ -468,7 +482,14 @@ class MainActivity : ComponentActivity() {
                         onDismissConnectionDialog = { showConnectionDialog = false },
                         showSettingsDialog = showSettingsDialog,
                         onDismissSettingsDialog = { showSettingsDialog = false },
+                        showProfileEditOverlay = showProfileEditOverlay,
+                        editingProfileId = editingProfileId,
+                        onDismissProfileEditOverlay = {
+                            showProfileEditOverlay = false
+                            editingProfileId = null
+                        },
                         showDashboardQrScan = showDashboardQrScan,
+                        onOpenDashboardQrScan = { showDashboardQrScan = true },
                         onDismissDashboardQrScan = { showDashboardQrScan = false }
                     )
                 }

@@ -342,7 +342,10 @@ internal fun VlcPageHost(
 internal fun ProfilesPageHost(
     viewModel: LazyAssViewModel,
     actions: ProfileActions,
-    modifier: Modifier
+    modifier: Modifier,
+    onOpenAddProfile: () -> Unit,
+    onOpenEditProfile: (Long) -> Unit,
+    onOpenQrScan: () -> Unit
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
@@ -353,7 +356,10 @@ internal fun ProfilesPageHost(
     ProfilesScreen(
         state = state,
         actions = actions,
-        modifier = modifier
+        modifier = modifier,
+        onOpenAddProfile = onOpenAddProfile,
+        onOpenEditProfile = { profile -> onOpenEditProfile(profile.id) },
+        onOpenQrScan = onOpenQrScan
     )
 }
 
@@ -366,7 +372,11 @@ internal fun DialogOverlayHost(
     onDismissConnectionDialog: () -> Unit,
     showSettingsDialog: Boolean,
     onDismissSettingsDialog: () -> Unit,
+    showProfileEditOverlay: Boolean,
+    editingProfileId: Long?,
+    onDismissProfileEditOverlay: () -> Unit,
     showDashboardQrScan: Boolean,
+    onOpenDashboardQrScan: () -> Unit,
     onDismissDashboardQrScan: () -> Unit
 ) {
     if (showConnectionDialog) {
@@ -408,17 +418,64 @@ internal fun DialogOverlayHost(
             state = state,
             isDarkTheme = isDarkTheme,
             actions = uiActions.settings,
-            onDismiss = onDismissSettingsDialog
+            onDismiss = onDismissSettingsDialog,
+            onOpenQrScan = onOpenDashboardQrScan
         )
     }
 
-    if (showDashboardQrScan) {
+    val profileState by remember(viewModel) {
+        viewModel.uiState
+            .distinctUntilChanged { old, new -> old.sameProfilesSlice(new) }
+            .map { it.toProfilesScreenSlice() }
+    }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toProfilesScreenSlice())
+
+    val currentEditingProfile = remember(editingProfileId, profileState.profiles) {
+        editingProfileId?.let { id -> profileState.profiles.find { it.id == id } }
+    }
+    val selectedIsNonAdmin = !profileState.deviceRole.equals("admin", ignoreCase = true)
+    val canEditCurrentProfile = currentEditingProfile == null ||
+        (!currentEditingProfile.isGuest && !(currentEditingProfile.id == profileState.selectedProfile?.id && selectedIsNonAdmin))
+
+    androidx.compose.runtime.LaunchedEffect(showProfileEditOverlay, canEditCurrentProfile) {
+        if (showProfileEditOverlay && !canEditCurrentProfile) {
+            onDismissProfileEditOverlay()
+        }
+    }
+
+    // Preserve the profile being edited during the exit animation so the header doesn't flash.
+    val cachedProfileRef = remember { androidx.compose.runtime.mutableStateOf(currentEditingProfile) }
+    if (showProfileEditOverlay && canEditCurrentProfile) {
+        cachedProfileRef.value = currentEditingProfile
+    }
+
+    LazyAssOverlayVisibilityHost(
+        visible = showProfileEditOverlay && canEditCurrentProfile,
+        onDismissRequest = onDismissProfileEditOverlay
+    ) { cardModifier ->
+        ProfileEditDialog(
+            initialProfile = cachedProfileRef.value,
+            onSave = { savedProfile ->
+                uiActions.profiles.onSaveProfile(savedProfile)
+                onDismissProfileEditOverlay()
+            },
+            onDismiss = onDismissProfileEditOverlay,
+            cardModifier = cardModifier,
+            drawScrim = false
+        )
+    }
+
+    LazyAssOverlayVisibilityHost(
+        visible = showDashboardQrScan,
+        onDismissRequest = onDismissDashboardQrScan
+    ) { cardModifier ->
         QrScanDialog(
             onQrScanned = { payload ->
                 onDismissDashboardQrScan()
                 viewModel.connectFromQrPayload(payload)
             },
-            onDismiss = onDismissDashboardQrScan
+            onDismiss = onDismissDashboardQrScan,
+            cardModifier = cardModifier,
+            drawScrim = false
         )
     }
 }

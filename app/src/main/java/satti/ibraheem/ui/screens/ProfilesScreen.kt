@@ -75,7 +75,10 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 fun ProfilesScreen(
     state: LazyAssUiState,
     actions: ProfileActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAddProfile: (() -> Unit)? = null,
+    onOpenEditProfile: ((PcProfile) -> Unit)? = null,
+    onOpenQrScan: (() -> Unit)? = null
 ) {
     var showEditDialog by rememberSaveable { mutableStateOf(false) }
     var showBackupRestoreDialog by rememberSaveable { mutableStateOf(false) }
@@ -165,7 +168,13 @@ fun ProfilesScreen(
                 verticalSpacing = 8.dp
             ) {
                 Button(
-                    onClick = { showQrScanDialog = true },
+                    onClick = {
+                        if (onOpenQrScan != null) {
+                            onOpenQrScan()
+                        } else {
+                            showQrScanDialog = true
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
                         contentColor = PulseOnCyan
@@ -194,8 +203,12 @@ fun ProfilesScreen(
 
                 OutlinedButton(
                     onClick = {
-                        editingProfileId = null
-                        showEditDialog = true
+                        if (onOpenAddProfile != null) {
+                            onOpenAddProfile()
+                        } else {
+                            editingProfileId = null
+                            showEditDialog = true
+                        }
                     },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -237,10 +250,20 @@ fun ProfilesScreen(
                 EmptyProfilesCard(
                     isDark = isDark,
                     isSimulatedMode = state.isSimulatedMode,
-                    onScanQr = { showQrScanDialog = true },
+                    onScanQr = {
+                        if (onOpenQrScan != null) {
+                            onOpenQrScan()
+                        } else {
+                            showQrScanDialog = true
+                        }
+                    },
                     onAddManually = {
-                        editingProfileId = null
-                        showEditDialog = true
+                        if (onOpenAddProfile != null) {
+                            onOpenAddProfile()
+                        } else {
+                            editingProfileId = null
+                            showEditDialog = true
+                        }
                     },
                     onTryDemo = actions.onTryDemo,
                     onExitDemo = actions.onExitDemo
@@ -271,8 +294,12 @@ fun ProfilesScreen(
                             onSelect = { actions.onSelectProfile(profile) },
                             onEdit = {
                                 if (!isGuestProfile) {
-                                    editingProfileId = profile.id
-                                    showEditDialog = true
+                                    if (onOpenEditProfile != null) {
+                                        onOpenEditProfile(profile)
+                                    } else {
+                                        editingProfileId = profile.id
+                                        showEditDialog = true
+                                    }
                                 }
                             },
                             onShareQr = {

@@ -3,16 +3,15 @@ package satti.ibraheem
 import android.view.View
 import android.view.ViewGroup
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.Executors
@@ -30,7 +29,6 @@ import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.QrCameraScannerBox
 import satti.ibraheem.ui.components.QrScanDialog
 import satti.ibraheem.ui.components.QrShareDialog
-import satti.ibraheem.ui.components.mergeSafeDrawingPadding
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.viewmodel.LazyAssUiState
 
@@ -291,19 +289,55 @@ class DialogSafeBoundsUiTest {
     }
 
     @Test
-    fun mergeSafeDrawingPadding_keepsHostBarsAndLargerDialogIme() {
-        val host = PaddingValues(start = 28.dp, top = 42.dp, end = 0.dp, bottom = 24.dp)
-        val dialogWithEmptyBarsAndIme = PaddingValues(start = 0.dp, top = 0.dp, end = 0.dp, bottom = 260.dp)
+    fun inWindowProfileOverlay_landscape_scrimCoversFullScreenAndDismissesOnOutsideTap() {
+        var dismissed = false
+        composeRule.setContent {
+            LazyAssTheme {
+                ProfileEditDialog(
+                    initialProfile = null,
+                    onSave = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
 
-        val merged = mergeSafeDrawingPadding(host, dialogWithEmptyBarsAndIme, LayoutDirection.Ltr)
+        val scrimNode = composeRule.onNodeWithTag("in_window_overlay_scrim")
+            .assertIsDisplayed()
+        val scrimBounds = scrimNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected scrim to cover 800dp width ($scrimBounds)", scrimBounds.width >= 799f)
+        assertTrue("Expected scrim to cover 360dp height ($scrimBounds)", scrimBounds.height >= 359f)
 
-        assertEquals(28.dp, merged.calculateStartPadding(LayoutDirection.Ltr))
-        assertEquals(42.dp, merged.calculateTopPadding())
-        assertEquals(0.dp, merged.calculateEndPadding(LayoutDirection.Ltr))
-        assertEquals(260.dp, merged.calculateBottomPadding())
+        scrimNode.performTouchInput {
+            click(Offset(x = 8f, y = 8f))
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected tapping outside the overlay card to dismiss", dismissed)
+    }
 
-        val dialogAllZero = PaddingValues(0.dp)
-        val mergedNoIme = mergeSafeDrawingPadding(host, dialogAllZero, LayoutDirection.Ltr)
-        assertEquals(24.dp, mergedNoIme.calculateBottomPadding())
+    @Test
+    fun inWindowQrOverlay_landscape_scrimCoversFullScreenAndDismissesOnOutsideTap() {
+        var dismissed = false
+        composeRule.setContent {
+            LazyAssTheme {
+                QrScanDialog(
+                    onQrScanned = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val scrimNode = composeRule.onNodeWithTag("in_window_overlay_scrim")
+            .assertIsDisplayed()
+        val scrimBounds = scrimNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected QR scrim to cover 800dp width ($scrimBounds)", scrimBounds.width >= 799f)
+        assertTrue("Expected QR scrim to cover 360dp height ($scrimBounds)", scrimBounds.height >= 359f)
+
+        scrimNode.performTouchInput {
+            click(Offset(x = 8f, y = 8f))
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected tapping outside the QR overlay card to dismiss", dismissed)
     }
 }

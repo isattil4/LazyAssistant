@@ -88,7 +88,9 @@ import java.util.concurrent.Executors
 @Composable
 fun QrScanDialog(
     onQrScanned: (QrConnectionPayload) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -439,11 +441,12 @@ fun QrScanDialog(
         }
     }
 
-    LazyAssSafeDialogFrame(
+    LazyAssInWindowOverlayFrame(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("qr_scan_dialog"),
-        expandInCompactHeight = true,
-        strictSafeBounds = true
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
+        expandInCompactHeight = true
     ) { isCompactHeight, safeMaxHeight, contentPadding ->
         if (isCompactHeight) {
             BoxWithConstraints(

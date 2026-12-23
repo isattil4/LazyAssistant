@@ -59,7 +59,9 @@ import satti.ibraheem.util.CryptoUtil
 fun ProfileEditDialog(
     initialProfile: PcProfile? = null,
     onSave: (PcProfile) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     if (initialProfile?.isGuest == true) {
         LaunchedEffect(Unit) {
@@ -85,11 +87,12 @@ fun ProfileEditDialog(
 
     val fallbackPcName = stringResource(R.string.profile_edit_fallback_pc_name)
 
-    LazyAssDialogShell(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("profile_edit_dialog"),
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
         expandInCompactHeight = true,
-        strictSafeBounds = true,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
