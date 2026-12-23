@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -116,19 +118,33 @@ fun PowerConfirmationDialog(
         properties = DialogSizing.UnconstrainedWidthProperties
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides callerDensity) {
-        Surface(
+        BoxWithConstraints(
             modifier = Modifier
-                .standardDialogWidth()
-                .testTag("power_confirmation_dialog"),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .fillMaxWidth()
+                .safeDrawingPadding()
+                .padding(horizontal = DialogSizing.HorizontalMargin, vertical = 12.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            val isCompactHeight = maxHeight < DialogSizing.CompactHeightThreshold
+            val dialogMaxWidth = if (isCompactHeight) DialogSizing.WideMaxWidth else DialogSizing.StandardMaxWidth
+            val contentPadding = if (isCompactHeight) 16.dp else 24.dp
+            val sectionGap = if (isCompactHeight) 10.dp else 16.dp
+            val footerGap = if (isCompactHeight) 12.dp else 24.dp
+
+            Surface(
                 modifier = Modifier
+                    .widthIn(max = dialogMaxWidth)
                     .fillMaxWidth()
-                    .padding(24.dp)
+                    .testTag("power_confirmation_dialog"),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(contentPadding)
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -168,7 +184,7 @@ fun PowerConfirmationDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(sectionGap))
 
                     if (isRestrictedByRole) {
                         Card(
@@ -235,6 +251,7 @@ fun PowerConfirmationDialog(
                             isCustomSelected = isCustomSelected,
                             customMinutesText = customMinutesText,
                             parsedCustomMinutes = parsedCustomMinutes,
+                            isCompactHeight = isCompactHeight,
                             onSelectPreset = { mins ->
                                 isCustomSelected = false
                                 selectedDelayMinutes = mins
@@ -250,7 +267,7 @@ fun PowerConfirmationDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(footerGap))
 
                 PowerDialogActionFooter(
                     cancelLabel = cancelLabel,
@@ -267,6 +284,7 @@ fun PowerConfirmationDialog(
                     onDismiss = onDismiss
                 )
             }
+        }
         }
         }
     }

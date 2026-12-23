@@ -242,5 +242,61 @@ class PowerDialogAndVlcLatencyUiTest {
         assertTrue(composeRule.onAllNodesWithTag("power_timer_custom_input").fetchSemanticsNodes().isEmpty())
         assertTrue(abs(finalCollapsedHeight - collapsedHeight) <= 1f)
     }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w800dp-h360dp-mdpi")
+    fun powerConfirmationDialog_phoneLandscape_widensAndFitsWithoutClipping() {
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = PowerAction.SHUTDOWN,
+                    pcName = "Workstation",
+                    deviceRole = "admin",
+                    onConfirm = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val dialogBounds = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected compact landscape dialog to widen past 440dp (got ${dialogBounds.width}px)",
+            dialogBounds.width > 440f
+        )
+        assertTrue(
+            "Expected compact landscape dialog to stay within 560dp (got ${dialogBounds.width}px)",
+            dialogBounds.width <= 561f
+        )
+        assertTrue(
+            "Expected compact landscape dialog to fit within 360dp height (bounds=$dialogBounds)",
+            dialogBounds.height <= 360f
+        )
+
+        val b0 = composeRule.onNodeWithTag("power_timer_option_0").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val b15 = composeRule.onNodeWithTag("power_timer_option_15").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val b30 = composeRule.onNodeWithTag("power_timer_option_30").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val b60 = composeRule.onNodeWithTag("power_timer_option_60").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bCustom = composeRule.onNodeWithTag("power_timer_option_custom").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected all 5 chips on one row in landscape ($b0, $b15, $b30, $b60, $bCustom)",
+            abs(b0.top - b15.top) <= 2f &&
+                abs(b15.top - b30.top) <= 2f &&
+                abs(b30.top - b60.top) <= 2f &&
+                abs(b60.top - bCustom.top) <= 2f
+        )
+
+        val cancelBounds = composeRule.onNodeWithTag("cancel_power_action_button")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val confirmBounds = composeRule.onNodeWithTag("confirm_power_action_button")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected footer buttons fully inside dialog bounds (cancel=$cancelBounds, confirm=$confirmBounds, dialog=$dialogBounds)",
+            cancelBounds.bottom <= dialogBounds.bottom + 1f && confirmBounds.bottom <= dialogBounds.bottom + 1f
+        )
+    }
 }
 

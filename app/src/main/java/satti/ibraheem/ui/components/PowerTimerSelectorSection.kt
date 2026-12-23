@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,11 +76,12 @@ internal fun PowerTimerSelectorSection(
     isCustomSelected: Boolean,
     customMinutesText: String,
     parsedCustomMinutes: Int?,
+    isCompactHeight: Boolean = false,
     onSelectPreset: (Int) -> Unit,
     onSelectCustom: () -> Unit,
     onCustomMinutesChange: (String) -> Unit
 ) {
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 16.dp))
     Text(
         text = stringResource(R.string.power_schedule_timer),
         style = MaterialTheme.typography.labelSmall.copy(
@@ -88,7 +90,7 @@ internal fun PowerTimerSelectorSection(
             letterSpacing = 1.sp
         )
     )
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(if (isCompactHeight) 6.dp else 8.dp))
 
     val immediateLabel = stringResource(R.string.power_timer_now)
     val customLabel = stringResource(R.string.power_timer_custom)
@@ -111,44 +113,66 @@ internal fun PowerTimerSelectorSection(
         }
     }
 
-    val chipSpacing = 8.dp
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val useTwoColumns = density.fontScale < 1.35f && (maxWidth - chipSpacing) / 2 >= minGridChipWidth
-        val renderGridChip: @Composable (Triple<Int, String, Boolean>, Modifier) -> Unit = { (mins, label, isCustomItem), chipMod ->
+    val chipSpacing = if (isCompactHeight) 6.dp else 8.dp
+    val chipHorizontalPadding = if (isCompactHeight) 8.dp else 12.dp
+    val renderOptionChip: @Composable (Int, String, Boolean, Boolean, Modifier) -> Unit =
+        { mins, label, isCustomItem, allowWrap, chipMod ->
+            val isImmediate = !isCustomItem && mins == 0
             PowerTimerOptionChip(
                 label = label,
                 isSelected = if (isCustomItem) isCustomSelected else (!isCustomSelected && selectedDelayMinutes == mins),
                 testTag = if (isCustomItem) "power_timer_option_custom" else "power_timer_option_$mins",
-                allowWrap = !useTwoColumns,
-                onClick = { if (isCustomItem) onSelectCustom() else onSelectPreset(mins) },
+                allowWrap = allowWrap,
+                horizontalPadding = chipHorizontalPadding,
+                onClick = {
+                    when {
+                        isCustomItem -> onSelectCustom()
+                        isImmediate -> onSelectPreset(0)
+                        else -> onSelectPreset(mins)
+                    }
+                },
                 modifier = chipMod
             )
         }
 
-        Column(
+    if (isCompactHeight) {
+        AdaptiveChipGrid(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(chipSpacing)
+            horizontalSpacing = chipSpacing,
+            verticalSpacing = chipSpacing
         ) {
-            PowerTimerOptionChip(
-                label = immediateLabel,
-                isSelected = !isCustomSelected && selectedDelayMinutes == 0,
-                testTag = "power_timer_option_0",
-                allowWrap = !useTwoColumns,
-                onClick = { onSelectPreset(0) },
-                modifier = Modifier.fillMaxWidth()
-            )
+            renderOptionChip(0, immediateLabel, false, false, Modifier)
+            gridItems.forEach { (mins, label, isCustomItem) ->
+                renderOptionChip(mins, label, isCustomItem, false, Modifier)
+            }
+        }
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val useTwoColumns = density.fontScale < 1.35f && (maxWidth - chipSpacing) / 2 >= minGridChipWidth
+            val allowWrap = !useTwoColumns
 
-            if (useTwoColumns) {
-                gridItems.chunked(2).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(chipSpacing)
-                    ) {
-                        rowItems.forEach { item -> renderGridChip(item, Modifier.weight(1f)) }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(chipSpacing)
+            ) {
+                renderOptionChip(0, immediateLabel, false, allowWrap, Modifier.fillMaxWidth())
+
+                if (useTwoColumns) {
+                    gridItems.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(chipSpacing)
+                        ) {
+                            rowItems.forEach { (mins, label, isCustomItem) ->
+                                renderOptionChip(mins, label, isCustomItem, allowWrap, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    gridItems.forEach { (mins, label, isCustomItem) ->
+                        renderOptionChip(mins, label, isCustomItem, allowWrap, Modifier.fillMaxWidth())
                     }
                 }
-            } else {
-                gridItems.forEach { item -> renderGridChip(item, Modifier.fillMaxWidth()) }
             }
         }
     }
@@ -206,7 +230,8 @@ private fun PowerTimerOptionChip(
     testTag: String,
     allowWrap: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 12.dp
 ) {
     val bgColor by animateColorAsState(
         targetValue = if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated,
@@ -229,7 +254,7 @@ private fun PowerTimerOptionChip(
                 selected = isSelected
             }
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .padding(horizontal = horizontalPadding, vertical = 12.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
