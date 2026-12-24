@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +47,7 @@ import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.util.QrConnectionPayload
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val FRAME_ANALYSIS_INTERVAL_MS = 150L
 
@@ -57,6 +60,16 @@ internal fun QrCameraScannerBox(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier.size(260.dp)
 ) {
+    val isDisposed = remember(lifecycleOwner) { AtomicBoolean(false) }
+    val cameraProviderRef = remember(lifecycleOwner) { AtomicReference<ProcessCameraProvider?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        onDispose {
+            isDisposed.set(true)
+            cameraProviderRef.getAndSet(null)?.unbindAll()
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
@@ -131,7 +144,27 @@ internal fun QrCameraScannerBox(
                 }
 
                 cameraProviderFuture.addListener({
-                    val cameraProvider = cameraProviderFuture.get()
+                    if (isDisposed.get()) return@addListener
+                    val cameraProvider = try {
+                        cameraProviderFuture.get()
+                    } catch (e: Exception) {
+                        previewView.post {
+                            if (!isDisposed.get()) {
+                                onScanError(
+                                    ctx.getString(
+                                        satti.ibraheem.R.string.qr_scan_camera_init_error,
+                                        e.message ?: ""
+                                    )
+                                )
+                            }
+                        }
+                        return@addListener
+                    }
+                    if (isDisposed.get()) {
+                        cameraProvider.unbindAll()
+                        return@addListener
+                    }
+                    cameraProviderRef.set(cameraProvider)
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
@@ -236,6 +269,10 @@ internal fun QrCameraScannerBox(
                     }
 
                     val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+                    if (isDisposed.get()) {
+                        cameraProvider.unbindAll()
+                        return@addListener
+                    }
                     try {
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(
@@ -246,12 +283,14 @@ internal fun QrCameraScannerBox(
                         )
                     } catch (e: Exception) {
                         previewView.post {
-                            onScanError(
-                                ctx.getString(
-                                    satti.ibraheem.R.string.qr_scan_camera_init_error,
-                                    e.message ?: ""
+                            if (!isDisposed.get()) {
+                                onScanError(
+                                    ctx.getString(
+                                        satti.ibraheem.R.string.qr_scan_camera_init_error,
+                                        e.message ?: ""
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }, ContextCompat.getMainExecutor(ctx))

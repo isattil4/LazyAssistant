@@ -72,7 +72,9 @@ import satti.ibraheem.util.QrConnectionPayload
 @Composable
 fun QrShareDialog(
     profile: PcProfile,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     if (profile.isGuest) {
         LaunchedEffect(Unit) {
@@ -117,9 +119,11 @@ fun QrShareDialog(
         }
     }
 
-    LazyAssDialogShell(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("qr_share_dialog"),
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

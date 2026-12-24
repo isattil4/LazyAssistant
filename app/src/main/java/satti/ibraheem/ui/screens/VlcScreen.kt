@@ -62,7 +62,8 @@ private val WIDE_SPLIT_MIN_WIDTH = 760.dp
 fun VlcScreen(
     state: LazyAssUiState,
     actions: VlcActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRequestEndActionConflict: ((PowerAction, VlcEndActionMode) -> Unit)? = null
 ) {
     val vlc = state.vlcStatus
     // Strip 1s playback ticks so artwork card, controls, and sheets skip recomposing every second
@@ -453,8 +454,12 @@ fun VlcScreen(
         pendingConflictEndAction = pendingConflictEndAction,
         pendingConflictEndMode = pendingConflictEndMode,
         onRequestEndActionConflict = { act, mode ->
-            pendingConflictEndAction = act
-            pendingConflictEndMode = mode
+            if (onRequestEndActionConflict != null) {
+                onRequestEndActionConflict(act, mode)
+            } else {
+                pendingConflictEndAction = act
+                pendingConflictEndMode = mode
+            }
         },
         onClearEndActionConflict = {
             pendingConflictEndAction = null

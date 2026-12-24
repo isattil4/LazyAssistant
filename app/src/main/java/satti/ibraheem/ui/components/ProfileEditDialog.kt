@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material3.Button
@@ -39,6 +40,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -205,6 +208,7 @@ fun ProfileEditDialog(
                     label = { Text(stringResource(R.string.profile_edit_name_label)) },
                     placeholder = { Text(stringResource(R.string.profile_edit_name_placeholder)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pc_name_input"),
@@ -221,6 +225,10 @@ fun ProfileEditDialog(
                     placeholder = { Text(stringResource(R.string.profile_edit_host_placeholder)) },
                     isError = hostError,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pc_host_input"),
@@ -259,6 +267,10 @@ fun ProfileEditDialog(
                                 label = { Text(portLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 placeholder = { Text("5000") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("pc_agent_port_input"),
@@ -271,6 +283,10 @@ fun ProfileEditDialog(
                                 label = { Text(subnetLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 placeholder = { Text("24") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier
                                     .weight(0.75f)
                                     .testTag("pc_subnet_prefix_input"),
@@ -288,6 +304,10 @@ fun ProfileEditDialog(
                                 label = { Text(portLabel) },
                                 placeholder = { Text("5000") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("pc_agent_port_input"),
@@ -300,6 +320,10 @@ fun ProfileEditDialog(
                                 label = { Text(subnetLabel) },
                                 placeholder = { Text("24") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("pc_subnet_prefix_input"),

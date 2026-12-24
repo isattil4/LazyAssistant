@@ -2,23 +2,19 @@ package satti.ibraheem.ui.components
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.theme.PulseBorder
@@ -75,7 +69,9 @@ import satti.ibraheem.util.ProfileBackupUtil
 fun ProfileExportImportDialog(
     profiles: List<PcProfile>,
     onImportProfiles: (List<PcProfile>, Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -132,50 +128,30 @@ fun ProfileExportImportDialog(
         }
     }
 
-    val enterState = remember {
-        MutableTransitionState(false).apply { targetState = true }
-    }
-
-    Dialog(
+    LazyAssInWindowOverlayFrame(
         onDismissRequest = onDismiss,
-        properties = DialogSizing.UnconstrainedWidthProperties
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
-        ) {
-            val isNarrow = maxWidth < 380.dp
-            val outerPadding = if (isNarrow) 10.dp else 16.dp
-            val cardPadding = if (isNarrow) 16.dp else 20.dp
-
-            AnimatedVisibility(
-                visibleState = enterState,
-                modifier = Modifier.padding(outerPadding),
-                enter = fadeIn(tween(200)) + scaleIn(
-                    initialScale = 0.94f,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+        modifier = Modifier
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
                 )
-            ) {
-                Card(
-                    modifier = Modifier
-                        .wideDialogWidth()
-                        .heightIn(max = maxHeight)
-                        .animateContentSize(
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
-                        .testTag("profile_backup_dialog"),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(PulseBorder))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(cardPadding)
-                    ) {
+            )
+            .testTag("profile_backup_dialog"),
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = PulseCardBg,
+        tonalElevation = 0.dp,
+        border = CardDefaults.outlinedCardBorder().copy(brush = SolidColor(PulseBorder)),
+        alwaysWide = true
+    ) { isCompactHeight, _, contentPadding ->
+        val cardPadding = if (isCompactHeight) contentPadding else 20.dp
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(cardPadding)
+        ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -325,9 +301,6 @@ fun ProfileExportImportDialog(
                             )
                         }
                     }
-                    }
-                }
-            }
         }
     }
 }

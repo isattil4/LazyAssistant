@@ -47,7 +47,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,23 +94,16 @@ fun SettingsDialog(
     isDarkTheme: Boolean,
     actions: SettingsActions,
     onDismiss: () -> Unit,
-    onOpenQrScan: (() -> Unit)? = null
+    onOpenQrScan: () -> Unit = {},
+    onOpenQrShare: () -> Unit = {}
 ) {
     var showEditNameDialog by rememberSaveable { mutableStateOf(false) }
     var editedDeviceName by rememberSaveable(state.deviceName) { mutableStateOf(state.deviceName) }
-    var showQrShareDialog by rememberSaveable { mutableStateOf(false) }
-    var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
     var showLoggingDialog by rememberSaveable { mutableStateOf(false) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
 
-    BackHandler(enabled = !showLoggingDialog) {
+    BackHandler(enabled = !showLoggingDialog && !showEditNameDialog) {
         onDismiss()
-    }
-
-    LaunchedEffect(state.deviceRole, state.effectiveProfile?.isGuest) {
-        if (!state.deviceRole.equals("admin", ignoreCase = true) || state.effectiveProfile?.isGuest == true) {
-            showQrShareDialog = false
-        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -261,14 +253,8 @@ fun SettingsDialog(
                                             showEditNameDialog = true
                                         },
                                         onPairWithPin = actions.onPairWithPin,
-                                        onShowQrShare = { showQrShareDialog = true },
-                                        onShowQrScan = {
-                                            if (onOpenQrScan != null) {
-                                                onOpenQrScan()
-                                            } else {
-                                                showQrScanDialog = true
-                                            }
-                                        },
+                                        onShowQrShare = onOpenQrShare,
+                                        onShowQrScan = onOpenQrScan,
                                         onRefreshClients = actions.onRefreshClients,
                                         onRevokeClient = actions.onRevokeClient
                                     )
@@ -319,18 +305,12 @@ fun SettingsDialog(
         }
 
         SettingsModalHosts(
-            effectiveProfile = state.effectiveProfile,
-            deviceRole = state.deviceRole,
             logLevel = state.logLevel,
             actions = actions,
             showEditNameDialog = showEditNameDialog,
             editedDeviceName = editedDeviceName,
             onEditedDeviceNameChange = { editedDeviceName = it },
             onDismissEditNameDialog = { showEditNameDialog = false },
-            showQrShareDialog = showQrShareDialog,
-            onDismissQrShareDialog = { showQrShareDialog = false },
-            showQrScanDialog = showQrScanDialog,
-            onDismissQrScanDialog = { showQrScanDialog = false },
             showLoggingDialog = showLoggingDialog,
             onDismissLoggingDialog = { showLoggingDialog = false }
         )

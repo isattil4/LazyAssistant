@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,7 +51,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
@@ -73,7 +69,9 @@ fun PowerConfirmationDialog(
     pcName: String,
     deviceRole: String = "guest",
     onConfirm: (delayMinutes: Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     var selectedDelayMinutes by remember(action) { mutableIntStateOf(0) }
     var isCustomSelected by remember(action) { mutableStateOf(false) }
@@ -111,40 +109,22 @@ fun PowerConfirmationDialog(
         else -> action.title
     }
     val cancelLabel = stringResource(R.string.common_cancel)
-    val callerDensity = LocalDensity.current
 
-    Dialog(
+    LazyAssInWindowOverlayFrame(
         onDismissRequest = onDismiss,
-        properties = DialogSizing.UnconstrainedWidthProperties
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides callerDensity) {
-        BoxWithConstraints(
+        modifier = Modifier.testTag("power_confirmation_dialog"),
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
+        expandInCompactHeight = true
+    ) { isCompactHeight, _, contentPadding ->
+        val sectionGap = if (isCompactHeight) 10.dp else 16.dp
+        val footerGap = if (isCompactHeight) 12.dp else 20.dp
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .safeDrawingPadding()
-                .padding(horizontal = DialogSizing.HorizontalMargin, vertical = 12.dp),
-            contentAlignment = Alignment.Center
+                .padding(contentPadding)
         ) {
-            val isCompactHeight = maxHeight < DialogSizing.CompactHeightThreshold
-            val dialogMaxWidth = if (isCompactHeight) DialogSizing.WideMaxWidth else DialogSizing.StandardMaxWidth
-            val contentPadding = if (isCompactHeight) 16.dp else 24.dp
-            val sectionGap = if (isCompactHeight) 10.dp else 16.dp
-            val footerGap = if (isCompactHeight) 12.dp else 24.dp
-
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = dialogMaxWidth)
-                    .fillMaxWidth()
-                    .testTag("power_confirmation_dialog"),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(contentPadding)
-                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -283,9 +263,6 @@ fun PowerConfirmationDialog(
                     },
                     onDismiss = onDismiss
                 )
-            }
-        }
-        }
         }
     }
 }

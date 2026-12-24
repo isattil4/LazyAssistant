@@ -62,7 +62,8 @@ fun DashboardScreen(
     state: LazyAssUiState,
     actions: DashboardActions,
     modifier: Modifier = Modifier,
-    onEditLayoutModeChange: (Boolean) -> Unit = {}
+    onEditLayoutModeChange: (Boolean) -> Unit = {},
+    onRequestPowerAction: ((PowerAction) -> Unit)? = null
 ) {
     var pendingPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
     var pendingConflictPowerAction by rememberSaveable { mutableStateOf<PowerAction?>(null) }
@@ -207,7 +208,11 @@ fun DashboardScreen(
                     val onPowerActionSelected: (PowerAction) -> Unit = { action ->
                         if (!isGuest) {
                             if (action.confirmationRequired) {
-                                pendingPowerAction = action
+                                if (onRequestPowerAction != null) {
+                                    onRequestPowerAction(action)
+                                } else {
+                                    pendingPowerAction = action
+                                }
                             } else {
                                 actions.onExecutePowerAction(action, 0)
                             }
@@ -359,19 +364,21 @@ fun DashboardScreen(
         }
     }
 
-    DashboardPowerActionDialogs(
-        state = state,
-        actions = actions,
-        pendingPowerAction = pendingPowerAction,
-        pendingConflictPowerAction = pendingConflictPowerAction,
-        pendingConflictPowerDelay = pendingConflictPowerDelay,
-        onDismissPendingPower = { pendingPowerAction = null },
-        onTriggerConflict = { action, delay ->
-            pendingConflictPowerAction = action
-            pendingConflictPowerDelay = delay
-        },
-        onDismissConflict = { pendingConflictPowerAction = null }
-    )
+    if (onRequestPowerAction == null) {
+        DashboardPowerActionDialogs(
+            state = state,
+            actions = actions,
+            pendingPowerAction = pendingPowerAction,
+            pendingConflictPowerAction = pendingConflictPowerAction,
+            pendingConflictPowerDelay = pendingConflictPowerDelay,
+            onDismissPendingPower = { pendingPowerAction = null },
+            onTriggerConflict = { action, delay ->
+                pendingConflictPowerAction = action
+                pendingConflictPowerDelay = delay
+            },
+            onDismissConflict = { pendingConflictPowerAction = null }
+        )
+    }
 }
 
 @Composable

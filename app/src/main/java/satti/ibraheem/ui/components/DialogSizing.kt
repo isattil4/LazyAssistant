@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 
 internal object DialogSizing {
     val StandardMaxWidth: Dp = 440.dp
@@ -14,11 +13,6 @@ internal object DialogSizing {
     val SheetMaxWidth: Dp = 640.dp
     val HorizontalMargin: Dp = 24.dp
     val CompactHeightThreshold: Dp = 480.dp
-
-    val UnconstrainedWidthProperties = DialogProperties(
-        usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false
-    )
 }
 
 internal fun Modifier.wideDialogWidth(): Modifier =

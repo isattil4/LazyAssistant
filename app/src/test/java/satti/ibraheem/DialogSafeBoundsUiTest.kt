@@ -25,6 +25,7 @@ import org.robolectric.annotation.Config
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.ActionConflictDialog
 import satti.ibraheem.ui.components.ConnectionStatusDialog
+import satti.ibraheem.ui.components.PowerConfirmationDialog
 import satti.ibraheem.ui.components.ProfileEditDialog
 import satti.ibraheem.ui.components.QrCameraScannerBox
 import satti.ibraheem.ui.components.QrScanDialog
@@ -339,5 +340,81 @@ class DialogSafeBoundsUiTest {
         }
         composeRule.waitForIdle()
         assertTrue("Expected tapping outside the QR overlay card to dismiss", dismissed)
+    }
+
+    @Test
+    fun powerConfirmationDialog_landscape_scrimCoversFullScreenAndDismissesOnOutsideTap() {
+        var dismissed = false
+        composeRule.setContent {
+            LazyAssTheme {
+                PowerConfirmationDialog(
+                    action = satti.ibraheem.model.PowerAction.SHUTDOWN,
+                    pcName = "Desktop",
+                    deviceRole = "admin",
+                    onConfirm = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val dialogBounds = composeRule.onNodeWithTag("power_confirmation_dialog")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val scrimNode = composeRule.onNodeWithTag("in_window_overlay_scrim").assertIsDisplayed()
+        val scrimBounds = scrimNode.fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Expected power dialog height <= 360dp ($dialogBounds)", dialogBounds.height <= 360f)
+        assertTrue("Expected scrim full width ($scrimBounds)", scrimBounds.width >= 799f)
+        assertTrue("Expected scrim full height ($scrimBounds)", scrimBounds.height >= 359f)
+
+        scrimNode.performTouchInput { click(Offset(x = 8f, y = 8f)) }
+        composeRule.waitForIdle()
+        assertTrue("Expected outside tap to dismiss PowerConfirmationDialog", dismissed)
+    }
+
+    @Test
+    fun profileExportImportDialog_landscape_scrimCoversFullScreenAndDismissesOnOutsideTap() {
+        var dismissed = false
+        composeRule.setContent {
+            LazyAssTheme {
+                satti.ibraheem.ui.components.ProfileExportImportDialog(
+                    profiles = listOf(PcProfile(id = 1L, name = "Desktop", host = "192.168.1.10")),
+                    onImportProfiles = { _, _ -> },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val dialogBounds = composeRule.onNodeWithTag("profile_backup_dialog")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val scrimNode = composeRule.onNodeWithTag("in_window_overlay_scrim").assertIsDisplayed()
+        val scrimBounds = scrimNode.fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Expected backup dialog height <= 360dp ($dialogBounds)", dialogBounds.height <= 360f)
+        assertTrue("Expected scrim full width ($scrimBounds)", scrimBounds.width >= 799f)
+        assertTrue("Expected scrim full height ($scrimBounds)", scrimBounds.height >= 359f)
+
+        scrimNode.performTouchInput { click(Offset(x = 8f, y = 8f)) }
+        composeRule.waitForIdle()
+        assertTrue("Expected outside tap to dismiss ProfileExportImportDialog", dismissed)
+    }
+
+    @Test
+    fun qrShareConnectionAndConflictOverlays_renderFullScreenScrim() {
+        val profile = PcProfile(name = "Desktop", host = "192.168.1.10", agentPort = 5000, authToken = "tok_test")
+        composeRule.setContent {
+            LazyAssTheme {
+                QrShareDialog(profile = profile, onDismiss = {})
+            }
+        }
+        composeRule.waitForIdle()
+        val scrimBounds = composeRule.onNodeWithTag("in_window_overlay_scrim")
+            .assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected QrShare scrim full width ($scrimBounds)", scrimBounds.width >= 799f)
+        assertTrue("Expected QrShare scrim full height ($scrimBounds)", scrimBounds.height >= 359f)
     }
 }

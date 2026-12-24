@@ -56,13 +56,14 @@ import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.ui.actions.rememberLazyAssUiActionBundle
 import satti.ibraheem.ui.components.DashboardPageHost
-import satti.ibraheem.ui.components.DialogOverlayHost
 import satti.ibraheem.ui.components.LazyAssBottomNav
 import satti.ibraheem.ui.components.LazyAssNavRail
 import satti.ibraheem.ui.components.LazyAssNavTab
 import satti.ibraheem.ui.components.ProfilesPageHost
+import satti.ibraheem.ui.components.RootDialogOverlays
 import satti.ibraheem.ui.components.TopBarHost
 import satti.ibraheem.ui.components.VlcPageHost
+import satti.ibraheem.ui.components.rememberRootOverlayState
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.util.AppToast
@@ -278,16 +279,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var isDashboardReorderActive by rememberSaveable { mutableStateOf(false) }
-                var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
-                var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
-                var showProfileEditOverlay by rememberSaveable { mutableStateOf(false) }
-                var editingProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
-                var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
+                val overlayState = rememberRootOverlayState()
 
-                val anyOverlayOpen = showConnectionDialog ||
-                    showSettingsDialog ||
-                    showProfileEditOverlay ||
-                    showDashboardQrScan
+                val anyOverlayOpen = overlayState.hasAnyOverlayOpen
                 LaunchedEffect(anyOverlayOpen) {
                     isModalOverlayOpen = anyOverlayOpen
                     if (anyOverlayOpen) {
@@ -297,8 +291,8 @@ class MainActivity : ComponentActivity() {
 
                 val uiActions = rememberLazyAssUiActionBundle(
                     viewModel = viewModel,
-                    onOpenConnectionDialog = { showConnectionDialog = true },
-                    onOpenDashboardQrScan = { showDashboardQrScan = true }
+                    onOpenConnectionDialog = overlayState::openConnectionDialog,
+                    onOpenDashboardQrScan = overlayState::openQrScan
                 )
 
                 val context = LocalContext.current
@@ -378,11 +372,11 @@ class MainActivity : ComponentActivity() {
                                         viewModel = viewModel,
                                         onOpenConnectionStatus = {
                                             viewModel.triggerClickHaptic()
-                                            showConnectionDialog = true
+                                            overlayState.openConnectionDialog()
                                         },
                                         onOpenSettings = {
                                             viewModel.triggerClickHaptic()
-                                            showSettingsDialog = true
+                                            overlayState.openSettingsDialog()
                                         },
                                         onOpenProfiles = {
                                             viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
@@ -427,42 +421,40 @@ class MainActivity : ComponentActivity() {
                                                         viewModel = viewModel,
                                                         actions = uiActions.dashboard,
                                                         modifier = contentModifier,
-                                                        onEditLayoutModeChange = { isDashboardReorderActive = it }
+                                                        onEditLayoutModeChange = { isDashboardReorderActive = it },
+                                                        onRequestPowerAction = overlayState::requestPowerAction
                                                     )
 
                                                     LazyAssNavTab.VLC -> VlcPageHost(
                                                         viewModel = viewModel,
                                                         actions = uiActions.vlc,
-                                                        modifier = contentModifier
+                                                        modifier = contentModifier,
+                                                        onRequestEndActionConflict = overlayState::requestVlcEndActionConflict
                                                     )
 
                                                     LazyAssNavTab.PROFILES -> ProfilesPageHost(
                                                         viewModel = viewModel,
                                                         actions = uiActions.profiles,
                                                         modifier = contentModifier,
-                                                        onOpenAddProfile = {
-                                                            editingProfileId = null
-                                                            showProfileEditOverlay = true
-                                                        },
-                                                        onOpenEditProfile = { profileId ->
-                                                            editingProfileId = profileId
-                                                            showProfileEditOverlay = true
-                                                        },
-                                                        onOpenQrScan = { showDashboardQrScan = true }
+                                                        onOpenAddProfile = overlayState::openAddProfile,
+                                                        onOpenEditProfile = overlayState::openEditProfile,
+                                                        onOpenBackupRestore = overlayState::openBackupRestore,
+                                                        onOpenQrScan = overlayState::openQrScan,
+                                                        onOpenQrShare = overlayState::openQrShare
                                                     )
 
                                                     LazyAssNavTab.GUIDE -> GuideScreen(
                                                         modifier = contentModifier,
                                                         onOpenQrScan = {
                                                             viewModel.triggerClickHaptic()
-                                                            showDashboardQrScan = true
+                                                            overlayState.openQrScan()
                                                         },
                                                         onOpenDevices = {
                                                             viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
                                                         },
                                                         onOpenSettings = {
                                                             viewModel.triggerClickHaptic()
-                                                            showSettingsDialog = true
+                                                            overlayState.openSettingsDialog()
                                                         }
                                                     )
                                                 }
@@ -474,23 +466,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    DialogOverlayHost(
+                    RootDialogOverlays(
                         viewModel = viewModel,
                         uiActions = uiActions,
                         isDarkTheme = isDarkTheme,
-                        showConnectionDialog = showConnectionDialog,
-                        onDismissConnectionDialog = { showConnectionDialog = false },
-                        showSettingsDialog = showSettingsDialog,
-                        onDismissSettingsDialog = { showSettingsDialog = false },
-                        showProfileEditOverlay = showProfileEditOverlay,
-                        editingProfileId = editingProfileId,
-                        onDismissProfileEditOverlay = {
-                            showProfileEditOverlay = false
-                            editingProfileId = null
-                        },
-                        showDashboardQrScan = showDashboardQrScan,
-                        onOpenDashboardQrScan = { showDashboardQrScan = true },
-                        onDismissDashboardQrScan = { showDashboardQrScan = false }
+                        overlayState = overlayState
                     )
                 }
             }

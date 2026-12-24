@@ -44,11 +44,15 @@ fun ActionConflictDialog(
     activeActionDescriptions: List<String>,
     newActionDescription: String,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
-    LazyAssDialogShell(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("action_conflict_dialog"),
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

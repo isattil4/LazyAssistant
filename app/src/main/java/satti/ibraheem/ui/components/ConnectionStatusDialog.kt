@@ -105,7 +105,9 @@ fun ConnectionStatusDialog(
     onOpenGuide: () -> Unit,
     onRetrustCert: () -> Unit = {},
     onFindMovedPc: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     val profile = state.effectiveProfile
     val spinAngleState = rememberCheckingSpinAngle(state.isCheckingConnection)
@@ -117,9 +119,11 @@ fun ConnectionStatusDialog(
         OverallConnectionStatus.SIMULATED -> PulseCyan
     }
 
-    LazyAssDialogShell(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("connection_status_dialog"),
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp,
         title = {

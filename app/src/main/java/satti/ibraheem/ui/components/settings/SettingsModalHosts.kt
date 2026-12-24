@@ -10,6 +10,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -23,16 +24,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import satti.ibraheem.R
 import satti.ibraheem.model.LogLevel
-import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.SettingsActions
-import satti.ibraheem.ui.components.LazyAssDialogShell
+import satti.ibraheem.ui.components.LazyAssInWindowOverlayShell
+import satti.ibraheem.ui.components.LazyAssOverlayVisibilityHost
 import satti.ibraheem.ui.components.LoggingDialog
-import satti.ibraheem.ui.components.QrScanDialog
-import satti.ibraheem.ui.components.QrShareDialog
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseOnCyan
@@ -42,25 +42,24 @@ import satti.ibraheem.util.AppLogger
 
 @Composable
 internal fun SettingsModalHosts(
-    effectiveProfile: PcProfile?,
-    deviceRole: String,
     logLevel: LogLevel,
     actions: SettingsActions,
     showEditNameDialog: Boolean,
     editedDeviceName: String,
     onEditedDeviceNameChange: (String) -> Unit,
     onDismissEditNameDialog: () -> Unit,
-    showQrShareDialog: Boolean,
-    onDismissQrShareDialog: () -> Unit,
-    showQrScanDialog: Boolean,
-    onDismissQrScanDialog: () -> Unit,
     showLoggingDialog: Boolean,
     onDismissLoggingDialog: () -> Unit
 ) {
-    if (showEditNameDialog) {
-        LazyAssDialogShell(
+    LazyAssOverlayVisibilityHost(
+        visible = showEditNameDialog,
+        onDismissRequest = onDismissEditNameDialog
+    ) { cardModifier ->
+        LazyAssInWindowOverlayShell(
             onDismissRequest = onDismissEditNameDialog,
             modifier = Modifier.testTag("edit_device_name_dialog"),
+            cardModifier = cardModifier,
+            drawScrim = false,
             title = {
                 Text(
                     text = stringResource(R.string.settings_edit_device_name_title),
@@ -101,6 +100,7 @@ internal fun SettingsModalHosts(
                 onValueChange = onEditedDeviceNameChange,
                 label = { Text(stringResource(R.string.settings_device_friendly_name_label)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("edit_device_name_input"),
@@ -112,27 +112,6 @@ internal fun SettingsModalHosts(
                 )
             )
         }
-    }
-
-    if (showQrShareDialog &&
-        effectiveProfile != null &&
-        !effectiveProfile.isGuest &&
-        deviceRole.equals("admin", ignoreCase = true)
-    ) {
-        QrShareDialog(
-            profile = effectiveProfile,
-            onDismiss = onDismissQrShareDialog
-        )
-    }
-
-    if (showQrScanDialog) {
-        QrScanDialog(
-            onQrScanned = { payload ->
-                onDismissQrScanDialog()
-                actions.onScanQr(payload)
-            },
-            onDismiss = onDismissQrScanDialog
-        )
     }
 
     AnimatedVisibility(

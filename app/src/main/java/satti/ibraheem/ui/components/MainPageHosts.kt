@@ -1,13 +1,5 @@
 package satti.ibraheem.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -17,8 +9,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.model.PowerAction
+import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.ui.actions.DashboardActions
-import satti.ibraheem.ui.actions.LazyAssUiActionBundle
 import satti.ibraheem.ui.actions.ProfileActions
 import satti.ibraheem.ui.actions.VlcActions
 import satti.ibraheem.ui.screens.DashboardScreen
@@ -45,11 +38,20 @@ private fun LazyAssUiState.toTopBarSlice(): TopBarUiSlice = TopBarUiSlice(
     hasAvailableUpdateBadge = hasAvailableUpdateBadge
 )
 
-private fun LazyAssUiState.toProfilesScreenSlice(): LazyAssUiState = LazyAssUiState(
+internal fun LazyAssUiState.toProfilesScreenSlice(): LazyAssUiState = LazyAssUiState(
     profiles = profiles,
     selectedProfile = selectedProfile,
     deviceRole = deviceRole,
     isSimulatedMode = isSimulatedMode
+)
+
+internal fun LazyAssUiState.toPowerOverlaySlice(): LazyAssUiState = LazyAssUiState(
+    profiles = profiles,
+    selectedProfile = selectedProfile,
+    deviceRole = deviceRole,
+    vlcStatus = vlcStatus,
+    scheduledShutdownSecondsRemaining = scheduledShutdownSecondsRemaining,
+    scheduledPowerAction = scheduledPowerAction
 )
 
 private fun LazyAssUiState.toDashboardScreenSlice(): LazyAssUiState = LazyAssUiState(
@@ -104,7 +106,7 @@ private fun LazyAssUiState.toVlcScreenSlice(): LazyAssUiState = LazyAssUiState(
     deviceRole = deviceRole
 )
 
-private fun LazyAssUiState.toConnectionDialogSlice(): LazyAssUiState = LazyAssUiState(
+internal fun LazyAssUiState.toConnectionDialogSlice(): LazyAssUiState = LazyAssUiState(
     selectedProfile = selectedProfile,
     isCompanionOnline = isCompanionOnline,
     companionLatencyMs = companionLatencyMs,
@@ -121,7 +123,7 @@ private fun LazyAssUiState.toConnectionDialogSlice(): LazyAssUiState = LazyAssUi
     heartbeatIntervalSeconds = heartbeatIntervalSeconds
 )
 
-private fun LazyAssUiState.toSettingsDialogSlice(): LazyAssUiState = LazyAssUiState(
+internal fun LazyAssUiState.toSettingsDialogSlice(): LazyAssUiState = LazyAssUiState(
     selectedProfile = selectedProfile,
     isCompanionOnline = isCompanionOnline,
     companionServerVersion = companionServerVersion,
@@ -161,11 +163,18 @@ private fun LazyAssUiState.toSettingsDialogSlice(): LazyAssUiState = LazyAssUiSt
     logLevel = logLevel
 )
 
-private fun LazyAssUiState.sameProfilesSlice(other: LazyAssUiState): Boolean =
+internal fun LazyAssUiState.sameProfilesSlice(other: LazyAssUiState): Boolean =
     profiles == other.profiles &&
         selectedProfile == other.selectedProfile &&
         deviceRole == other.deviceRole &&
         isSimulatedMode == other.isSimulatedMode
+
+internal fun LazyAssUiState.samePowerOverlaySlice(other: LazyAssUiState): Boolean =
+    selectedProfile == other.selectedProfile &&
+        deviceRole == other.deviceRole &&
+        vlcStatus.endAction == other.vlcStatus.endAction &&
+        scheduledShutdownSecondsRemaining == other.scheduledShutdownSecondsRemaining &&
+        scheduledPowerAction == other.scheduledPowerAction
 
 private fun LazyAssUiState.sameDashboardSlice(other: LazyAssUiState): Boolean =
     profiles == other.profiles &&
@@ -217,7 +226,7 @@ private fun LazyAssUiState.sameVlcSlice(other: LazyAssUiState): Boolean =
         deviceName == other.deviceName &&
         deviceRole == other.deviceRole
 
-private fun LazyAssUiState.sameConnectionDialogSlice(other: LazyAssUiState): Boolean =
+internal fun LazyAssUiState.sameConnectionDialogSlice(other: LazyAssUiState): Boolean =
     selectedProfile == other.selectedProfile &&
         isCompanionOnline == other.isCompanionOnline &&
         companionLatencyMs == other.companionLatencyMs &&
@@ -233,7 +242,7 @@ private fun LazyAssUiState.sameConnectionDialogSlice(other: LazyAssUiState): Boo
         autoHeartbeatEnabled == other.autoHeartbeatEnabled &&
         heartbeatIntervalSeconds == other.heartbeatIntervalSeconds
 
-private fun LazyAssUiState.sameSettingsDialogSlice(other: LazyAssUiState): Boolean =
+internal fun LazyAssUiState.sameSettingsDialogSlice(other: LazyAssUiState): Boolean =
     selectedProfile == other.selectedProfile &&
         isCompanionOnline == other.isCompanionOnline &&
         companionServerVersion == other.companionServerVersion &&
@@ -303,7 +312,8 @@ internal fun DashboardPageHost(
     viewModel: LazyAssViewModel,
     actions: DashboardActions,
     modifier: Modifier,
-    onEditLayoutModeChange: (Boolean) -> Unit
+    onEditLayoutModeChange: (Boolean) -> Unit,
+    onRequestPowerAction: (PowerAction) -> Unit
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
@@ -315,7 +325,8 @@ internal fun DashboardPageHost(
         state = state,
         actions = actions,
         modifier = modifier,
-        onEditLayoutModeChange = onEditLayoutModeChange
+        onEditLayoutModeChange = onEditLayoutModeChange,
+        onRequestPowerAction = onRequestPowerAction
     )
 }
 
@@ -323,7 +334,8 @@ internal fun DashboardPageHost(
 internal fun VlcPageHost(
     viewModel: LazyAssViewModel,
     actions: VlcActions,
-    modifier: Modifier
+    modifier: Modifier,
+    onRequestEndActionConflict: (PowerAction, VlcEndActionMode) -> Unit
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
@@ -334,7 +346,8 @@ internal fun VlcPageHost(
     VlcScreen(
         state = state,
         actions = actions,
-        modifier = modifier
+        modifier = modifier,
+        onRequestEndActionConflict = onRequestEndActionConflict
     )
 }
 
@@ -345,7 +358,9 @@ internal fun ProfilesPageHost(
     modifier: Modifier,
     onOpenAddProfile: () -> Unit,
     onOpenEditProfile: (Long) -> Unit,
-    onOpenQrScan: () -> Unit
+    onOpenBackupRestore: () -> Unit,
+    onOpenQrScan: () -> Unit,
+    onOpenQrShare: (Long) -> Unit
 ) {
     val state by remember(viewModel) {
         viewModel.uiState
@@ -359,123 +374,8 @@ internal fun ProfilesPageHost(
         modifier = modifier,
         onOpenAddProfile = onOpenAddProfile,
         onOpenEditProfile = { profile -> onOpenEditProfile(profile.id) },
-        onOpenQrScan = onOpenQrScan
+        onOpenBackupRestore = onOpenBackupRestore,
+        onOpenQrScan = onOpenQrScan,
+        onOpenQrShare = { profile -> onOpenQrShare(profile.id) }
     )
-}
-
-@Composable
-internal fun DialogOverlayHost(
-    viewModel: LazyAssViewModel,
-    uiActions: LazyAssUiActionBundle,
-    isDarkTheme: Boolean,
-    showConnectionDialog: Boolean,
-    onDismissConnectionDialog: () -> Unit,
-    showSettingsDialog: Boolean,
-    onDismissSettingsDialog: () -> Unit,
-    showProfileEditOverlay: Boolean,
-    editingProfileId: Long?,
-    onDismissProfileEditOverlay: () -> Unit,
-    showDashboardQrScan: Boolean,
-    onOpenDashboardQrScan: () -> Unit,
-    onDismissDashboardQrScan: () -> Unit
-) {
-    if (showConnectionDialog) {
-        val state by remember(viewModel) {
-            viewModel.uiState
-                .distinctUntilChanged { old, new -> old.sameConnectionDialogSlice(new) }
-                .map { it.toConnectionDialogSlice() }
-        }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toConnectionDialogSlice())
-
-        ConnectionStatusDialog(
-            state = state,
-            onRefresh = { viewModel.refreshConnectionStatus(isManual = true) },
-            onOpenGuide = {
-                viewModel.setCurrentTabName(LazyAssNavTab.GUIDE.name)
-                onDismissConnectionDialog()
-            },
-            onRetrustCert = { viewModel.retrustCurrentHostCert() },
-            onFindMovedPc = { viewModel.findMovedPc() },
-            onDismiss = onDismissConnectionDialog
-        )
-    }
-
-    AnimatedVisibility(
-        visible = showSettingsDialog,
-        enter = fadeIn(tween(200)) + slideInVertically(
-            animationSpec = tween(260, easing = FastOutSlowInEasing)
-        ) { it / 10 },
-        exit = fadeOut(tween(170)) + slideOutVertically(
-            animationSpec = tween(200, easing = FastOutLinearInEasing)
-        ) { it / 10 }
-    ) {
-        val state by remember(viewModel) {
-            viewModel.uiState
-                .distinctUntilChanged { old, new -> old.sameSettingsDialogSlice(new) }
-                .map { it.toSettingsDialogSlice() }
-        }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toSettingsDialogSlice())
-
-        SettingsDialog(
-            state = state,
-            isDarkTheme = isDarkTheme,
-            actions = uiActions.settings,
-            onDismiss = onDismissSettingsDialog,
-            onOpenQrScan = onOpenDashboardQrScan
-        )
-    }
-
-    val profileState by remember(viewModel) {
-        viewModel.uiState
-            .distinctUntilChanged { old, new -> old.sameProfilesSlice(new) }
-            .map { it.toProfilesScreenSlice() }
-    }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toProfilesScreenSlice())
-
-    val currentEditingProfile = remember(editingProfileId, profileState.profiles) {
-        editingProfileId?.let { id -> profileState.profiles.find { it.id == id } }
-    }
-    val selectedIsNonAdmin = !profileState.deviceRole.equals("admin", ignoreCase = true)
-    val canEditCurrentProfile = currentEditingProfile == null ||
-        (!currentEditingProfile.isGuest && !(currentEditingProfile.id == profileState.selectedProfile?.id && selectedIsNonAdmin))
-
-    androidx.compose.runtime.LaunchedEffect(showProfileEditOverlay, canEditCurrentProfile) {
-        if (showProfileEditOverlay && !canEditCurrentProfile) {
-            onDismissProfileEditOverlay()
-        }
-    }
-
-    // Preserve the profile being edited during the exit animation so the header doesn't flash.
-    val cachedProfileRef = remember { androidx.compose.runtime.mutableStateOf(currentEditingProfile) }
-    if (showProfileEditOverlay && canEditCurrentProfile) {
-        cachedProfileRef.value = currentEditingProfile
-    }
-
-    LazyAssOverlayVisibilityHost(
-        visible = showProfileEditOverlay && canEditCurrentProfile,
-        onDismissRequest = onDismissProfileEditOverlay
-    ) { cardModifier ->
-        ProfileEditDialog(
-            initialProfile = cachedProfileRef.value,
-            onSave = { savedProfile ->
-                uiActions.profiles.onSaveProfile(savedProfile)
-                onDismissProfileEditOverlay()
-            },
-            onDismiss = onDismissProfileEditOverlay,
-            cardModifier = cardModifier,
-            drawScrim = false
-        )
-    }
-
-    LazyAssOverlayVisibilityHost(
-        visible = showDashboardQrScan,
-        onDismissRequest = onDismissDashboardQrScan
-    ) { cardModifier ->
-        QrScanDialog(
-            onQrScanned = { payload ->
-                onDismissDashboardQrScan()
-                viewModel.connectFromQrPayload(payload)
-            },
-            onDismiss = onDismissDashboardQrScan,
-            cardModifier = cardModifier,
-            drawScrim = false
-        )
-    }
 }

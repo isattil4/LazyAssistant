@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -31,69 +32,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 
 private val OverlayScrimColor = Color.Black.copy(alpha = 0.62f)
-
-/**
- * Shared edge-to-edge safe-area dialog frame for native dialogs.
- */
-@Composable
-internal fun LazyAssSafeDialogFrame(
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(28.dp),
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    tonalElevation: Dp = 6.dp,
-    expandInCompactHeight: Boolean = false,
-    content: @Composable (isCompactHeight: Boolean, safeMaxHeight: Dp, contentPadding: Dp) -> Unit
-) {
-    val callerDensity = LocalDensity.current
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogSizing.UnconstrainedWidthProperties
-    ) {
-        CompositionLocalProvider(LocalDensity provides callerDensity) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .safeDrawingPadding()
-                    .padding(horizontal = DialogSizing.HorizontalMargin, vertical = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val safeMaxHeight = maxHeight
-                val isCompactHeight = safeMaxHeight < DialogSizing.CompactHeightThreshold
-                val dialogMaxWidth = if (expandInCompactHeight && isCompactHeight) {
-                    DialogSizing.WideMaxWidth
-                } else {
-                    DialogSizing.StandardMaxWidth
-                }
-                val contentPadding = if (isCompactHeight) 16.dp else 24.dp
-
-                Surface(
-                    modifier = modifier
-                        .widthIn(max = dialogMaxWidth)
-                        .fillMaxWidth(),
-                    shape = shape,
-                    color = containerColor,
-                    tonalElevation = tonalElevation
-                ) {
-                    content(isCompactHeight, safeMaxHeight, contentPadding)
-                }
-            }
-        }
-    }
-}
 
 /**
  * Animated full-screen backdrop host for in-Activity overlays. Fades the dimmed scrim across the
@@ -149,7 +97,9 @@ internal fun LazyAssInWindowOverlayFrame(
     shape: Shape = RoundedCornerShape(28.dp),
     containerColor: Color = MaterialTheme.colorScheme.surface,
     tonalElevation: Dp = 6.dp,
+    border: BorderStroke? = null,
     expandInCompactHeight: Boolean = false,
+    alwaysWide: Boolean = false,
     content: @Composable (isCompactHeight: Boolean, safeMaxHeight: Dp, contentPadding: Dp) -> Unit
 ) {
     BackHandler(onBack = onDismissRequest)
@@ -179,7 +129,7 @@ internal fun LazyAssInWindowOverlayFrame(
         ) {
             val safeMaxHeight = maxHeight
             val isCompactHeight = safeMaxHeight < DialogSizing.CompactHeightThreshold
-            val dialogMaxWidth = if (expandInCompactHeight && isCompactHeight) {
+            val dialogMaxWidth = if (alwaysWide || (expandInCompactHeight && isCompactHeight)) {
                 DialogSizing.WideMaxWidth
             } else {
                 DialogSizing.StandardMaxWidth
@@ -197,7 +147,8 @@ internal fun LazyAssInWindowOverlayFrame(
                     },
                 shape = shape,
                 color = containerColor,
-                tonalElevation = tonalElevation
+                tonalElevation = tonalElevation,
+                border = border
             ) {
                 content(isCompactHeight, safeMaxHeight, contentPadding)
             }
@@ -206,46 +157,8 @@ internal fun LazyAssInWindowOverlayFrame(
 }
 
 /**
- * Reusable dialog shell with pinned header and footer slots surrounding a scrollable body so
- * tall forms and compact landscape screens never clip action buttons or titles off-screen.
- */
-@Composable
-internal fun LazyAssDialogShell(
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(28.dp),
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    tonalElevation: Dp = 6.dp,
-    expandInCompactHeight: Boolean = false,
-    title: (@Composable () -> Unit)? = null,
-    dismissButton: (@Composable () -> Unit)? = null,
-    confirmButton: (@Composable () -> Unit)? = null,
-    content: @Composable (isCompactHeight: Boolean, safeMaxHeight: Dp) -> Unit
-) {
-    LazyAssSafeDialogFrame(
-        onDismissRequest = onDismissRequest,
-        modifier = modifier,
-        shape = shape,
-        containerColor = containerColor,
-        tonalElevation = tonalElevation,
-        expandInCompactHeight = expandInCompactHeight
-    ) { isCompactHeight, safeMaxHeight, contentPadding ->
-        LazyAssPinnedShellContent(
-            isCompactHeight = isCompactHeight,
-            safeMaxHeight = safeMaxHeight,
-            contentPadding = contentPadding,
-            tightSpacing = false,
-            title = title,
-            dismissButton = dismissButton,
-            confirmButton = confirmButton,
-            content = content
-        )
-    }
-}
-
-/**
- * In-Activity overlay counterpart to [LazyAssDialogShell] with pinned header and footer around a
- * scrollable single-column body and tighter vertical spacing.
+ * In-Activity overlay shell with pinned header and footer around a scrollable single-column body
+ * and tighter vertical spacing.
  */
 @Composable
 internal fun LazyAssInWindowOverlayShell(
@@ -256,7 +169,9 @@ internal fun LazyAssInWindowOverlayShell(
     shape: Shape = RoundedCornerShape(28.dp),
     containerColor: Color = MaterialTheme.colorScheme.surface,
     tonalElevation: Dp = 6.dp,
+    border: BorderStroke? = null,
     expandInCompactHeight: Boolean = false,
+    alwaysWide: Boolean = false,
     title: (@Composable () -> Unit)? = null,
     dismissButton: (@Composable () -> Unit)? = null,
     confirmButton: (@Composable () -> Unit)? = null,
@@ -270,7 +185,9 @@ internal fun LazyAssInWindowOverlayShell(
         shape = shape,
         containerColor = containerColor,
         tonalElevation = tonalElevation,
-        expandInCompactHeight = expandInCompactHeight
+        border = border,
+        expandInCompactHeight = expandInCompactHeight,
+        alwaysWide = alwaysWide
     ) { isCompactHeight, safeMaxHeight, contentPadding ->
         LazyAssPinnedShellContent(
             isCompactHeight = isCompactHeight,
