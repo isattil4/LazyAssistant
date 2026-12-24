@@ -5,7 +5,7 @@ function renderManualPairingDetails(data) {
   if (hostEl) hostEl.textContent = (data && data.active_ip) || '-';
   if (portEl) portEl.textContent = (data && data.port) ? String(data.port) : '-';
   if (pinEl) {
-    pinEl.textContent = secretRevealed.pin ? ((data && data.admin_pin) || '----') : '\u2022\u2022\u2022\u2022';
+    pinEl.textContent = secretRevealed.pin ? ((data && data.admin_pin) || '------') : '\u2022\u2022\u2022\u2022\u2022\u2022';
   }
 }
 
@@ -14,14 +14,37 @@ function renderQrCode() {
   const payloadStr = currentRole === 'admin' ? currentState.admin_qr : currentState.guest_qr;
   const qrDiv = document.getElementById('qrcode');
   if (!qrDiv) return;
-  qrDiv.innerHTML = '';
   try {
     const qr = qrcode(0, 'M');
     qr.addData(payloadStr, 'Byte');
     qr.make();
-    let svgTag = qr.createSvgTag({ cellSize: 8, margin: 4, scalable: true });
-    svgTag = svgTag.replace('<svg ', '<svg shape-rendering="crispEdges" role="img" aria-label="Lazy Assistant pairing QR code" ');
-    qrDiv.innerHTML = svgTag;
+    const count = qr.getModuleCount();
+    const margin = 4;
+    const cellSize = 8;
+    const size = (count + margin * 2) * cellSize;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Lazy Assistant pairing QR code');
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#000000';
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect((c + margin) * cellSize, (r + margin) * cellSize, cellSize, cellSize);
+          }
+        }
+      }
+      qrDiv.replaceChildren(canvas);
+    } else {
+      qrDiv.textContent = 'Failed to render QR code';
+    }
     qrInstance = qr;
   } catch (e) {
     console.error('QR render error:', e);

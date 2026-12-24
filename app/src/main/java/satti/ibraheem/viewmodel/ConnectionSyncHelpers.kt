@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import android.os.SystemClock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,7 +62,10 @@ internal suspend fun fetchOnlineTelemetrySnapshot(
 ) = coroutineScope {
     val audioDeferred = async { systemRepo.getSystemAudio(targetProfile) }
     val brightnessDeferred = async { systemRepo.getDisplayBrightnessStatus(targetProfile) }
-    val clientsDeferred = async { systemRepo.getClients(targetProfile, devId, devName) }
+    val isAdmin = uiState.value.deviceRole.equals("admin", ignoreCase = true)
+    val clientsDeferred = if (isAdmin) {
+        async { systemRepo.getClients(targetProfile, devId, devName) }
+    } else null
 
     audioDeferred.await()
         .onSuccess { audio -> uiState.update { it.copy(systemAudio = audio) } }
@@ -78,8 +82,12 @@ internal suspend fun fetchOnlineTelemetrySnapshot(
         }
         .onFailure { err -> onHandleRejectionError(err.message) }
 
-    clientsDeferred.await().onSuccess { clients ->
-        uiState.update { it.copy(connectedClients = clients) }
+    if (clientsDeferred != null) {
+        clientsDeferred.await().onSuccess { clients ->
+            uiState.update { it.copy(connectedClients = clients) }
+        }
+    } else {
+        uiState.update { it.copy(connectedClients = emptyList()) }
     }
 }
 
@@ -251,7 +259,7 @@ internal fun applyConnectionStatusResult(
         ),
         isCheckingConnection = false,
         isManualRefreshing = false,
-        lastCheckedTimestamp = System.currentTimeMillis(),
+        lastCheckedTimestamp = SystemClock.elapsedRealtime(),
         modeMismatchWarning = modeMismatch,
         deviceRole = when {
             online -> statusResult.deviceRole

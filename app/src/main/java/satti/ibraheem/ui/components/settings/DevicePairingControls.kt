@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,10 +111,10 @@ internal fun DevicePairingControls(
                     PinPairingSubmitButton(
                         label = pairText,
                         labelStyle = pairTextStyle,
-                        enabled = pinInput.length >= 4,
+                        enabled = pinInput.length == 6,
                         onClick = {
-                            if (pinInput.isNotBlank()) {
-                                onPairWithPin(pinInput.trim())
+                            if (pinInput.length == 6) {
+                                onPairWithPin(pinInput.trim().uppercase())
                                 onClearPin()
                             }
                         },
@@ -138,10 +139,10 @@ internal fun DevicePairingControls(
                     PinPairingSubmitButton(
                         label = pairText,
                         labelStyle = pairTextStyle,
-                        enabled = pinInput.length >= 4,
+                        enabled = pinInput.length == 6,
                         onClick = {
-                            if (pinInput.isNotBlank()) {
-                                onPairWithPin(pinInput.trim())
+                            if (pinInput.length == 6) {
+                                onPairWithPin(pinInput.trim().uppercase())
                                 onClearPin()
                             }
                         },
@@ -219,10 +220,15 @@ private fun PinPairingTextField(
 ) {
     OutlinedTextField(
         value = pinInput,
-        onValueChange = { if (it.length <= 6) onPinChange(it.filter { ch -> ch.isDigit() }) },
+        onValueChange = { raw ->
+            onPinChange(raw.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(6))
+        },
         label = { Text(stringResource(R.string.pairing_pin_label), fontSize = 12.sp) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            keyboardType = KeyboardType.Ascii
+        ),
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         colors = OutlinedTextFieldDefaults.colors(

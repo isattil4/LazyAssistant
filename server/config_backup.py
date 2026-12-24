@@ -1,6 +1,5 @@
 # Export and validated import/restore of PC companion server configuration and optional secrets.
 import os
-import re
 import time
 
 from server.config import (
@@ -15,13 +14,13 @@ from server.config import (
     save_settings,
 )
 from server.network_adapters import detect_adapters
+from server.runtime_state import is_valid_admin_pin, normalize_admin_pin
 from server.vlc_library import invalidate_folder_health_cache
 
 CONFIG_BACKUP_SCHEMA = "lazyass_server_config_v1"
 _VALID_CHANNELS = frozenset({"stable", "beta"})
 _VALID_POLICIES = frozenset({"notify", "manual"})
 _VALID_EXPIRE_DAYS = frozenset({0, 7, 30})
-_PIN_RE = re.compile(r"^\d{4}$")
 
 
 def export_server_config(include_secrets=False):
@@ -183,9 +182,9 @@ def import_server_config(payload):
             st["vlc_password"] = str(incoming_secrets["vlc_password"])
             applied_keys.append("vlc_password")
         if incoming_secrets.get("admin_pin"):
-            pin = str(incoming_secrets["admin_pin"]).strip()
-            if not _PIN_RE.match(pin):
-                raise ValueError("Imported 'admin_pin' must be a 4-digit PIN.")
+            pin = normalize_admin_pin(incoming_secrets["admin_pin"])
+            if not is_valid_admin_pin(pin):
+                raise ValueError("Imported 'admin_pin' must be a 6-character alphanumeric code.")
             cdata = load_clients_data()
             cdata["admin_pin"] = pin
             save_clients_data(cdata)

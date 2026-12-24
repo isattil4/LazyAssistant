@@ -69,8 +69,8 @@ def resolve_server_version(fallback=_DEFAULT_SERVER_VERSION):
             srv_ver = str((payload.get("server") or {}).get("version", "")).strip()
             if srv_ver:
                 return srv_ver
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            logging.getLogger("lazy_assistant").debug("[Config] Failed reading %s: %s", candidate, exc)
     return fallback
 
 
@@ -90,7 +90,7 @@ def parse_cli_args():
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically launch web dashboard")
     parser.add_argument("--no-tray", action="store_true", help="Disable desktop system tray icon and run headless")
     parser.add_argument("--token", "-t", default="", help="Authentication token for HMAC-SHA256 request signing")
-    parser.add_argument("--pin", default="", help="4-digit pairing PIN (defaults to auto-generated or clients.json)")
+    parser.add_argument("--pin", default="", help="6-character alphanumeric Admin pairing code (defaults to auto-generated or clients.json)")
     parser.add_argument(
         "--port",
         "-p",
@@ -227,12 +227,13 @@ def prune_old_server_logs(log_dir, retention_days=LOG_RETENTION_DAYS, now_ts=Non
                     with os.fdopen(fd, "w", encoding="utf-8") as out_f:
                         out_f.writelines(kept)
                     os.replace(tmp_path, active_log)
-                except Exception:
+                except OSError as exc:
+                    logging.getLogger("lazy_assistant").debug("[Config] Failed replacing pruned log: %s", exc)
                     try:
                         if os.path.exists(tmp_path):
                             os.unlink(tmp_path)
-                    except OSError:
-                        pass
+                    except OSError as cleanup_exc:
+                        logging.getLogger("lazy_assistant").debug("[Config] Failed cleaning temp log: %s", cleanup_exc)
         except OSError:
             pass
 
@@ -259,16 +260,16 @@ def setup_logging(log_dir):
         )
         file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
         log.addHandler(file_handler)
-    except Exception:
-        pass
+    except OSError as exc:
+        logging.getLogger("lazy_assistant").debug("[Config] File log handler setup failed: %s", exc)
 
     if sys.stdout is not None:
         try:
             stream_handler = logging.StreamHandler(sys.stdout)
             stream_handler.setFormatter(formatter)
             log.addHandler(stream_handler)
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            logging.getLogger("lazy_assistant").debug("[Config] Stream log handler setup failed: %s", exc)
 
     if not log.handlers:
         log.addHandler(logging.NullHandler())

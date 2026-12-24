@@ -1,6 +1,8 @@
 # Thread-safe companion runtime state and device role resolution.
 import hmac
+import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -12,12 +14,30 @@ from server.event_broker import (
     wake_all_web_subscribers,
 )
 
+_logger = logging.getLogger("lazy_assistant")
+
 DEFAULT_USE_HTTPS = True
 DEFAULT_TOKEN = ""
 DEFAULT_VLC_PORT = 8080
 DEFAULT_VLC_PASSWORD = ""
 QR_MAX_AGE_SECONDS = 600.0
 CLIENT_ACTIVE_TTL_SECONDS = 120.0
+ADMIN_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+ADMIN_PIN_LENGTH = 6
+_ADMIN_PIN_RE = re.compile(r"^[A-Z0-9]{6}$")
+
+
+def generate_admin_pin():
+    """Generate a 6-character unambiguous uppercase alphanumeric Admin pairing code."""
+    return "".join(secrets.choice(ADMIN_PIN_ALPHABET) for _ in range(ADMIN_PIN_LENGTH))
+
+
+def normalize_admin_pin(raw_pin):
+    return str(raw_pin or "").strip().upper()
+
+
+def is_valid_admin_pin(raw_pin):
+    return bool(_ADMIN_PIN_RE.match(normalize_admin_pin(raw_pin)))
 
 
 class RuntimeState:
@@ -42,12 +62,14 @@ class RuntimeState:
         self.auth_token = token
 
         env_pin = os.environ.get("LAZY_ASSISTANT_PIN", "") or os.environ.get("LAZYASS_PIN", "")
-        pin = (getattr(args, "pin", "") or env_pin or clients_init.get("admin_pin", "")).strip()
-        if not pin:
-            pin = f"{secrets.randbelow(9000) + 1000}"
-            clients_init["admin_pin"] = pin
+        raw_pin = normalize_admin_pin(getattr(args, "pin", "") or env_pin or clients_init.get("admin_pin", ""))
+        if not is_valid_admin_pin(raw_pin):
+            if raw_pin:
+                _logger.warning("[Security] Legacy/invalid Admin pairing code rejected; generating a new 6-character code.")
+            raw_pin = generate_admin_pin()
+            clients_init["admin_pin"] = raw_pin
             store.save_clients(clients_init)
-        self.admin_pin = pin
+        self.admin_pin = raw_pin
 
         env_vlc_port = os.environ.get("VLC_PORT")
         if args.vlc_port is not None:
@@ -55,12 +77,14 @@ class RuntimeState:
         elif env_vlc_port:
             try:
                 self.vlc_port = max(1, min(65535, int(env_vlc_port)))
-            except Exception:
+            except (TypeError, ValueError) as exc:
+                _logger.debug("[State] Invalid VLC_PORT %r; using default: %s", env_vlc_port, exc)
                 self.vlc_port = DEFAULT_VLC_PORT
         else:
             try:
                 self.vlc_port = max(1, min(65535, int(settings_init.get("vlc_port") or DEFAULT_VLC_PORT)))
-            except Exception:
+            except (TypeError, ValueError) as exc:
+                _logger.debug("[State] Invalid saved vlc_port; using default: %s", exc)
                 self.vlc_port = DEFAULT_VLC_PORT
 
         env_vlc_pass = os.environ.get("VLC_PASSWORD")
@@ -362,8 +386,11 @@ class RuntimeState:
             self.auth_token = new_token
 
     def set_admin_pin(self, new_pin):
+        normalized = normalize_admin_pin(new_pin)
+        if not is_valid_admin_pin(normalized):
+            raise ValueError("Admin pairing code must be a 6-character alphanumeric code.")
         with self._lock:
-            self.admin_pin = new_pin
+            self.admin_pin = normalized
 
     def set_vlc_config(self, port, password):
         with self._lock:
@@ -446,14 +473,14 @@ class RuntimeState:
 
             wake_vlc_end_countdown()
             vlc_event_broker.wake_all_subscribers()
-        except Exception:
-            pass
+        except (ImportError, RuntimeError, AttributeError) as exc:
+            _logger.debug("[State] Failed waking VLC shutdown waiters: %s", exc)
         if srv is not None:
             for fn in (srv.shutdown, srv.server_close):
                 try:
                     fn()
-                except Exception:
-                    pass
+                except (OSError, RuntimeError, ValueError) as exc:
+                    _logger.debug("[State] WSGI shutdown step failed: %s", exc)
 
 
 def resolve_device_role(state_obj, snapshot_fn, device_id, provided_token="", cdata=None):

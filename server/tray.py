@@ -6,6 +6,7 @@ import webbrowser
 
 from server.autostart import is_autostart_enabled, is_autostart_supported, set_autostart_enabled
 from server.config import LOG_FILE, OS_NAME, cli_args, get_active_clients, logger, runtime_state
+from server.event_broker import register_tray_notifier
 from server.tray_labels import (
     compute_tray_visual_state,
     format_pin_and_clients_label,
@@ -72,6 +73,9 @@ def notify_tray_state_changed():
         ctrl = _active_tray_controller
     if ctrl is not None:
         ctrl.notify_visual_change()
+
+
+register_tray_notifier(notify_tray_state_changed)
 
 
 class TrayController:
@@ -365,8 +369,8 @@ class TrayController:
             except Exception as exc:
                 if attempt == 4:
                     logger.warning("[Tray] Could not make tray icon visible after retries: %s", exc)
-                else:
-                    time.sleep(1.5)
+                elif runtime_state.shutdown_event.wait(timeout=1.5):
+                    return
 
     def run(self):
         global _active_tray_controller

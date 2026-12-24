@@ -21,9 +21,8 @@ import satti.ibraheem.model.VlcTrackInfo
  */
 internal object DemoSimulationDefaults {
 
-    const val DEMO_ADMIN_PIN = "4242"
-    const val DEMO_ADMIN_ALT_PIN = "1234"
-    const val DEMO_GUEST_PIN = "0000"
+    const val DEMO_ADMIN_PIN = "A7K9M2"
+    const val DEMO_GUEST_PIN = "G2U4E8"
 
     val demoProfile = PcProfile(
         id = -1L,

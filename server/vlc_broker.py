@@ -214,9 +214,24 @@ class VlcEventBroker:
         offline_streak = 0
         conn = None
 
+        armed_fn = _vlc_facade("is_vlc_end_action_armed_for_port", is_vlc_end_action_armed_for_port)
+        poll_fn = _vlc_facade("_poll_vlc_http_conn", _poll_vlc_http_conn)
+        fetch_fn = _vlc_facade("_fetch_vlc_http", _fetch_vlc_http)
+        ensure_rate_fn = _vlc_facade("ensure_vlc_normal_rate", ensure_vlc_normal_rate)
+        apply_runtime_fn = _vlc_facade("_apply_vlc_runtime_state", _apply_vlc_runtime_state)
+        attach_instance_fn = _vlc_facade("attach_vlc_instance_metadata", attach_vlc_instance_metadata)
+        evaluate_end_action_fn = _vlc_facade("_evaluate_vlc_end_action", _evaluate_vlc_end_action)
+        attach_end_action_fn = _vlc_facade("attach_vlc_end_action_metadata", attach_vlc_end_action_metadata)
+        stream_sig_fn = _vlc_facade("_vlc_stream_signature", _vlc_stream_signature)
+        record_watch_fn = _vlc_facade("record_watch_progress", record_watch_progress)
+        is_completed_fn = _vlc_facade("_is_completed_position", _is_completed_position)
+        attach_resume_next_fn = _vlc_facade("attach_resume_and_next_metadata", attach_resume_and_next_metadata)
+        get_instance_info_fn = _vlc_facade("get_vlc_instance_info", get_vlc_instance_info)
+        get_end_action_state_fn = _vlc_facade("get_vlc_end_action_state", get_vlc_end_action_state)
+        check_installed_fn = _vlc_facade("check_vlc_installed", check_vlc_installed)
+
         try:
             while not runtime_state.shutdown_event.is_set():
-                armed_fn = _vlc_facade("is_vlc_end_action_armed_for_port", is_vlc_end_action_armed_for_port)
                 with self._lock:
                     keep_alive = bool(ch["subscribers"]) or armed_fn(vlc_port)
                     if not ch["running"] or not keep_alive:
@@ -225,30 +240,28 @@ class VlcEventBroker:
                         break
 
                 now = time.time()
-                poll_fn = _vlc_facade("_poll_vlc_http_conn", _poll_vlc_http_conn)
                 conn, data, code = poll_fn(conn, vlc_port, vlc_pass, timeout=2.5)
-                fetch_fn = _vlc_facade("_fetch_vlc_http", _fetch_vlc_http)
 
                 if code == 200 and isinstance(data, dict):
                     with self._lock:
                         ch["http_reachable"] = True
                         ch["http_probe_ts"] = now
                     offline_streak = 0
-                    data = _vlc_facade("ensure_vlc_normal_rate", ensure_vlc_normal_rate)(
+                    data = ensure_rate_fn(
                         vlc_port,
                         vlc_pass,
                         data,
                         fetch_fn=fetch_fn,
                         conn=conn,
                     )
-                    _vlc_facade("_apply_vlc_runtime_state", _apply_vlc_runtime_state)(vlc_port, data)
-                    _vlc_facade("attach_vlc_instance_metadata", attach_vlc_instance_metadata)(
+                    apply_runtime_fn(vlc_port, data)
+                    attach_instance_fn(
                         data, vlc_port=vlc_port, http_reachable=True
                     )
-                    _vlc_facade("_evaluate_vlc_end_action", _evaluate_vlc_end_action)(
+                    evaluate_end_action_fn(
                         vlc_port, vlc_pass, data, code, dispatch_countdown=True
                     )
-                    _vlc_facade("attach_vlc_end_action_metadata", attach_vlc_end_action_metadata)(data)
+                    attach_end_action_fn(data)
                     curr_state = data.get("state")
                     meta_obj = data.get("information", {}).get("category", {}).get("meta", {})
                     if not isinstance(meta_obj, dict):
@@ -262,7 +275,7 @@ class VlcEventBroker:
                     curr_audio = data.get("audio_track")
                     curr_sub = data.get("subtitle_track")
                     curr_sub_scale = data.get("sub_text_scale")
-                    curr_stream_sig = _vlc_facade("_vlc_stream_signature", _vlc_stream_signature)(data)
+                    curr_stream_sig = stream_sig_fn(data)
                     curr_instance_count = data.get("vlc_instance_count", 0)
                     curr_instance_warning = data.get("vlc_instance_warning", "")
                     curr_random = bool(data.get("random", False))
@@ -310,13 +323,13 @@ class VlcEventBroker:
                     )
                     first_push = last_push_time == 0.0
 
-                    _vlc_facade("record_watch_progress", record_watch_progress)(
+                    record_watch_fn(
                         vlc_port,
                         data,
                         force_flush=(state_changed or track_changed or streams_changed or time_jump),
                     )
                     curr_finished_flag = (
-                        _vlc_facade("_is_completed_position", _is_completed_position)(curr_time, curr_length)
+                        is_completed_fn(curr_time, curr_length)
                         and curr_state != "playing"
                     )
                     next_ep_recheck_due = (
@@ -327,7 +340,7 @@ class VlcEventBroker:
                         or curr_finished_flag != cached_next_ep_finished
                         or (now - cached_next_ep_ts) >= 5.0
                     )
-                    _vlc_facade("attach_resume_and_next_metadata", attach_resume_and_next_metadata)(
+                    attach_resume_next_fn(
                         data,
                         vlc_port=vlc_port,
                         http_reachable=True,
@@ -398,12 +411,12 @@ class VlcEventBroker:
                     with self._lock:
                         ch["http_reachable"] = False
                         ch["http_probe_ts"] = now
-                    inst_info = _vlc_facade("get_vlc_instance_info", get_vlc_instance_info)(
+                    inst_info = get_instance_info_fn(
                         vlc_port=vlc_port, http_reachable=False
                     )
                     curr_instance_count = inst_info["vlc_instance_count"]
                     curr_instance_warning = inst_info["vlc_instance_warning"]
-                    curr_end_action = _vlc_facade("get_vlc_end_action_state", get_vlc_end_action_state)()
+                    curr_end_action = get_end_action_state_fn()
                     curr_end_action_sig = _extract_end_action_sig(curr_end_action)
                     err_dict = {
                         "state": "stopped",
@@ -411,7 +424,7 @@ class VlcEventBroker:
                         "length": 0,
                         "volume": 0,
                         "vlc_offline": True,
-                        "vlc_installed": _vlc_facade("check_vlc_installed", check_vlc_installed)(),
+                        "vlc_installed": check_installed_fn(),
                         "vlc_port": inst_info["vlc_port"],
                         "vlc_instance_count": curr_instance_count,
                         "end_action": curr_end_action,
@@ -420,7 +433,7 @@ class VlcEventBroker:
                     cached_next_ep_valid = False
                     cached_next_ep_ts = 0.0
                     cached_next_ep_finished = False
-                    _vlc_facade("attach_resume_and_next_metadata", attach_resume_and_next_metadata)(
+                    attach_resume_next_fn(
                         err_dict, vlc_port=vlc_port, http_reachable=False
                     )
                     curr_next_ep = err_dict.get("next_episode") or {}

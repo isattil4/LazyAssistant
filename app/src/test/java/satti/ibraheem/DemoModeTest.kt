@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -170,7 +171,7 @@ class DemoModeTest {
         viewModel.sendWakeOnLan()
         awaitCondition(maxWaitMs = 3000L) { viewModel.uiState.value.isCompanionOnline }
 
-        // 3. Pair with Guest PIN (0000), then Admin PIN (4242)
+        // 3. Pair with Guest code (G2U4E8), then Admin code (A7K9M2)
         viewModel.pairDevice(DemoSimulationDefaults.DEMO_GUEST_PIN)
         awaitCondition { viewModel.uiState.value.deviceRole == "guest" }
 
@@ -261,7 +262,10 @@ class DemoModeTest {
             }
         }
 
-        composeRule.onNodeWithTag("onboarding_try_demo_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("onboarding_try_demo_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         assertTrue(tryDemoClicked)
     }
 
@@ -372,7 +376,7 @@ class DemoModeTest {
 
         composeRule.onNodeWithTag("demo_pin_hint").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_share_qr_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Demo PINs: 4242 (Admin) · 0000 (Guest)").assertIsDisplayed()
+        composeRule.onNodeWithText("Demo Codes: A7K9M2 (Admin) · G2U4E8 (Guest)").assertIsDisplayed()
     }
 
     @Test

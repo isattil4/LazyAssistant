@@ -205,8 +205,7 @@ class VlcPlaybackSyncTest {
             vlcPort = 8081,
             useHttps = false,
             role = "admin",
-            token = "",
-            pin = "1234"
+            pin = "A7K9M2"
         )
         viewModel.connectFromQrPayload(qrPayload)
 
@@ -446,7 +445,8 @@ class VlcPlaybackSyncTest {
 
         val exportedQr = QrConnectionPayload.fromProfile(profile, role = "admin")
         assertEquals(0, exportedQr.vlcPort)
-        assertEquals("", exportedQr.vlcPassword)
+        assertFalse(exportedQr.toJson().contains("\"vlc_pwd\""))
+        assertFalse(exportedQr.toJson().contains("\"token\""))
     }
 
     @Test

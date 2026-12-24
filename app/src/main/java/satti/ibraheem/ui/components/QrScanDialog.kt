@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +46,14 @@ import kotlinx.coroutines.launch
 import satti.ibraheem.R
 import satti.ibraheem.util.ClipboardUtil
 import satti.ibraheem.util.QrConnectionPayload
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+
+private val sharedQrCameraExecutor: Executor by lazy {
+    Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "qr-camera-analyzer").apply { isDaemon = true }
+    }
+}
 
 @Composable
 fun QrScanDialog(
@@ -114,12 +120,7 @@ fun QrScanDialog(
         }
     }
 
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-    DisposableEffect(Unit) {
-        onDispose {
-            cameraExecutor.shutdown()
-        }
-    }
+    val cameraExecutor = sharedQrCameraExecutor
 
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) {

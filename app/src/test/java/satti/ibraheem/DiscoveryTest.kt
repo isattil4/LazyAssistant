@@ -156,7 +156,7 @@ class DiscoveryTest {
         assertEquals(23, guestPayload.toDomainProfile().subnetPrefixLength)
 
         val adminToken = "test_admin_token_placeholder_0000"
-        val adminJson = """{"type":"lazyass_connection","v":1,"name":"Workstation","host":"192.168.1.50","port":5000,"vlc_port":8080,"https":true,"role":"admin","token":"$adminToken","os":"WINDOWS","ts":1700000000000,"sig":"$syntheticSig"}"""
+        val adminJson = """{"type":"lazyass_connection","v":2,"name":"Workstation","host":"192.168.1.50","port":5000,"vlc_port":8080,"https":true,"role":"admin","token":"$adminToken","os":"WINDOWS","ts":1700000000000,"sig":"$syntheticSig"}"""
         val adminPayload = satti.ibraheem.util.QrConnectionPayload.fromString(adminJson)
         assertNotNull(adminPayload)
         assertEquals("Workstation", adminPayload!!.name)
@@ -165,7 +165,7 @@ class DiscoveryTest {
         assertEquals(5000, adminPayload.port)
         assertEquals(8080, adminPayload.vlcPort)
         assertEquals("admin", adminPayload.role)
-        assertEquals(adminToken, adminPayload.token)
+        assertEquals("", adminPayload.toDomainProfile().authToken)
         assertTrue(adminPayload.isAdmin)
 
         // URI form also preserves subnet_prefix
@@ -242,7 +242,6 @@ class DiscoveryTest {
             host = "172.20.10.4",
             port = 5000,
             role = "admin",
-            token = "tok_qr",
             serverId = "pc-stable-uuid-99"
         )
         val parsedJsonQr = satti.ibraheem.util.QrConnectionPayload.fromString(qrObj.toJson())

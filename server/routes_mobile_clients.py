@@ -28,6 +28,7 @@ from server.config import (
 )
 from server.discovery_crypto import generate_discovery_key
 from server.network import get_cert_sha256_fingerprint
+from server.runtime_state import is_valid_admin_pin, normalize_admin_pin
 from server.updates import update_checker
 
 
@@ -74,7 +75,7 @@ def register_mobile_client_routes(app):
         if not isinstance(data, dict):
             data = {}
 
-        req_pin = str(data.get("pin", "")).strip()
+        req_pin = normalize_admin_pin(data.get("pin", ""))
         dev_id = str(data.get("device_id", "")).strip() or getattr(request, "_device_id", "client")
         dev_name = str(data.get("device_name", "")).strip() or getattr(
             request, "_device_name", request.remote_addr or "Mobile Device"
@@ -88,6 +89,7 @@ def register_mobile_client_routes(app):
             req_ts = 0
 
         server_port, admin_pin, _master_tok = runtime_state.get_pairing_config()
+        norm_admin_pin = normalize_admin_pin(admin_pin)
 
         req_host = str(data.get("host", "")).strip()
         try:
@@ -98,12 +100,18 @@ def register_mobile_client_routes(app):
         is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
         is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
 
-        admin_err = "Forbidden: Unauthorized admin escalation attempt. Valid 4-digit Admin PIN or verified Admin QR signature required."
+        admin_err = "Forbidden: Unauthorized admin escalation attempt. Valid 6-character Admin code or verified Admin QR signature required."
         if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
             pair_rate_limiter.record_failure(remote_ip)
             return jsonify({"error": admin_err}), 403
 
-        if req_pin and admin_pin and hmac.compare_digest(req_pin, admin_pin):
+        paired_via_admin_code = bool(
+            req_pin
+            and is_valid_admin_pin(req_pin)
+            and is_valid_admin_pin(norm_admin_pin)
+            and hmac.compare_digest(req_pin, norm_admin_pin)
+        )
+        if paired_via_admin_code:
             is_admin = True
         elif is_valid_admin_sig:
             is_admin = True
@@ -114,17 +122,37 @@ def register_mobile_client_routes(app):
             is_admin = False
         else:
             pair_rate_limiter.record_failure(remote_ip)
-            return jsonify({"error": "Invalid pairing credentials. Enter the 4-digit Admin PIN or scan a valid Guest/Admin QR code."}), 401
+            return jsonify({"error": "Invalid pairing credentials. Enter the 6-character Admin code or scan a valid Guest/Admin QR code."}), 401
+
+        role = "admin" if is_admin else "guest"
+        snapshot = get_clients_snapshot()
+        existing_entry = snapshot.get("devices", {}).get(dev_id)
+        if not is_admin and isinstance(existing_entry, dict) and str(existing_entry.get("role", "guest")).lower() == "admin":
+            pair_rate_limiter.record_failure(remote_ip)
+            return jsonify({"error": "Forbidden: Cannot overwrite an existing Admin device using Guest pairing credentials."}), 403
+        if not paired_via_admin_code and dev_id and dev_id != "default_device" and dev_id in snapshot.get("revoked_devices", {}):
+            pair_rate_limiter.record_failure(remote_ip)
+            return jsonify({"error": "Forbidden: This device was revoked by the PC host. Enter the 6-character Admin code to re-admit it."}), 403
 
         pair_rate_limiter.record_success(remote_ip)
-        role = "admin" if is_admin else "guest"
         dev_token = secrets.token_hex(16)
         discovery_key = generate_discovery_key()
         now = time.time()
 
+        conflict_error = [None]
+
         def _pair_mutator(live_cdata):
             live_devices = live_cdata.setdefault("devices", {})
-            live_cdata.setdefault("revoked_devices", {}).pop(dev_id, None)
+            live_revoked = live_cdata.setdefault("revoked_devices", {})
+            live_existing = live_devices.get(dev_id)
+            if not is_admin and isinstance(live_existing, dict) and str(live_existing.get("role", "guest")).lower() == "admin":
+                conflict_error[0] = "Forbidden: Cannot overwrite an existing Admin device using Guest pairing credentials."
+                return
+            if not paired_via_admin_code and dev_id and dev_id != "default_device" and dev_id in live_revoked:
+                conflict_error[0] = "Forbidden: This device was revoked by the PC host. Enter the 6-character Admin code to re-admit it."
+                return
+            if paired_via_admin_code:
+                live_revoked.pop(dev_id, None)
             live_devices[dev_id] = {
                 "device_id": dev_id,
                 "name": dev_name,
@@ -137,6 +165,9 @@ def register_mobile_client_routes(app):
             }
 
         update_clients_data(_pair_mutator)
+        if conflict_error[0]:
+            pair_rate_limiter.record_failure(remote_ip)
+            return jsonify({"error": conflict_error[0]}), 403
         record_client_activity(dev_id, dev_name, request.remote_addr)
 
         broadcast_system_event(
@@ -163,6 +194,7 @@ def register_mobile_client_routes(app):
         return jsonify(pair_resp)
 
     @app.route("/clients", methods=["GET"])
+    @require_admin("Listing paired devices")
     def list_clients():
         cdata = get_clients_snapshot()
         client_role = getattr(request, "_client_role", "guest")
@@ -173,7 +205,7 @@ def register_mobile_client_routes(app):
                 "active_count": len(get_active_clients()),
                 "state_version": runtime_state.get_state_version(),
                 "your_role": client_role,
-                "admin_pin": admin_pin if client_role == "admin" else None,
+                "admin_pin": admin_pin,
             }
         )
 

@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -60,7 +61,7 @@ internal class DemoTelemetryCoordinator(
                 displayBrightnessState = nextBrightness,
                 displayBrightness = nextBrightness.effectiveBrightness,
                 stateVersion = version,
-                lastCheckedTimestamp = System.currentTimeMillis(),
+                lastCheckedTimestamp = SystemClock.elapsedRealtime(),
                 connectionError = null,
                 modeMismatchWarning = null
             )
@@ -154,7 +155,7 @@ internal class DemoTelemetryCoordinator(
                 companionLatencyMs = if (nextOnline) 8L else null,
                 isSseConnected = nextOnline,
                 stateVersion = version,
-                lastCheckedTimestamp = System.currentTimeMillis()
+                lastCheckedTimestamp = SystemClock.elapsedRealtime()
             )
         }
         onShowNotification(
@@ -215,15 +216,18 @@ internal class DemoTelemetryCoordinator(
     fun pairDemoDevice(pin: String) {
         onTriggerClickHaptic()
         scope.launch {
-            val cleanPin = pin.trim()
+            val cleanPin = pin.trim().uppercase()
             val targetRole = when {
-                cleanPin == DemoSimulationDefaults.DEMO_ADMIN_PIN || cleanPin == DemoSimulationDefaults.DEMO_ADMIN_ALT_PIN -> "admin"
-                cleanPin == DemoSimulationDefaults.DEMO_GUEST_PIN || cleanPin.equals("guest", ignoreCase = true) -> "guest"
+                cleanPin == DemoSimulationDefaults.DEMO_ADMIN_PIN -> "admin"
+                cleanPin == DemoSimulationDefaults.DEMO_GUEST_PIN || cleanPin.equals("GUEST", ignoreCase = true) -> "guest"
                 else -> null
             }
             if (targetRole == null) {
                 onTriggerErrorHaptic()
-                onShowNotification("Invalid PIN. Demo tip: use 4242 for Admin or 0000 for Guest.", true)
+                onShowNotification(
+                    "Invalid code. Demo tip: use ${DemoSimulationDefaults.DEMO_ADMIN_PIN} for Admin or ${DemoSimulationDefaults.DEMO_GUEST_PIN} for Guest.",
+                    true
+                )
                 return@launch
             }
             onTriggerSuccessHaptic()

@@ -1,8 +1,11 @@
 # Thread-safe SSE event broker for web dashboard and mobile system event subscribers.
 import json
+import logging
 import queue
 import threading
 import time
+
+_logger = logging.getLogger("lazy_assistant")
 
 _web_subscribers_lock = threading.Lock()
 _web_event_subscribers = []
@@ -13,6 +16,14 @@ _system_event_subscribers = []
 _version_lock = threading.Lock()
 _fallback_version = 1
 _state_version_provider = None
+_tray_notifier = None
+
+
+def register_tray_notifier(notifier):
+    """Register the callable invoked to wake the system tray when server state changes."""
+    global _tray_notifier
+    with _version_lock:
+        _tray_notifier = notifier
 
 
 def register_state_version_provider(provider):
@@ -68,9 +79,10 @@ def _fanout_event(lock, subscribers, msg_text):
                 try:
                     q.get_nowait()
                     q.put_nowait(msg_text)
-                except Exception:
-                    pass
-            except Exception:
+                except (queue.Empty, queue.Full) as exc:
+                    _logger.debug("[Events] Failed dropping stale SSE message: %s", exc)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                _logger.debug("[Events] Dropping broken SSE subscriber queue: %s", exc)
                 stale.append(q)
         for sq in stale:
             if sq in subscribers:
@@ -83,8 +95,8 @@ def _wake_subscribers(lock, subscribers):
     for q in queues:
         try:
             q.put_nowait(None)
-        except Exception:
-            pass
+        except (queue.Full, TypeError, ValueError, RuntimeError) as exc:
+            _logger.debug("[Events] Failed waking SSE subscriber: %s", exc)
 
 
 def notify_web_subscribers(event_type="state_changed", payload=None):
@@ -100,12 +112,14 @@ def notify_web_subscribers(event_type="state_changed", payload=None):
 
 
 def _notify_tray_async():
+    with _version_lock:
+        notifier = _tray_notifier
+    if notifier is None:
+        return
     try:
-        from server.tray import notify_tray_state_changed
-
-        notify_tray_state_changed()
-    except Exception:
-        pass
+        notifier()
+    except (RuntimeError, OSError, ValueError, TypeError) as exc:
+        _logger.debug("[Events] Tray state notifier failed: %s", exc)
 
 
 def broadcast_system_event(event_type, payload, source_device_id=None):

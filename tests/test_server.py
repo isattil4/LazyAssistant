@@ -105,7 +105,7 @@ def _install_flask_test_shim_if_missing():
         def get_json(self, silent=False):
             return self._json_data
 
-        def get_data(self, as_text=False):
+        def get_data(self, cache=True, as_text=False):
             return self._raw_body if as_text else self._raw_body.encode("utf-8")
 
     class Response:
@@ -420,7 +420,7 @@ class ServerIntegrationTests(unittest.TestCase):
             self._orig_qr_cache = copy.deepcopy(runtime_state.qr_cache)
 
             runtime_state.auth_token = "test_master_token_123456"
-            runtime_state.admin_pin = "4242"
+            runtime_state.admin_pin = "A7K9M2"
             runtime_state.vlc_port = 8080
             runtime_state.vlc_password = ""
             runtime_state.active_clients = {}
@@ -439,7 +439,7 @@ class ServerIntegrationTests(unittest.TestCase):
         config_store._settings_cache = None
         config_store._settings_mtime = None
 
-        config_store.save_clients({"admin_pin": "4242", "devices": {}, "revoked_devices": {}})
+        config_store.save_clients({"admin_pin": "A7K9M2", "devices": {}, "revoked_devices": {}})
         config_store.save_settings(
             {
                 "selected_adapter_ip": "",
@@ -520,7 +520,7 @@ class ServerIntegrationTests(unittest.TestCase):
         admin_pair_resp = self.client.post(
             "/pair",
             json={
-                "pin": "4242",
+                "pin": "A7K9M2",
                 "device_id": "admin-dev-1",
                 "device_name": "Pixel Admin",
                 "role": "admin",
@@ -679,8 +679,8 @@ class ServerIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(ok_csrf.status_code, 200)
         new_pin = ok_csrf.get_json()["pin"]
-        self.assertEqual(len(new_pin), 4)
-        self.assertTrue(new_pin.isdigit())
+        self.assertEqual(len(new_pin), 6)
+        self.assertTrue(new_pin.isalnum() and new_pin == new_pin.upper())
 
         # Localhost SSE stream emits initial connected event and cleans up subscriber on close
         with _web_subscribers_lock:
@@ -2281,7 +2281,7 @@ class ServerIntegrationTests(unittest.TestCase):
         pair_resp = self.client.post(
             "/pair",
             json={
-                "pin": "4242",
+                "pin": "A7K9M2",
                 "device_id": "subnet-dev-1",
                 "device_name": "Pixel 9",
                 "role": "admin",
@@ -2693,7 +2693,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         pair_resp = self.client.post(
             "/pair",
-            json={"pin": "4242", "device_id": "sid-dev-1", "device_name": "PixelSid"},
+            json={"pin": "A7K9M2", "device_id": "sid-dev-1", "device_name": "PixelSid"},
             environ_base={"REMOTE_ADDR": "192.168.1.55"},
         )
         self.assertEqual(pair_resp.status_code, 200)
@@ -2751,7 +2751,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         pair_resp = self.client.post(
             "/pair",
-            json={"pin": "4242", "device_id": "enc-udp-dev-1", "device_name": "PixelEnc"},
+            json={"pin": "A7K9M2", "device_id": "enc-udp-dev-1", "device_name": "PixelEnc"},
             environ_base={"REMOTE_ADDR": "192.168.1.60"},
         )
         self.assertEqual(pair_resp.status_code, 200)
@@ -2885,7 +2885,7 @@ class ServerIntegrationTests(unittest.TestCase):
         # 6th attempt even with valid admin PIN is blocked with 429 during cooldown
         blocked = self.raw_client.post(
             "/pair",
-            json={"pin": "4242", "device_id": "bf-valid"},
+            json={"pin": "A7K9M2", "device_id": "bf-valid"},
             environ_base={"REMOTE_ADDR": attacker_ip},
         )
         self.assertEqual(blocked.status_code, 429)
@@ -2921,7 +2921,7 @@ class ServerIntegrationTests(unittest.TestCase):
 
         r_pair = self.raw_client.post(
             "/pair",
-            json={"pin": "4242"},
+            json={"pin": "A7K9M2"},
             environ_base={"REMOTE_ADDR": "192.168.1.50", "wsgi.url_scheme": "http"},
         )
         self.assertEqual(r_pair.status_code, 426)
@@ -3525,12 +3525,12 @@ class ServerIntegrationTests(unittest.TestCase):
         log_path = os.path.join(self._tmpdir.name, "test_server.log")
         orig_pin = runtime_state.admin_pin
         orig_vlc_port, orig_vlc_pass = runtime_state.get_vlc_config()
-        runtime_state.set_admin_pin("9182")
+        runtime_state.set_admin_pin("K8M4P2")
         runtime_state.set_vlc_config(8080, "vlc_pw_secret_42")
         try:
             sample_lines = [f"2026-12-06 [INFO] Boot line {i}" for i in range(15)]
             sample_lines.append(
-                f"2026-12-06 [DEBUG] token={runtime_state.auth_token} pin=9182 vlc=vlc_pw_secret_42"
+                f"2026-12-06 [DEBUG] token={runtime_state.auth_token} pin=K8M4P2 vlc=vlc_pw_secret_42"
             )
             with open(log_path, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(sample_lines) + "\n")
@@ -3542,7 +3542,7 @@ class ServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(payload["total_returned"], 12)
                 joined = "\n".join(payload["lines"])
                 self.assertNotIn(runtime_state.auth_token, joined)
-                self.assertNotIn("9182", joined)
+                self.assertNotIn("K8M4P2", joined)
                 self.assertNotIn("vlc_pw_secret_42", joined)
                 self.assertIn("[REDACTED]", joined)
 
@@ -3819,7 +3819,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertIn("@font-face", css_txt)
         self.assertIn("prefers-reduced-motion", css_txt)
 
-        render_js, _ = load_static_asset("dashboard_render.js")
+        render_js, _ = load_static_asset("dashboard_render_panels.js")
         fn_start = render_js.index("function _buildColoredLogLine")
         fn_end = render_js.index("function formatFolderHealthSummary")
         log_section = render_js[fn_start:fn_end]
@@ -6037,6 +6037,182 @@ class ServerIntegrationTests(unittest.TestCase):
         csp = resp.headers.get("Content-Security-Policy", "")
         self.assertIn("script-src 'self'", csp)
         self.assertNotIn('onclick="', html.lower())
+
+    def test_security_six_char_admin_code_and_reject_four_digit_pin(self):
+        from server.runtime_state import ADMIN_PIN_ALPHABET, generate_admin_pin, is_valid_admin_pin, normalize_admin_pin
+
+        code = generate_admin_pin()
+        self.assertEqual(len(code), 6)
+        self.assertTrue(all(ch in ADMIN_PIN_ALPHABET for ch in code))
+        self.assertTrue(is_valid_admin_pin(code))
+        self.assertEqual(normalize_admin_pin(" a7k9m2 "), "A7K9M2")
+        self.assertFalse(is_valid_admin_pin("4242"))
+        self.assertFalse(is_valid_admin_pin("12345"))
+        self.assertFalse(is_valid_admin_pin("ABCDEFG"))
+
+        # set_admin_pin rejects legacy 4-digit PIN
+        with self.assertRaises(ValueError):
+            runtime_state.set_admin_pin("4242")
+
+        # Case-insensitive 6-char Admin code succeeds on /pair
+        ok = self.raw_client.post(
+            "/pair",
+            json={"pin": "a7k9m2", "device_id": "case-dev-1", "device_name": "Lowercase Test"},
+            environ_base={"REMOTE_ADDR": "192.168.1.91"},
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.get_json()["role"], "admin")
+
+        # Legacy 4-digit PIN rejected on /pair
+        bad = self.raw_client.post(
+            "/pair",
+            json={"pin": "4242", "device_id": "legacy-dev-1", "device_name": "Legacy 4d"},
+            environ_base={"REMOTE_ADDR": "192.168.1.92"},
+        )
+        self.assertEqual(bad.status_code, 401)
+
+        # Backup import rejects legacy 4-digit PIN
+        bad_import = self.client.post(
+            "/api/web/config/import",
+            json={"schema": "lazy_assistant_backup_v1", "settings": {}, "secrets": {"admin_pin": "4242"}},
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(bad_import.status_code, 400)
+
+    def test_security_guest_clients_403_admin_overwrite_and_revoked_reentry_blocked(self):
+        # Pair legitimate Admin device
+        r_admin = self.raw_client.post(
+            "/pair",
+            json={"pin": "A7K9M2", "device_id": "protected-admin-1", "device_name": "Owner Phone"},
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(r_admin.status_code, 200)
+        admin_tok = r_admin.get_json()["token"]
+
+        # Fetch Guest QR
+        web_state = self.client.get("/api/web/state", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        guest_qr = json.loads(web_state["guest_qr"])
+
+        # Guest cannot overwrite an existing Admin device_id
+        r_overwrite = self.raw_client.post(
+            "/pair",
+            json={
+                "pin": "",
+                "device_id": "protected-admin-1",
+                "device_name": "Hijacker",
+                "role": "guest",
+                "host": guest_qr["host"],
+                "port": guest_qr["port"],
+                "ts": guest_qr["ts"],
+                "sig": guest_qr["sig"],
+                "cert_fp": guest_qr.get("cert_fp", ""),
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.31"},
+        )
+        self.assertEqual(r_overwrite.status_code, 403)
+
+        # Pair a legitimate Guest device
+        r_guest = self.raw_client.post(
+            "/pair",
+            json={
+                "pin": "",
+                "device_id": "guest-only-1",
+                "device_name": "Guest Phone",
+                "role": "guest",
+                "host": guest_qr["host"],
+                "port": guest_qr["port"],
+                "ts": guest_qr["ts"],
+                "sig": guest_qr["sig"],
+                "cert_fp": guest_qr.get("cert_fp", ""),
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.32"},
+        )
+        self.assertEqual(r_guest.status_code, 200)
+        guest_tok = r_guest.get_json()["token"]
+
+        # Guest calling GET /clients gets 403 Forbidden
+        r_clients_guest = self.client.get(
+            "/clients",
+            headers={"Authorization": f"Bearer {guest_tok}", "X-LazyAssistant-Device-Id": "guest-only-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.32"},
+        )
+        self.assertEqual(r_clients_guest.status_code, 403)
+
+        # Admin calling GET /clients succeeds
+        r_clients_admin = self.client.get(
+            "/clients",
+            headers={"Authorization": f"Bearer {admin_tok}", "X-LazyAssistant-Device-Id": "protected-admin-1"},
+            environ_base={"REMOTE_ADDR": "192.168.1.30"},
+        )
+        self.assertEqual(r_clients_admin.status_code, 200)
+
+        # Revoke guest-only-1; Guest QR cannot self-unrevoke it
+        r_revoke = self.client.post(
+            "/api/web/clients/revoke",
+            json={"device_id": "guest-only-1"},
+            headers={"X-CSRF-Token": runtime_state.dashboard_csrf_token},
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        self.assertEqual(r_revoke.status_code, 200)
+
+        r_self_unrevoke = self.raw_client.post(
+            "/pair",
+            json={
+                "pin": "",
+                "device_id": "guest-only-1",
+                "device_name": "Guest Reentry",
+                "role": "guest",
+                "host": guest_qr["host"],
+                "port": guest_qr["port"],
+                "ts": guest_qr["ts"],
+                "sig": guest_qr["sig"],
+                "cert_fp": guest_qr.get("cert_fp", ""),
+            },
+            environ_base={"REMOTE_ADDR": "192.168.1.32"},
+        )
+        self.assertEqual(r_self_unrevoke.status_code, 403)
+
+        # Admin code CAN re-pair and clear revocation
+        r_admin_repair = self.raw_client.post(
+            "/pair",
+            json={"pin": "A7K9M2", "device_id": "guest-only-1", "device_name": "Restored Device"},
+            environ_base={"REMOTE_ADDR": "192.168.1.32"},
+        )
+        self.assertEqual(r_admin_repair.status_code, 200)
+
+    def test_security_strict_cert_fp_when_tls_active_and_static_asset_hardening(self):
+        from server.auth import compute_qr_hmac, verify_qr_signature
+
+        fp = "aa" * 32
+        ts_ms = int(time.time() * 1000)
+        unpinned_v1_sig = compute_qr_hmac("192.168.1.10", 5000, "admin", ts_ms, runtime_state.auth_token, cert_fp="")
+        pinned_v2_sig = compute_qr_hmac("192.168.1.10", 5000, "admin", ts_ms, runtime_state.auth_token, cert_fp=fp)
+
+        with patch("server.auth.get_cert_sha256_fingerprint", return_value=fp):
+            # Unpinned v=1 signature MUST be rejected when TLS cert fingerprint is active
+            self.assertFalse(verify_qr_signature("admin", ts_ms, unpinned_v1_sig, "192.168.1.10", 5000, cert_fp=""))
+            # Pinned v=2 signature succeeds with matching fingerprint
+            self.assertTrue(verify_qr_signature("admin", ts_ms, pinned_v2_sig, "192.168.1.10", 5000, cert_fp=fp))
+
+        # Static dashboard QR rendering uses canvas/safe DOM rather than innerHTML
+        qr_js_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "server", "static", "dashboard_qr.js")
+        with open(qr_js_path, "r", encoding="utf-8") as fh:
+            qr_js = fh.read()
+        self.assertNotIn("innerHTML", qr_js)
+        self.assertIn("replaceChildren", qr_js)
+
+        # Static dashboard render validates update artifact URL protocol as https:
+        render_js_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "server", "static", "dashboard_render.js")
+        with open(render_js_path, "r", encoding="utf-8") as fh:
+            render_js = fh.read()
+        self.assertIn("parsedUrl.protocol === 'https:'", render_js)
+
+        # Dashboard HTML copy no longer references 4-digit PIN
+        html_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "server", "static", "dashboard.html")
+        with open(html_path, "r", encoding="utf-8") as fh:
+            dash_html = fh.read()
+        self.assertNotIn("4-digit", dash_html.lower())
 
 
 if __name__ == "__main__":

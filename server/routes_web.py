@@ -46,7 +46,7 @@ from server.dashboard_ui import load_favicon_bytes, load_static_asset_with_etag,
 from server.network import detect_adapters, get_cached_network_check, get_cert_sha256_fingerprint
 from server.routes_web_system import register_web_system_routes
 from server.routes_web_vlc import register_web_vlc_routes
-from server.runtime_state import QR_MAX_AGE_SECONDS
+from server.runtime_state import QR_MAX_AGE_SECONDS, generate_admin_pin
 from server.system_controls import get_scheduled_power_state
 from server.tray import stop_active_tray
 from server.updates import update_checker
@@ -383,13 +383,13 @@ def register_web_routes(app):
 
     @app.route("/api/web/pin/randomize", methods=["POST"])
     def api_web_randomize_pin():
-        new_pin = f"{secrets.randbelow(9000) + 1000}"
+        new_pin = generate_admin_pin()
         runtime_state.set_admin_pin(new_pin)
         cdata = load_clients_data()
         cdata["admin_pin"] = new_pin
         save_clients_data(cdata)
         notify_web_subscribers("pin_randomized", {"timestamp": time.time()})
-        logger.info("[Security] Admin PIN randomized via Web Dashboard.")
+        logger.info("[Security] Admin pairing code randomized via Web Dashboard.")
         return jsonify({"status": "ok", "pin": new_pin})
 
     @app.route("/api/web/clients/revoke", methods=["POST"])

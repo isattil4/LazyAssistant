@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,8 +39,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +55,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
@@ -106,16 +113,26 @@ fun QrShareDialog(
         ).toJson()
     }
 
-    val qrBitmap = remember(payload) {
-        try {
-            QrCodeUtil.generateQrCodeBitmap(
-                content = payload,
-                sizePx = 512,
-                foregroundColor = android.graphics.Color.BLACK,
-                backgroundColor = android.graphics.Color.WHITE
-            )
-        } catch (_: Exception) {
-            null
+    // Keep the previous QR bitmap visible while regenerating to avoid flickering.
+    val qrBitmap by produceState<Bitmap?>(initialValue = null, key1 = payload) {
+        if (payload.isBlank()) {
+            value = null
+            return@produceState
+        }
+        val generated = withContext(Dispatchers.Default) {
+            try {
+                QrCodeUtil.generateQrCodeBitmap(
+                    content = payload,
+                    sizePx = 512,
+                    foregroundColor = android.graphics.Color.BLACK,
+                    backgroundColor = android.graphics.Color.WHITE
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (generated != null) {
+            value = generated
         }
     }
 
@@ -217,14 +234,20 @@ fun QrShareDialog(
                     )
                 }
 
-                // Show optional PIN fallback only if the current profile lacks an authToken to sign the Admin QR
+                // Show optional Admin code fallback only if the current profile lacks an authToken to sign the Admin QR
                 if (isAdmin && profile.authToken.isBlank()) {
                     OutlinedTextField(
                         value = adminPin,
-                        onValueChange = { if (it.length <= 6) adminPin = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = { raw ->
+                            adminPin = raw.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(6)
+                        },
                         label = { Text(stringResource(R.string.qr_share_pin_label), fontSize = 11.sp) },
                         placeholder = { Text(stringResource(R.string.qr_share_pin_placeholder)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            keyboardType = KeyboardType.Ascii
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_qr_pin_input"),
@@ -289,9 +312,10 @@ fun QrShareDialog(
                         .padding(12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (qrBitmap != null) {
+                    val currentQrBitmap = qrBitmap
+                    if (currentQrBitmap != null) {
                         Image(
-                            bitmap = qrBitmap.asImageBitmap(),
+                            bitmap = currentQrBitmap.asImageBitmap(),
                             contentDescription = stringResource(
                                 R.string.qr_share_image_cd,
                                 profile.name,
@@ -325,7 +349,7 @@ fun QrShareDialog(
                 val copiedToast = stringResource(R.string.qr_share_copied_toast)
                 OutlinedButton(
                     onClick = {
-                        ClipboardUtil.copyText(context, clipboardLabel, payload)
+                        ClipboardUtil.copyText(context, clipboardLabel, payload, isSensitive = true)
                         AppToast.show(context, copiedToast)
                     },
                     modifier = Modifier

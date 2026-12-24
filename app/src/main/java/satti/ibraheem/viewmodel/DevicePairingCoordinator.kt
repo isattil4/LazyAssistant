@@ -38,7 +38,7 @@ internal class DevicePairingCoordinator(
 
     suspend fun handleCurrentDeviceRevoked(profile: PcProfile, customMessage: String? = null) {
         val msg = customMessage?.takeIf { it.isNotBlank() }
-            ?: "Access revoked: This device was revoked by the PC host. Re-pair with 4-digit PIN or QR code to reconnect."
+            ?: "Access revoked: This device was revoked by the PC host. Re-pair with the 6-character Admin code or QR code to reconnect."
         onStopStreams()
         prefsRepo.setDeviceRole("guest")
         prefsRepo.setDeviceToken("")
@@ -145,8 +145,8 @@ internal class DevicePairingCoordinator(
             return when {
                 lower.contains("expired") || (lower.contains("signature") && lower.contains("qr")) ->
                     "Pairing failed: QR code expired. Click Refresh QR on your PC dashboard and scan again."
-                lower.contains("invalid pin") || lower.contains("wrong pin") || lower.contains("incorrect pin") ->
-                    "Pairing failed: Invalid PIN. Click Show next to Admin PIN on your PC dashboard and retry."
+                lower.contains("invalid pin") || lower.contains("wrong pin") || lower.contains("incorrect pin") || lower.contains("invalid code") ->
+                    "Pairing failed: Invalid code. Click Show next to Admin Code on your PC dashboard and retry."
                 lower.contains("rate limit") || lower.contains("too many") || lower.contains("locked") ->
                     "Pairing failed: Too many attempts. Wait a minute, then retry or scan a fresh QR code."
                 lower.contains("certificate") || lower.contains("tls") || lower.contains("ssl") ->
@@ -155,7 +155,7 @@ internal class DevicePairingCoordinator(
                     lower.contains("refused") || lower.contains("unreachable") ->
                     "Pairing failed: Can't reach $host. Check both devices share Wi-Fi and allow the server port through the PC firewall."
                 lower.contains("invalid signature") || lower.contains("unauthorized") ->
-                    "Pairing failed: Code no longer valid. Refresh the QR code on your PC or enter the 4-digit Admin PIN."
+                    "Pairing failed: Code no longer valid. Refresh the QR code on your PC or enter the 6-character Admin code."
                 detail.isNotBlank() ->
                     "Pairing failed: $detail"
                 else ->
@@ -191,7 +191,7 @@ internal class DevicePairingCoordinator(
                     agentPort = baseDomain.agentPort,
                     vlcPort = if (payload.vlcPort > 0) payload.vlcPort else existingDomain.vlcPort,
                     useHttps = payload.useHttps,
-                    authToken = payload.token.ifBlank { existingDomain.authToken },
+                    authToken = existingDomain.authToken,
                     macAddress = payload.macAddress.ifBlank { existingDomain.macAddress },
                     isWolEnabled = payload.macAddress.isNotBlank() || existingDomain.isWolEnabled,
                     osType = baseDomain.osType,
@@ -235,14 +235,11 @@ internal class DevicePairingCoordinator(
             vlcPlaybackRepo.setActiveProfile(finalProfile, false)
             prefsRepo.setDemoModeExplicit(false)
             prefsRepo.setDeviceRole(payload.role)
-            if (payload.token.isNotBlank()) {
-                prefsRepo.setDeviceToken(payload.token)
-            }
 
             onShowNotification(statusToast, false)
 
-            val pairPin = payload.pin.ifBlank { if (payload.role == "guest") "guest" else "" }
-            if (payload.token.isBlank() || payload.pin.isNotBlank() || payload.sig.isNotBlank()) {
+            val pairPin = payload.pin.trim().uppercase().ifBlank { if (payload.role == "guest") "guest" else "" }
+            if (finalProfile.authToken.isBlank() || payload.pin.isNotBlank() || payload.sig.isNotBlank()) {
                 pairDevice(
                     pin = pairPin,
                     requestedRole = payload.role,
@@ -312,6 +309,11 @@ internal class DevicePairingCoordinator(
             return
         }
         val profile = uiState.value.selectedProfile ?: return
+        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
+            clientsJob?.cancel()
+            uiState.update { it.copy(connectedClients = emptyList()) }
+            return
+        }
         clientsJob?.cancel()
         clientsJob = scope.launch {
             val devId = prefsRepo.getDeviceId()
@@ -321,7 +323,12 @@ internal class DevicePairingCoordinator(
                     uiState.update { it.copy(connectedClients = clients) }
                 }
                 .onFailure { err ->
-                    onHandleRejectionError(err.message)
+                    val msg = err.message.orEmpty()
+                    if (msg.contains("403") || msg.contains("Forbidden", ignoreCase = true)) {
+                        uiState.update { it.copy(connectedClients = emptyList()) }
+                    } else {
+                        onHandleRejectionError(err.message)
+                    }
                 }
         }
     }

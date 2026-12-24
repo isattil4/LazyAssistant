@@ -161,9 +161,9 @@
     <string name="pairing_sse_idle">Polling / Idle Standby Mode</string>
     <string name="pairing_change_name">Change Remote Name</string>
     <string name="pairing_pair_header">PAIR DEVICE (ADMIN PRIVILEGES)</string>
-    <string name="pairing_pair_desc">Enter the 4-digit PIN displayed on the PC server terminal or logs to authorize administrative power controls.</string>
-    <string name="pairing_demo_pin_hint">Demo PINs: 4242 (Admin) · 0000 (Guest)</string>
-    <string name="pairing_pin_label">4-digit PIN</string>
+    <string name="pairing_pair_desc">Enter the 6-character Admin code displayed on the PC dashboard to authorize administrative power controls.</string>
+    <string name="pairing_demo_pin_hint">Demo Codes: A7K9M2 (Admin) · G2U4E8 (Guest)</string>
+    <string name="pairing_pin_label">6-char Admin code</string>
     <string name="pairing_pair_button">Pair</string>
     <string name="pairing_invite_qr">Invite via QR</string>
     <string name="pairing_scan_qr">Scan QR Code</string>
@@ -297,7 +297,7 @@
     <string name="power_confirm_title">Confirm %1$s</string>
     <string name="power_confirm_target">Target: %1$s</string>
     <string name="power_admin_req_title">Admin Authorization Required</string>
-    <string name="power_admin_req_body">This device is connected as Guest. Power operations (%1$s) are restricted to Admin devices. Enter the PC\'s 4-digit PIN in App Settings to pair as Admin.</string>
+    <string name="power_admin_req_body">This device is connected as Guest. Power operations (%1$s) are restricted to Admin devices. Enter the PC\'s 6-character Admin code in App Settings to pair as Admin.</string>
     <string name="power_confirm_shutdown">Are you sure you want to shut down this computer? Any unsaved files may be lost.</string>
     <string name="power_confirm_hibernate">Are you sure you want to hibernate this computer? Current sessions and windows will be saved to disk before powering down.</string>
     <string name="power_confirm_sleep">Put this computer into sleep standby mode?</string>
@@ -597,7 +597,7 @@
     <string name="guide_start_step3_title">Control Your PC from the Couch</string>
     <string name="guide_start_step3_desc">Once paired, head back to the Control tab to control volume, screen brightness, VLC movies, or PC sleep/shutdown.</string>
     <string name="guide_start_tip_title">Prefer Typing Instead of Camera?</string>
-    <string name="guide_start_tip_body">Open Devices &gt; Add Manually, enter your PC\'s Wi-Fi IP address, and type the 4-digit PIN shown at the top of the PC setup page in App Settings.</string>
+    <string name="guide_start_tip_body">Open Devices &gt; Add Manually, enter your PC\'s Wi-Fi IP address, and type the 6-character Admin code shown at the top of the PC setup page in App Settings.</string>
     <string name="guide_quick_scan_qr">Scan QR</string>
     <string name="guide_quick_open_devices">Devices</string>
     <string name="guide_quick_open_settings">Settings</string>
@@ -670,7 +670,7 @@
     <string name="guide_roles_admin_desc">Scan the Admin QR code on the PC page for full access, including Sleep, Restart, Shutdown, Finish Timers, and removing paired phones.</string>
     <string name="guide_roles_badge_guest">GUEST QR</string>
     <string name="guide_roles_guest_title">Friends &amp; Family — Safe Remote Only</string>
-    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC or view your Admin PIN.</string>
+    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC or view your Admin code.</string>
     <string name="guide_extras_title">Handy Everyday Extras</string>
     <string name="guide_extras_subtitle">Custom layout, hardware volume keys, multi-monitor &amp; backups</string>
     <string name="guide_extras_body">• Hardware Volume Keys: Enable \'Volume Keys Control Remote Volume\' in Settings to adjust PC or VLC volume using your phone\'s side buttons.\n• Customize Layout: Drag or reorder Quick Controls on the Control tab.\n• Multi-Monitor Brightness: Tap \'All Displays\' or pick a specific screen right above the brightness slider.\n• Moving Phones &amp; Demo Mode: Export/import PC backups under Devices &gt; Backup, or enable Interactive Demo Mode in Settings.</string>
@@ -686,7 +686,7 @@
     <string name="guide_priv_item1_desc">There are no accounts or cloud servers. Your phone talks directly to your PC over your local network.</string>
     <string name="guide_priv_badge2">ENCRYPTED</string>
     <string name="guide_priv_item2_title">Encrypted &amp; Device-Approved</string>
-    <string name="guide_priv_item2_desc">Only phones you explicitly pair via QR code or your 4-digit PIN can control your PC, and every request is encrypted.</string>
+    <string name="guide_priv_item2_desc">Only phones you explicitly pair via QR code or your 6-character Admin code can control your PC, and every request is encrypted.</string>
     <string name="guide_priv_badge3">PC-ONLY SETTINGS</string>
     <string name="guide_priv_item3_title">Setup Page Locked to Your PC</string>
     <string name="guide_priv_item3_desc">The settings and QR dashboard only opens on your computer screen itself—other devices on the Wi-Fi cannot view or change it.</string>
@@ -775,7 +775,7 @@
     <string name="qr_share_guest_desc">Volume, displays &amp; VLC playback only</string>
     <string name="qr_share_admin_title">Admin</string>
     <string name="qr_share_admin_desc">Full power &amp; management controls</string>
-    <string name="qr_share_pin_label">PC 4-digit PIN (Optional)</string>
+    <string name="qr_share_pin_label">PC 6-char Admin code (Optional)</string>
     <string name="qr_share_pin_placeholder">Leave blank to use auth token</string>
     <string name="qr_share_badge_admin">ADMIN ACCESS QR CODE</string>
     <string name="qr_share_badge_guest">GUEST ACCESS QR CODE</string>

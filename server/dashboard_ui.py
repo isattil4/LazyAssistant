@@ -16,6 +16,7 @@ STATIC_ASSET_MIME_TYPES = {
     "dashboard_modal_api.js": "application/javascript; charset=utf-8",
     "dashboard_qr.js": "application/javascript; charset=utf-8",
     "dashboard_render.js": "application/javascript; charset=utf-8",
+    "dashboard_render_panels.js": "application/javascript; charset=utf-8",
     "dashboard_vlc.js": "application/javascript; charset=utf-8",
     "qrcode.min.js": "application/javascript; charset=utf-8",
     "app_icon.ico": "image/x-icon",

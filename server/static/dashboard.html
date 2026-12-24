@@ -604,15 +604,15 @@
               </div>
               <div>
                 <div class="card-title">Security &amp; Access Controls</div>
-                <div class="card-subtitle">HMAC token rotation and 4-digit admin pairing PIN</div>
+                <div class="card-subtitle">HMAC token rotation and 6-character alphanumeric admin pairing code</div>
               </div>
             </div>
           </div>
 
           <div class="form-group">
             <label for="pinInput">
-              <span>4-Digit Admin Pairing PIN</span>
-              <span class="label-hint">Used for PIN pairing</span>
+              <span>6-Character Admin Pairing Code</span>
+              <span class="label-hint">Used for manual Admin pairing</span>
             </label>
             <div class="input-with-button">
               <input type="password" id="pinInput" class="mono" value="" readonly>
@@ -932,7 +932,7 @@
                 </div>
                 <p>Choose <strong>Admin (Full Access)</strong> or <strong>Guest (Media Only)</strong>, then open Lazy
                   Assistant on your phone and tap <strong>Scan QR</strong>. You can also connect manually using the Host
-                  IP, Port, and 4-digit Admin PIN.</p>
+                  IP, Port, and 6-character Admin code.</p>
                 <div class="guide-step-actions">
                   <button type="button" class="btn btn-secondary btn-sm" data-action="jumpFromHelpModal"
                     data-target="pairingCard">Open Pairing QR</button>
@@ -1071,6 +1071,7 @@
 
   <script src="/static/qrcode.min.js"></script>
   <script src="/static/dashboard_render.js"></script>
+  <script src="/static/dashboard_render_panels.js"></script>
   <script src="/static/dashboard_qr.js"></script>
   <script src="/static/dashboard_modal_api.js"></script>
   <script src="/static/dashboard_clients.js"></script>

@@ -40,8 +40,8 @@ internal fun RootDialogOverlays(
     val activeConnState = if (overlayState.showConnectionDialog) {
         val state by remember(viewModel) {
             viewModel.uiState
-                .distinctUntilChanged { old, new -> old.sameConnectionDialogSlice(new) }
                 .map { it.toConnectionDialogSlice() }
+                .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toConnectionDialogSlice())
         SideEffect { cachedConnState = state }
         state
@@ -82,8 +82,8 @@ internal fun RootDialogOverlays(
     ) {
         val state by remember(viewModel) {
             viewModel.uiState
-                .distinctUntilChanged { old, new -> old.sameSettingsDialogSlice(new) }
                 .map { it.toSettingsDialogSlice() }
+                .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toSettingsDialogSlice())
 
         SettingsDialog(
@@ -145,8 +145,8 @@ private fun ProfileRootOverlays(
     val profileState = if (needsProfileState) {
         val collected by remember(viewModel) {
             viewModel.uiState
-                .distinctUntilChanged { old, new -> old.sameProfilesSlice(new) }
                 .map { it.toProfilesScreenSlice() }
+                .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toProfilesScreenSlice())
         collected
     } else {
@@ -270,8 +270,8 @@ private fun PowerAndConflictRootOverlays(
     val powerState = if (needsPowerState) {
         val collected by remember(viewModel) {
             viewModel.uiState
-                .distinctUntilChanged { old, new -> old.samePowerOverlaySlice(new) }
                 .map { it.toPowerOverlaySlice() }
+                .distinctUntilChanged()
         }.collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.toPowerOverlaySlice())
         collected
     } else {
@@ -296,10 +296,10 @@ private fun PowerAndConflictRootOverlays(
         onDismissRequest = overlayState::dismissPowerAction
     ) { cardModifier ->
         displayedPowerAction?.let { action ->
-            val current = powerState ?: viewModel.uiState.value
+            val current = powerState ?: viewModel.uiState.value.toPowerOverlaySlice()
             PowerConfirmationDialog(
                 action = action,
-                pcName = current.effectiveProfile?.name
+                pcName = current.effectiveProfileName
                     ?: stringResource(R.string.dashboard_target_pc_fallback),
                 deviceRole = current.deviceRole,
                 onConfirm = { delayMinutes ->
@@ -333,7 +333,7 @@ private fun PowerAndConflictRootOverlays(
         onDismissRequest = overlayState::dismissPowerConflict
     ) { cardModifier ->
         displayedPowerConflict?.let { (newAction, delayMinutes) ->
-            val current = powerState ?: viewModel.uiState.value
+            val current = powerState ?: viewModel.uiState.value.toPowerOverlaySlice()
             val activeLines = buildList {
                 current.scheduledShutdownSecondsRemaining?.let { secs ->
                     add(
@@ -344,10 +344,10 @@ private fun PowerAndConflictRootOverlays(
                         )
                     )
                 }
-                if (current.vlcStatus.endAction.armed) {
-                    val endTitle = current.vlcStatus.endAction.action?.title
+                if (current.endAction.armed) {
+                    val endTitle = current.endAction.action?.title
                         ?: stringResource(R.string.vlc_end_action_fallback)
-                    val endModeLabel = current.vlcStatus.endAction.mode?.label
+                    val endModeLabel = current.endAction.mode?.label
                         ?: stringResource(R.string.vlc_end_mode_fallback)
                     add(stringResource(R.string.action_conflict_vlc_item, endTitle, endModeLabel))
                 }
@@ -386,7 +386,7 @@ private fun PowerAndConflictRootOverlays(
         onDismissRequest = overlayState::dismissVlcEndActionConflict
     ) { cardModifier ->
         displayedVlcConflict?.let { (endAction, endMode) ->
-            val current = powerState ?: viewModel.uiState.value
+            val current = powerState ?: viewModel.uiState.value.toPowerOverlaySlice()
             val activeLines = buildList {
                 current.scheduledShutdownSecondsRemaining?.let { secs ->
                     add(

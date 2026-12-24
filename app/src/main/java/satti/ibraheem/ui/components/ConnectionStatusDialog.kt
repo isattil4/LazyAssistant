@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -80,11 +81,11 @@ private fun rememberCheckingSpinAngle(isChecking: Boolean): State<Float> {
 @Composable
 private fun LastCheckedLabel(timestampMs: Long) {
     val secondsAgo by produceState(
-        initialValue = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L),
+        initialValue = ((SystemClock.elapsedRealtime() - timestampMs) / 1000L).coerceAtLeast(0L),
         key1 = timestampMs
     ) {
         while (isActive) {
-            value = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L)
+            value = ((SystemClock.elapsedRealtime() - timestampMs) / 1000L).coerceAtLeast(0L)
             delay(1000L)
         }
     }

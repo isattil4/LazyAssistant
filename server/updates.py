@@ -202,7 +202,7 @@ class UpdateChecker:
                 self._error = f"Offline or manifest unreachable: {net_err}"
             logger.debug("[Updates] Offline-safe check skipped (%s)", net_err)
             snap = self.get_status()
-        except Exception as err:
+        except (ValueError, KeyError, TypeError, RuntimeError) as err:
             with self._lock:
                 self._status = "error"
                 self._last_checked_at = time.time()
@@ -308,8 +308,8 @@ class UpdateChecker:
                     manifest_url, public_key, _, policy = self._resolve_config()
                     if manifest_url and public_key and policy != "manual":
                         self.check_for_updates(force=True)
-                except Exception:
-                    pass
+                except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                    logger.debug("[Updates] Background update check failed: %s", exc)
                 if runtime_state.shutdown_event.wait(timeout=interval_sec):
                     break
 
@@ -414,11 +414,12 @@ class UpdateChecker:
                 "installer_path": dest_path,
             }
         except Exception as exc:
+            logger.debug("[Updates] Installer update flow failed: %s", exc)
             if dest_path and os.path.exists(dest_path):
                 try:
                     os.unlink(dest_path)
-                except OSError:
-                    pass
+                except OSError as cleanup_exc:
+                    logger.debug("[Updates] Failed removing temp installer: %s", cleanup_exc)
             with self._lock:
                 self._install_status = "error"
                 self._install_error = str(exc)

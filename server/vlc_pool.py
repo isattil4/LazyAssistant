@@ -8,7 +8,7 @@ import sys
 import threading
 import urllib.parse
 
-from server.config import runtime_state
+from server.config import logger, runtime_state
 
 _VLC_POOL_LOCK = threading.Lock()
 _VLC_CONN_POOLS = {}
@@ -20,7 +20,8 @@ def _resolve_vlc_target(port=None, password=None):
     raw_port = port if port is not None else default_port
     try:
         vlc_port = max(1, min(65535, int(raw_port)))
-    except Exception:
+    except (TypeError, ValueError) as exc:
+        logger.debug("[VLC Pool] Invalid port %r; using default: %s", raw_port, exc)
         vlc_port = default_port or 8080
     vlc_pass = str(password) if password is not None else default_pass
     return vlc_port, str(vlc_pass or "")
@@ -46,8 +47,8 @@ def _set_tcp_nodelay(conn):
     if sock is not None:
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.debug("[VLC Pool] Failed setting TCP_NODELAY: %s", exc)
 
 
 def _borrow_vlc_conn(vlc_port):
@@ -81,8 +82,8 @@ def _close_quiet(conn):
     if conn is not None:
         try:
             conn.close()
-        except Exception:
-            pass
+        except (OSError, http.client.HTTPException) as exc:
+            logger.debug("[VLC Pool] Failed closing VLC socket cleanly: %s", exc)
 
 
 def _send_on_conn(active_conn, path, headers):
@@ -99,7 +100,8 @@ def _execute_pooled_vlc_request(vlc_port, path, headers, read_response_fn, error
         try:
             resp = _send_on_conn(conn, path, headers)
             return read_response_fn(resp)
-        except Exception as exc:
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            logger.debug("[VLC Pool] Direct VLC request failed: %s", exc)
             _close_quiet(conn)
             return error_result_fn(exc)
 
@@ -120,7 +122,8 @@ def _execute_pooled_vlc_request(vlc_port, path, headers, read_response_fn, error
             _close_quiet(pooled_conn)
             if attempt == 0:
                 continue
-        except Exception as exc:
+        except (ValueError, RuntimeError) as exc:
+            logger.debug("[VLC Pool] Pooled VLC request failed: %s", exc)
             last_err = exc
             _close_quiet(pooled_conn)
             break
@@ -138,7 +141,8 @@ def _fetch_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass="", conn=None)
             return {"error": f"VLC HTTP {status}: Check VLC web password in settings", "details": body}, status
         try:
             return json.loads(body), status
-        except Exception:
+        except (ValueError, TypeError) as exc:
+            logger.debug("[VLC Pool] Non-JSON VLC response on %s: %s", subpath, exc)
             return {"raw": body}, status
 
     return _execute_pooled_vlc_request(

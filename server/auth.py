@@ -151,7 +151,7 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
         return False
     server_port, _admin_pin, master_token = runtime_state.get_pairing_config()
 
-    # Never accept the low-entropy 4-digit admin_pin as an HMAC signing secret.
+    # Never accept the low-entropy Admin pairing code as an HMAC signing secret.
     candidate_secrets = {master_token} if master_token else set()
     cdata = get_clients_snapshot()
     for dev in cdata.get("devices", {}).values():
@@ -168,13 +168,15 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
         if h and h not in candidate_hosts:
             candidate_hosts.append(h)
 
-    server_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
+    server_fp = str(get_cert_sha256_fingerprint(getattr(cli_args, "cert", None)) or "").strip().lower()
     clean_req_fp = str(cert_fp or "").strip().lower()
-    raw_fps = (clean_req_fp, server_fp) if clean_req_fp else (server_fp, "")
-    candidate_fps = []
-    for cfp in raw_fps:
-        if cfp not in candidate_fps:
-            candidate_fps.append(cfp)
+    # Strictly enforce pinned v2 QR signatures whenever TLS cert fingerprint is active.
+    if server_fp:
+        if not clean_req_fp or not hmac.compare_digest(clean_req_fp, server_fp):
+            return False
+        candidate_fps = (server_fp,)
+    else:
+        candidate_fps = (clean_req_fp,) if clean_req_fp else ("",)
 
     sig_lower = sig.strip().lower()
 
@@ -363,7 +365,7 @@ def register_auth_hooks(app):
                 )
             if not _validate_hmac_timestamp(ts):
                 return jsonify({"error": "Forbidden: Request timestamp expired or outside replay window."}), 403
-            body_str = request.get_data(as_text=True) if request.content_length else ""
+            body_str = request.get_data(cache=True, as_text=True) or ""
             expected = compute_request_hmac(
                 effective_key, ts, nonce, request.method, canonical_request_path(request), body_str
             )

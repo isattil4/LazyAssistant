@@ -202,7 +202,8 @@ class NetworkDiscoveryService:
                         continue
                     except OSError as exc:
                         logger.debug("[Discovery] UDP recv failed: %s", exc)
-                        time.sleep(0.2)
+                        if runtime_state.shutdown_event.wait(timeout=0.2):
+                            break
                         continue
 
                     if not data or not addr:
@@ -296,7 +297,8 @@ def auto_open_browser(port):
         return
 
     def opener():
-        time.sleep(1.2)
+        if runtime_state.shutdown_event.wait(timeout=1.2):
+            return
         try:
             import webbrowser
 

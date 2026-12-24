@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components
 
+import android.os.SystemClock
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -45,7 +46,7 @@ import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.util.QrConnectionPayload
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -54,7 +55,7 @@ private const val FRAME_ANALYSIS_INTERVAL_MS = 150L
 @Composable
 internal fun QrCameraScannerBox(
     lifecycleOwner: LifecycleOwner,
-    cameraExecutor: ExecutorService,
+    cameraExecutor: Executor,
     onQrScanned: (QrConnectionPayload) -> Unit,
     onScanError: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -97,7 +98,7 @@ internal fun QrCameraScannerBox(
                 )
                 val reader = MultiFormatReader().apply { setHints(hints) }
 
-                var lastAnalyzedAtMs = 0L
+                var lastAnalyzedAtMs = -FRAME_ANALYSIS_INTERVAL_MS
                 var reusableYBytes = ByteArray(0)
                 var reusableRotBytes = ByteArray(0)
 
@@ -176,7 +177,7 @@ internal fun QrCameraScannerBox(
                     imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                         try {
                             if (hasDispatchedScan.get()) return@setAnalyzer
-                            val now = System.currentTimeMillis()
+                            val now = SystemClock.elapsedRealtime()
                             if (now - lastAnalyzedAtMs < FRAME_ANALYSIS_INTERVAL_MS) {
                                 return@setAnalyzer
                             }
