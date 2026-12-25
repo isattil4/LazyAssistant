@@ -1,6 +1,6 @@
 # Lazy Assistant (Lazy Ass)
 
-[![License: Non-Commercial](https://img.shields.io/badge/License-Non--Commercial-orange.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
 
 **Lazy Assistant** is a native **Android** remote control and telemetry app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS** — operating completely over your local network (LAN) with no cloud backend.
 
@@ -129,4 +129,6 @@ On Windows, run `gradlew.bat` instead of `./gradlew` (or invoke `gradle` directl
 
 ## License
 
-This project is released under the [Lazy Assistant Non-Commercial License](LICENSE). It is free to use, modify, and share for non-commercial purposes, but selling it or distributing it commercially is not permitted without prior written permission.
+This project is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0`). See the official terms at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
+
+It is free to use, modify, and share for noncommercial purposes only. For commercial licensing or permission to sell or redistribute commercially, contact `isattil4@gmail.com`.
