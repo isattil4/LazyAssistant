@@ -245,6 +245,11 @@ async function postJsonAction(url, bodyObj, fallbackError, reloadOnCsrf = false)
   }
 }
 
+async function revealSecretValue(field) {
+  const result = await postJsonAction('/api/web/secrets/reveal', { field }, 'Failed to reveal secret.');
+  return result && typeof result.value === 'string' ? result.value : null;
+}
+
 async function fetchState(forceQr = false) {
   if (document.hidden && !forceQr) return;
   try {
@@ -256,7 +261,6 @@ async function fetchState(forceQr = false) {
 
     const prevIp = currentState ? currentState.active_ip : null;
     const prevPrefix = currentState ? currentState.subnet_prefix : null;
-    const prevToken = currentState ? currentState.auth_token : null;
     const prevAdminQr = currentState ? currentState.admin_qr : null;
     const prevVlcPort = (currentState && currentState.vlc) ? currentState.vlc.port : null;
     const currentVlcPort = data.vlc ? data.vlc.port : null;
@@ -279,15 +283,22 @@ async function fetchState(forceQr = false) {
     const pinInputEl = document.getElementById('pinInput');
     if (pinInputEl) pinInputEl.value = data.admin_pin || '';
     const tokenInputEl = document.getElementById('tokenInput');
-    if (tokenInputEl) tokenInputEl.value = data.auth_token || '';
+    if (tokenInputEl && !secretRevealed.token) {
+      tokenInputEl.value = '';
+      tokenInputEl.placeholder = data.has_auth_token ? '•••••••••••••••• (click Reveal)' : 'Not generated';
+    }
     renderManualPairingDetails(data);
     if (typeof renderPairingReadiness === 'function') {
       renderPairingReadiness(data);
     }
 
     const vlcPwdEl = document.getElementById('vlcPasswordInput');
-    if (!secretRevealed.vlc && vlcPwdEl && document.activeElement !== vlcPwdEl && data.vlc && data.vlc.password !== undefined) {
-      vlcPwdEl.value = data.vlc.password;
+    if (!secretRevealed.vlc && vlcPwdEl && document.activeElement !== vlcPwdEl && data.vlc) {
+      if (!vlcPwdEl.value) {
+        vlcPwdEl.placeholder = data.vlc.has_password
+          ? 'Saved (click Reveal or enter new)'
+          : 'Password from VLC / Auto-config';
+      }
     }
 
     const ipBanner = document.getElementById('ipAlertBanner');
@@ -322,7 +333,7 @@ async function fetchState(forceQr = false) {
     }
     renderAdapterOptions(data.adapters, data.active_ip);
 
-    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevToken !== data.auth_token || prevAdminQr !== data.admin_qr || prevVlcPort !== currentVlcPort) {
+    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevAdminQr !== data.admin_qr || prevVlcPort !== currentVlcPort) {
       renderQrCode();
     }
     updateQrCountdown(data.qr_expires_in_sec);
@@ -343,14 +354,26 @@ function scheduleStateSync() {
   }, 80);
 }
 
+function closeWebEventSource() {
+  if (webEventSource) {
+    try { webEventSource.close(); } catch (_) {}
+    webEventSource = null;
+  }
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
 function startWebEventStream() {
   if (typeof EventSource === 'undefined') {
     setSseStatus('reconnecting');
     return;
   }
-  if (webEventSource) {
-    try { webEventSource.close(); } catch (_) {}
-  }
+  closeWebEventSource();
   setSseStatus('connecting');
   webEventSource = new EventSource('/api/web/events');
   webEventSource.onopen = () => {
@@ -370,7 +393,7 @@ function startWebEventStream() {
 }
 
 function startPolling() {
-  if (pollTimer) clearInterval(pollTimer);
+  stopPolling();
   pollTimer = setInterval(() => {
     if (!document.hidden) fetchState();
   }, pollIntervalMs);

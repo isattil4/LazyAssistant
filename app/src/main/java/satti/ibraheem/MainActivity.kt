@@ -166,7 +166,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initialUiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        val initialIsDark = when (viewModel.uiState.value.themeMode) {
+        val initialThemeMode = satti.ibraheem.data.LazyAssPreferencesRepository.readThemeModeMirror(this)
+        val initialIsDark = when (initialThemeMode) {
             AppThemeMode.SYSTEM -> initialUiMode == Configuration.UI_MODE_NIGHT_YES
             AppThemeMode.LIGHT -> false
             AppThemeMode.DARK -> true

@@ -87,16 +87,25 @@ async function rotateToken() {
   if (!ok) return;
   const result = await postJsonAction('/api/web/token/rotate', null, 'Failed to rotate auth token.');
   if (result) {
+    secretRevealed.token = false;
+    const tokenInp = document.getElementById('tokenInput');
+    if (tokenInp) {
+      tokenInp.value = '';
+      tokenInp.type = 'password';
+      tokenInp.placeholder = '•••••••••••••••• (click Reveal)';
+    }
+    const revBtn = document.getElementById('btnRevealToken');
+    if (revBtn) revBtn.textContent = 'Reveal';
     fetchState(true);
     showToast('Master Auth Token rotated.');
   }
 }
 
 async function randomizePin() {
-  const result = await postJsonAction('/api/web/pin/randomize', null, 'Failed to randomize pairing PIN.');
+  const result = await postJsonAction('/api/web/pin/randomize', null, 'Failed to randomize Admin pairing code.');
   if (result) {
     fetchState();
-    showToast('Admin pairing PIN randomized.');
+    showToast('Admin pairing code randomized.');
   }
 }
 
@@ -122,7 +131,7 @@ async function revokeClient(devId, devName) {
   const label = devName || devId;
   const ok = await showConfirmModal({
     title: 'Revoke Device Access',
-    message: `Revoke access for "${label}"? It will need to re-pair using PIN or QR code.`,
+    message: `Revoke access for "${label}"? It will need to re-pair using the Admin code or QR code.`,
     confirmText: 'Revoke Access',
     danger: true
   });

@@ -33,9 +33,16 @@ def register_web_vlc_routes(app, resolve_dep):
     @app.route("/api/web/vlc/config", methods=["POST"])
     def api_web_vlc_config():
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
         cur_port, cur_pass = runtime_state.get_vlc_config()
         v_port = max(1, min(65535, int(data.get("port", cur_port))))
-        v_pwd = str(data.get("password", cur_pass)).strip()
+        if data.get("clear_password") is True:
+            v_pwd = ""
+        elif "password" in data and str(data.get("password") or "").strip():
+            v_pwd = str(data.get("password")).strip()
+        else:
+            v_pwd = cur_pass
         runtime_state.set_vlc_config(v_port, v_pwd)
         st = load_settings()
         st["vlc_port"] = v_port
@@ -43,7 +50,7 @@ def register_web_vlc_routes(app, resolve_dep):
         st["vlc_skipped"] = False
         save_settings(st)
         notify_web_subscribers("vlc_changed", {"port": v_port})
-        return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
+        return jsonify({"status": "ok", "vlc_port": v_port, "has_password": bool(v_pwd)})
 
     @app.route("/api/web/vlc/autoconfig", methods=["POST"])
     def api_web_vlc_autoconfig():

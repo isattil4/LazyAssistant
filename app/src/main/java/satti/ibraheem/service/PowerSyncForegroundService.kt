@@ -255,7 +255,8 @@ class PowerSyncForegroundService : Service() {
             }
             cm.registerNetworkCallback(request, callback)
             networkCallback = callback
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.d(TAG, "Failed registering Wi-Fi network callback: ${e.message}")
         }
     }
 
@@ -265,7 +266,8 @@ class PowerSyncForegroundService : Service() {
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             cm?.unregisterNetworkCallback(cb)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.d(TAG, "Failed unregistering Wi-Fi network callback: ${e.message}")
         }
     }
 

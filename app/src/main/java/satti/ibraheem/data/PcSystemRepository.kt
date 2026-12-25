@@ -135,6 +135,15 @@ class PcSystemRepository(
         return client.revokeClient(profile, targetDeviceId, deviceId, deviceName)
     }
 
+    suspend fun fetchInviteQr(
+        profile: PcProfile,
+        role: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<String> {
+        return client.fetchInviteQr(profile, role, deviceId, deviceName)
+    }
+
     fun streamSystemEvents(
         profile: PcProfile,
         deviceId: String = "",

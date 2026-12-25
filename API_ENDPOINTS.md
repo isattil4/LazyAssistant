@@ -23,7 +23,7 @@ This document catalogs every HTTP, HTTPS, Server-Sent Events (SSE), and UDP endp
 
 Public/unauthenticated exemptions (`authenticate_request` in `server/auth.py`):
 - `GET /health` (still enforces `check_remote_tls_requirement` -> `426` on remote cleartext when TLS is active)
-- `POST /pair` (uses 4-digit Admin PIN or HMAC-signed QR payload; enforces TLS requirement and `PairRateLimiter`)
+- `POST /pair` (uses 6-character alphanumeric Admin code or HMAC-signed `v=2` QR payload; enforces TLS requirement and `PairRateLimiter`)
 
 All other mobile endpoints fail closed (`401`) without a valid token and require:
 
@@ -72,14 +72,14 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
 | `GET` | `/status` | Token | Host metadata, HTTPS/auth status, current client role, discovery key, and client counts. |
 | `POST` | `/updates/check` | **Admin** | Triggers an immediate signed `latest.json` update check and returns update availability metadata. |
 | `GET` | `/events` | Token | Real-time system Server-Sent Events stream (`initial_state`, volume/brightness/power/client/end-action events). |
-| `POST` | `/pair` | PIN or QR Sig | Pairs an Android device as `admin` or `guest` (rate-limited after 5 failed attempts/5 min) and issues a 32-hex device token + 64-hex `discovery_key`. |
-| `GET` | `/clients` | Token | Lists paired/active devices. Returns `admin_pin` only if caller is `admin`. |
+| `POST` | `/pair` | Code or QR Sig | Pairs an Android device as `admin` or `guest` (rate-limited after 5 failed attempts/5 min) and issues a 32-hex device token + 64-hex `discovery_key`. |
+| `GET` | `/clients` | **Admin** | Lists paired/active devices and includes `admin_pin`. Returns `403` for Guests. |
 | `POST` | `/clients/revoke` | **Admin** | Revokes a paired device by `device_id` (JSON body or query param). |
 | `POST`, `DELETE` | `/clients/<target_dev_id>/revoke` | **Admin** | Revokes a paired device by path parameter. |
 
 #### Endpoint Details
 - **`GET /health`**
-  - **Response (`200`)**: `{"status": "ok", "app": "Lazy Assistant", "server_id": "...", "server_version": "1.0.4", "api_version": 1, "state_version": 12}`
+  - **Response (`200`)**: `{"status": "ok", "app": "Lazy Assistant", "server_id": "...", "server_version": "X.Y.Z", "api_version": 1, "state_version": 12}`
 - **`GET /status`**
   - **Response (`200`)**:
     ```json
@@ -87,7 +87,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "status": "online",
       "app": "Lazy Assistant",
       "server_id": "srv-uuid-...",
-      "server_version": "1.0.4",
+      "server_version": "X.Y.Z",
       "api_version": 1,
       "hostname": "MY-PC",
       "os": "windows",
@@ -103,7 +103,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
       "scheduled_power": null,
       "discovery_key": "<64-char-hex-aes256-key>",
       "update_available": {
-        "version": "1.0.5",
+        "version": "X.Y.Z",
         "channel": "stable"
       }
     }
@@ -113,7 +113,7 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
   - **Request JSON**:
     ```json
     {
-      "pin": "4242",
+      "pin": "A7K9M2",
       "device_id": "android-uuid",
       "device_name": "Pixel 8",
       "role": "admin",
@@ -126,7 +126,9 @@ expected_hex = HMAC_SHA256(key=effective_token.encode("utf-8"), msg=payload.enco
     ```
   - **Authorization logic**:
     - Rate-limited per IP via `PairRateLimiter`: 5 failed attempts within 5 minutes trigger a 5-minute `429 Too Many Requests` cooldown with `Retry-After`.
-    - QR signatures are signed strictly with high-entropy server/admin tokens (never the 4-digit PIN), bind `cert_fp` in `v=2` payloads (`v=2&host=...&port=...&role=...&ts=...&cert_fp=...`), and expire after `600s` (`QR_MAX_AGE_SECONDS`).
+    - QR signatures are signed strictly with high-entropy server/admin tokens (never the Admin code), strictly enforce `cert_fp`-bound `v=2` payloads whenever TLS is active (`v=2&host=...&port=...&role=...&ts=...&cert_fp=...`, rejecting unpinned `v=1` payloads), and expire after `600s` (`QR_MAX_AGE_SECONDS`).
+    - Admin pairing codes must be **6 uppercase alphanumeric characters** (unambiguous alphabet); legacy 4-digit PINs are rejected on startup, `/pair`, and backup import.
+    - Non-Admin callers cannot overwrite an existing Admin `device_id`, and revoked devices cannot re-enter without valid Admin authorization.
     - Valid `admin` QR signature (`verify_qr_signature("admin", ...)`) or exact match with `admin_pin` grants `"admin"`.
     - Requesting `role: "admin"` with only a `guest` QR signature or invalid credentials fails with `403`.
     - Valid `guest` QR signature grants `"guest"`.
@@ -198,7 +200,12 @@ All `/vlc/*` endpoints strictly dial the server-configured `127.0.0.1` VLC port 
 | `POST` | `/vlc/launch` | Token | Configures `vlcrc` via `autoconfig_vlc_lua_http` if needed, launches VLC with `--extraintf=http --http-port=... --one-instance` (never passing `--http-password=` in CLI args), and brings VLC's window to the foreground maximized. Returns `404` if VLC is not installed. |
 | `GET` | `/vlc/media/browse` | Token | Lists allowlisted PC media folders (when `folder` omitted) or directory contents + filtered media files inside an allowlisted folder (`?folder=<path>`). Always returns up to `4` valid `recent` items. |
 | `POST`, `DELETE` | `/vlc/media/recent/remove` | Token | Removes a single recent item (`{"target": "...", "media_type": "file"\|"stream"}`) or clears all (`{"clear_all": true}`). |
+| `POST` | `/vlc/media/queue-folder` | Token | Enqueues (or replaces queue with) all supported media files inside an allowlisted folder. |
 | `POST` | `/vlc/open` | Token | Opens or enqueues (`enqueue: true`) an allowlisted local `path` or safe `url` (`http`, `https`, `rtsp`, `rtsps`, `rtp`, `udp`, `mms`, `mmsh`), auto-launching VLC if closed and recording to recent history (`max 4`). |
+| `POST` | `/vlc/subtitle/load` | Token | Loads an external subtitle file from an allowlisted folder into the active VLC playback session. |
+| `POST` | `/vlc/resume` | Token | Resumes a tracked media item or jumps to the next episode from persisted watch history (`vlc_watch_history.json`, capped at 300 KB). |
+| `POST` | `/vlc/resume/dismiss` | Token | Dismisses the current resume prompt without deleting saved history. |
+| `POST` | `/vlc/resume/clear` | Token | Clears resume/watch history for a specific item or all entries. |
 | `GET` | `/vlc/playlist` | Token | Proxies VLC `playlist.json`. |
 | `GET` | `/vlc/art` | Token | Proxies VLC current item artwork (`/art`) as binary image bytes (`404` if none). |
 | `GET` | `/vlc/end-action` | Token | Returns current armed VLC finish-timer state snapshot. |
@@ -222,27 +229,39 @@ All `/vlc/*` endpoints strictly dial the server-configured `127.0.0.1` VLC port 
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/` | Serves the single-page management dashboard HTML (`server/static/dashboard.html`, `Cache-Control: no-store`) with injected `__CSRF_TOKEN__`, `__INITIAL_PIN__`, and `__INITIAL_TOKEN__`. |
-| `GET` | `/static/<asset_name>` | Serves allowlisted dashboard assets (`dashboard.css`, `dashboard.js`, `qrcode.min.js`, `app_icon.ico`) strictly on localhost (`404` for unallowlisted or traversal paths). |
+| `GET` | `/` | Serves the single-page management dashboard HTML (`server/static/dashboard.html`, `Cache-Control: no-store`) with injected `__CSRF_TOKEN__` only (no credentials embedded in HTML; secrets load via authenticated `/api/web/state`). |
+| `GET` | `/static/<asset_name>` | Serves allowlisted dashboard assets (`dashboard.css`, `dashboard.js`, `dashboard_clients.js`, `dashboard_diagnostics.js`, `dashboard_help.js`, `dashboard_modal_api.js`, `dashboard_qr.js`, `dashboard_render.js`, `dashboard_render_panels.js`, `dashboard_vlc.js`, `qrcode.min.js`, `app_icon.ico`, `plus_jakarta_sans.ttf`, `jetbrains_mono.ttf`) strictly on localhost (`404` for unallowlisted or traversal paths). |
 | `GET` | `/favicon.ico` | Serves `app_icon.ico` (`image/x-icon`, 24h cache; SVG fallback if missing). |
 | `GET` | `/api/web/events` | Localhost SSE stream pushing `connected`, `client_activity`, `client_revoked`, `network_change`, `adapter_changed`, `pin_randomized`, `vlc_changed`, `vlc_end_action`, `vlc_folders_changed`, `autostart_changed`, `ip_alert_dismissed`, `update_status`, `server_shutdown`. |
-| `GET` | `/api/web/state` | Full dashboard state JSON: `server_id`, `server_version`, `api_version`, `csrf_token`, `subnet_prefix`, adapters (with CIDR `subnet_prefix`), active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=2` QR payloads (omitting reusable `token`, including `cert_fp`, `server_id`, `subnet_prefix`) + signatures, paired clients, autostart status, `scheduled_power`, end-action state, allowlisted media folders, and `updates` status snapshot. Optional `?refresh_qr=1` rotates QR timestamp. |
+| `GET` | `/api/web/state` | Full dashboard state JSON: `server_id`, `server_version`, `api_version`, `csrf_token`, `subnet_prefix`, adapters (with CIDR `subnet_prefix`), active IP/shift flags, VLC installation/running/instance diagnostics, Admin/Guest `v=2` QR payloads (omitting reusable `token`, including `cert_fp`, `server_id`, `subnet_prefix`) + signatures, paired clients, autostart status, `scheduled_power`, end-action state, allowlisted media folders, guest policy, and `updates` status snapshot. Optional `?refresh_qr=1` rotates QR timestamp. |
 | `POST` | `/api/web/adapter` | Sets active physical adapter (`{"ip": "..."}`), persists `selected_adapter_ip` in `settings.json`. Returns `400` if adapter not found. |
 | `POST` | `/api/web/token/rotate` | Generates fresh 48-char hex `master_token`, saves to `settings.json`, broadcasts `token_rotated` SSE. |
-| `POST` | `/api/web/pin/randomize` | Generates new random 4-digit `admin_pin` (`1000..9999`), saves to `clients.json`. |
+| `POST` | `/api/web/pin/randomize` | Generates new random 6-character uppercase alphanumeric `admin_pin`, saves to `clients.json`. |
 | `POST` | `/api/web/clients/revoke` | Revokes a paired mobile device (`{"device_id": "..."}`). |
+| `POST` | `/api/web/clients/revoke-guests` | Revokes all currently paired Guest devices at once. |
+| `POST` | `/api/web/clients/role` | Changes a paired device's role between `admin` and `guest`. |
+| `POST` | `/api/web/clients/rename` | Updates a paired device's display name. |
+| `POST` | `/api/web/security/guest-policy` | Updates Guest access policy settings stored in `settings.json`. |
+| `GET`, `POST` | `/api/web/network/check` | Runs network/firewall diagnostics and returns adapter/listener health. |
+| `GET` | `/api/web/config/export` | Exports server configuration JSON (`lazyass_server_config_v1`); secrets included only with `?include_secrets=1`. |
+| `POST` | `/api/web/config/import` | Restores exported server configuration JSON (rejects non-6-character alphanumeric `admin_pin`). |
+| `GET` | `/api/web/logs` | Returns redacted recent lines from `lazy_assistant_server.log` for the in-dashboard log viewer. |
+| `POST` | `/api/web/logs/open-folder` | Opens the server log directory in the host OS file manager. |
 | `POST` | `/api/web/vlc/skip` | Marks `vlc_skipped = true` in `settings.json` to dismiss missing-VLC banner. |
 | `POST` | `/api/web/vlc/config` | Saves custom `vlc_port` and `vlc_password` (`{"port": 8080, "password": "..."}`). |
 | `POST` | `/api/web/vlc/autoconfig` | Writes `extraintf=http`, `http-password` (random 12-hex), `http-port`, `one-instance=1`, and `one-instance-when-started-from-file=1` into VLC's `vlcrc` (`[core]` when sectioned); persists credentials to `settings.json`. |
 | `POST` | `/api/web/vlc/folders/add` | Validates an existing directory (`{"path": "..."}`), canonicalizes via `os.path.realpath`, deduplicates, and adds to `vlc_media_folders`. |
 | `POST` | `/api/web/vlc/folders/pick` | Opens native OS folder picker dialog (Windows PowerShell `FolderBrowserDialog` + `--pick-folder` Tk fallback; macOS `osascript`; Linux `zenity`/`kdialog`/`tkinter`) guarded by `_FOLDER_PICK_LOCK`. Auto-adds selected folder (`501` if headless/unavailable, `400` if dialog already open). |
 | `POST` | `/api/web/vlc/folders/remove` | Removes a folder from `vlc_media_folders` (`{"path": "..."}`). |
+| `POST` | `/api/web/vlc/focus-http` | Raises and focuses the VLC window owning the configured HTTP control port. |
+| `POST` | `/api/web/vlc/close-extra` | Closes duplicate VLC windows while keeping the active HTTP-controlled window open. |
 | `POST` | `/api/web/vlc/end-action/cancel` | Cancels active VLC finish timer/countdown from the PC dashboard (`source_device_id="web_dashboard"`). |
 | `POST` | `/api/web/power/cancel` | Cancels active scheduled PC Shutdown/Restart timer from the PC dashboard (`source_device_id="web_dashboard"`). |
 | `POST` | `/api/web/dismiss-ip-alert` | Clears `runtime_state.ip_changed` alert flag. |
 | `POST` | `/api/web/autostart` | Enables or disables OS login autostart (`{"enabled": bool}`). |
 | `POST` | `/api/web/updates/check` | Triggers an immediate signed `latest.json` update manifest check (`verify_signed_manifest`) and returns updated `updates` status. |
 | `POST` | `/api/web/updates/config` | Updates and persists update `channel` (`stable`\|`beta`), `policy` (`notify`\|`manual`), optional custom `manifest_url`, and Ed25519 `public_key` in `settings.json`. |
+| `POST` | `/api/web/updates/install` | Launches verified downloaded server update artifact installation (`https:` URL + SHA-256 + Ed25519 validated). |
 | `POST` | `/api/web/shutdown` | Marks shutdown state, notifies SSE subscribers, and exits process cleanly after response flush. |
 
 ---
@@ -252,8 +271,8 @@ All `/vlc/*` endpoints strictly dial the server-configured `127.0.0.1` VLC port 
 | Status Code | Meaning | Typical JSON Shape |
 |---|---|---|
 | `400 Bad Request` | Validation failure (`ValueError`), malformed inputs, disallowed VLC command/hotkey, invalid VLC end-action params, dialog already open | `{"error": "..."}` |
-| `401 Unauthorized` | Missing/invalid Bearer token, invalid pairing PIN, or revoked device | `{"error": "...", "revoked": true}` *(when revoked)* |
-| `403 Forbidden` | Guest calling `@require_admin` route, missing/expired/replayed HMAC nonce/timestamp (`>120s`), HMAC mismatch, non-localhost IP/`Host`/Origin or invalid CSRF on `/` or `/api/web/*`, or path traversal outside allowlisted media folders | `{"error": "Forbidden: ..."}` |
+| `401 Unauthorized` | Missing/invalid Bearer token, invalid 6-character Admin code, or revoked device | `{"error": "...", "revoked": true}` *(when revoked)* |
+| `403 Forbidden` | Guest calling `@require_admin` route (including `GET /clients`), missing/expired/replayed HMAC nonce/timestamp (`>120s`), HMAC mismatch, non-localhost IP/`Host`/Origin or invalid CSRF on `/` or `/api/web/*`, or path traversal outside allowlisted media folders | `{"error": "Forbidden: ..."}` |
 | `404 Not Found` | Unknown device ID on revoke, VLC binary not installed on `/vlc/launch`, or missing file on `/vlc/open` | `{"error": "..."}` |
 | `426 Upgrade Required` | Remote cleartext HTTP request received while companion TLS serving is active | `{"error": "TLS required for remote API access. Reconnect using HTTPS."}` |
 | `429 Too Many Requests` | Too many failed `/pair` attempts from an IP (5 failures in 5 minutes triggers 300s lockout) | `{"error": "...", "retry_after": 300}` *(+ `Retry-After` header)* |

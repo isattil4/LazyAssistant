@@ -191,6 +191,18 @@ from server.vlc_broker import (  # noqa: E402, F401
 )
 
 
+def _safe_close_conn(conn):
+    if conn is None:
+        return None
+    try:
+        conn.close()
+    except OSError as exc:
+        from server.config import logger
+
+        logger.debug("[VLC History Monitor] Connection close error: %s", exc)
+    return None
+
+
 def poll_vlc_watch_history_once(
     vlc_port,
     vlc_pass="",
@@ -200,12 +212,7 @@ def poll_vlc_watch_history_once(
 ):
     """Poll VLC HTTP once outside SSE to persist direct-PC watch history with minimal overhead."""
     if not check_vlc_http_running(vlc_port):
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            conn = None
+        conn = _safe_close_conn(conn)
         if was_online:
             reset_active_playback_session_on_stop_or_offline(vlc_port)
         return None, False, None
@@ -265,22 +272,13 @@ class VlcWatchHistoryMonitor:
                 try:
                     vlc_port, vlc_pass = runtime_state.get_vlc_config()
                     if last_port is not None and last_port != vlc_port and conn is not None:
-                        try:
-                            conn.close()
-                        except Exception:
-                            pass
-                        conn = None
+                        conn = _safe_close_conn(conn)
                         was_online = False
                         last_resolved_key = None
                     last_port = vlc_port
 
                     if vlc_event_broker.has_active_poller(vlc_port):
-                        if conn is not None:
-                            try:
-                                conn.close()
-                            except Exception:
-                                pass
-                            conn = None
+                        conn = _safe_close_conn(conn)
                         was_online = False
                         last_resolved_key = None
                         wait_s = 3.0
@@ -303,13 +301,9 @@ class VlcWatchHistoryMonitor:
         finally:
             try:
                 flush_pending_watch_history()
-            except Exception:
-                pass
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+            except Exception as exc:
+                logger.debug("[VLC History Monitor] Shutdown flush error: %s", exc)
+            conn = _safe_close_conn(conn)
 
 
 vlc_watch_history_monitor = VlcWatchHistoryMonitor()

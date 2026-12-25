@@ -42,15 +42,18 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.ReaderException
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.QrConnectionPayload
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 private const val FRAME_ANALYSIS_INTERVAL_MS = 150L
+private const val SCANNER_TAG = "QrCameraScanner"
 
 @Composable
 internal fun QrCameraScannerBox(
@@ -103,23 +106,21 @@ internal fun QrCameraScannerBox(
                 var reusableRotBytes = ByteArray(0)
 
                 fun tryDecode(lumSource: LuminanceSource): String? {
-                    try {
-                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource))).text
-                    } catch (_: Exception) {
-                    } finally {
-                        reader.reset()
-                    }
-                    try {
-                        return reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(lumSource))).text
-                    } catch (_: Exception) {
-                    } finally {
-                        reader.reset()
-                    }
-                    try {
-                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource.invert()))).text
-                    } catch (_: Exception) {
-                    } finally {
-                        reader.reset()
+                    val attempts: List<() -> BinaryBitmap> = listOf(
+                        { BinaryBitmap(HybridBinarizer(lumSource)) },
+                        { BinaryBitmap(GlobalHistogramBinarizer(lumSource)) },
+                        { BinaryBitmap(HybridBinarizer(lumSource.invert())) }
+                    )
+                    for (bitmapProvider in attempts) {
+                        try {
+                            return reader.decodeWithState(bitmapProvider()).text
+                        } catch (_: ReaderException) {
+                            // Expected when frame does not contain a readable QR code
+                        } catch (e: Exception) {
+                            AppLogger.d(SCANNER_TAG, "QR decode attempt error: ${e.message}")
+                        } finally {
+                            reader.reset()
+                        }
                     }
                     return null
                 }
@@ -262,8 +263,8 @@ internal fun QrCameraScannerBox(
                                     }
                                 }
                             }
-                        } catch (_: Exception) {
-                            // Frame analysis skipped
+                        } catch (e: Exception) {
+                            AppLogger.d(SCANNER_TAG, "Camera frame analysis skipped: ${e.message}")
                         } finally {
                             imageProxy.close()
                         }

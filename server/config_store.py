@@ -68,15 +68,15 @@ class ConfigStore:
             if private_perms and os.name == "posix":
                 try:
                     os.chmod(tmp_path, 0o600)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    self._logger.debug("Could not chmod %s: %s", tmp_path, exc)
             os.replace(tmp_path, path)
         except Exception:
             try:
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
-            except Exception:
-                pass
+            except OSError as cleanup_exc:
+                self._logger.debug("Could not remove temp file %s: %s", tmp_path, cleanup_exc)
             raise
 
     def _load_clients_cached_unlocked(self):
@@ -134,7 +134,8 @@ class ConfigStore:
                 self._clients_revision += 1
                 try:
                     self._clients_mtime = os.path.getmtime(self.clients_file)
-                except Exception:
+                except OSError as exc:
+                    self._logger.debug("Could not stat %s after save: %s", self.clients_file, exc)
                     self._clients_mtime = time.time()
             except Exception as e:
                 self._logger.warning("Could not save clients.json: %s", e)
@@ -186,7 +187,8 @@ class ConfigStore:
                 self._settings_cache = copy.deepcopy(data)
                 try:
                     self._settings_mtime = os.path.getmtime(self.settings_file)
-                except Exception:
+                except OSError as exc:
+                    self._logger.debug("Could not stat %s after save: %s", self.settings_file, exc)
                     self._settings_mtime = time.time()
             except Exception as e:
                 self._logger.warning("Could not save settings.json: %s", e)

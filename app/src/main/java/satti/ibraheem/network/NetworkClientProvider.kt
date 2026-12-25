@@ -96,8 +96,14 @@ object TofuCertStore {
     fun getServerFingerprint(serverId: String): String? =
         if (serverId.isBlank()) null else serverPins[serverId]
 
-    fun verifyOrPin(host: String, cert: X509Certificate): Boolean {
+    fun verifyOrPin(host: String, cert: X509Certificate, knownServerId: String? = null): Boolean {
         val fingerprint = sha256Fingerprint(cert)
+        if (!knownServerId.isNullOrBlank()) {
+            val pinnedServerFp = serverPins[knownServerId]
+            if (pinnedServerFp != null) {
+                return pinnedServerFp.equals(fingerprint, ignoreCase = true)
+            }
+        }
         val existing = memoryPins.putIfAbsent(host, fingerprint)
         return if (existing == null) {
             prefs?.edit { putString(host, fingerprint) }
@@ -194,8 +200,8 @@ object NetworkClientProvider {
         SSLContext.getInstance("TLS").apply {
             init(null, arrayOf<TrustManager>(lanTrustManager), SecureRandom())
         }
-    } catch (_: Exception) {
-        SSLContext.getDefault()
+    } catch (e: Exception) {
+        throw IllegalStateException("Failed to initialize TLS SSLContext for LAN companion client", e)
     }
 
     private val tofuHostnameVerifier = HostnameVerifier { hostname, session ->

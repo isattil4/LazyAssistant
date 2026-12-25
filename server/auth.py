@@ -106,11 +106,13 @@ def require_admin(action_label="This action"):
     return decorator
 
 
-def is_guest_vlc_only():
+def is_guest_vlc_only(settings=None):
     try:
-        return bool(load_settings().get("guest_vlc_only", False))
-    except Exception:
-        return False
+        st = settings if isinstance(settings, dict) else load_settings()
+        return bool(st.get("guest_vlc_only", False))
+    except Exception as exc:
+        logger.warning("[Security] Could not read guest_vlc_only setting; failing closed to VLC-only: %s", exc)
+        return True
 
 
 def require_guest_system_control_allowed(action_label="System controls"):
@@ -151,12 +153,10 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
         return False
     server_port, _admin_pin, master_token = runtime_state.get_pairing_config()
 
-    # Never accept the low-entropy Admin pairing code as an HMAC signing secret.
+    # Accept only the PC server master token as the QR HMAC signing secret.
     candidate_secrets = {master_token} if master_token else set()
-    cdata = get_clients_snapshot()
-    for dev in cdata.get("devices", {}).values():
-        if dev.get("role") == "admin" and dev.get("token"):
-            candidate_secrets.add(dev["token"])
+    if not candidate_secrets:
+        return False
 
     candidate_ports = [port] if port else []
     if server_port not in candidate_ports:
@@ -199,8 +199,8 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
             ip = adapter.get("ip")
             if ip and ip not in candidate_hosts and ip not in fallback_hosts:
                 fallback_hosts.append(ip)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[QR Verify] Adapter fallback scan failed: %s", exc)
     return bool(fallback_hosts and _matches_hosts(fallback_hosts))
 
 
@@ -226,7 +226,7 @@ def register_auth_hooks(app):
 
     @app.errorhandler(401)
     def handle_unauthorized_error(e):
-        return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or PIN required.")}), 401
+        return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or Admin code required.")}), 401
 
     @app.errorhandler(404)
     def handle_not_found_error(_e):
@@ -319,9 +319,18 @@ def register_auth_hooks(app):
         cdata = get_clients_snapshot()
         known_devices = cdata.get("devices", {})
         revoked_devices = cdata.get("revoked_devices", {})
-        is_valid_device_token, matched_did, auto_register_alias, matched_alias_info = _resolve_device_token_and_id(
+        is_valid_device_token, matched_did, token_device_mismatch = _resolve_device_token_and_id(
             raw_device_id, token, known_devices, revoked_devices
         )
+        if token_device_mismatch:
+            return (
+                jsonify(
+                    {
+                        "error": "Unauthorized: Paired device token does not match the supplied device ID. Re-pair this device.",
+                    }
+                ),
+                401,
+            )
 
         device_id, device_name = resolve_request_device_identity(
             raw_device_id, raw_device_name, matched_did, known_devices, request.remote_addr
@@ -333,7 +342,7 @@ def register_auth_hooks(app):
             return (
                 jsonify(
                     {
-                        "error": "Access revoked: This device was revoked by the PC host. Re-pair with PIN or QR code to reconnect.",
+                        "error": "Access revoked: This device was revoked by the PC host. Re-pair with the 6-character Admin code or QR code to reconnect.",
                         "revoked": True,
                     }
                 ),
@@ -346,7 +355,7 @@ def register_auth_hooks(app):
             return (
                 jsonify(
                     {
-                        "error": "Authentication required: PC server requires an Auth Token or paired device PIN, "
+                        "error": "Authentication required: PC server requires an Auth Token or paired device Admin code, "
                         "but your app profile has an invalid or missing token."
                     }
                 ),
@@ -398,7 +407,5 @@ def register_auth_hooks(app):
             raw_device_name=raw_device_name,
             remote_ip=request.remote_addr,
             known_entry=known_entry,
-            auto_register_alias=auto_register_alias,
-            matched_alias_info=matched_alias_info,
         )
         return None

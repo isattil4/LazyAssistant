@@ -17,6 +17,7 @@ from server.auth import (
     is_guest_vlc_only,
     prune_expired_guest_clients,
     rename_client_by_id,
+    request_nonce_cache,
     revoke_all_guest_clients,
     revoke_client_by_id,
     set_client_role_by_id,
@@ -61,6 +62,7 @@ from server.vlc import (
 )
 from server.web_helpers import (
     build_pairing_qr_payload,
+    build_web_state_payload,
     etag_matches,
     perform_graceful_shutdown_impl,
     read_sanitized_log_tail,
@@ -68,6 +70,27 @@ from server.web_helpers import (
 
 _QR_CACHE_LOCK = threading.Lock()
 _QR_CACHE = {"key": None, "admin_qr": "", "guest_qr": ""}
+_GUEST_PRUNE_LOCK = threading.Lock()
+_GUEST_PRUNE_INTERVAL_SEC = 60.0
+_LAST_GUEST_PRUNE_MONO = 0.0
+
+
+def _clear_qr_cache():
+    with _QR_CACHE_LOCK:
+        _QR_CACHE["key"] = None
+        _QR_CACHE["admin_qr"] = ""
+        _QR_CACHE["guest_qr"] = ""
+
+
+def _maybe_prune_expired_guests(settings=None, force=False):
+    """Throttle automatic guest expiry sweeps on dashboard polls."""
+    global _LAST_GUEST_PRUNE_MONO
+    now_mono = time.monotonic()
+    with _GUEST_PRUNE_LOCK:
+        if not force and _LAST_GUEST_PRUNE_MONO > 0.0 and (now_mono - _LAST_GUEST_PRUNE_MONO) < _GUEST_PRUNE_INTERVAL_SEC:
+            return []
+        _LAST_GUEST_PRUNE_MONO = now_mono
+    return prune_expired_guest_clients(settings=settings)
 
 
 def _resolve_web_dep(attr_name, fallback):
@@ -252,9 +275,9 @@ def register_web_routes(app):
 
     @app.route("/api/web/state", methods=["GET"])
     def api_web_state():
-        prune_expired_guest_clients()
-        adapters = _resolve_web_dep("detect_adapters", detect_adapters)()
         st = load_settings()
+        _maybe_prune_expired_guests(settings=st)
+        adapters = _resolve_web_dep("detect_adapters", detect_adapters)()
         vlc_port, vlc_pass = runtime_state.get_vlc_config()
         vlc_inst = check_vlc_installed()
         cached_vlc_run = vlc_event_broker.get_cached_http_status(vlc_port)
@@ -298,60 +321,61 @@ def register_web_routes(app):
             ts_now=ts_now,
         )
 
-        qr_ttl_seconds = int(QR_MAX_AGE_SECONDS)
-        qr_expires_at = ts_now + int(QR_MAX_AGE_SECONDS * 1000)
-        qr_expires_in_sec = max(0, int((qr_expires_at - int(time.time() * 1000)) // 1000))
         resolved_log_file = _resolve_web_dep("LOG_FILE", LOG_FILE)
         log_dir = os.path.dirname(os.path.abspath(resolved_log_file)) if resolved_log_file else ""
 
-        resp = jsonify(
-            {
-                "server_id": server_id,
-                "server_version": SERVER_VERSION,
-                "api_version": API_VERSION,
-                "hostname": HOST_NAME,
-                "os": OS_NAME,
-                "port": server_port,
-                "active_ip": active_ip,
-                "subnet_prefix": subnet_prefix,
-                "active_adapter": net["adapter_name"],
-                "adapters": adapters,
-                "ip_changed": net["ip_changed"],
-                "new_ip": net["new_detected_ip"],
-                "vlc": {
-                    "installed": vlc_inst,
-                    "running": vlc_run,
-                    "skipped": st.get("vlc_skipped", False),
-                    "port": vlc_port,
-                    "has_password": bool(vlc_pass),
-                    "password": vlc_pass,
-                    "instance_count": vlc_diag["vlc_instance_count"],
-                    "http_owner_pid": vlc_diag["http_owner_pid"],
-                    "instance_warning": vlc_diag["vlc_instance_warning"],
-                },
-                "admin_pin": admin_pin,
-                "auth_token": auth_token,
-                "guest_vlc_only": is_guest_vlc_only(),
-                "guest_auto_expire_days": get_guest_auto_expire_days(),
-                "admin_qr": admin_qr,
-                "guest_qr": guest_qr,
-                "qr_issued_at": ts_now,
-                "qr_expires_at": qr_expires_at,
-                "qr_ttl_seconds": qr_ttl_seconds,
-                "qr_expires_in_sec": qr_expires_in_sec,
-                "clients": _serialize_clients(cdata.get("devices", {})),
-                "active_clients_count": len(get_active_clients()),
-                "autostart": get_autostart_status(),
-                "scheduled_power": get_scheduled_power_state(),
-                "vlc_end_action": get_vlc_end_action_state(),
-                "vlc_media_folders": get_allowed_media_folders(),
-                "vlc_media_folders_status": get_allowed_media_folders_status(),
-                "network_check": get_cached_network_check(),
-                "log_dir": log_dir,
-                "updates": update_checker.get_status(),
-                "csrf_token": runtime_state.dashboard_csrf_token,
-            }
+        payload = build_web_state_payload(
+            server_id=server_id,
+            server_version=SERVER_VERSION,
+            api_version=API_VERSION,
+            hostname=HOST_NAME,
+            os_name=OS_NAME,
+            server_port=server_port,
+            active_ip=active_ip,
+            subnet_prefix=subnet_prefix,
+            net_snapshot=net,
+            adapters=adapters,
+            settings=st,
+            vlc_inst=vlc_inst,
+            vlc_run=vlc_run,
+            vlc_port=vlc_port,
+            has_vlc_password=bool(vlc_pass),
+            vlc_diag=vlc_diag,
+            admin_pin=admin_pin,
+            has_auth_token=bool(auth_token),
+            guest_vlc_only=is_guest_vlc_only(settings=st),
+            guest_auto_expire_days=get_guest_auto_expire_days(settings=st),
+            admin_qr=admin_qr,
+            guest_qr=guest_qr,
+            ts_now=ts_now,
+            qr_ttl_seconds=QR_MAX_AGE_SECONDS,
+            clients=_serialize_clients(cdata.get("devices", {})),
+            active_clients_count=len(get_active_clients()),
+            autostart_status=get_autostart_status(),
+            scheduled_power=get_scheduled_power_state(),
+            vlc_end_action=get_vlc_end_action_state(),
+            vlc_media_folders=get_allowed_media_folders(),
+            vlc_media_folders_status=get_allowed_media_folders_status(),
+            network_check=get_cached_network_check(),
+            log_dir=log_dir,
+            updates_status=update_checker.get_status(settings=st),
+            csrf_token=runtime_state.dashboard_csrf_token,
         )
+        resp = jsonify(payload)
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return resp
+
+    @app.route("/api/web/secrets/reveal", methods=["POST"])
+    def api_web_reveal_secret():
+        data = request.get_json(silent=True) or {}
+        field = str(data.get("field", "")).strip() if isinstance(data, dict) else ""
+        if field == "token":
+            value = runtime_state.get_server_runtime_snapshot()["auth_token"]
+        elif field == "vlc_password":
+            _, value = runtime_state.get_vlc_config()
+        else:
+            return jsonify({"error": "Invalid secret field"}), 400
+        resp = jsonify({"field": field, "value": value or ""})
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         return resp
 
@@ -374,6 +398,9 @@ def register_web_routes(app):
     def api_web_rotate_token():
         new_token = secrets.token_hex(24)
         runtime_state.set_auth_token(new_token)
+        runtime_state.invalidate_qr_cache()
+        _clear_qr_cache()
+        request_nonce_cache.reset()
         st = load_settings()
         st["master_token"] = new_token
         save_settings(st)
@@ -459,7 +486,7 @@ def register_web_routes(app):
                 return jsonify({"error": "'guest_auto_expire_days' must be 0, 7, or 30"}), 400
             st["guest_auto_expire_days"] = days
         save_settings(st)
-        pruned_ids = prune_expired_guest_clients()
+        pruned_ids = _maybe_prune_expired_guests(settings=st, force=True)
         enabled = bool(st.get("guest_vlc_only", False))
         expire_days = int(st.get("guest_auto_expire_days", 0) or 0)
         ver = broadcast_system_event(

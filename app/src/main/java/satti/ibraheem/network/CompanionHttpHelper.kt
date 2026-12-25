@@ -148,7 +148,7 @@ internal object CompanionHttpHelper {
             }
         }
         val fallback = when (response.code) {
-            401 -> "Unauthorized: Server requires a valid authentication token or device PIN"
+            401 -> "Unauthorized: Server requires a valid authentication token or Admin code"
             403 -> "Forbidden: Server rejected request (invalid signature or Admin role required)"
             502 -> badGatewayMessage
             else -> "HTTP ${response.code}"
@@ -194,8 +194,16 @@ internal object CompanionHttpHelper {
             ?: return Result.failure(IllegalArgumentException("Invalid host or URL"))
         val reqBuilder = Request.Builder().url(url)
         val bodyStr = jsonBody.orEmpty()
-        if (jsonBody != null) {
-            reqBuilder.method(method, bodyStr.toRequestBody(JSON_MEDIA_TYPE))
+        val normalizedMethod = method.uppercase(java.util.Locale.US)
+        if (normalizedMethod != "GET" && normalizedMethod != "HEAD") {
+            val requestBody = when {
+                jsonBody != null -> bodyStr.toRequestBody(JSON_MEDIA_TYPE)
+                normalizedMethod == "DELETE" -> null
+                else -> "".toRequestBody(JSON_MEDIA_TYPE)
+            }
+            reqBuilder.method(normalizedMethod, requestBody)
+        } else if (jsonBody != null) {
+            reqBuilder.method(normalizedMethod, bodyStr.toRequestBody(JSON_MEDIA_TYPE))
         }
 
         val canonicalPath = CryptoUtil.canonicalPathWithQuery(path, queryParams)

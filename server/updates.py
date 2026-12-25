@@ -71,8 +71,8 @@ class UpdateChecker:
         self._install_error = None
         self._monitor_started = False
 
-    def _resolve_config(self):
-        st = load_settings()
+    def _resolve_config(self, settings=None):
+        st = settings if isinstance(settings, dict) else load_settings()
         manifest_url = (
             os.environ.get("LAZY_ASSISTANT_UPDATE_URL")
             or st.get("update_manifest_url")
@@ -117,18 +117,18 @@ class UpdateChecker:
             st["update_public_key"] = cleaned_key
         save_settings(st)
 
-        resolved_url, resolved_key, _, _ = self._resolve_config()
+        resolved_url, resolved_key, _, _ = self._resolve_config(settings=st)
         with self._lock:
             if not resolved_url or not resolved_key:
                 self._status = "unconfigured"
                 self._available_update = None
                 self._error = None
-        snap = self.get_status()
+        snap = self.get_status(settings=st)
         notify_web_subscribers("update_status_changed", snap)
         return snap
 
-    def get_status(self):
-        manifest_url, public_key, channel, policy = self._resolve_config()
+    def get_status(self, settings=None):
+        manifest_url, public_key, channel, policy = self._resolve_config(settings=settings)
         with self._lock:
             status = self._status
             if not manifest_url or not public_key:

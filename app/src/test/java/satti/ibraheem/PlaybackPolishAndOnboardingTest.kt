@@ -55,7 +55,7 @@ class PlaybackPolishAndOnboardingTest {
         composeRule.onNodeWithTag("onboarding_checklist").assertIsDisplayed()
         composeRule.onNodeWithText("Run PC Companion").assertIsDisplayed()
         composeRule.onNodeWithText("Join the same Wi-Fi").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan QR or enter PIN").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan QR or enter Admin code").assertIsDisplayed()
 
         composeRule.onNodeWithTag("onboarding_setup_guide_button")
             .performScrollTo()

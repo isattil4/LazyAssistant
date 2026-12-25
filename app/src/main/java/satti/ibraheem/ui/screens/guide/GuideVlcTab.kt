@@ -24,7 +24,9 @@ private val GUIDE_VLC_STEPS = listOf(
 private val GUIDE_VLC_MEDIA_BADGES = listOf(
     GuideBadgeSpec(R.string.guide_vlc_media_badge1, GuideAccent.CYAN, R.string.guide_vlc_media_item1_title, R.string.guide_vlc_media_item1_desc),
     GuideBadgeSpec(R.string.guide_vlc_media_badge2, GuideAccent.EMERALD, R.string.guide_vlc_media_item2_title, R.string.guide_vlc_media_item2_desc),
-    GuideBadgeSpec(R.string.guide_vlc_media_badge3, GuideAccent.AMBER, R.string.guide_vlc_media_item3_title, R.string.guide_vlc_media_item3_desc)
+    GuideBadgeSpec(R.string.guide_vlc_media_badge3, GuideAccent.AMBER, R.string.guide_vlc_media_item3_title, R.string.guide_vlc_media_item3_desc),
+    GuideBadgeSpec(R.string.guide_vlc_media_badge4, GuideAccent.CYAN, R.string.guide_vlc_media_item4_title, R.string.guide_vlc_media_item4_desc),
+    GuideBadgeSpec(R.string.guide_vlc_media_badge5, GuideAccent.EMERALD, R.string.guide_vlc_media_item5_title, R.string.guide_vlc_media_item5_desc)
 )
 
 internal fun LazyListScope.guideVlcItems() {

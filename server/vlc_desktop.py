@@ -164,8 +164,9 @@ def attach_vlc_instance_metadata(payload, vlc_port=8080, http_reachable=True, fo
     return payload
 
 
-def is_vlc_process_running():
-    count, _ = _count_vlc_processes_and_owner(8080)
+def is_vlc_process_running(vlc_port=None):
+    port = int(vlc_port) if vlc_port is not None else runtime_state.get_vlc_config()[0]
+    count, _ = _count_vlc_processes_and_owner(port)
     return count > 0
 
 
@@ -252,7 +253,8 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080, one_instance=True):
         try:
             with open(vlcrc_path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
-        except Exception:
+        except OSError as exc:
+            logger.debug("[VLC] Could not read existing vlcrc (%s): %s", vlcrc_path, exc)
             lines = []
 
     has_extraintf = False
@@ -261,47 +263,62 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080, one_instance=True):
     has_one_instance = False
     has_one_instance_file = False
     new_lines = []
+    current_section = ""
+    core_header_idx = None
+    has_any_section = False
 
     for line in lines:
         stripped = line.strip()
-        if re.match(r"^#?\s*extraintf\s*=", stripped, re.IGNORECASE):
+        sec_match = re.match(r"^\[([^\]]+)\]$", stripped)
+        if sec_match:
+            has_any_section = True
+            current_section = sec_match.group(1).strip().lower()
+            new_lines.append(line)
+            if current_section == "core" and core_header_idx is None:
+                core_header_idx = len(new_lines) - 1
+            continue
+
+        in_core_scope = current_section in ("", "core")
+        if in_core_scope and re.match(r"^#?\s*extraintf\s*=", stripped, re.IGNORECASE):
             new_lines.append("extraintf=http\n")
             has_extraintf = True
-        elif re.match(r"^#?\s*http-password\s*=", stripped, re.IGNORECASE):
+        elif in_core_scope and re.match(r"^#?\s*http-password\s*=", stripped, re.IGNORECASE):
             new_lines.append(f"http-password={password}\n")
             has_password = True
-        elif re.match(r"^#?\s*http-port\s*=", stripped, re.IGNORECASE):
+        elif in_core_scope and re.match(r"^#?\s*http-port\s*=", stripped, re.IGNORECASE):
             new_lines.append(f"http-port={port}\n")
             has_port = True
-        elif one_instance and re.match(r"^#?\s*one-instance\s*=", stripped, re.IGNORECASE):
+        elif in_core_scope and one_instance and re.match(r"^#?\s*one-instance\s*=", stripped, re.IGNORECASE):
             new_lines.append("one-instance=1\n")
             has_one_instance = True
-        elif one_instance and re.match(r"^#?\s*one-instance-when-started-from-file\s*=", stripped, re.IGNORECASE):
+        elif in_core_scope and one_instance and re.match(r"^#?\s*one-instance-when-started-from-file\s*=", stripped, re.IGNORECASE):
             new_lines.append("one-instance-when-started-from-file=1\n")
             has_one_instance_file = True
         else:
             new_lines.append(line)
 
-    missing_core = (
-        not has_extraintf
-        or not has_password
-        or not has_port
-        or (one_instance and (not has_one_instance or not has_one_instance_file))
-    )
-    if missing_core:
-        new_lines.append("\n# --- Added automatically by Lazy Assistant Universal Server ---\n")
-        if any(re.match(r"^\s*\[.+\]\s*$", ln) for ln in new_lines):
-            new_lines.append("[core]\n")
-        if not has_extraintf:
-            new_lines.append("extraintf=http\n")
-        if not has_password:
-            new_lines.append(f"http-password={password}\n")
-        if not has_port:
-            new_lines.append(f"http-port={port}\n")
-        if one_instance and not has_one_instance:
-            new_lines.append("one-instance=1\n")
-        if one_instance and not has_one_instance_file:
-            new_lines.append("one-instance-when-started-from-file=1\n")
+    missing_lines = []
+    if not has_extraintf:
+        missing_lines.append("extraintf=http\n")
+    if not has_password:
+        missing_lines.append(f"http-password={password}\n")
+    if not has_port:
+        missing_lines.append(f"http-port={port}\n")
+    if one_instance and not has_one_instance:
+        missing_lines.append("one-instance=1\n")
+    if one_instance and not has_one_instance_file:
+        missing_lines.append("one-instance-when-started-from-file=1\n")
+
+    if missing_lines:
+        comment = "# --- Added automatically by Lazy Assistant Universal Server ---\n"
+        if core_header_idx is not None:
+            insert_block = [comment] + missing_lines
+            new_lines[core_header_idx + 1 : core_header_idx + 1] = insert_block
+        else:
+            new_lines.append(f"\n{comment}")
+            if has_any_section:
+                new_lines.append("[core]\n")
+            new_lines.extend(missing_lines)
 
     with open(vlcrc_path, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
@@ -313,7 +330,7 @@ def autoconfig_vlc_lua_http(custom_password=None, port=8080, one_instance=True):
     st["vlc_skipped"] = False
     save_settings(st)
 
-    return password, port, vlcrc_path, is_vlc_process_running()
+    return password, port, vlcrc_path, is_vlc_process_running(vlc_port=port)
 
 
 def launch_vlc(vlc_port=None, vlc_pass=None, target_uri=None, wait_timeout=4.5):

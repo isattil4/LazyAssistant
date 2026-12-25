@@ -8,9 +8,9 @@ def format_status_header(server_port, runtime_state_obj):
 
 
 def format_pin_and_clients_label(runtime_state_obj, get_active_clients_fn):
-    pin = runtime_state_obj.get_admin_pin() or "----"
+    pin = runtime_state_obj.get_admin_pin() or "------"
     active_cnt = len(get_active_clients_fn())
-    return f"Admin PIN: {pin} • {active_cnt} active"
+    return f"Admin code: {pin} • {active_cnt} active"
 
 
 def format_vlc_status_label(runtime_state_obj):

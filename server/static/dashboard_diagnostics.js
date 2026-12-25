@@ -287,7 +287,7 @@ async function exportServerConfig() {
   if (includeSecrets) {
     const ok = await showConfirmModal({
       title: 'Export Backup With Secrets',
-      message: 'This JSON file will contain your Master Auth Token, Admin PIN, and VLC HTTP password in plain text. Store it securely.',
+      message: 'This JSON file will contain your Master Auth Token, Admin code, and VLC HTTP password in plain text. Store it securely.',
       confirmText: 'Download With Secrets',
       danger: true
     });
@@ -326,7 +326,7 @@ async function handleConfigImportFileChange(event) {
     : 'unknown date';
   const ok = await showConfirmModal({
     title: 'Restore Server Configuration',
-    message: `Restore settings exported on ${exportedStr}${hasSecrets ? ' (includes auth token, PIN & VLC password)' : ' (settings only, keeps current credentials)'}?`,
+    message: `Restore settings exported on ${exportedStr}${hasSecrets ? ' (includes auth token, Admin code & VLC password)' : ' (settings only, keeps current credentials)'}?`,
     confirmText: 'Restore Backup',
     danger: hasSecrets
   });

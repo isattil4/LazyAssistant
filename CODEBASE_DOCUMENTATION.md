@@ -7,19 +7,19 @@
 ### Key Capabilities
 - **Silent Encrypted Auto-Reconnect Discovery**: Paired devices recover moved PCs across DHCP IP changes using AES-256-GCM encrypted UDP probes and unicast replies on port `5001` (`server/discovery_crypto.py`) with rotating `lookup_id`s, per-IP rate limiting, and nonce replay filtering (no cleartext LAN broadcasts).
 - **HTTPS (TLS 1.3/1.2) with TOFU & `cert_fp` Pinning**: The companion server auto-generates a self-signed SAN certificate (`cert.pem`/`key.pem` using ECDSA P-256 with RSA-2048 fallback) with automatic expiry renewal, serves HTTP and TLS over the same port via socket peek (`DualProtocolWSGIServer`), and rejects remote cleartext calls with `426`. The Android client pins host & `server_id` SHA-256 fingerprints (`TofuCertStore`).
-- **Mandatory Nonce + HMAC-SHA256 & Role-Based QR/PIN Pairing**:
+- **Mandatory Nonce + HMAC-SHA256 & Role-Based QR / Admin Code Pairing**:
   - Requires **Bearer/Device Token + Timestamp (`±120s`) + Nonce (`RequestNonceCache`) + HMAC-SHA256** over canonicalized paths/queries on every authenticated mobile call, with per-device tokens (`clients.json`).
-  - Supports rate-limited **4-Digit PIN Pairing** (`429` after 5 failures/5 min) and **Scan & Go `v=2` QR Pairing** (`Admin` and `Guest` profiles binding `cert_fp` with 10-minute expiry and no embedded tokens or PIN signing fallback).
+  - Supports rate-limited **6-character alphanumeric Admin code pairing** (`429` after 5 failures/5 min; legacy 4-digit PINs rejected) and **Scan & Go `v=2` QR Pairing** (`Admin` and `Guest` profiles strictly enforcing `cert_fp` when TLS is active, 10-minute expiry, no embedded tokens/passwords or unpinned `v=1` fallback). `GET /clients` is Admin-only (`403` for Guests).
 - **Embedded Localhost Web Management Dashboard & System Tray**:
-  - Served at `http://localhost:5000` (strictly restricted to loopback IP + loopback `Host` header + `Origin` + per-session `X-CSRF-Token`) alongside a cross-platform `pystray` system tray controller (`server/tray.py`) and OS Login Autostart toggle (`server/autostart.py`).
-  - Displays live Admin/Guest SVG pairing QR codes, physical Wi-Fi-first network adapter selection (virtual/VPN adapters excluded), master auth token rotation, 4-digit PIN randomization, 1-click VLC HTTP auto-configuration, allowlisted PC media folders with native OS folder picker, active power timer & VLC finish-timer banners with **Cancel** actions, paired client revocation, and `/favicon.ico`.
+  - Served at `http://localhost:5000` (strictly restricted to loopback IP + loopback `Host` header + `Origin` + per-session `X-CSRF-Token`, with no credentials injected in HTML) alongside a cross-platform `pystray` system tray controller (`server/tray.py`) and OS Login Autostart toggle (`server/autostart.py`).
+  - Displays live Admin/Guest `<canvas>` pairing QR codes with bundled offline fonts, physical Wi-Fi-first network adapter selection (virtual/VPN adapters excluded), master auth token rotation, 6-char Admin code randomization, server config backup export/import, redacted in-dashboard log viewer, Guest policy controls (rename, role change, revoke all Guests), 1-click VLC HTTP auto-configuration, multi-instance VLC focus/close-extra actions, allowlisted PC media folders with native OS folder picker, active power timer & VLC finish-timer banners with **Cancel** actions, paired client revocation, one-click update install, and `/favicon.ico`.
 - **Remote Power Management & Scheduled Timers**: Immediate or delayed Shutdown & Restart (`1–1440` min custom slider/steppers with 60-second high-priority pre-expiration warning notifications), Sleep, Hibernate, Lock, and Cancel actions in Android, PC tray, and PC web dashboard (Admin role).
 - **Wake-on-LAN (WoL)**: Magic Packet broadcast over UDP port `9` targeting arbitrary CIDR directed subnet broadcasts (persisted per profile from discovery/QR/manual edit), active OS interface broadcasts, and `255.255.255.255`.
 - **System Audio, Media & Display Controls**: Real-time master volume/mute controls, universal OS media key controls, and multi-monitor display brightness adjustments with debounced slider updates.
-- **VLC Media Player Remote, Allowlisted Browser & Finish Timers**: Real-time track metadata, timeline scrubbing, seek jumps, volume boost (up to 200%), audio/subtitle/delay/scale/aspect-ratio/crop controls, maximized 1-tap launch, safe allowlisted folder browsing + stream opening, armable end-of-playback power actions (`After Track` / `After Playlist`), and multiplexed SSE streaming via `/vlc/*`.
+- **VLC Media Player Remote, Resume, Allowlisted Browser & Finish Timers**: Real-time track metadata, timeline scrubbing, seek jumps, volume boost (up to 200%), audio/subtitle/delay/scale/aspect-ratio/crop controls, maximized 1-tap launch, safe allowlisted folder browsing + whole-folder queueing + external subtitle loading + stream opening, watch history resume/next-episode prompts (`vlc_watch_history.json`, capped at 300 KB) + compact sticky mini player, armable end-of-playback power actions (`After Track` / `After Playlist`), and multiplexed SSE streaming via `/vlc/*`.
 - **Real-Time Multi-Client Sync (SSE)**: Server-Sent Events (`/events`, `/vlc/events`, `/api/web/events`) synchronize state updates, scheduled power timers, client revocations, and token rotation events across connected devices.
-- **Full Interactive Demo Mode**: Built-in simulated workstation (`DemoSimulationDefaults` + `VlcSimulationController`) accessible directly from onboarding (**Try Interactive Demo**) or Settings, allowing full showcase of Admin/Guest roles, PIN pairing (`4242`/`0000`), Admin QR sharing, LAN discovery, PC Standby/Wake-on-LAN recovery, 65s scheduled power timers, multi-monitor vs. unsupported display states, and Video/Music/Offline VLC playback + mutable playlist/media browser flows.
-- **Modular Dashboard & Quick Settings Tiles**: Reorderable dashboard control modules persisted in DataStore (with Power Controls pinned at top), pull-to-refresh on Dashboard and VLC screens, plus **6 Android Quick Settings tiles** (`Sleep`, `Mute`, `Hibernate`, `Restart`, `Lock`, `Shutdown`).
+- **Full Interactive Demo Mode**: Built-in simulated workstation (`DemoSimulationDefaults` + `VlcSimulationController`) accessible directly from onboarding (**Try Interactive Demo**) or Settings, allowing full showcase of Admin/Guest roles, 6-char Admin code pairing (`A7K9M2`/`G2U4E8`), Admin QR sharing, LAN discovery, PC Standby/Wake-on-LAN recovery, 65s scheduled power timers, multi-monitor vs. unsupported display states, and Video/Music/Offline VLC playback + mutable playlist/media browser flows.
+- **Modular Dashboard & Quick Settings Tiles**: Reorderable dashboard control modules persisted in DataStore (with Power Controls pinned at top), pull-to-refresh on Dashboard and VLC screens, hardware volume-key control (`RemoteVolumeKeyHandler`), Ed25519-verified in-app update checking, plus **6 Android Quick Settings tiles** (`Sleep`, `Mute`, `Hibernate`, `Restart`, `Lock`, `Shutdown`).
 
 ### System Architecture Topology
 ```text
@@ -49,14 +49,15 @@
 |                                                                       |
 |  +-----------------------------------------------------------------+  |
 |  |  Python Companion Server (lazy_assistant_server.py + server/)   |  |
-|  |  - config.py / config_store.py / event_broker.py: Config, 0600  |  |
-|  |  - network.py / discovery_crypto.py: Dual TLS, SAN, AES-GCM UDP |  |
-|  |  - auth.py: Localhost/Host/CSRF, Nonce + HMAC-SHA256, RateLimit |  |
-|  |  - system_controls.py: Audio, Brightness, Media Keys, Power     |  |
-|  |  - vlc.py / vlc_state.py / vlc_desktop.py / vlc_media.py /      |  |
-|  |    vlc_end_action.py: Pooled proxy, SSE broker, vlcrc, timers  |  |
-|  |  - autostart.py / tray.py / updates.py: Startup, tray, signed upd|  |
-|  |  - routes_mobile.py / routes_web.py / dashboard_ui.py + static/* |  |
+|  |  - config.py / config_store.py / config_backup.py / runtime_state |  |
+|  |  - network.py / network_adapters / network_diagnostics / tls_cert   |  |
+|  |  - discovery_crypto.py / event_broker.py / web_helpers.py         |  |
+|  |  - auth.py / auth_clients.py / auth_guards.py                     |  |
+|  |  - system_controls.py / power_controls.py                         |  |
+|  |  - vlc*.py (pool, broker, state, desktop, window, media, library, |  |
+|  |    subtitles, picker, episodes, next_up, history*, end_action)    |  |
+|  |  - autostart.py / tray*.py / updates.py / update_manifest.py      |  |
+|  |  - routes_mobile*.py / routes_web*.py / dashboard_ui.py + static/*|  |
 |  +-----------------------------------------------------------------+  |
 |                                                                       |
 |  +-----------------------------------------------------------------+  |
@@ -84,12 +85,12 @@
 
 ### 2.2. Data Persistence & Repository Layer (`satti.ibraheem.data`)
 
-- **`AppDatabase.kt` / `PcProfileEntity.kt` / `PcProfileDao.kt`**: Room SQLite storage (schema **v7** with `MIGRATION_4_5`, `MIGRATION_5_6`, `MIGRATION_6_7`) for saved `PcProfile` records (`host`, `agentPort`, `vlcPort`, `vlcPassword`, `macAddress`, `isWolEnabled`, `osType`, `isDefault`, `authToken`, `useHttps`, `role`, `subnetPrefixLength`, `serverId`, `discoveryKey`). Sensitive fields (`authToken`, `vlcPassword`, `discoveryKey`) are encrypted at rest via `LocalSecretBox` (`AndroidKeyStore` AES-256-GCM).
+- **`AppDatabase.kt` / `PcProfileEntity.kt` / `PcProfileDao.kt`**: Room SQLite storage (schema **v1**) for saved `PcProfile` records (`host`, `agentPort`, `vlcPort`, `vlcPassword`, `macAddress`, `isWolEnabled`, `osType`, `isDefault`, `authToken`, `useHttps`, `role`, `subnetPrefixLength`, `serverId`, `discoveryKey`). Sensitive fields (`authToken`, `vlcPassword`, `discoveryKey`) are encrypted at rest via `LocalSecretBox` (`AndroidKeyStore` AES-256-GCM). Android Auto Backup remains enabled with `backup_rules.xml` / `data_extraction_rules.xml` excluding `lazyass_db*`, `datastore/lazyass_settings.preferences_pb`, and `lazyass_tofu_certs.xml`.
 - **`LazyAssPreferencesRepository.kt`**: Jetpack DataStore repository persisting theme mode, haptic intensity, custom dashboard module ordering, default VLC seek interval, monitoring interval, portrait-lock setting, Quick Tile unlock gate (`quickTilesRequireUnlock` defaulting to `true`), encrypted `deviceToken`, and per-installation device identity (`deviceId`).
 - **`PcSystemRepository.kt`**: Coordinates host system API calls (status, audio, brightness, media keys, power actions, pairing, client management, SSE event stream) through `PcCompanionClient`.
 - **`PcDiscoveryRepository.kt`**: Wraps `NetworkDiscoveryManager` encrypted UDP rebind probes into clean flows for `HostRebindCoordinator`/UI.
 - **`PowerScheduleRepository.kt`**: Tracks active delayed Shutdown/Restart countdowns, syncs with `PowerScheduleNotificationManager`, triggers 60-second pre-expiration warning notifications/haptics, and handles cancellation from UI or notification actions (including simulated Demo profile fallback).
-- **`VlcMediaRepository.kt`, `VlcPlaybackRepository.kt` (+ `VlcStreamManager`, `VlcStatusMerger`, `VlcMediaSessionActions`, `VlcVolumeSynchronizer`, `VlcPlaybackTicker`), `VlcSimulationController.kt` & `DemoSimulationDefaults.kt`**: Manages VLC telemetry polling/SSE streaming, playback/seek/volume/track/AV-tool actions, allowlisted PC media browsing/opening, end-of-playback finish timers, stateful Interactive Demo orchestration, and `VlcMediaNotificationManager` notification synchronization.
+- **`VlcMediaRepository.kt`, `VlcPlaybackRepository.kt` (+ `VlcCommandDispatcher`, `VlcEpisodeUtils`, `VlcNextEpisodeResolver`, `VlcResumeCoordinator`, `VlcStreamManager`, `VlcStatusMerger`, `VlcMediaSessionActions`, `VlcTrackToolsActions`, `VlcTransportActions`, `VlcVolumeSynchronizer`, `VlcPlaybackTicker`, `VlcNotificationSync`, `VlcPlaybackSessionHost`, `VlcSessionHost`), `VlcSimulationController.kt` (+ `VlcSimulationLibraryHelper`, `VlcSimulationPresets`) & `DemoSimulationDefaults.kt`**: Manages VLC telemetry polling/SSE streaming, playback/seek/volume/track/AV-tool actions, allowlisted PC media browsing/folder queueing/external subtitles/opening, resume & next-episode coordination, end-of-playback finish timers, stateful Interactive Demo orchestration, and `VlcMediaNotificationManager` notification synchronization.
 
 ---
 
@@ -115,8 +116,9 @@
   - Builds `http://` / `https://` base URLs (`useHttps` defaults to `true`).
   - Attaches `Authorization: Bearer <token>`, `X-LazyAssistant-Token`, `X-Device-Id`, `X-Device-Name`, `X-LazyAssistant-Timestamp` (epoch ms), `X-LazyAssistant-Nonce` (128-bit random hex), and `X-LazyAssistant-Signature` (HMAC-SHA256 over `f"{ts}\n{nonce}\n{METHOD}\n{canonical_path}\n{BODY}"`).
   - Extracts structured HTTP error messages for diagnostics.
-- **`PcCompanionClient.kt`**: Handles `/status`, `/pair`, `/power/*`, `/audio/*`, `/display/*`, `/media/*`, `/clients`, `/clients/revoke`, `/updates/check`, and `/events` SSE streams.
-- **`VlcClient.kt` & `VlcArtworkRepository.kt`**: Communicates exclusively through the companion server's authenticated `/vlc/*` proxy (`/vlc/status`, `/vlc/command`, `/vlc/launch`, `/vlc/media/*`, `/vlc/open`, `/vlc/playlist`, `/vlc/art`, `/vlc/end-action*`, `/vlc/events`), restricting external artwork fetches to `https://` via `publicHttpsClient`.
+- **`PcCompanionClient.kt` (+ `CompanionJsonParser.kt`)**: Handles `/status`, `/pair`, `/power/*`, `/audio/*`, `/display/*`, `/media/*`, `/clients` (Admin-only; `403` handled silently for Guests), `/clients/revoke`, `/updates/check`, and `/events` SSE streams.
+- **`AppUpdateRepository.kt`**: Checks signed `latest.json` releases with `Ed25519Verifier` and `https:` URL validation (`ReleaseUrlResolver`).
+- **`VlcClient.kt` (+ `VlcJsonParser.kt`, `VlcBrowseJsonParser.kt`, `VlcStreamJsonParser.kt`) & `VlcArtworkRepository.kt`**: Communicates exclusively through the companion server's authenticated `/vlc/*` proxy (`/vlc/status`, `/vlc/command`, `/vlc/launch`, `/vlc/media/*`, `/vlc/open`, `/vlc/subtitle/load`, `/vlc/resume*`, `/vlc/playlist`, `/vlc/art`, `/vlc/end-action*`, `/vlc/events`), restricting external artwork fetches to `https://` via `publicHttpsClient`.
 - **`NetworkDiscoveryManager.kt`**: Sends AES-256-GCM encrypted UDP probes on port `5001` (`findMovedPairedPc`) and verifies encrypted `server_id`-bound unicast replies.
 - **`WakeOnLanUtil.kt`**: Constructs 102-byte WoL Magic Packets and broadcasts over UDP port `9` to arbitrary CIDR directed subnet broadcasts (`subnetPrefixLength`), active OS interface broadcast addresses, and `255.255.255.255`.
 
@@ -125,15 +127,19 @@
 ### 2.5. Utilities, Services & ViewModel
 
 - **`LocalSecretBox.kt`**: Hardware-backed `AndroidKeyStore` AES-256-GCM encryption wrapper for Room/DataStore credentials (`enc:v1:` envelope).
-- **`QrCodeUtil.kt`**: Parses/validates `lazyass_connection` `v=2` JSON QR payloads (`server_id`, `host`, `subnet_prefix`, `port`, `vlc_port`, `https`, `role`, `os`, `ts`, `cert_fp`, `sig`)—omitting reusable `token` fields and PIN signing fallbacks—and generates profile QR codes for sharing between devices.
+- **`QrCodeUtil.kt`**: Parses/validates `lazyass_connection` `v=2` JSON QR payloads (`server_id`, `host`, `subnet_prefix`, `port`, `vlc_port`, `https`, `role`, `os`, `ts`, `cert_fp`, `sig`)—omitting reusable `token` and `vlc_pwd` fields, requiring `cert_fp` signatures, and removing unpinned `v=1` fallback—and generates profile QR codes for sharing between devices.
 - **`ProfileBackupUtil.kt`**: Exports/imports either PBKDF2 (`120k`) + AES-256-GCM encrypted `v=2` backups or secret-redacted JSON backups (including `subnetPrefixLength`, `serverId`, and `discoveryKey` in encrypted mode).
+- **`Ed25519Verifier.kt` & `ReleaseUrlResolver.kt`**: Verifies Ed25519 update manifest signatures and restricts download URLs to `https://`.
+- **`ClipboardUtil.kt`**: Copies text with `ClipDescription.EXTRA_IS_SENSITIVE` on API 33+ for sensitive pairing/token values.
+- **`RemoteVolumeKeyHandler.kt`**: Routes hardware side volume button presses to PC or VLC volume when enabled in Settings.
 - **`HapticFeedbackManager.kt`**: Configurable haptic intensity (`OFF`, `SUBTLE`, `MEDIUM`, `STRONG`).
-- **`AppLogger.kt`**: In-app diagnostic ring-buffer logger viewable via `LoggingDialog`.
+- **`AppLogger.kt` & `AppToast.kt`**: In-app diagnostic ring-buffer logger viewable via `LoggingDialog`.
 - **`CryptoUtil.kt`**: Cryptographic primitives (HMAC-SHA256 request signing, RFC 3986 query canonicalization, 128-bit request nonces, Base64/token helpers, and AES-256-GCM encrypted UDP discovery helpers).
 - **`LazyAssTileService.kt`**: **6 Android Quick Settings `TileService` classes** (`Sleep`, `Mute`, `Hibernate`, `Restart`, `Lock`, `Shutdown`), guarded by default device-unlock protection (`quickTilesRequireUnlock = true`).
+- **`PowerSyncForegroundService.kt` & `BackgroundTimerSyncRunner.kt`**: Data-sync foreground service keeping scheduled power-timer countdowns accurate in the background.
 - **`VlcMediaNotificationManager.kt` & `VlcMediaReceiver.kt`**: Foreground/lock-screen media playback notification and action broadcast receiver.
-- **`PowerScheduleNotificationManager.kt` & `PowerScheduleReceiver.kt`**: Ongoing power-timer countdown notification, 1-minute high-priority pre-expiration warning notification, VLC finish-timer notification, and notification **Cancel** action receiver.
-- **`LazyAssViewModel.kt`**, **`LazyAssUiState.kt`**, **`ConnectionCoordinator.kt`**, **`DevicePairingCoordinator.kt`**, **`HostRebindCoordinator.kt`**, **`ProfileCoordinator.kt`**, **`SystemControlCoordinator.kt`**, **`VlcControlCoordinator.kt`**, **`DemoTelemetryCoordinator.kt`**: Coordinate repositories, `effectiveProfile` resolution, debounced volume/brightness sliders, periodic health polling, QR/PIN pairing, DHCP auto-rebind, TOFU certificate prompts, SSE event subscriptions, power timers, Demo showcase controls, and `UiActions`.
+- **`PowerScheduleNotificationManager.kt`, `PowerNotificationBuilders.kt` & `PowerScheduleReceiver.kt`**: Ongoing power-timer countdown notification, 1-minute high-priority pre-expiration warning notification, VLC finish-timer notification, and notification **Cancel** action receiver.
+- **`LazyAssViewModel.kt`**, **`LazyAssUiState.kt`**, **`ConnectionCoordinator.kt`**, **`ConnectionSyncHelpers.kt`**, **`DevicePairingCoordinator.kt`**, **`HostRebindCoordinator.kt`**, **`LazyAssSettingsHelpers.kt`**, **`ProfileCoordinator.kt`**, **`SystemControlCoordinator.kt`**, **`SystemStreamController.kt`**, **`UpdateCoordinator.kt`**, **`VlcControlCoordinator.kt`**, **`DemoTelemetryCoordinator.kt`**: Coordinate repositories, `effectiveProfile` resolution, debounced volume/brightness sliders, periodic health polling, QR/Admin code pairing, DHCP auto-rebind, TOFU certificate prompts, SSE event subscriptions, power timers, update checks, Demo showcase controls, and `UiActions`.
 
 ---
 
@@ -156,19 +162,19 @@ A standalone, cross-platform Python server (`Windows`, `macOS`, `Linux`) structu
    - Handles `--pick-folder` cleanly on a standalone process main thread when frozen.
    - Probes `127.0.0.1:<port>` early on startup; if already listening, opens `http://localhost:<port>` in the default browser and exits immediately.
    - Registers a Windows named mutex (`LazyAssistantSingleInstanceMutex`) for Inno Setup upgrade coordination.
-2. **Thread-Safe Config, User Data Dir & Log Retention (`server/config.py`, `config_store.py`, `event_broker.py`)**:
-   - Stores mutable files (`clients.json`, `settings.json`, `cert.pem`, `key.pem`, `lazy_assistant_server.log`) in `USER_DATA_DIR` (`%LOCALAPPDATA%\LazyAssistant\` on Windows) with automatic startup migration from legacy sidecar files (`migrate_legacy_user_files`) and 30-day log pruning (`prune_old_server_logs`).
-   - `ConfigStore` persists `clients.json` and `settings.json` with `0600` POSIX permissions (`private_perms=True`), atomic temp writes (`os.fsync` + `os.replace`), and `os.path.getmtime` caching. `event_broker.py` manages system and dashboard SSE subscriber queues.
-3. **Physical-Only, Wi-Fi-First Adapter Management, TLS & Encrypted Rebind (`server/network.py`, `discovery_crypto.py`)**:
+2. **Thread-Safe Config, Backup, Runtime State & Log Retention (`server/config.py`, `config_store.py`, `config_backup.py`, `runtime_state.py`, `event_broker.py`)**:
+   - Stores mutable files (`clients.json`, `settings.json`, `vlc_watch_history.json`, `cert.pem`, `key.pem`, `lazy_assistant_server.log`) in `USER_DATA_DIR` (`%LOCALAPPDATA%\LazyAssistant\` on Windows) with automatic startup migration from legacy sidecar files (`migrate_legacy_user_files`), 30-day log pruning (`prune_old_server_logs`), and 300 KB watch-history capping.
+   - `ConfigStore` persists JSON files with `0600` POSIX permissions (`private_perms=True`), atomic temp writes (`os.fsync` + `os.replace`), and `os.path.getmtime` caching. `runtime_state.py` manages thread-safe settings plus 6-character alphanumeric Admin code generation/validation. `config_backup.py` handles backup export/import (rejecting legacy 4-digit PINs). `event_broker.py` manages system and dashboard SSE subscriber queues.
+3. **Physical-Only, Wi-Fi-First Adapter Management, TLS & Encrypted Rebind (`server/network.py`, `network_adapters.py`, `network_diagnostics.py`, `tls_cert.py`, `discovery_crypto.py`)**:
    - `AdapterManager` filters virtual/VPN interfaces (`vEthernet`, `Hyper-V`, `VMware`, `VirtualBox`, `WSL`, `Docker`, `Tailscale`, `ZeroTier`, `WireGuard`, `OpenVPN`, `CloudflareWARP`, `utun`, `veth`, etc.), prioritizes physical Wi-Fi ahead of Ethernet, and tracks DHCP IP shifts.
-   - `TlsCertManager` + `DualProtocolWSGIServer` serve HTTP (localhost dashboard) and TLS 1.3/1.2 (ECDSA P-256 SAN auto-cert) over the same port via `MSG_PEEK` (supporting `SSLKEYLOGFILE` for Wireshark debugging — see `TECHNICAL_GUIDE.md`). `NetworkDiscoveryService` + `discovery_crypto.py` answer AES-256-GCM encrypted UDP `:5001` rebind probes from paired devices.
-4. **Auth, System Controls, VLC Proxy & Tray (`server/auth.py`, `system_controls.py`, `vlc*.py`, `autostart.py`, `tray.py`)**:
-   - `auth.py`: Enforces fail-closed Bearer/device token + mandatory Nonce + HMAC-SHA256 replay-protected auth (`±120s`), `PairRateLimiter` (`429`), remote TLS enforcement (`426`), `@require_admin` RBAC, and localhost IP + `Host` header + Origin + `X-CSRF-Token` dashboard isolation.
-   - `system_controls.py`: OS volume/mute, brightness, media keys, and power actions (including `scheduled_power` timer state & Windows `shutdown /a` abort support).
-   - `vlc.py` / `vlc_state.py` / `vlc_desktop.py` / `vlc_media.py` / `vlc_end_action.py`: HTTP keep-alive connection pooling (ignoring client port/pass overrides, enforcing `/vlc/command` allowlists, and keeping VLC HTTP credentials in `vlcrc` rather than CLI args), shared `VlcEventBroker` SSE stream, window maximization/z-order raising, allowlisted folder browsing + native OS folder dialog, and end-of-playback power scheduler.
-   - `tray.py`, `autostart.py` & `updates.py`: Native `pystray` tray menu (using `app_icon.ico`, showing live IP, PIN, VLC status, active power/finish timer **Cancel** options, and Login Autostart toggle), OS autostart registration, and Ed25519 + SHA-256 signed `latest.json` update checking (`UpdateChecker`).
-5. **Extracted Localhost Web Dashboard (`server/dashboard_ui.py` + `server/static/*`, `/`, `/static/*`, `/api/web/*`, `/favicon.ico`)**:
-   - HTML, CSS, JS, and QR generator live in `server/static/` while `/favicon.ico` and `/static/app_icon.ico` serve `app_icon.ico` (`PyInstaller` `_MEIPASS` aware), served strictly to `127.0.0.1` / `::1` / `::ffff:127.*` with per-session CSRF token exposed in `/api/web/state` for seamless `fetchWithCsrfRetry()` recovery.
+   - `TlsCertManager` + `DualProtocolWSGIServer` serve HTTP (localhost dashboard) and TLS 1.3/1.2 (ECDSA P-256 SAN auto-cert) over the same port via `MSG_PEEK`. `NetworkDiscoveryService` + `discovery_crypto.py` answer AES-256-GCM encrypted UDP `:5001` rebind probes from paired devices.
+4. **Auth, System Controls, VLC Proxy & Tray (`server/auth*.py`, `system_controls.py`, `power_controls.py`, `vlc*.py`, `autostart.py`, `tray*.py`, `update*.py`)**:
+   - `auth.py`, `auth_clients.py`, `auth_guards.py`: Enforce fail-closed Bearer/device token + mandatory Nonce + HMAC-SHA256 replay-protected auth (`±120s`), `PairRateLimiter` (`429`), strict `cert_fp`-bound `v=2` QR enforcement when TLS is active, Admin-only `GET /clients` (`403` for Guests), remote TLS enforcement (`426`), `@require_admin` RBAC, and localhost IP + `Host` header + Origin + `X-CSRF-Token` dashboard isolation.
+   - `system_controls.py` & `power_controls.py`: OS volume/mute, brightness, media keys, and power actions (including `scheduled_power` timer state & Windows `shutdown /a` abort support).
+   - **Modular VLC Stack** (`vlc.py`, `vlc_broker.py`, `vlc_pool.py`, `vlc_state.py`, `vlc_state_commands.py`, `vlc_state_parse.py`, `vlc_desktop.py`, `vlc_window.py`, `vlc_media.py`, `vlc_library.py`, `vlc_subtitles.py`, `vlc_picker.py`, `vlc_episodes.py`, `vlc_next_up.py`, `vlc_history*.py`, `vlc_payload_utils.py`, `vlc_end_action.py`): HTTP keep-alive pooling, shared `VlcEventBroker` SSE stream, window focus/close-extra controls, allowlisted folder browsing + queueing + external subtitles + native OS folder dialog, episode/resume history tracking (300 KB cap), and end-of-playback power scheduler.
+   - `tray.py`, `tray_labels.py`, `tray_utils.py`, `autostart.py`, `updates.py`, `update_manifest.py`: Native `pystray` tray menu (using `app_icon.ico`, showing live IP, 6-char Admin code, VLC status, active power/finish timer **Cancel** options, and Login Autostart toggle), OS autostart registration, and Ed25519 + SHA-256 signed `latest.json` update checking & installation (`UpdateChecker`).
+5. **Extracted Localhost Web Dashboard (`server/dashboard_ui.py` + `server/static/*`, `routes_mobile*.py`, `routes_web*.py`, `web_helpers.py`)**:
+   - **14 allowlisted static assets** under `server/static/` (`dashboard.html`, `dashboard.css`, `dashboard.js`, split modules `dashboard_clients.js`, `dashboard_diagnostics.js`, `dashboard_help.js`, `dashboard_modal_api.js`, `dashboard_qr.js`, `dashboard_render.js`, `dashboard_render_panels.js`, `dashboard_vlc.js`, `qrcode.min.js`, bundled offline fonts `plus_jakarta_sans.ttf` & `jetbrains_mono.ttf`) plus `/favicon.ico` (`app_icon.ico`, PyInstaller `_MEIPASS` aware), served strictly to `127.0.0.1` / `::1` / `::ffff:127.*` with per-session CSRF token exposed via `/api/web/state` (no credentials embedded in HTML).
 
 ---
 
@@ -198,7 +204,7 @@ python lazy_assistant_server.py
 |---|---|---|---|
 | `--port <PORT>` | `-p` | `5000` | Companion HTTP/HTTPS listening port. |
 | `--token <TOKEN>` | `-t` | Auto-generated | Override master authentication token. |
-| `--pin <PIN>` | — | Auto-generated | Override 4-digit admin pairing PIN. |
+| `--pin <CODE>` | — | Auto-generated | Override 6-character alphanumeric Admin pairing code. |
 | `--adapter <NAME\|IP\|INDEX>` | `-a` | Auto (Wi-Fi first) | Preferred physical network adapter name, IP, or index. |
 | `--cert <PATH>` | — | `<USER_DATA_DIR>/cert.pem` | TLS certificate path. |
 | `--keyfile <PATH>` | — | `<USER_DATA_DIR>/key.pem` | TLS private key path. |
@@ -219,8 +225,8 @@ See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md) for the complete PyInstaller (`
 
 ## 4. Operational Setup Notes
 
-1. **QR Code & PIN Pairing**:
-   - Open `http://localhost:5000` on the host PC, choose **Admin (Full Access)** or **Guest (Media Only)**, and scan the QR code in the Android app (**PC Profiles > Scan QR**).
+1. **QR Code & 6-Char Admin Code Pairing**:
+   - Open `http://localhost:5000` on the host PC, choose **Admin (Full Access)** or **Guest (Media Only)**, and scan the `<canvas>` QR code in the Android app (**PC Profiles > Scan QR**), or enter the 6-character Admin code manually in App Settings.
    - QR codes remain stable across polling ticks and only regenerate when the host IP changes, VLC port changes, credentials rotate, or you click **Refresh QR**.
 2. **VLC Media Player & Folder Allowlist Setup**:
    - Click **Auto-Configure VLC (1-Click)** in the companion dashboard (updates `vlcrc` with a random password and configures Lua HTTP + single-instance mode), and pin media folders via **Select Folder...** to browse/open files safely from Android.

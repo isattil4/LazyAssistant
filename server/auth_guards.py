@@ -43,9 +43,22 @@ class PairRateLimiter:
         cutoff = ts - self.window_seconds
         with self._lock:
             if len(self._failures) >= self.max_tracked and key not in self._failures:
-                oldest = next(iter(self._failures))
-                self._failures.pop(oldest, None)
-                self._locked_until.pop(oldest, None)
+                # Purge expired failure windows and expired lockouts first so active lockouts survive LAN churn.
+                stale_keys = [
+                    k
+                    for k, times in self._failures.items()
+                    if (not times or max(times) < cutoff) and self._locked_until.get(k, 0.0) <= ts
+                ]
+                for stale_k in stale_keys:
+                    self._failures.pop(stale_k, None)
+                    self._locked_until.pop(stale_k, None)
+                if len(self._failures) >= self.max_tracked:
+                    evict_key = next(
+                        (k for k in self._failures if self._locked_until.get(k, 0.0) <= ts),
+                        next(iter(self._failures)),
+                    )
+                    self._failures.pop(evict_key, None)
+                    self._locked_until.pop(evict_key, None)
             attempts = [t for t in self._failures.get(key, []) if t >= cutoff]
             attempts.append(ts)
             self._failures[key] = attempts

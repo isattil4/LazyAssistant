@@ -62,10 +62,7 @@ async function installUpdateNow() {
   if (result && result.status === 'installing') {
     showToast(`Verified installer launched for v${result.version}.`);
     setSseStatus('offline');
-    if (webEventSource) {
-      try { webEventSource.close(); } catch (_) {}
-      webEventSource = null;
-    }
+    closeWebEventSource();
   } else if (btn) {
     btn.disabled = false;
     btn.textContent = '1-Click Install';
@@ -76,8 +73,42 @@ function togglePinVisibility() {
   toggleSecretVisibility('pinInput', 'btnRevealPin', 'pin');
 }
 
-function toggleTokenVisibility() {
-  toggleSecretVisibility('tokenInput', 'btnRevealToken', 'token');
+async function toggleTokenVisibility() {
+  const inp = document.getElementById('tokenInput');
+  const btn = document.getElementById('btnRevealToken');
+  if (!secretRevealed.token) {
+    if (inp && !inp.value && currentState && currentState.has_auth_token) {
+      if (btn) btn.disabled = true;
+      try {
+        const val = await revealSecretValue('token');
+        if (val === null) return;
+        inp.value = val;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+    toggleSecretVisibility('tokenInput', 'btnRevealToken', 'token');
+  } else {
+    toggleSecretVisibility('tokenInput', 'btnRevealToken', 'token');
+    if (inp) {
+      inp.value = '';
+      inp.placeholder = (currentState && currentState.has_auth_token)
+        ? '•••••••••••••••• (click Reveal)'
+        : 'Not generated';
+    }
+  }
+}
+
+async function copyMasterToken() {
+  const inp = document.getElementById('tokenInput');
+  if (inp && inp.value) {
+    copyTextWithFallback(inp.value, 'Master Token');
+    return;
+  }
+  const val = await revealSecretValue('token');
+  if (val !== null) {
+    copyTextWithFallback(val, 'Master Token');
+  }
 }
 
 function showShutdownCompletedScreen() {
@@ -106,10 +137,7 @@ async function shutdownServer() {
   if (!ok) return;
   await fetchWithCsrfRetry('/api/web/shutdown', { method: 'POST' });
   setSseStatus('offline');
-  if (webEventSource) {
-    try { webEventSource.close(); } catch (_) {}
-    webEventSource = null;
-  }
+  closeWebEventSource();
   showShutdownCompletedScreen();
 }
 
@@ -275,17 +303,22 @@ function initDashboardAccessibilityAndNav() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) fetchState();
+  if (document.hidden) {
+    stopPolling();
+    closeWebEventSource();
+  } else {
+    fetchState();
+    startWebEventStream();
+    startPolling();
+  }
 });
 
 window.addEventListener('hashchange', highlightPairingCardFromHash);
 
 window.addEventListener('beforeunload', () => {
   stopLogsAutoRefreshTimer();
-  if (webEventSource) {
-    try { webEventSource.close(); } catch (_) {}
-    webEventSource = null;
-  }
+  stopPolling();
+  closeWebEventSource();
 });
 
 function initDashboardEventDelegation() {
@@ -307,6 +340,7 @@ function initDashboardEventDelegation() {
     copyManualPairingField: el => copyManualPairingField(el.dataset.field || ''),
     togglePinVisibility: () => togglePinVisibility(),
     toggleTokenVisibility: () => toggleTokenVisibility(),
+    copyMasterToken: () => copyMasterToken(),
     copyFieldValue: el => copyFieldValue(el.dataset.inputId || '', el.dataset.label || ''),
     applyAdapter: () => applyAdapter(),
     checkForUpdatesNow: () => checkForUpdatesNow(),

@@ -21,7 +21,7 @@
 ### Full VLC Media Player Remote
 - **Transport & Playback**: Play/Pause, Stop, Next/Previous, interactive timeline scrubbing, customizable seek jump intervals, playback speed (`0.25x–2.0x`), fullscreen toggle, and VLC audio boost up to **200%**.
 - **Tracks, Sync & Video Tools**: Switch audio & subtitle tracks, resize subtitles (`10%–500%`), adjust audio/subtitle delay offsets (`ms`), cycle aspect ratios, and cycle/reset crop presets.
-- **Playlist & Safe Folder Browser**: Inspect/play/remove/clear VLC playlists, launch VLC maximized with 1 tap when offline, browse allowlisted PC media folders, enqueue files, or open network stream URLs (`http`, `https`, `rtsp`, `udp`, etc.).
+- **Playlist, Resume & Safe Folder Browser**: Inspect/play/remove/clear VLC playlists, launch VLC maximized with 1 tap when offline, resume playback and jump to next episodes via floating prompts and a compact sticky mini player, queue entire allowlisted folders, load external subtitles, or open network stream URLs (`http`, `https`, `rtsp`, `udp`, etc.).
 - **On-Finish Power Automation**: Arm VLC to Sleep, Shutdown, Hibernate, or Lock after the current track or playlist finishes with a configurable grace countdown and repeat/loop conflict warnings.
 
 ### Interactive Demo Mode (No PC Required)
@@ -29,17 +29,18 @@ Tap **Try Interactive Demo** from the onboarding screen or toggle **Demo Simulat
 - Switch between **Admin** and **Guest** roles to test RBAC permissions & **Invite via QR** generation.
 - Toggle **PC Online / Standby** to test offline Wake-on-LAN recovery from the Dashboard.
 - Cycle VLC through **Video (MKV with tracks & crop/aspect tools)**, **Music (spinning vinyl FLAC)**, and **Offline (Launch VLC & Media Browser)** states with persistent playlist & recent history edits.
-- Preview **2x Multi-Monitor** vs. **Unsupported Desktop Monitor** states, trigger a **65s Scheduled Power Timer**, test **PIN Pairing (`4242` Admin / `0000` Guest)** & client revocation, and simulate **LAN Discovery**.
+- Preview **2x Multi-Monitor** vs. **Unsupported Desktop Monitor** states, trigger a **65s Scheduled Power Timer**, test **6-char Admin code pairing (`A7K9M2` Admin / `G2U4E8` Guest)** & client revocation, and simulate **LAN Discovery**.
 
 ### Security & Multi-Device Pairing
-- **TLS 1.3 / 1.2 with TOFU & `cert_fp` Pinning**: Self-signed ECDSA P-256 (RSA-2048 fallback) SAN certificates auto-generated on the host and verified on Android via Trust-On-First-Use (`TofuCertStore`). Remote cleartext API calls are rejected (`426`) when TLS is active, and external artwork URLs require `https://`.
+- **TLS 1.3 / 1.2 with TOFU & `cert_fp` Pinning**: Self-signed ECDSA P-256 (RSA-2048 fallback) SAN certificates auto-generated on the host and verified on Android via Trust-On-First-Use (`TofuCertStore`). Remote cleartext API calls are rejected (`426`) when TLS is active, and external artwork/update URLs require `https://`.
 - **Mandatory Nonce + HMAC-SHA256 Signed Requests**: Timestamped (`±120s` window) + per-request nonce replay-protected signing over canonicalized paths/queries layered with Bearer/device tokens.
-- **Admin & Guest Access Control**: Instant pairing via **Scan & Go `v=2` QR** (10-minute expiry, `cert_fp`-pinned, no embedded tokens) or rate-limited **4-digit PIN**, plus live device management, instant client revocation, **AndroidKeyStore** credential encryption (`LocalSecretBox`), encrypted/redacted profile backups, and lock-screen protected Quick Settings tiles by default.
+- **Admin & Guest Access Control**: Instant pairing via **Scan & Go `v=2` QR** (10-minute expiry, strict `cert_fp` pinning when TLS is active, no embedded tokens/passwords or unpinned `v=1` fallback) or rate-limited **6-character alphanumeric Admin code** (legacy 4-digit PINs rejected), Admin-only client listing (`403` for Guests), instant client revocation, **AndroidKeyStore** credential encryption (`LocalSecretBox`), sensitive clipboard flagging (`EXTRA_IS_SENSITIVE`), encrypted/redacted profile backups, `allowBackup` credential exclusions, and lock-screen protected Quick Settings tiles by default.
 
 ### PC Companion Server & Localhost Web Dashboard
 - **Dual-Protocol Single Port (`5000`) & Encrypted UDP Auto-Reconnect (`5001`)**: Serves HTTPS/TLS for mobile clients and localhost-restricted HTTP management UI (`http://localhost:5000`, guarded by loopback IP + `Host` header + Origin + CSRF checks) over port `5000` via socket `MSG_PEEK`, plus silent AES-256-GCM UDP auto-reconnect for paired PCs whose IP changed.
-- **System Tray & Autostart**: Native `pystray` tray menu showing live LAN IP, Admin PIN, VLC status, active timer cancellation, and OS Login Autostart toggle (`Windows`, `macOS`, `Linux`).
-- **Signed Update Checks**: Verifies `latest.json` manifests via Ed25519 signatures and SHA-256 hashes.
+- **Dashboard Management Tools**: Live `<canvas>` QR codes with bundled offline fonts, physical Wi-Fi-first adapter selection, server config backup export/import, in-dashboard redacted log viewer, Guest policy controls (rename, role change, revoke all Guests), and multi-instance VLC controls (focus HTTP window, close extra windows).
+- **System Tray & Autostart**: Native `pystray` tray menu showing live LAN IP, Admin code, VLC status, active timer cancellation, and OS Login Autostart toggle (`Windows`, `macOS`, `Linux`).
+- **Signed Update Checks**: Both the Android app and PC server verify `latest.json` manifests via Ed25519 signatures and SHA-256 hashes (with one-click server update installation from the dashboard).
 
 ---
 
@@ -62,13 +63,13 @@ pip install -r requirements.txt
 python3 lazy_assistant_server.py
 ```
 
-The server starts on port `5000`, opens `http://localhost:5000` automatically, and displays QR codes for **Admin** and **Guest** pairing along with your 4-digit PIN and **1-Click VLC Auto-Configure**.
+The server starts on port `5000`, opens `http://localhost:5000` automatically, and displays QR codes for **Admin** and **Guest** pairing along with your **6-character Admin code** and **1-Click VLC Auto-Configure**.
 
 > You can also package a standalone Windows tray `.exe` and Inno Setup installer (`LazyAssistantSetup.exe`). See [BUILD_WINDOWS_EXE.md](BUILD_WINDOWS_EXE.md).
 
 ### 2. Connect the Android App
 1. Open **Lazy Assistant** on your Android device (same Wi-Fi/LAN as your PC).
-2. Tap **Scan Server QR Code** (or **Add PC Manually** and pair with the 4-digit PIN) using the QR code on `http://localhost:5000`.
+2. Tap **Scan Server QR Code** (or **Add PC Manually** and pair with the **6-character Admin code**) using the QR code on `http://localhost:5000`.
 3. QR `v=2` payloads pre-pin your PC's TLS certificate automatically (or confirm the initial TOFU certificate prompt if adding manually) to start controlling your PC.
 
 > Want to test right away without setting up a PC? Tap **Try Interactive Demo** directly on the onboarding card.

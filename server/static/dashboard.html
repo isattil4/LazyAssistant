@@ -349,7 +349,7 @@
           <div class="pairing-manual-box" id="manualPairingBox">
             <div class="pairing-manual-header">
               <span class="pairing-manual-title">Manual Pairing Details</span>
-              <button type="button" class="btn-ghost-xs" data-jump-target="securityCard">Manage PIN &amp; Tokens
+              <button type="button" class="btn-ghost-xs" data-jump-target="securityCard">Manage Admin Code &amp; Tokens
                 &rarr;</button>
             </div>
             <div class="pairing-manual-grid">
@@ -371,14 +371,14 @@
               </div>
               <div class="pairing-manual-item">
                 <div class="min-w-0">
-                  <span class="pairing-manual-label">Admin PIN</span>
-                  <code id="manualPinVal">&bull;&bull;&bull;&bull;</code>
+                  <span class="pairing-manual-label">Admin Code</span>
+                  <code id="manualPinVal">&bull;&bull;&bull;&bull;&bull;&bull;</code>
                 </div>
                 <div class="flex-row-gap-xs">
                   <button type="button" class="btn-ghost-xs" id="btnRevealManualPin"
                     data-action="togglePinVisibility">Show</button>
                   <button type="button" class="btn-ghost-xs" data-action="copyFieldValue" data-input-id="pinInput"
-                    data-label="Admin PIN" aria-label="Copy Admin PIN">Copy</button>
+                    data-label="Admin code" aria-label="Copy Admin code">Copy</button>
                 </div>
               </div>
             </div>
@@ -395,7 +395,7 @@
             </li>
             <li class="pairing-step">
               <span class="pairing-step-num" aria-hidden="true">3</span>
-              <span class="pairing-step-copy"><strong>Confirm or Manual:</strong> Pair automatically, or enter the Host IP, Port &amp; Admin PIN above.</span>
+              <span class="pairing-step-copy"><strong>Confirm or Manual:</strong> Pair automatically, or enter the Host IP, Port &amp; Admin code above.</span>
             </li>
           </ol>
         </div>
@@ -619,7 +619,7 @@
               <button type="button" class="btn btn-secondary btn-sm" id="btnRevealPin"
                 data-action="togglePinVisibility">Reveal</button>
               <button type="button" class="btn btn-secondary btn-sm"
-                data-action="copyFieldValue" data-input-id="pinInput" data-label="Admin PIN">Copy</button>
+                data-action="copyFieldValue" data-input-id="pinInput" data-label="Admin code">Copy</button>
               <button type="button" class="btn btn-secondary btn-sm" data-action="randomizePin">Randomize</button>
             </div>
           </div>
@@ -634,7 +634,7 @@
               <button type="button" class="btn btn-secondary btn-sm" id="btnRevealToken"
                 data-action="toggleTokenVisibility">Reveal</button>
               <button type="button" class="btn btn-secondary btn-sm"
-                data-action="copyFieldValue" data-input-id="tokenInput" data-label="Master Token">Copy</button>
+                data-action="copyMasterToken">Copy</button>
               <button type="button" class="btn btn-primary btn-sm" data-action="rotateToken">Rotate Token</button>
             </div>
           </div>
@@ -688,7 +688,7 @@
             </div>
             <label class="backup-secret-toggle" for="chkExportSecrets">
               <input type="checkbox" id="chkExportSecrets">
-              <span>Include Auth Token, Admin PIN &amp; VLC password in export</span>
+              <span>Include Auth Token, Admin code &amp; VLC password in export</span>
             </label>
           </div>
 
@@ -812,7 +812,7 @@
               </div>
               <div>
                 <div class="card-title">Paired Mobile Devices</div>
-                <div class="card-subtitle">Authorized clients paired via PIN or QR scan</div>
+                <div class="card-subtitle">Authorized clients paired via Admin code or QR scan</div>
               </div>
             </div>
             <button type="button" class="btn btn-danger btn-sm is-hidden" id="btnRevokeAllGuests"
@@ -1042,7 +1042,7 @@
               <summary>Where are server logs stored and how do updates work?</summary>
               <div class="faq-answer">
                 <p>Open <strong>Diagnostics &amp; Server Logs</strong> to search, tail, copy, or open the server log
-                  folder on disk (auth tokens, PINs, and VLC passwords are automatically redacted). Server updates
+                  folder on disk (auth tokens, Admin codes, and VLC passwords are automatically redacted). Server updates
                   verify manifests using an Ed25519 signature and SHA-256 checksum before installing.</p>
               </div>
             </details>

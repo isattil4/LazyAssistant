@@ -133,19 +133,19 @@ class TrayController:
     def show_qr_and_pin(self, _icon=None, _item=None):
         net = runtime_state.get_network_snapshot()
         ip = net.get("active_ip") or "127.0.0.1"
-        pin = runtime_state.get_admin_pin() or "----"
+        pin = runtime_state.get_admin_pin() or "------"
         self._launch_dashboard_url(anchor="/#pairing")
         self.notify(
             "Lazy Assistant Pairing",
-            f"Host: {ip}:{self.server_port} | Admin PIN: {pin}",
+            f"Host: {ip}:{self.server_port} | Admin code: {pin}",
         )
 
     def copy_admin_pin(self, _icon=None, _item=None):
         pin = runtime_state.get_admin_pin() or ""
         if copy_text_to_clipboard(pin):
-            self.notify("Admin PIN Copied", f"Admin PIN {pin} copied to clipboard.")
+            self.notify("Admin Code Copied", f"Admin code {pin} copied to clipboard.")
         else:
-            self.notify("Admin PIN", f"Clipboard unavailable — Admin PIN: {pin or '----'}")
+            self.notify("Admin Code", f"Clipboard unavailable — Admin code: {pin or '------'}")
 
     def open_logs_folder(self, _icon=None, _item=None):
         try:
@@ -295,8 +295,8 @@ class TrayController:
                 visible=self._is_power_timer_active,
             ),
             Item("Open Dashboard", self.open_dashboard, default=True),
-            Item("Show QR & PIN", self.show_qr_and_pin),
-            Item("Copy Admin PIN", self.copy_admin_pin),
+            Item("Show QR & Admin Code", self.show_qr_and_pin),
+            Item("Copy Admin Code", self.copy_admin_pin),
             Item("Open Logs Folder", self.open_logs_folder),
             Item("VLC Status", vlc_submenu),
             Item(self._updates_menu_label, self.check_for_updates),

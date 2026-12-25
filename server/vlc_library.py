@@ -129,8 +129,8 @@ def _path_match_keys(raw_path):
     for fn in (os.path.abspath, os.path.realpath):
         try:
             keys.add(os.path.normcase(fn(cleaned)))
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            logger.debug("[VLC Library] Failed normalizing path %r via %s: %s", cleaned, fn.__name__, exc)
     return keys
 
 

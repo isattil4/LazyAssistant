@@ -56,7 +56,7 @@ From this repo root:
 ```bash
 python3 scripts/bump_version.py --both --patch
 ```
-*(Or use `--server 1.0.5` / `--app 1.0.5` to bump only one side.)*
+*(Or use `--server X.Y.Z` / `--app X.Y.Z` to bump only one side.)*
 
 ### Step 2 — Build & Locate the `.exe` and `.apk` Files
 1. **Windows Installer (`.exe`):**
@@ -71,7 +71,7 @@ python3 scripts/bump_version.py --both --patch
    - Release output path: `app/build/outputs/apk/release/app-release.apk`
    - *(Debug output if testing: `app/build/outputs/apk/debug/app-debug.apk`)*
    - Copy/rename the APK to include the version number so the release filename matches `latest.json`, for example:
-     `LazyAssistant-v1.0.5.apk`
+     `LazyAssistant-vX.Y.Z.apk`
 
 > **Important:** Attach `.exe` and `.apk` files as **GitHub Release assets** (Step 3 below). Do **not** `git add` / `git commit` binary files into the repository branch itself—keep only `README.md` and `latest.json` in `main`.
 
@@ -80,12 +80,12 @@ Choose either **Option A (Web Browser)** or **Option B (GitHub CLI)**:
 
 #### Option A — Upload via GitHub Web UI (Drag & Drop)
 1. Open **[isattil4/LazyAssistant_Updates -> Draft a new release](https://github.com/isattil4/LazyAssistant_Updates/releases/new)**.
-2. Click **Choose a tag**, type `v1.0.5` (matching your bumped version), and select **Create new tag: v1.0.5 on publish**.
-3. Set **Release title** to `Lazy Assistant v1.0.5` and write your release notes.
+2. Click **Choose a tag**, type `vX.Y.Z` (matching your bumped version), and select **Create new tag: vX.Y.Z on publish**.
+3. Set **Release title** to `Lazy Assistant vX.Y.Z` and write your release notes.
 4. Scroll down to the **"Attach binaries by dropping them here or selecting them"** box.
 5. Drag and drop **both** files into that box:
    - `LazyAssistantSetup.exe` (from `dist\installer\`)
-   - `LazyAssistant-v1.0.5.apk` (your renamed APK)
+   - `LazyAssistant-vX.Y.Z.apk` (your renamed APK)
 6. Wait until both upload progress bars finish completely.
 7. Leave **Set as the latest release** checked (or check **Set as a pre-release** for a `beta` build).
 8. Click **Publish release**.
@@ -94,18 +94,18 @@ Choose either **Option A (Web Browser)** or **Option B (GitHub CLI)**:
 If you have [GitHub CLI](https://cli.github.com/) installed and logged in (`gh auth login`), create the release and upload both binaries in one command:
 
 ```bash
-gh release create v1.0.5 \
+gh release create vX.Y.Z \
   "dist/installer/LazyAssistantSetup.exe" \
-  "LazyAssistant-v1.0.5.apk" \
+  "LazyAssistant-vX.Y.Z.apk" \
   --repo isattil4/LazyAssistant_Updates \
-  --title "Lazy Assistant v1.0.5" \
+  --title "Lazy Assistant vX.Y.Z" \
   --notes "Bug fixes and improvements."
 ```
-*(If the `v1.0.5` release already exists and you want to add/replace a file, run `gh release upload v1.0.5 "dist/installer/LazyAssistantSetup.exe" "LazyAssistant-v1.0.5.apk" --repo isattil4/LazyAssistant_Updates --clobber`.)*
+*(If the `vX.Y.Z` release already exists and you want to add/replace a file, run `gh release upload vX.Y.Z "dist/installer/LazyAssistantSetup.exe" "LazyAssistant-vX.Y.Z.apk" --repo isattil4/LazyAssistant_Updates --clobber`.)*
 
 Once published, verify the asset filenames on the release page match these exact URLs:
-- `https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.5/LazyAssistantSetup.exe`
-- `https://github.com/isattil4/LazyAssistant_Updates/releases/download/v1.0.5/LazyAssistant-v1.0.5.apk`
+- `https://github.com/isattil4/LazyAssistant_Updates/releases/download/vX.Y.Z/LazyAssistantSetup.exe`
+- `https://github.com/isattil4/LazyAssistant_Updates/releases/download/vX.Y.Z/LazyAssistant-vX.Y.Z.apk`
 
 ### Step 4 — Generate & Sign `latest.json`
 Update the version/paths below (pointing to the **exact same** `.exe` and `.apk` files you just uploaded) and run this script locally to create a signed `latest.json`:
@@ -114,7 +114,7 @@ Update the version/paths below (pointing to the **exact same** `.exe` and `.apk`
 import base64, datetime, hashlib, json
 from cryptography.hazmat.primitives import serialization
 
-VERSION = "1.0.5"
+VERSION = "X.Y.Z"
 MIN_ANDROID_CODE = 5
 NOTES = "Bug fixes and improvements."
 WIN_EXE_PATH = "dist/installer/LazyAssistantSetup.exe"
@@ -167,7 +167,7 @@ Commit and push only `latest.json` to the `main` branch of `isattil4/LazyAssista
 
 ```bash
 git add latest.json
-git commit -m "Release v1.0.5"
+git commit -m "Release vX.Y.Z"
 git push origin main
 ```
 
@@ -178,7 +178,7 @@ Confirm it loads at:
 
 ## Part 3: Verify & How Android Uses It
 
-1. **Test on PC:** Open `http://localhost:5000` and click **Check for Updates**. It should show `Update v1.0.5 available` with your release notes and download button.
+1. **Test on PC:** Open `http://localhost:5000` and click **Check for Updates**. It should show `Update vX.Y.Z available` with your release notes and download button.
 2. **Test on Android:**
    - **Automatic periodic checks:** The Android app automatically checks `latest.json` every **12 hours** on launch / foreground resume, verifies the Ed25519 signature (`Js1Au2lDjquldU9+N+42EcIvchEEax2cNjuSuUuuHiw=`), shows a **dismissible update banner card** at the top of the Dashboard, and adds a **green dot badge** on the **Settings** gear icon (and **System** tab).
    - **Manual check:** Open **Settings -> System -> About** and tap **Check for App Update** (works anytime, even offline from PC) or **Check for PC Update** (when connected as Admin).
@@ -199,7 +199,7 @@ In your main source repo on GitHub, go to **Settings -> Secrets and variables ->
    - `KEY_PASSWORD`: Your upload key password
 
 ### 2. Add `.github/workflows/release.yml` to Your Main Repo
-Whenever you bump `version.json` and push a tag (`git tag v1.0.5 && git push origin v1.0.5`), this workflow builds both installers, creates the GitHub Release on `isattil4/LazyAssistant_Updates`, uploads the binaries, signs `latest.json`, and pushes it to `main`:
+Whenever you bump `version.json` and push a tag (`git tag vX.Y.Z && git push origin vX.Y.Z`), this workflow builds both installers, creates the GitHub Release on `isattil4/LazyAssistant_Updates`, uploads the binaries, signs `latest.json`, and pushes it to `main`:
 
 ```yaml
 name: Build & Publish Updates
@@ -340,7 +340,7 @@ jobs:
 ```bash
 python3 scripts/bump_version.py --both --patch
 git add version.json app/build.gradle.kts server/config.py version_info.txt installer.iss
-git commit -m "Bump version to v1.0.5"
-git tag v1.0.5
+git commit -m "Bump version to vX.Y.Z"
+git tag vX.Y.Z
 git push origin main --tags
 ```

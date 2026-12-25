@@ -247,6 +247,7 @@ private fun ProfileRootOverlays(
             QrShareDialog(
                 profile = profile,
                 onDismiss = overlayState::dismissQrShare,
+                onFetchInviteQr = { target, role -> viewModel.fetchInviteQr(target, role) },
                 cardModifier = cardModifier,
                 drawScrim = false
             )

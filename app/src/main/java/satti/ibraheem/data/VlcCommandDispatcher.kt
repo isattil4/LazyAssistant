@@ -30,7 +30,10 @@ internal class VlcCommandDispatcher(
             host.setIdentity(resolvedId, resolvedName)
             CompanionHttpHelper.setDefaultDeviceIdentity(resolvedId, resolvedName)
             resolvedId to resolvedName
-        } catch (_: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            AppLogger.d("VlcCommandDispatcher", "Failed loading device identity: ${e.message}")
             curId to curName
         }
     }
@@ -42,7 +45,10 @@ internal class VlcCommandDispatcher(
             val profile = (dao.getDefaultProfile() ?: dao.getFirstProfile())?.toDomain()
             if (host.activeProfile == null && profile != null) host.cacheActiveProfile(profile)
             profile
-        } catch (_: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            AppLogger.d("VlcCommandDispatcher", "Failed resolving default profile: ${e.message}")
             null
         }
     }

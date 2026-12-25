@@ -11,6 +11,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionState
+import satti.ibraheem.util.AppLogger
 
 /**
  * Manages cancellable Android system notifications for:
@@ -19,6 +20,7 @@ import satti.ibraheem.model.VlcEndActionState
  */
 object PowerScheduleNotificationManager {
 
+    private const val TAG = "PowerScheduleNotif"
     const val CHANNEL_ID = "power_schedule_channel"
     const val CHANNEL_WARNING_ID = "power_schedule_warning_channel"
     const val GROUP_KEY_POWER_SCHEDULE = "satti.ibraheem.GROUP_POWER_SCHEDULE"
@@ -104,7 +106,8 @@ object PowerScheduleNotificationManager {
                 )
                 nm.notify(NOTIFICATION_ID_POWER_TIMER, notification)
                 PowerNotificationBuilders.syncGroupSummary(appContext, nm)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Failed showing scheduled power notification: ${e.message}")
             }
         }
     }
@@ -133,7 +136,8 @@ object PowerScheduleNotificationManager {
                 )
                 nm.notify(NOTIFICATION_ID_POWER_WARNING, notification)
                 PowerNotificationBuilders.syncGroupSummary(appContext, nm)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Failed showing pre-expiration warning notification: ${e.message}")
             }
         }
     }
@@ -149,7 +153,8 @@ object PowerScheduleNotificationManager {
                     nm.cancel(NOTIFICATION_ID_POWER_WARNING)
                     PowerNotificationBuilders.syncGroupSummary(appContext, nm)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Failed cancelling scheduled power notification: ${e.message}")
             }
         }
     }
@@ -178,7 +183,8 @@ object PowerScheduleNotificationManager {
                 )
                 nm.notify(NOTIFICATION_ID_VLC_END_ACTION, notification)
                 PowerNotificationBuilders.syncGroupSummary(appContext, nm)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Failed syncing VLC end-action notification: ${e.message}")
             }
         }
     }
@@ -193,7 +199,8 @@ object PowerScheduleNotificationManager {
                     nm.cancel(NOTIFICATION_ID_VLC_END_ACTION)
                     PowerNotificationBuilders.syncGroupSummary(appContext, nm)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Failed cancelling VLC end-action notification: ${e.message}")
             }
         }
     }

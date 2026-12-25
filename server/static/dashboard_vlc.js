@@ -1,9 +1,43 @@
-function toggleVlcPasswordVisibility() {
-  toggleSecretVisibility('vlcPasswordInput', 'btnRevealVlc', 'vlc');
+async function toggleVlcPasswordVisibility() {
+  const inp = document.getElementById('vlcPasswordInput');
+  const btn = document.getElementById('btnRevealVlc');
+  if (!secretRevealed.vlc) {
+    if (inp && !inp.value && currentState && currentState.vlc && currentState.vlc.has_password) {
+      if (btn) btn.disabled = true;
+      try {
+        const val = await revealSecretValue('vlc_password');
+        if (val === null) return;
+        inp.value = val;
+        inp.dataset.loadedSecret = '1';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+    toggleSecretVisibility('vlcPasswordInput', 'btnRevealVlc', 'vlc');
+  } else {
+    toggleSecretVisibility('vlcPasswordInput', 'btnRevealVlc', 'vlc');
+    if (inp && inp.dataset.loadedSecret === '1' && currentState && currentState.vlc && currentState.vlc.has_password) {
+      inp.value = '';
+      delete inp.dataset.loadedSecret;
+      inp.placeholder = 'Saved (click Reveal or enter new)';
+    }
+  }
 }
 
-function copyVlcPassword() {
-  copyFieldValue('vlcPasswordInput', 'VLC password');
+async function copyVlcPassword() {
+  const inp = document.getElementById('vlcPasswordInput');
+  if (inp && inp.value) {
+    copyTextWithFallback(inp.value, 'VLC password');
+    return;
+  }
+  if (currentState && currentState.vlc && currentState.vlc.has_password) {
+    const val = await revealSecretValue('vlc_password');
+    if (val !== null) {
+      copyTextWithFallback(val, 'VLC password');
+    }
+    return;
+  }
+  copyTextWithFallback('', 'VLC password');
 }
 
 async function autoconfigVlc() {
@@ -39,8 +73,10 @@ async function autoconfigVlc() {
 
 async function saveVlcConfig() {
   const port = parseInt(document.getElementById('vlcPortInput').value, 10) || 8080;
-  const pwd = document.getElementById('vlcPasswordInput').value;
-  const result = await postJsonAction('/api/web/vlc/config', { port, password: pwd }, 'Failed to save VLC settings.');
+  const pwd = document.getElementById('vlcPasswordInput').value.trim();
+  const payload = { port };
+  if (pwd) payload.password = pwd;
+  const result = await postJsonAction('/api/web/vlc/config', payload, 'Failed to save VLC settings.');
   if (result) {
     showToast('VLC settings saved.');
     fetchState(true);

@@ -61,7 +61,7 @@ class LazyAssViewModel(
     @Volatile
     private var demoSessionOverride: Boolean? = null
 
-    private lateinit var systemControlCoordinator: SystemControlCoordinator
+    private var systemControlCoordinatorRef: SystemControlCoordinator? = null
 
     private val connectionCoordinator = ConnectionCoordinator(
         scope = viewModelScope,
@@ -76,8 +76,8 @@ class LazyAssViewModel(
         onTriggerSuccessHaptic = ::triggerSuccessHaptic,
         onTriggerErrorHaptic = ::triggerErrorHaptic,
         onShowNotification = ::showNotification,
-        onPowerTimerScheduled = { action, delaySec -> systemControlCoordinator.syncScheduledTimerFromSse(action, delaySec) },
-        onPowerTimerCancelled = { systemControlCoordinator.clearRemoteTimer() },
+        onPowerTimerScheduled = { action, delaySec -> systemControlCoordinatorRef?.syncScheduledTimerFromSse(action, delaySec) },
+        onPowerTimerCancelled = { systemControlCoordinatorRef?.clearRemoteTimer() },
         onSyncDemoOverride = { demoSessionOverride = it },
         appContext = application
     )
@@ -123,23 +123,25 @@ class LazyAssViewModel(
         onShowNotification = ::showNotification
     )
 
+    private val systemControlCoordinator: SystemControlCoordinator = SystemControlCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        systemRepo = systemRepo,
+        powerScheduleRepo = powerScheduleRepo,
+        vlcPlaybackRepo = vlcPlaybackRepo,
+        onIncrementStateVersion = { connectionCoordinator.incrementStateVersion() },
+        onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
+        onTriggerClickHaptic = ::triggerClickHaptic,
+        onTriggerPowerHaptic = ::triggerPowerHaptic,
+        onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
+        onTriggerSuccessHaptic = ::triggerSuccessHaptic,
+        onTriggerErrorHaptic = ::triggerErrorHaptic,
+        onShowNotification = ::showNotification,
+        onWakeOnLanSent = { connectionCoordinator.startWakeReconnectPolling() }
+    )
+
     init {
-        systemControlCoordinator = SystemControlCoordinator(
-            scope = viewModelScope,
-            uiState = _uiState,
-            systemRepo = systemRepo,
-            powerScheduleRepo = powerScheduleRepo,
-            vlcPlaybackRepo = vlcPlaybackRepo,
-            onIncrementStateVersion = { connectionCoordinator.incrementStateVersion() },
-            onHandleRejectionError = { connectionCoordinator.handleRejectionError(it) },
-            onTriggerClickHaptic = ::triggerClickHaptic,
-            onTriggerPowerHaptic = ::triggerPowerHaptic,
-            onTriggerSliderTickHaptic = ::triggerSliderTickHaptic,
-            onTriggerSuccessHaptic = ::triggerSuccessHaptic,
-            onTriggerErrorHaptic = ::triggerErrorHaptic,
-            onShowNotification = ::showNotification,
-            onWakeOnLanSent = { connectionCoordinator.startWakeReconnectPolling() }
-        )
+        systemControlCoordinatorRef = systemControlCoordinator
         NetworkClientProvider.init(application)
         powerScheduleRepo.setForegroundUiActive(_isAppInForeground.value)
         vlcControlCoordinator.startObserving()
@@ -335,6 +337,13 @@ class LazyAssViewModel(
     fun pairDevice(pin: String, requestedRole: String = "", sig: String = "", ts: Long = 0L) = connectionCoordinator.pairDevice(pin, requestedRole, sig, ts)
     fun connectFromQrPayload(payload: QrConnectionPayload) = connectionCoordinator.connectFromQrPayload(payload)
     fun revokeClient(targetDeviceId: String) = connectionCoordinator.revokeClient(targetDeviceId)
+    suspend fun fetchInviteQr(profile: PcProfile, role: String): Result<String> =
+        systemRepo.fetchInviteQr(
+            profile = profile,
+            role = role,
+            deviceId = prefsRepo.getDeviceId(),
+            deviceName = prefsRepo.getDeviceName()
+        )
     fun updateDeviceName(newName: String) = connectionCoordinator.updateDeviceName(newName)
     fun refreshConnectedClients() = connectionCoordinator.refreshConnectedClients()
 

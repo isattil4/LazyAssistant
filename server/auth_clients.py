@@ -81,8 +81,37 @@ def flush_client_persist_executor(timeout=2.0):
     try:
         fut = _CLIENT_PERSIST_EXECUTOR.submit(lambda: None)
         fut.result(timeout=max(0.1, float(timeout)))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[Clients] Persist executor flush timed out or failed: %s", exc)
+
+
+def _finalize_revoked_clients(
+    revoked_items,
+    *,
+    source_device_id=None,
+    reason=None,
+    web_payload=None,
+    notify_web=True,
+):
+    """Apply consistent in-memory cleanup, generation bumps, and SSE broadcasts after revoking clients."""
+    if not revoked_items:
+        return []
+    revoked_ids = []
+    for did, dname in revoked_items:
+        revoked_ids.append(did)
+        runtime_state.pop_active_client(did)
+        runtime_state.bump_device_generation(did)
+        payload = {"device_id": did, "name": dname}
+        if reason:
+            payload["reason"] = reason
+        broadcast_system_event("client_revoked", payload, source_device_id=source_device_id)
+    vlc_event_broker.wake_all_subscribers()
+    if notify_web:
+        notify_web_subscribers(
+            "client_revoked",
+            web_payload if web_payload is not None else {"device_id": revoked_ids[0]},
+        )
+    return revoked_ids
 
 
 def ensure_device_discovery_key(dev_id, dev_name, dev_role, is_master_match, remote_ip):
@@ -218,23 +247,18 @@ def revoke_client_by_id(target_id, source_device_id=None):
             update_clients_data(lambda cdata: cdata.setdefault("revoked_devices", {}).__setitem__(found_key, time.time()))
 
     if found_key:
-        runtime_state.bump_device_generation(found_key)
-        broadcast_system_event(
-            "client_revoked",
-            {"device_id": found_key, "name": device_name},
-            source_device_id=source_device_id,
-        )
-        vlc_event_broker.wake_all_subscribers()
-        notify_web_subscribers("client_revoked", {"device_id": found_key})
+        _finalize_revoked_clients([(found_key, device_name)], source_device_id=source_device_id)
         logger.info("[Pairing] Revoked access for device '%s' (%s).", device_name, found_key)
         return found_key
     return None
 
 
-def get_guest_auto_expire_days():
+def get_guest_auto_expire_days(settings=None):
     try:
-        days = int(load_settings().get("guest_auto_expire_days", 0) or 0)
-    except Exception:
+        st = settings if isinstance(settings, dict) else load_settings()
+        days = int(st.get("guest_auto_expire_days", 0) or 0)
+    except Exception as exc:
+        logger.debug("[Clients] Failed reading guest_auto_expire_days: %s", exc)
         days = 0
     return days if days in (7, 30) else 0
 
@@ -259,25 +283,18 @@ def revoke_all_guest_clients(source_device_id="web_dashboard"):
     if not revoked_items:
         return {"revoked_count": 0, "revoked_ids": []}
 
-    revoked_ids = []
-    for did, dname in revoked_items:
-        revoked_ids.append(did)
-        runtime_state.pop_active_client(did)
-        runtime_state.bump_device_generation(did)
-        broadcast_system_event(
-            "client_revoked",
-            {"device_id": did, "name": dname},
-            source_device_id=source_device_id,
-        )
-    vlc_event_broker.wake_all_subscribers()
-    notify_web_subscribers("client_revoked", {"revoked_ids": revoked_ids, "bulk": True})
+    revoked_ids = _finalize_revoked_clients(
+        revoked_items,
+        source_device_id=source_device_id,
+        web_payload={"revoked_ids": [did for did, _ in revoked_items], "bulk": True},
+    )
     logger.info("[Pairing] Revoked all guest devices (%d removed).", len(revoked_ids))
     return {"revoked_count": len(revoked_ids), "revoked_ids": revoked_ids}
 
 
-def prune_expired_guest_clients(now_ts=None):
+def prune_expired_guest_clients(now_ts=None, settings=None):
     """Expire idle non-admin guest clients older than configured guest_auto_expire_days."""
-    expire_days = get_guest_auto_expire_days()
+    expire_days = get_guest_auto_expire_days(settings=settings)
     if expire_days <= 0:
         return []
     now = time.time() if now_ts is None else float(now_ts)
@@ -323,48 +340,35 @@ def prune_expired_guest_clients(now_ts=None):
         return pruned
 
     pruned_items = update_clients_data(_prune_mutator) or []
-    for did, dname in pruned_items:
-        runtime_state.pop_active_client(did)
-        runtime_state.bump_device_generation(did)
-        broadcast_system_event(
-            "client_revoked",
-            {"device_id": did, "name": dname, "reason": "guest_expired"},
-            source_device_id="web_dashboard",
-        )
     if pruned_items:
-        vlc_event_broker.wake_all_subscribers()
-        notify_web_subscribers("client_revoked", {"pruned_count": len(pruned_items)})
+        _finalize_revoked_clients(
+            pruned_items,
+            source_device_id="web_dashboard",
+            reason="guest_expired",
+            web_payload={"pruned_count": len(pruned_items)},
+        )
         logger.info("[Pairing] Auto-expired %d idle guest device(s) (>%dd).", len(pruned_items), expire_days)
     return [did for did, _ in pruned_items]
 
 
 def _resolve_device_token_and_id(raw_device_id, token, known_devices, revoked_devices):
-    is_valid_device_token = False
-    matched_did = None
-    auto_register_alias = False
-    matched_alias_info = None
-    if token:
-        if raw_device_id and raw_device_id in known_devices and hmac.compare_digest(
-            known_devices[raw_device_id].get("token", ""), token
-        ):
-            is_valid_device_token = True
-            matched_did = raw_device_id
-        else:
-            for did, dinfo in known_devices.items():
-                if dinfo.get("token") and hmac.compare_digest(dinfo["token"], token):
-                    is_valid_device_token = True
-                    matched_did = did
-                    if (
-                        raw_device_id
-                        and raw_device_id != "default_device"
-                        and raw_device_id != did
-                        and raw_device_id not in revoked_devices
-                    ):
-                        auto_register_alias = True
-                        matched_alias_info = dict(dinfo)
-                        matched_did = raw_device_id
-                    break
-    return is_valid_device_token, matched_did, auto_register_alias, matched_alias_info
+    """Strictly validate a device token against its bound device ID; reject mismatched IDs instead of aliasing."""
+    if not token:
+        return False, None, False
+    has_explicit_id = bool(raw_device_id and raw_device_id != "default_device")
+    if has_explicit_id:
+        entry = known_devices.get(raw_device_id)
+        if isinstance(entry, dict) and entry.get("token") and hmac.compare_digest(entry["token"], token):
+            return True, raw_device_id, False
+        for did, dinfo in known_devices.items():
+            if did != raw_device_id and dinfo.get("token") and hmac.compare_digest(dinfo["token"], token):
+                return False, None, True
+        return False, None, False
+
+    for did, dinfo in known_devices.items():
+        if dinfo.get("token") and hmac.compare_digest(dinfo["token"], token):
+            return True, did, False
+    return False, None, False
 
 
 def resolve_request_device_identity(raw_device_id, raw_device_name, matched_did, known_devices, remote_addr):
@@ -405,67 +409,46 @@ def schedule_persist_client_seen(
     raw_device_name,
     remote_ip,
     known_entry,
-    auto_register_alias,
-    matched_alias_info,
 ):
-    """Persist client last_seen/IP/name and latest recorded action when due."""
+    """Persist client last_seen/IP/name and latest recorded action asynchronously without mutating cache snapshots."""
+    if known_entry is None:
+        return
     now = time.time()
     live_action, live_action_at = runtime_state.get_client_last_action(device_id)
-    need_persist = auto_register_alias
-    if not need_persist and known_entry is not None:
-        prev_seen = float(known_entry.get("last_seen", 0) or 0)
-        has_custom = bool(known_entry.get("custom_name"))
-        new_name = (known_entry.get("name", "") if has_custom else raw_device_name) or known_entry.get("name", "") or device_name
-        has_new_action = bool(
-            live_action
-            and live_action_at > float(known_entry.get("last_action_at", 0) or 0) + 1.0
-            and (live_action != known_entry.get("last_action") or (now - prev_seen) >= 20.0)
-        )
-        if (
-            (now - prev_seen) >= 20.0
-            or known_entry.get("last_ip", "") != remote_ip
-            or new_name != known_entry.get("name", "")
-            or has_new_action
-        ):
-            need_persist = True
-
-    if not need_persist:
+    prev_seen = float(known_entry.get("last_seen", 0) or 0)
+    has_custom = bool(known_entry.get("custom_name"))
+    new_name = (known_entry.get("name", "") if has_custom else raw_device_name) or known_entry.get("name", "") or device_name
+    has_new_action = bool(
+        live_action
+        and live_action_at > float(known_entry.get("last_action_at", 0) or 0) + 1.0
+        and (live_action != known_entry.get("last_action") or (now - prev_seen) >= 20.0)
+    )
+    if not (
+        (now - prev_seen) >= 20.0
+        or known_entry.get("last_ip", "") != remote_ip
+        or new_name != known_entry.get("name", "")
+        or has_new_action
+    ):
         return
-
-    if known_entry is not None:
-        known_entry["last_seen"] = now
-        known_entry["last_ip"] = remote_ip
-        if raw_device_name and not known_entry.get("custom_name"):
-            known_entry["name"] = raw_device_name
-        if live_action and live_action_at >= float(known_entry.get("last_action_at", 0) or 0):
-            known_entry["last_action"] = live_action
-            known_entry["last_action_at"] = live_action_at
 
     def _persist_client_seen(live_cdata):
         live_devices = live_cdata.setdefault("devices", {})
         if device_id in live_cdata.get("revoked_devices", {}):
             return False
-        if auto_register_alias and device_id not in live_devices and matched_alias_info is not None:
-            alias_copy = dict(matched_alias_info)
-            alias_copy["device_id"] = device_id
-            live_devices[device_id] = alias_copy
-        if device_id in live_devices:
-            target = live_devices[device_id]
-            target["last_seen"] = now
-            target["last_ip"] = remote_ip
-            if not target.get("custom_name"):
-                new_name = raw_device_name or target.get("name", "") or device_name
-                if new_name:
-                    target["name"] = new_name
-            cur_action, cur_action_at = runtime_state.get_client_last_action(device_id)
-            if cur_action and cur_action_at >= float(target.get("last_action_at", 0) or 0):
-                target["last_action"] = cur_action
-                target["last_action_at"] = cur_action_at
-            return True
-        return False
+        if device_id not in live_devices:
+            return False
+        target = live_devices[device_id]
+        target["last_seen"] = max(float(target.get("last_seen", 0) or 0), now)
+        target["last_ip"] = remote_ip
+        if not target.get("custom_name"):
+            resolved_name = raw_device_name or target.get("name", "") or device_name
+            if resolved_name:
+                target["name"] = resolved_name
+        cur_action, cur_action_at = runtime_state.get_client_last_action(device_id)
+        if cur_action and cur_action_at >= float(target.get("last_action_at", 0) or 0):
+            target["last_action"] = cur_action
+            target["last_action_at"] = cur_action_at
+        return True
 
-    if auto_register_alias:
-        update_clients_data(_persist_client_seen)
-    else:
-        _CLIENT_PERSIST_EXECUTOR.submit(update_clients_data, _persist_client_seen)
+    _CLIENT_PERSIST_EXECUTOR.submit(update_clients_data, _persist_client_seen)
 

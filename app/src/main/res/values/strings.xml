@@ -259,8 +259,8 @@
     <string name="onboarding_step_1_desc">Start Lazy Assistant Server on your computer and open its local dashboard.</string>
     <string name="onboarding_step_2_title">Join the same Wi-Fi</string>
     <string name="onboarding_step_2_desc">Make sure this phone and your PC share the same local network.</string>
-    <string name="onboarding_step_3_title">Scan QR or enter PIN</string>
-    <string name="onboarding_step_3_desc">Scan the Admin or Guest QR code, or add Host IP, Port, and PIN manually.</string>
+    <string name="onboarding_step_3_title">Scan QR or enter Admin code</string>
+    <string name="onboarding_step_3_desc">Scan the Admin or Guest QR code, or add Host IP, Port, and 6-character Admin code manually.</string>
     <string name="onboarding_footer">Explore power timers, Wake-on-LAN, brightness, and VLC controls without a PC.</string>
     <string name="demo_banner_title">INTERACTIVE DEMO</string>
     <string name="demo_banner_exit">Exit Demo</string>
@@ -419,7 +419,7 @@
     <!-- VLC End Action Sheet -->
     <string name="vlc_end_sheet_title">Sleep / Shutdown on Finish</string>
     <string name="vlc_end_sheet_subtitle">Automatically run a PC power action when VLC finishes</string>
-    <string name="vlc_end_sheet_admin_req">Admin role required to schedule PC power actions. Pair via Admin QR or PIN on your PC.</string>
+    <string name="vlc_end_sheet_admin_req">Admin role required to schedule PC power actions. Pair via Admin QR or Admin code on your PC.</string>
     <string name="vlc_end_sheet_when_header">WHEN TO TRIGGER</string>
     <string name="vlc_end_sheet_after_track_sub">Triggers when the current video or track ends (pauses next track cleanly)</string>
     <string name="vlc_end_sheet_after_playlist_sub">Triggers when VLC reaches the end of the queue and stops</string>
@@ -639,6 +639,12 @@
     <string name="guide_vlc_media_badge3">PLAYLIST &amp; TOOLS</string>
     <string name="guide_vlc_media_item3_title">Manage Queue, Subtitles, Aspect Ratio &amp; Crop</string>
     <string name="guide_vlc_media_item3_desc">Open the Playlist sheet to jump tracks, remove single items, or clear the full list. Use the shuffle and repeat icons near the transport buttons to toggle shuffle or cycle Loop Queue, Loop One, and Off, and use Subtitles or Video Tools to scale text and adjust framing.</string>
+    <string name="guide_vlc_media_badge4">RESUME &amp; NEXT</string>
+    <string name="guide_vlc_media_item4_title">Resume Playback &amp; Next Episode</string>
+    <string name="guide_vlc_media_item4_desc">Pick up movies or shows where you left off and jump to the next episode using the floating prompts and compact sticky mini player.</string>
+    <string name="guide_vlc_media_badge5">QUEUE &amp; SUBS</string>
+    <string name="guide_vlc_media_item5_title">Queue Folders &amp; External Subtitles</string>
+    <string name="guide_vlc_media_item5_desc">Queue an entire allowlisted folder in one tap or load external subtitle files straight from your phone.</string>
     <string name="guide_vlc_timer_title">Sleep or Shut Down When Movie Ends</string>
     <string name="guide_vlc_timer_subtitle">Great for falling asleep to a film</string>
     <string name="guide_vlc_timer_body">Tap \'On Finish\' inside the VLC card, pick an action (Sleep, Lock, Hibernate, or Shut Down), and choose:\n• After Current Track: Triggers right after the current movie or episode finishes.\n• After Playlist Ends: Waits until the whole queue finishes.\n\nBefore your PC sleeps or shuts down, a 30-second countdown notification appears on both your phone and PC tray so you can cancel with one tap if you\'re still watching.</string>
@@ -670,10 +676,12 @@
     <string name="guide_roles_admin_desc">Scan the Admin QR code on the PC page for full access, including Sleep, Restart, Shutdown, Finish Timers, and removing paired phones.</string>
     <string name="guide_roles_badge_guest">GUEST QR</string>
     <string name="guide_roles_guest_title">Friends &amp; Family — Safe Remote Only</string>
-    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC or view your Admin code.</string>
+    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC, list other paired remotes, or view your Admin code.</string>
     <string name="guide_extras_title">Handy Everyday Extras</string>
     <string name="guide_extras_subtitle">Custom layout, hardware volume keys, multi-monitor &amp; backups</string>
     <string name="guide_extras_body">• Hardware Volume Keys: Enable \'Volume Keys Control Remote Volume\' in Settings to adjust PC or VLC volume using your phone\'s side buttons.\n• Customize Layout: Drag or reorder Quick Controls on the Control tab.\n• Multi-Monitor Brightness: Tap \'All Displays\' or pick a specific screen right above the brightness slider.\n• Moving Phones &amp; Demo Mode: Export/import PC backups under Devices &gt; Backup, or enable Interactive Demo Mode in Settings.</string>
+    <string name="guide_extras_updates_title">Updates &amp; PC Dashboard Tools</string>
+    <string name="guide_extras_updates_body">Check for signed app and PC server updates in Settings &gt; About or the dashboard Updates panel. On the PC dashboard, you can also export/import server backups, browse redacted logs, manage Guest policies, rename or change device roles, revoke all Guests at once, and focus or close extra VLC windows.</string>
     <string name="guide_wol_title">Wake Up Your PC (Wake-on-LAN)</string>
     <string name="guide_wol_subtitle">Power on a sleeping desktop over your home network</string>
     <string name="guide_wol_body">If your desktop motherboard/network card has \'Wake on LAN / Wake on Magic Packet\' enabled in Windows Device Manager or BIOS, enter your PC\'s network MAC address in Devices &gt; Edit PC to wake it up remotely from sleep.</string>
@@ -692,7 +700,7 @@
     <string name="guide_priv_item3_desc">The settings and QR dashboard only opens on your computer screen itself—other devices on the Wi-Fi cannot view or change it.</string>
     <string name="guide_manage_title">Managing Paired Devices</string>
     <string name="guide_manage_subtitle">Remove access in one click anytime</string>
-    <string name="guide_manage_body">• Remove a Phone Anytime: Open the PC setup page (right-click the tray icon &gt; Open Dashboard) and click \'Revoke\' next to any phone to block it immediately.\n• Reset Everything Quickly: Click \'Rotate Token\' or \'Randomize PIN\' on the PC page if you ever want to disconnect old sessions and start fresh.</string>
+    <string name="guide_manage_body">• Remove a Phone Anytime: Open the PC setup page (right-click the tray icon &gt; Open Dashboard) and click \'Revoke\' next to any phone to block it immediately.\n• Reset Everything Quickly: Click \'Rotate Token\' or \'Randomize\' next to the Admin code on the PC page to disconnect old sessions and start fresh.\n• Guest Privacy: Guest devices cannot view the list of other connected remotes or manage roles.</string>
     <string name="guide_trouble_title">Quick Troubleshooting</string>
     <string name="guide_trouble_subtitle">Fast fixes for the most common hiccups</string>
     <string name="guide_trouble_badge1">OFFLINE PC</string>
@@ -701,9 +709,9 @@
     <string name="guide_trouble_badge2">OFFLINE VLC</string>
     <string name="guide_trouble_item2_title">VLC Shows Offline?</string>
     <string name="guide_trouble_item2_desc">Tap \'Launch VLC\' in the phone app. If it still says offline, open the PC setup page and click \'Auto-Configure VLC (1-Click)\', then restart VLC once.</string>
-    <string name="guide_trouble_badge3">LOGS</string>
-    <string name="guide_trouble_item3_title">Automatic Log Cleanup</string>
-    <string name="guide_trouble_item3_desc">Your PC keeps diagnostic logs for only the last 30 days automatically, so they never pile up and waste disk space.</string>
+    <string name="guide_trouble_badge3">CLEANUP</string>
+    <string name="guide_trouble_item3_title">Automatic Log &amp; History Cleanup</string>
+    <string name="guide_trouble_item3_desc">Your PC keeps diagnostic logs for only the last 30 days and caps VLC watch history at 300 KB automatically so they never pile up and waste disk space.</string>
 
     <!-- Profile Edit Dialog & LAN Discovery -->
     <string name="profile_edit_add_title">Add PC Profile</string>
@@ -781,6 +789,10 @@
     <string name="qr_share_badge_guest">GUEST ACCESS QR CODE</string>
     <string name="qr_share_image_cd">QR Code for %1$s (%2$s)</string>
     <string name="qr_share_generating">Generating QR Code...</string>
+    <string name="qr_share_fetching">Requesting signed QR from PC…</string>
+    <string name="qr_share_offline_error">PC is unreachable. Reconnect to generate a signed QR code, or enter the PC\'s 6-character Admin code manually on the new device.</string>
+    <string name="qr_share_retry">Retry</string>
+    <string name="qr_share_expiry_hint">Signed by your PC master token. Expires automatically in 10 minutes.</string>
     <string name="qr_share_instructions">Scan this QR code from the Lazy Assistant app on another device to configure and connect immediately.</string>
     <string name="qr_share_copied_toast">Connection payload copied to clipboard</string>
     <string name="qr_share_copy_code">Copy Connection Code</string>

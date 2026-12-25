@@ -251,7 +251,7 @@ def main():
     logger.info(" OS: %s | Host: %s", OS_NAME.capitalize(), platform.node())
     logger.info(" Transport Protocol: [%s]", "HTTPS (TLS Enabled by Default)" if runtime_state.active_use_https else "HTTP")
     logger.info(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
-    logger.info(" Multi-Device Pairing: Active | 4-Digit Admin PIN configured (view on localhost dashboard)")
+    logger.info(" Multi-Device Pairing: Active | 6-character Admin code configured (view on localhost dashboard)")
     logger.info(" Multi-Client Sync: SSE Pub/Sub broker enabled at %s://0.0.0.0:%s/events", protocol_str, server_port)
     vlc_auth_str = "password configured" if vlc_pass else "no password"
     logger.info(" VLC Proxying: Active on %s://0.0.0.0:%s/vlc/ (VLC port %s, %s)", protocol_str, server_port, vlc_port, vlc_auth_str)

@@ -9,6 +9,7 @@ from flask import Response, jsonify, request
 from server.auth import (
     _serialize_clients,
     check_remote_tls_requirement,
+    compute_qr_hmac,
     pair_rate_limiter,
     require_admin,
     revoke_client_by_id,
@@ -16,6 +17,9 @@ from server.auth import (
 )
 from server.config import (
     API_VERSION,
+    HOST_NAME,
+    OS_NAME,
+    QR_MAX_AGE_SECONDS,
     SERVER_VERSION,
     broadcast_system_event,
     cli_args,
@@ -27,9 +31,10 @@ from server.config import (
     update_clients_data,
 )
 from server.discovery_crypto import generate_discovery_key
-from server.network import get_cert_sha256_fingerprint
+from server.network import detect_adapters, get_cert_sha256_fingerprint
 from server.runtime_state import is_valid_admin_pin, normalize_admin_pin
 from server.updates import update_checker
+from server.web_helpers import build_pairing_qr_payload
 
 
 def register_mobile_client_routes(app):
@@ -97,32 +102,35 @@ def register_mobile_client_routes(app):
         except (ValueError, TypeError):
             req_port = server_port
 
-        is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
-        is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
-
-        admin_err = "Forbidden: Unauthorized admin escalation attempt. Valid 6-character Admin code or verified Admin QR signature required."
-        if req_role == "admin" and is_valid_guest_sig and not is_valid_admin_sig:
-            pair_rate_limiter.record_failure(remote_ip)
-            return jsonify({"error": admin_err}), 403
-
         paired_via_admin_code = bool(
             req_pin
             and is_valid_admin_pin(req_pin)
             and is_valid_admin_pin(norm_admin_pin)
             and hmac.compare_digest(req_pin, norm_admin_pin)
         )
+        admin_err = "Forbidden: Unauthorized admin escalation attempt. Valid 6-character Admin code or verified Admin QR signature required."
         if paired_via_admin_code:
             is_admin = True
-        elif is_valid_admin_sig:
-            is_admin = True
-        elif req_role == "admin":
-            pair_rate_limiter.record_failure(remote_ip)
-            return jsonify({"error": admin_err}), 403
-        elif is_valid_guest_sig:
-            is_admin = False
-        else:
+        elif not req_sig:
+            if req_role == "admin":
+                pair_rate_limiter.record_failure(remote_ip)
+                return jsonify({"error": admin_err}), 403
             pair_rate_limiter.record_failure(remote_ip)
             return jsonify({"error": "Invalid pairing credentials. Enter the 6-character Admin code or scan a valid Guest/Admin QR code."}), 401
+        else:
+            is_valid_admin_sig = verify_qr_signature("admin", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
+            if is_valid_admin_sig:
+                is_admin = True
+            else:
+                is_valid_guest_sig = verify_qr_signature("guest", req_ts, req_sig, req_host, req_port, cert_fp=req_cert_fp)
+                if req_role == "admin":
+                    pair_rate_limiter.record_failure(remote_ip)
+                    return jsonify({"error": admin_err}), 403
+                if is_valid_guest_sig:
+                    is_admin = False
+                else:
+                    pair_rate_limiter.record_failure(remote_ip)
+                    return jsonify({"error": "Invalid pairing credentials. Enter the 6-character Admin code or scan a valid Guest/Admin QR code."}), 401
 
         role = "admin" if is_admin else "guest"
         snapshot = get_clients_snapshot()
@@ -206,6 +214,57 @@ def register_mobile_client_routes(app):
                 "state_version": runtime_state.get_state_version(),
                 "your_role": client_role,
                 "admin_pin": admin_pin,
+            }
+        )
+
+    @app.route("/clients/qr", methods=["GET", "POST"])
+    @require_admin("Generating invite QR codes")
+    def mint_client_invite_qr():
+        data = request.get_json(silent=True) if request.method == "POST" else {}
+        if not isinstance(data, dict):
+            data = {}
+        raw_role = data.get("role") if data.get("role") is not None else request.args.get("role", "guest")
+        role = str(raw_role or "guest").strip().lower()
+        if role not in ("admin", "guest"):
+            return jsonify({"error": "Invalid role; expected 'admin' or 'guest'."}), 400
+
+        rt = runtime_state.get_server_runtime_snapshot()
+        server_port = rt["port"]
+        vlc_port = rt["vlc_port"]
+        master_token = rt["auth_token"]
+        server_id = rt["server_id"]
+
+        net = runtime_state.get_network_snapshot()
+        adapters = detect_adapters()
+        active_ip = net["active_ip"] or (adapters[0]["ip"] if adapters else request.host.split(":")[0])
+        matched_ad = next((ad for ad in adapters if ad.get("ip") == active_ip), None) or net.get("selected_adapter")
+        subnet_prefix = int((matched_ad or {}).get("subnet_prefix", 24) or 24)
+        cert_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
+        ts_now = int(time.time() * 1000)
+        sig = compute_qr_hmac(active_ip, server_port, role, ts_now, master_token, cert_fp=cert_fp)
+        payload = build_pairing_qr_payload(
+            server_id=server_id,
+            hostname=HOST_NAME or "PC",
+            active_ip=active_ip,
+            subnet_prefix=subnet_prefix,
+            server_port=server_port,
+            vlc_port=vlc_port,
+            role=role,
+            os_name=OS_NAME,
+            ts_now=ts_now,
+            sig=sig,
+            cert_fp=cert_fp,
+        )
+        ttl_seconds = int(QR_MAX_AGE_SECONDS)
+        return jsonify(
+            {
+                "status": "ok",
+                "role": role,
+                "payload": payload,
+                "qr_payload": json.dumps(payload, separators=(",", ":")),
+                "issued_at": ts_now,
+                "expires_at": ts_now + (ttl_seconds * 1000),
+                "ttl_seconds": ttl_seconds,
             }
         )
 

@@ -65,7 +65,7 @@ internal class ConnectionCoordinator(
         onPowerTimerCancelled = onPowerTimerCancelled
     )
 
-    private lateinit var streamController: SystemStreamController
+    private var streamControllerRef: SystemStreamController? = null
 
     private val pairingCoordinator = DevicePairingCoordinator(
         scope = scope,
@@ -76,7 +76,7 @@ internal class ConnectionCoordinator(
         dao = dao,
         demoCoordinator = demoCoordinator,
         onResetTrackingForProfileSwitch = ::resetTrackingForProfileSwitch,
-        onStopStreams = { streamController.stopAllStreams() },
+        onStopStreams = { streamControllerRef?.stopAllStreams() },
         onRefreshConnectionStatus = ::refreshConnectionStatus,
         onHandleRejectionError = ::handleRejectionError,
         onSyncDemoOverride = onSyncDemoOverride,
@@ -86,29 +86,31 @@ internal class ConnectionCoordinator(
         onShowNotification = onShowNotification
     )
 
+    private val streamController: SystemStreamController = SystemStreamController(
+        scope = scope,
+        uiState = uiState,
+        isAppInForeground = isAppInForeground,
+        prefsRepo = prefsRepo,
+        systemRepo = systemRepo,
+        vlcPlaybackRepo = vlcPlaybackRepo,
+        pairingCoordinator = pairingCoordinator,
+        profileStreamKey = ::profileStreamKey,
+        getLastKnownStateVersion = { lastKnownStateVersion },
+        updateLastKnownStateVersion = { lastKnownStateVersion = it },
+        onHandleRejectionError = ::handleRejectionError,
+        onPowerTimerScheduled = onPowerTimerScheduled,
+        onPowerTimerCancelled = onPowerTimerCancelled,
+        onRefreshConnectedClients = ::refreshConnectedClients,
+        onTriggerClickHaptic = onTriggerClickHaptic,
+        onTriggerSuccessHaptic = onTriggerSuccessHaptic,
+        onTriggerErrorHaptic = onTriggerErrorHaptic,
+        onShowNotification = onShowNotification,
+        onStreamDisconnected = { refreshConnectionStatus(isManual = false) },
+        appContext = appContext
+    )
+
     init {
-        streamController = SystemStreamController(
-            scope = scope,
-            uiState = uiState,
-            isAppInForeground = isAppInForeground,
-            prefsRepo = prefsRepo,
-            systemRepo = systemRepo,
-            vlcPlaybackRepo = vlcPlaybackRepo,
-            pairingCoordinator = pairingCoordinator,
-            profileStreamKey = ::profileStreamKey,
-            getLastKnownStateVersion = { lastKnownStateVersion },
-            updateLastKnownStateVersion = { lastKnownStateVersion = it },
-            onHandleRejectionError = ::handleRejectionError,
-            onPowerTimerScheduled = onPowerTimerScheduled,
-            onPowerTimerCancelled = onPowerTimerCancelled,
-            onRefreshConnectedClients = ::refreshConnectedClients,
-            onTriggerClickHaptic = onTriggerClickHaptic,
-            onTriggerSuccessHaptic = onTriggerSuccessHaptic,
-            onTriggerErrorHaptic = onTriggerErrorHaptic,
-            onShowNotification = onShowNotification,
-            onStreamDisconnected = { refreshConnectionStatus(isManual = false) },
-            appContext = appContext
-        )
+        streamControllerRef = streamController
     }
 
     private val hostRebindCoordinator: HostRebindCoordinator? = discoveryRepo?.let { repo ->
