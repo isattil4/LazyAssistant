@@ -148,7 +148,7 @@ internal object CompanionHttpHelper {
             }
         }
         val fallback = when (response.code) {
-            401 -> "Unauthorized: Server requires a valid authentication token or device PIN"
+            401 -> "Unauthorized: Server requires a valid authentication token or Admin code"
             403 -> "Forbidden: Server rejected request (invalid signature or Admin role required)"
             502 -> badGatewayMessage
             else -> "HTTP ${response.code}"
@@ -175,7 +175,7 @@ internal object CompanionHttpHelper {
         override val cause: Throwable? = null
     ) : Exception(message, cause)
 
-    inline fun <T> executeRequest(
+    fun <T> executeRequest(
         client: OkHttpClient,
         host: String,
         port: Int,
@@ -194,8 +194,16 @@ internal object CompanionHttpHelper {
             ?: return Result.failure(IllegalArgumentException("Invalid host or URL"))
         val reqBuilder = Request.Builder().url(url)
         val bodyStr = jsonBody.orEmpty()
-        if (jsonBody != null) {
-            reqBuilder.method(method, bodyStr.toRequestBody(JSON_MEDIA_TYPE))
+        val normalizedMethod = method.uppercase(java.util.Locale.US)
+        if (normalizedMethod != "GET" && normalizedMethod != "HEAD") {
+            val requestBody = when {
+                jsonBody != null -> bodyStr.toRequestBody(JSON_MEDIA_TYPE)
+                normalizedMethod == "DELETE" -> null
+                else -> "".toRequestBody(JSON_MEDIA_TYPE)
+            }
+            reqBuilder.method(normalizedMethod, requestBody)
+        } else if (jsonBody != null) {
+            reqBuilder.method(normalizedMethod, bodyStr.toRequestBody(JSON_MEDIA_TYPE))
         }
 
         val canonicalPath = CryptoUtil.canonicalPathWithQuery(path, queryParams)
@@ -236,7 +244,7 @@ internal object CompanionHttpHelper {
         }
     }
 
-    inline fun <T> executeGet(
+    fun <T> executeGet(
         client: OkHttpClient,
         host: String,
         port: Int,
@@ -264,7 +272,7 @@ internal object CompanionHttpHelper {
         onSuccess = onSuccess
     )
 
-    inline fun <T> executePost(
+    fun <T> executePost(
         client: OkHttpClient,
         host: String,
         port: Int,
@@ -289,7 +297,7 @@ internal object CompanionHttpHelper {
         onSuccess = { resp, _ -> onSuccess(resp) }
     )
 
-    inline fun <T> executeGetForProfile(
+    fun <T> executeGetForProfile(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
@@ -312,7 +320,7 @@ internal object CompanionHttpHelper {
         onSuccess = onSuccess
     )
 
-    inline fun <T> executePostForProfile(
+    fun <T> executePostForProfile(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
@@ -333,7 +341,7 @@ internal object CompanionHttpHelper {
         onSuccess = onSuccess
     )
 
-    suspend inline fun <T> executeProfileGet(
+    suspend fun <T> executeProfileGet(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
@@ -341,7 +349,7 @@ internal object CompanionHttpHelper {
         deviceId: String = "",
         deviceName: String = "",
         badGatewayMessage: String = "Upstream service unavailable",
-        crossinline onSuccess: (Response, Long) -> T
+        onSuccess: (Response, Long) -> T
     ): Result<T> = withContext(Dispatchers.IO) {
         executeGetForProfile(
             client = client,
@@ -351,18 +359,18 @@ internal object CompanionHttpHelper {
             deviceId = deviceId,
             deviceName = deviceName,
             badGatewayMessage = badGatewayMessage,
-            onSuccess = { response, elapsed -> onSuccess(response, elapsed) }
+            onSuccess = onSuccess
         )
     }
 
-    suspend inline fun <T> executeProfilePost(
+    suspend fun <T> executeProfilePost(
         client: OkHttpClient,
         profile: PcProfile,
         path: String,
         jsonBody: String,
         deviceId: String = "",
         deviceName: String = "",
-        crossinline onSuccess: (Response) -> T
+        onSuccess: (Response) -> T
     ): Result<T> = withContext(Dispatchers.IO) {
         executePostForProfile(
             client = client,
@@ -371,7 +379,7 @@ internal object CompanionHttpHelper {
             jsonBody = jsonBody,
             deviceId = deviceId,
             deviceName = deviceName,
-            onSuccess = { response -> onSuccess(response) }
+            onSuccess = onSuccess
         )
     }
 
@@ -425,11 +433,23 @@ internal object CompanionHttpHelper {
                 onFailure?.invoke(err)?.let { emit(it) }
                 return@flow
             }
-            val source = response.body?.source() ?: return@flow
+            val source = response.body?.source() ?: run {
+                onFailure?.invoke("SSE response body missing")?.let { emit(it) }
+                return@flow
+            }
             while (currentCoroutineContext().isActive) {
                 val line = try {
-                    source.readUtf8Line() ?: break
-                } catch (_: Exception) {
+                    source.readUtf8Line()
+                } catch (e: Exception) {
+                    if (currentCoroutineContext().isActive) {
+                        onFailure?.invoke(formatConnectionException(e, profile.host))?.let { emit(it) }
+                    }
+                    break
+                }
+                if (line == null) {
+                    if (currentCoroutineContext().isActive) {
+                        onFailure?.invoke("Stream closed by ${profile.host}")?.let { emit(it) }
+                    }
                     break
                 }
                 if (line.startsWith("data:")) {

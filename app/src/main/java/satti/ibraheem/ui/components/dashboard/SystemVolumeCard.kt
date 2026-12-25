@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,20 +31,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -62,11 +67,13 @@ fun SystemVolumeCard(
     isMuted: Boolean,
     onVolumeChange: (Int) -> Unit,
     onStepVolume: (Int) -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    isCompanionOnline: Boolean = true
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isCompanionOnline) 1f else 0.6f)
             .testTag("system_volume_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
@@ -74,11 +81,20 @@ fun SystemVolumeCard(
             .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            if (!isCompanionOnline) {
+                ControlCardOfflineBadge(
+                    tag = "volume_offline_badge",
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+
             // Volume Header Row with Readout and Mute
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp,
+                stackEndAligned = true,
+                minPrimaryWidth = 120.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -114,11 +130,15 @@ fun SystemVolumeCard(
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isMuted) PulseRose else TextPrimaryDark
-                            )
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = stringResource(R.string.volume_master_title),
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -126,9 +146,12 @@ fun SystemVolumeCard(
                 // Mute toggle button
                 FilledTonalButton(
                     onClick = onToggleMute,
+                    enabled = isCompanionOnline,
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = if (isMuted) PulseRose else PulseCardBgElevated,
-                        contentColor = if (isMuted) Color.White else TextPrimaryDark
+                        contentColor = if (isMuted) MaterialTheme.colorScheme.onError else TextPrimaryDark,
+                        disabledContainerColor = PulseCardBgElevated.copy(alpha = 0.45f),
+                        disabledContentColor = TextMutedDark
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -145,7 +168,10 @@ fun SystemVolumeCard(
                     Text(
                         text = stringResource(if (isMuted) R.string.volume_unmute else R.string.volume_mute),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -157,64 +183,142 @@ fun SystemVolumeCard(
                 value = if (isMuted) 0f else volume.toFloat(),
                 onValueChange = { onVolumeChange(it.toInt()) },
                 valueRange = 0f..100f,
+                enabled = isCompanionOnline,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("system_volume_slider"),
                 colors = SliderDefaults.colors(
                     thumbColor = PulseCyan,
                     activeTrackColor = PulseCyan,
-                    inactiveTrackColor = PulseCardBgElevated
+                    inactiveTrackColor = PulseCardBgElevated,
+                    disabledThumbColor = TextMutedDark,
+                    disabledActiveTrackColor = TextMutedDark.copy(alpha = 0.4f),
+                    disabledInactiveTrackColor = PulseCardBgElevated.copy(alpha = 0.2f)
                 )
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Steppers & Presets Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                VOLUME_STEP_DELTAS.forEach { delta ->
-                    VolumeStepChip(
-                        label = if (delta > 0) "+$delta%" else "$delta%",
-                        onClick = { onStepVolume(delta) },
-                        modifier = Modifier.weight(1f)
+            DashboardStepAndPresetRows(
+                stepDeltas = VOLUME_STEP_DELTAS,
+                presets = VOLUME_PERCENT_PRESETS,
+                enabled = isCompanionOnline,
+                accentColor = PulseCyan,
+                isPresetSelected = { targetVol -> isCompanionOnline && !isMuted && volume == targetVol },
+                presetLabel = { targetVol -> stringResource(R.string.common_percent, targetVol) },
+                onStep = onStepVolume,
+                onSelectPreset = onVolumeChange
+            )
+        }
+    }
+}
+
+@Composable
+internal fun DashboardStepAndPresetRows(
+    stepDeltas: List<Int>,
+    presets: List<Int>,
+    enabled: Boolean,
+    accentColor: androidx.compose.ui.graphics.Color,
+    isPresetSelected: (Int) -> Boolean,
+    presetLabel: @Composable (Int) -> String,
+    onStep: (Int) -> Unit,
+    onSelectPreset: (Int) -> Unit
+) {
+    AdaptiveChipGrid(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalSpacing = 6.dp,
+        verticalSpacing = 6.dp
+    ) {
+        stepDeltas.forEach { delta ->
+            VolumeStepChip(
+                label = if (delta > 0) "+$delta%" else "$delta%",
+                enabled = enabled,
+                onClick = { onStep(delta) }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    AdaptiveChipGrid(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalSpacing = 6.dp,
+        verticalSpacing = 6.dp
+    ) {
+        presets.forEach { targetVal ->
+            val isSelected = isPresetSelected(targetVal)
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) accentColor.copy(alpha = 0.25f) else PulseCardBgElevated)
+                    .selectable(
+                        selected = isSelected,
+                        enabled = enabled,
+                        role = Role.Tab,
+                        onClick = { onSelectPreset(targetVal) }
                     )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Quick Preset percentages
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                VOLUME_PERCENT_PRESETS.forEach { targetVol ->
-                    val isSelected = !isMuted && volume == targetVol
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                            .selectable(
-                                selected = isSelected,
-                                role = Role.Tab,
-                                onClick = { onVolumeChange(targetVol) }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_percent, targetVol),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (isSelected) PulseCyan else TextMutedDark,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        )
-                    }
-                }
+                Text(
+                    text = presetLabel(targetVal),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = when {
+                            !enabled -> TextMutedDark.copy(alpha = 0.45f)
+                            isSelected -> accentColor
+                            else -> TextMutedDark
+                        },
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+        }
+    }
+}
+
+@Composable
+internal fun ControlCardOfflineBadge(
+    tag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.testTag(tag),
+        shape = RoundedCornerShape(8.dp),
+        color = PulseRose.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+    ) {
+        AdaptiveOverflowPair(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 2.dp,
+            stackEndAligned = false
+        ) {
+            Text(
+                text = stringResource(R.string.dashboard_card_pc_offline),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = PulseRose,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.6.sp
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = stringResource(R.string.dashboard_card_offline_hint),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = TextSecondaryDark,
+                    fontSize = 10.sp
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -231,7 +335,8 @@ fun VolumeStepChip(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(PulseCardBgElevated)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -239,7 +344,10 @@ fun VolumeStepChip(
             style = MaterialTheme.typography.labelSmall.copy(
                 color = if (enabled) TextSecondaryDark else TextMutedDark.copy(alpha = 0.4f),
                 fontWeight = FontWeight.Bold
-            )
+            ),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

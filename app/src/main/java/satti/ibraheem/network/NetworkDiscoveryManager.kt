@@ -2,11 +2,13 @@ package satti.ibraheem.network
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import satti.ibraheem.model.DiscoveredPc
 import satti.ibraheem.model.PcProfile
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.CryptoUtil
 import satti.ibraheem.util.EncryptedDiscoveryProbe
 import java.net.DatagramPacket
@@ -19,6 +21,7 @@ import java.net.SocketTimeoutException
 class NetworkDiscoveryManager(private val context: Context) {
 
     companion object {
+        private const val TAG = "NetworkDiscovery"
         const val DISCOVERY_PORT = 5001
     }
 
@@ -36,12 +39,14 @@ class NetworkDiscoveryManager(private val context: Context) {
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.d(TAG, "Failed enumerating broadcast interfaces: ${e.message}")
         }
 
         try {
             broadcastList.add(InetAddress.getByName("255.255.255.255"))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.d(TAG, "Failed resolving limited broadcast address: ${e.message}")
         }
 
         return broadcastList.distinct()
@@ -63,7 +68,8 @@ class NetworkDiscoveryManager(private val context: Context) {
         try {
             try {
                 multicastLock?.acquire()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Could not acquire multicast lock: ${e.message}")
             }
 
             socket = DatagramSocket().apply {
@@ -101,7 +107,8 @@ class NetworkDiscoveryManager(private val context: Context) {
                                 DISCOVERY_PORT
                             )
                             socket.send(sendPacket)
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            AppLogger.d(TAG, "UDP discovery send to $target failed: ${e.message}")
                         }
                     }
                     lastProbeSent = now
@@ -147,20 +154,28 @@ class NetworkDiscoveryManager(private val context: Context) {
                     }
                 } catch (_: SocketTimeoutException) {
                     // Timeout expected while waiting for unicast reply
-                } catch (_: Exception) {
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    AppLogger.d(TAG, "UDP discovery receive error: ${e.message}")
                 }
             }
-        } catch (_: Exception) {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            AppLogger.d(TAG, "UDP discovery aborted: ${e.message}")
         } finally {
             try {
                 socket?.close()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "UDP socket close error: ${e.message}")
             }
             try {
                 if (multicastLock?.isHeld == true) {
                     multicastLock.release()
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLogger.d(TAG, "Multicast lock release error: ${e.message}")
             }
         }
 
@@ -189,7 +204,8 @@ class NetworkDiscoveryManager(private val context: Context) {
                     candidates.addAll(computeSubnetCandidateHosts(v4, effectivePrefix, excludeHost))
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLogger.d(TAG, "Subnet interface scan failed: ${e.message}")
         }
         return candidates.toList()
     }

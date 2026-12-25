@@ -1,12 +1,20 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,23 +22,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,7 +53,6 @@ import satti.ibraheem.data.VlcEpisodeUtils
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcMediaEntry
 import satti.ibraheem.model.VlcMediaKind
-import satti.ibraheem.model.VlcNextEpisodeInfo
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
@@ -63,55 +71,68 @@ internal fun FoldersTabContent(
     isLoading: Boolean,
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
+    onQueueFolder: (String, String) -> Unit = { _, _ -> },
+    onClearResume: (String, String, String) -> Unit = { _, _, _ -> },
     onLoadSubtitlePath: (String) -> Unit,
     onPlayNextEpisode: (String) -> Unit = {},
     onSwitchToStreamTab: () -> Unit
 ) {
-    if (browse.currentFolder != null) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(PulseCardBgElevated)
-                .border(1.dp, PulseBorder, RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilledTonalButton(
-                onClick = { onBrowse(browse.parentFolder) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("vlc_media_up_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.vlc_media_up_cd),
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.size(4.dp))
-                Text(
-                    text = stringResource(
-                        if (browse.parentFolder == null) R.string.vlc_media_tab_folders else R.string.vlc_media_up
-                    ),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            }
-            Text(
-                text = browse.currentFolder,
-                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
+    var selectedFilterName by rememberSaveable { mutableStateOf(MediaFilterChip.ALL.name) }
+    var searchToggleExpanded by rememberSaveable { mutableStateOf(true) }
+    val selectedFilter = remember(selectedFilterName) {
+        MediaFilterChip.entries.firstOrNull { it.name == selectedFilterName } ?: MediaFilterChip.ALL
+    }
+    val activeFileName = remember(vlc.hasActiveMedia, vlc.filename) {
+        if (vlc.hasActiveMedia) vlc.filename.substringAfterLast('/').substringAfterLast('\\').trim() else ""
+    }
+    val activeTitle = remember(vlc.hasActiveMedia, vlc.title) {
+        if (vlc.hasActiveMedia) vlc.title.trim() else ""
     }
 
-    if (browse.currentFolder == null) {
-        if (browse.folders.isEmpty()) {
+    AnimatedContent(
+        targetState = browse,
+        contentKey = { it.currentFolder },
+        transitionSpec = {
+            val prevFolder = initialState.currentFolder
+            val nextFolder = targetState.currentFolder
+            val goingDeeper = when {
+                prevFolder == null && nextFolder != null -> true
+                prevFolder != null && nextFolder == null -> false
+                else -> (nextFolder?.length ?: 0) >= (prevFolder?.length ?: 0)
+            }
+            (slideInHorizontally(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            ) { width -> if (goingDeeper) width / 8 else -width / 8 } + fadeIn(tween(180))) togetherWith
+                (slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                ) { width -> if (goingDeeper) -width / 10 else width / 10 } + fadeOut(tween(130))) using
+                SizeTransform(clip = false)
+        },
+        label = "vlc_media_folder_transition"
+    ) { folderBrowse ->
+        Column(modifier = Modifier.fillMaxWidth()) {
+            var searchQuery by rememberSaveable(folderBrowse.currentFolder) { mutableStateOf("") }
+            val currentFolder = folderBrowse.currentFolder
+            val hasEntries = currentFolder != null && folderBrowse.entries.isNotEmpty()
+            val showSearchAndFilters = hasEntries && (
+                searchToggleExpanded ||
+                    searchQuery.isNotEmpty() ||
+                    selectedFilter != MediaFilterChip.ALL
+                )
+
+            if (currentFolder != null) {
+                MediaFolderBreadcrumbsBar(
+                    browse = folderBrowse,
+                    hasEntries = hasEntries,
+                    showSearchAndFilters = showSearchAndFilters,
+                    onBrowse = onBrowse,
+                    onToggleSearch = { searchToggleExpanded = !searchToggleExpanded }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            if (currentFolder == null) {
+                if (folderBrowse.folders.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -144,7 +165,7 @@ internal fun FoldersTabContent(
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                browse.folders.forEach { folder ->
+                folderBrowse.folders.forEach { folder ->
                     key(folder.path) {
                         Row(
                             modifier = Modifier
@@ -187,7 +208,7 @@ internal fun FoldersTabContent(
                 }
             }
         }
-    } else if (browse.entries.isEmpty() && !isLoading) {
+    } else if (folderBrowse.entries.isEmpty() && !isLoading) {
         Text(
             text = stringResource(R.string.vlc_media_entries_empty),
             style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark),
@@ -196,6 +217,14 @@ internal fun FoldersTabContent(
                 .testTag("vlc_media_entries_empty")
         )
     } else {
+        MediaSearchAndFilterPanel(
+            visible = showSearchAndFilters,
+            searchQuery = searchQuery,
+            selectedFilter = selectedFilter,
+            onQueryChange = { searchQuery = it },
+            onSelectFilter = { selectedFilterName = it.name }
+        )
+
         val activeSubDisplay = remember(
             vlc.hasActiveMedia,
             vlc.currentSubtitleTrackId,
@@ -234,6 +263,7 @@ internal fun FoldersTabContent(
             }
             Spacer(modifier = Modifier.height(10.dp))
         }
+
         val currentMediaHint = remember(vlc.filename, vlc.title) {
             vlc.filename.ifBlank {
                 vlc.title.takeUnless {
@@ -243,13 +273,18 @@ internal fun FoldersTabContent(
                 }.orEmpty()
             }
         }
-        val folderNext = remember(browse.nextEpisode, browse.entries, currentMediaHint, vlc.nextEpisode) {
-            browse.nextEpisode ?: vlc.nextEpisode?.takeIf { candidate ->
-                browse.entries.any { !it.isDirectory && it.path.equals(candidate.path, ignoreCase = true) }
+        val folderNext = remember(
+            folderBrowse.nextEpisode,
+            folderBrowse.entries,
+            currentMediaHint,
+            vlc.nextEpisode
+        ) {
+            folderBrowse.nextEpisode ?: vlc.nextEpisode?.takeIf { candidate ->
+                folderBrowse.entries.any { !it.isDirectory && it.path.equals(candidate.path, ignoreCase = true) }
             } ?: if (currentMediaHint.isNotBlank()) {
                 VlcEpisodeUtils.findNextEpisodeInFolder(
                     currentNameOrPath = currentMediaHint,
-                    entries = browse.entries
+                    entries = folderBrowse.entries
                 )
             } else {
                 null
@@ -263,120 +298,117 @@ internal fun FoldersTabContent(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
-        val renderEntryRow: @Composable (VlcMediaEntry) -> Unit = { entry ->
-            val isSubtitleActive = entry.resolvedMediaKind == VlcMediaKind.SUBTITLE &&
-                vlc.matchesActiveSubtitle(entry.name)
-            MediaEntryRow(
-                entry = entry,
-                isActiveSubtitle = isSubtitleActive,
-                onClick = {
-                    when {
-                        entry.isDirectory -> onBrowse(entry.path)
-                        entry.resolvedMediaKind == VlcMediaKind.SUBTITLE -> onLoadSubtitlePath(entry.path)
-                        else -> onOpenMediaPath(entry.path, false)
-                    }
-                },
-                onEnqueue = { onOpenMediaPath(entry.path, true) }
-            )
-        }
-
-        if (browse.entries.size > VIRTUALIZE_ENTRY_THRESHOLD) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(
-                    items = browse.entries,
-                    key = { idx, entry -> "entry_${entry.path}_$idx" }
-                ) { _, entry ->
-                    renderEntryRow(entry)
+        val playableFolderCount by remember(folderBrowse.entries, selectedFilter) {
+            derivedStateOf {
+                if (selectedFilter == MediaFilterChip.SUBS) {
+                    0
+                } else {
+                    folderBrowse.entries.count { selectedFilter.matchesPlayableCount(it) }
                 }
             }
+        }
+        if (playableFolderCount > 0) {
+            MediaFolderQueueActionBar(
+                playableCount = playableFolderCount,
+                onQueueFolder = { onQueueFolder(currentFolder, selectedFilter.wireMediaKind) }
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        val filteredEntries by remember(folderBrowse.entries, searchQuery, selectedFilter) {
+            derivedStateOf {
+                val trimmedQuery = searchQuery.trim()
+                folderBrowse.entries.filter { entry ->
+                    selectedFilter.matchesEntry(entry) &&
+                        (trimmedQuery.isEmpty() || entry.name.contains(trimmedQuery, ignoreCase = true))
+                }
+            }
+        }
+
+        if (filteredEntries.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PulseCardBgElevated)
+                    .border(1.dp, PulseBorder, RoundedCornerShape(12.dp))
+                    .padding(14.dp)
+                    .testTag("vlc_media_search_empty")
+            ) {
+                Text(
+                    text = stringResource(R.string.vlc_media_search_empty),
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextMutedDark)
+                )
+            }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                browse.entries.forEach { entry ->
-                    key(entry.path) {
+            val renderEntryRow: @Composable (VlcMediaEntry) -> Unit = { entry ->
+                val isSubtitleActive = entry.resolvedMediaKind == VlcMediaKind.SUBTITLE &&
+                    vlc.matchesActiveSubtitle(entry.name)
+                val isPlaying = isCurrentlyPlayingEntry(
+                    entry = entry,
+                    hasActiveMedia = vlc.hasActiveMedia,
+                    activeFileName = activeFileName,
+                    activeTitle = activeTitle
+                )
+                MediaEntryRow(
+                    entry = entry,
+                    isActiveSubtitle = isSubtitleActive,
+                    isCurrentlyPlaying = isPlaying,
+                    onClick = {
+                        when {
+                            entry.isDirectory -> onBrowse(entry.path)
+                            entry.resolvedMediaKind == VlcMediaKind.SUBTITLE -> onLoadSubtitlePath(entry.path)
+                            else -> onOpenMediaPath(entry.path, false)
+                        }
+                    },
+                    onEnqueue = { onOpenMediaPath(entry.path, true) },
+                    onClearResume = { onClearResume(entry.path, entry.name, entry.name) }
+                )
+            }
+
+            if (filteredEntries.size > VIRTUALIZE_ENTRY_THRESHOLD) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(
+                        items = filteredEntries,
+                        key = { idx, entry -> "entry_${entry.path}_$idx" }
+                    ) { _, entry ->
                         renderEntryRow(entry)
                     }
                 }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    filteredEntries.forEach { entry ->
+                        key(entry.path) {
+                            renderEntryRow(entry)
+                        }
+                    }
+                }
             }
+        }
+    }
         }
     }
 }
 
-@Composable
-private fun VlcBrowserNextEpisodeCard(
-    nextEpisode: VlcNextEpisodeInfo,
-    onPlayNext: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(PulseCyan.copy(alpha = 0.12f))
-            .border(1.dp, PulseCyan.copy(alpha = 0.44f), RoundedCornerShape(12.dp))
-            .padding(12.dp)
-            .testTag("vlc_browser_next_episode_card"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.SkipNext,
-                contentDescription = null,
-                tint = PulseCyan,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = stringResource(R.string.vlc_next_episode_browser_title),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = PulseCyan,
-                    fontWeight = FontWeight.Bold
-                )
-            )
-            if (nextEpisode.episodeLabel.isNotBlank()) {
-                MediaTypeBadge(
-                    label = nextEpisode.episodeLabel,
-                    color = PulseCyan
-                )
-            }
-        }
-        Text(
-            text = nextEpisode.name,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                color = TextPrimaryDark,
-                fontWeight = FontWeight.SemiBold
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        FilledTonalButton(
-            onClick = onPlayNext,
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = PulseCyan.copy(alpha = 0.22f),
-                contentColor = PulseCyan
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("vlc_browser_play_next_episode_button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.SkipNext,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.vlc_next_episode_play_cta),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        }
+private fun isCurrentlyPlayingEntry(
+    entry: VlcMediaEntry,
+    hasActiveMedia: Boolean,
+    activeFileName: String,
+    activeTitle: String
+): Boolean {
+    if (entry.isDirectory || !hasActiveMedia) return false
+    if (activeFileName.isNotBlank() && entry.name.equals(activeFileName, ignoreCase = true)) {
+        return true
     }
+    if (activeFileName.isBlank() && activeTitle.isNotBlank()) {
+        val entryStem = entry.name.substringBeforeLast('.')
+        return entry.name.equals(activeTitle, ignoreCase = true) ||
+            entryStem.equals(activeTitle, ignoreCase = true)
+    }
+    return false
 }

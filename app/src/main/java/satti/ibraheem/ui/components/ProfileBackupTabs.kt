@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,7 +101,7 @@ internal fun PassphraseTextField(
 }
 
 @Composable
-internal fun ColumnScope.ExportBackupTab(
+internal fun ExportBackupTab(
     profileCount: Int,
     encryptBackup: Boolean,
     exportPassphrase: String,
@@ -119,12 +118,13 @@ internal fun ColumnScope.ExportBackupTab(
     onCopy: () -> Unit,
     onShare: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState())
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+        ) {
         Text(
             text = stringResource(R.string.backup_ready_count, profileCount),
             style = MaterialTheme.typography.bodyMedium.copy(
@@ -134,14 +134,16 @@ internal fun ColumnScope.ExportBackupTab(
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
+        AdaptiveWeightedRow(
+            weights = listOf(1f, 1f),
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp
         ) {
             OutlinedButton(
                 onClick = { onSetEncryptBackup(true) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
-                    .weight(1f)
                     .heightIn(min = 48.dp)
                     .testTag("export_mode_encrypted_button"),
                 shape = RoundedCornerShape(10.dp),
@@ -156,14 +158,15 @@ internal fun ColumnScope.ExportBackupTab(
                     text = stringResource(R.string.backup_mode_encrypted),
                     fontSize = 12.sp,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             OutlinedButton(
                 onClick = { onSetEncryptBackup(false) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
-                    .weight(1f)
                     .heightIn(min = 48.dp)
                     .testTag("export_mode_redacted_button"),
                 shape = RoundedCornerShape(10.dp),
@@ -176,6 +179,7 @@ internal fun ColumnScope.ExportBackupTab(
                     text = stringResource(R.string.backup_mode_redacted),
                     fontSize = 12.sp,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -247,15 +251,17 @@ internal fun ColumnScope.ExportBackupTab(
     }
 
     Spacer(modifier = Modifier.height(14.dp))
-    Row(
+    AdaptiveWeightedRow(
+        weights = listOf(1f, 1f),
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalSpacing = 10.dp,
+        verticalSpacing = 8.dp
     ) {
         OutlinedButton(
             onClick = onCopy,
             enabled = canExport,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier
-                .weight(1f)
                 .heightIn(min = 48.dp)
                 .testTag("copy_backup_json_button"),
             shape = RoundedCornerShape(10.dp),
@@ -270,6 +276,7 @@ internal fun ColumnScope.ExportBackupTab(
             Text(
                 text = stringResource(if (copiedToClipboard) R.string.backup_copied else R.string.backup_copy_json),
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -277,8 +284,8 @@ internal fun ColumnScope.ExportBackupTab(
         Button(
             onClick = onShare,
             enabled = canExport,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier
-                .weight(1f)
                 .heightIn(min = 48.dp)
                 .testTag("share_backup_json_button"),
             shape = RoundedCornerShape(10.dp),
@@ -293,8 +300,10 @@ internal fun ColumnScope.ExportBackupTab(
                 text = stringResource(R.string.backup_share),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
+}
 }

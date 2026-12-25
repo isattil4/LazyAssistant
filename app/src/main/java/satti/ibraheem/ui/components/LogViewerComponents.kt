@@ -57,6 +57,7 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -212,7 +213,7 @@ internal fun LoggingDialogBottomBar(
         Button(
             onClick = onDismiss,
             shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = PulseCyan, contentColor = PulseOnCyan),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             modifier = Modifier
                 .heightIn(min = 48.dp)

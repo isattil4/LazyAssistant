@@ -15,8 +15,8 @@ val versionMeta: Map<*, *>? = if (versionFile.exists()) {
 } else null
 @Suppress("UNCHECKED_CAST")
 val androidVersionMeta = versionMeta?.get("android") as? Map<*, *>
-val resolvedVersionCode = (androidVersionMeta?.get("versionCode") as? Number)?.toInt() ?: 17
-val resolvedVersionName = (androidVersionMeta?.get("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.0"
+val resolvedVersionCode = (androidVersionMeta?.get("versionCode") as? Number)?.toInt() ?: 18
+val resolvedVersionName = (androidVersionMeta?.get("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.5"
 
 android {
     namespace = "satti.ibraheem"
@@ -108,6 +108,10 @@ secrets {
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     // implementation(platform(libs.firebase.bom))

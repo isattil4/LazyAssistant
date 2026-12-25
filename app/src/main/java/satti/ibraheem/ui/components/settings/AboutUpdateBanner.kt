@@ -34,18 +34,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.BuildConfig
 import satti.ibraheem.R
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.AppUpdateInfo
+import satti.ibraheem.network.CompanionUpdateInfo
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppToast
-import satti.ibraheem.viewmodel.LazyAssUiState
 
-internal fun buildDiagnosticsSummary(state: LazyAssUiState): String {
-    val profile = state.effectiveProfile
-    val serverVer = state.companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
+internal fun buildDiagnosticsSummary(
+    profile: PcProfile?,
+    companionServerVersion: String?,
+    companionApiVersion: Int?,
+    isCompanionOnline: Boolean,
+    isVlcOnline: Boolean,
+    appUpdateAvailable: AppUpdateInfo?,
+    companionUpdateAvailable: CompanionUpdateInfo?
+): String {
+    val serverVer = companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
     val pcLine = when {
-        state.isCompanionOnline && serverVer != null -> "v$serverVer"
-        state.isCompanionOnline -> "Connected (version unknown)"
+        isCompanionOnline && serverVer != null -> "v$serverVer"
+        isCompanionOnline -> "Connected (version unknown)"
         else -> "Not connected"
     }
     return buildString {
@@ -53,12 +62,12 @@ internal fun buildDiagnosticsSummary(state: LazyAssUiState): String {
         appendLine("App Version: ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
         appendLine("Target PC: ${profile?.let { "${it.name} (${it.host}:${it.agentPort})" } ?: "None"}")
         appendLine("PC Companion: $pcLine")
-        state.companionApiVersion?.let { appendLine("API Version: v$it") }
-        appendLine("VLC Status: ${if (state.isVlcOnline) "Connected" else "Offline"}")
-        state.appUpdateAvailable?.let { upd ->
+        companionApiVersion?.let { appendLine("API Version: v$it") }
+        appendLine("VLC Status: ${if (isVlcOnline) "Connected" else "Offline"}")
+        appUpdateAvailable?.let { upd ->
             appendLine("App Update Available: v${upd.versionName} (${upd.channel})")
         }
-        state.companionUpdateAvailable?.let { upd ->
+        companionUpdateAvailable?.let { upd ->
             appendLine("PC Update Available: v${upd.version} (${upd.channel})")
         }
     }.trim()
@@ -148,7 +157,9 @@ internal fun ReleaseUpdateBanner(
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = PulseEmerald,
                         fontWeight = FontWeight.Bold
-                    )
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
@@ -44,6 +45,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.OsType
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -143,6 +148,7 @@ internal fun ProfileWolConfigCard(
                     label = { Text(stringResource(R.string.profile_edit_mac_label)) },
                     placeholder = { Text(stringResource(R.string.profile_edit_mac_placeholder)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pc_mac_input"),
@@ -184,9 +190,10 @@ internal fun ProfileOsSelectorRow(
         )
     )
 
-    Row(
+    AdaptiveChipGrid(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 8.dp
     ) {
         OsType.entries.forEach { type ->
             val isSelected = selectedOs == type
@@ -197,7 +204,6 @@ internal fun ProfileOsSelectorRow(
             }
             Box(
                 modifier = Modifier
-                    .weight(1f)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
@@ -206,7 +212,7 @@ internal fun ProfileOsSelectorRow(
                         role = Role.RadioButton,
                         onClick = { onSelectOs(type) }
                     )
-                    .padding(vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -214,7 +220,10 @@ internal fun ProfileOsSelectorRow(
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = if (isSelected) PulseCyan else TextMutedDark,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                    )
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -308,6 +317,10 @@ internal fun ProfileSecurityAuthCard(
                     label = { Text(stringResource(R.string.profile_edit_token_label)) },
                     placeholder = { Text(stringResource(R.string.profile_edit_token_placeholder)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
                     visualTransformation = if (showAuthToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(
@@ -333,20 +346,19 @@ internal fun ProfileSecurityAuthCard(
                     colors = profileTextFieldColors()
                 )
 
-                Row(
+                AdaptiveOverflowPair(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 6.dp,
+                    stackEndAligned = true,
+                    minPrimaryWidth = 110.dp
                 ) {
                     Text(
                         text = stringResource(R.string.profile_edit_token_hint),
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = TextMutedDark,
                             fontSize = 10.sp
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 6.dp)
+                        )
                     )
                     OutlinedButton(
                         onClick = onGenerateToken,
@@ -371,7 +383,9 @@ internal fun ProfileSecurityAuthCard(
                             fontSize = 11.sp,
                             color = PulseCyan,
                             fontWeight = FontWeight.Bold,
-                            softWrap = false
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

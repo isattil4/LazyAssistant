@@ -98,11 +98,6 @@ class VlcArtworkRepository internal constructor(
         }
     }
 
-    internal fun clearCache() {
-        bitmapCache.evictAll()
-        negativeCache.clear()
-    }
-
     private fun fetchRemoteArtwork(
         profile: PcProfile?,
         artworkUrl: String,

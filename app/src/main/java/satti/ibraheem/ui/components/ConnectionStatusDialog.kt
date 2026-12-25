@@ -1,29 +1,31 @@
 package satti.ibraheem.ui.components
 
+import android.os.SystemClock
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -55,6 +58,7 @@ import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
@@ -77,11 +81,11 @@ private fun rememberCheckingSpinAngle(isChecking: Boolean): State<Float> {
 @Composable
 private fun LastCheckedLabel(timestampMs: Long) {
     val secondsAgo by produceState(
-        initialValue = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L),
+        initialValue = ((SystemClock.elapsedRealtime() - timestampMs) / 1000L).coerceAtLeast(0L),
         key1 = timestampMs
     ) {
         while (isActive) {
-            value = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L)
+            value = ((SystemClock.elapsedRealtime() - timestampMs) / 1000L).coerceAtLeast(0L)
             delay(1000L)
         }
     }
@@ -91,7 +95,7 @@ private fun LastCheckedLabel(timestampMs: Long) {
         } else {
             stringResource(R.string.conn_checked_ago, secondsAgo)
         },
-        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+        style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark)
     )
 }
 
@@ -102,7 +106,9 @@ fun ConnectionStatusDialog(
     onOpenGuide: () -> Unit,
     onRetrustCert: () -> Unit = {},
     onFindMovedPc: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     val profile = state.effectiveProfile
     val spinAngleState = rememberCheckingSpinAngle(state.isCheckingConnection)
@@ -114,10 +120,13 @@ fun ConnectionStatusDialog(
         OverallConnectionStatus.SIMULATED -> PulseCyan
     }
 
-    AlertDialog(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("connection_status_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -153,13 +162,70 @@ fun ConnectionStatusDialog(
                 }
             }
         },
-        text = {
-            Column(
+        confirmButton = {
+            Button(
+                onClick = onRefresh,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = PulseOnCyan
+                ),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                enabled = !state.isCheckingConnection,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("test_connection_dialog_button")
             ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            rotationZ = if (state.isCheckingConnection) spinAngleState.value else 0f
+                        }
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(
+                        if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onOpenGuide()
+                },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.conn_setup_guide),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    ) { _, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
                 val targetHost = profile?.host ?: stringResource(R.string.conn_banner_target_host)
                 ConnectionOverallStatusBanner(
                     overallStatus = state.overallStatus,
@@ -185,7 +251,8 @@ fun ConnectionStatusDialog(
                     endpoint = companionEndpoint,
                     isOnline = state.isCompanionOnline,
                     latencyMs = state.companionLatencyMs,
-                    icon = Icons.Default.Terminal
+                    icon = Icons.Default.Terminal,
+                    badgeTestTag = "conn_companion_status_badge"
                 )
 
                 val companionUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
@@ -198,7 +265,9 @@ fun ConnectionStatusDialog(
                     endpoint = stringResource(R.string.conn_vlc_proxied, profile?.agentPort ?: 5000),
                     isOnline = state.isVlcOnline,
                     latencyMs = state.vlcLatencyMs,
-                    icon = Icons.Default.OndemandVideo
+                    icon = Icons.Default.OndemandVideo,
+                    showLatency = false,
+                    badgeTestTag = "conn_vlc_status_badge"
                 )
 
                 ApiSecurityCard(
@@ -206,10 +275,11 @@ fun ConnectionStatusDialog(
                     isAuth = profile?.authToken?.isNotBlank() == true
                 )
 
-                Row(
+                AdaptiveOverflowPair(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 4.dp,
+                    stackEndAligned = false
                 ) {
                     Text(
                         text = if (state.autoHeartbeatEnabled) {
@@ -217,7 +287,7 @@ fun ConnectionStatusDialog(
                         } else {
                             stringResource(R.string.conn_heartbeat_paused)
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+                        style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark)
                     )
 
                     state.lastCheckedTimestamp?.let { ts ->
@@ -236,51 +306,6 @@ fun ConnectionStatusDialog(
                 if (state.overallStatus == OverallConnectionStatus.OFFLINE) {
                     ConnectionChecklistCard()
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onRefresh,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = PulseOnCyan
-                ),
-                shape = RoundedCornerShape(8.dp),
-                enabled = !state.isCheckingConnection,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("test_connection_dialog_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .graphicsLayer {
-                            rotationZ = if (state.isCheckingConnection) spinAngleState.value else 0f
-                        }
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(
-                        if (state.isCheckingConnection) R.string.conn_checking else R.string.conn_test_connection
-                    ),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = {
-                    onDismiss()
-                    onOpenGuide()
-                },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.conn_setup_guide))
-            }
         }
-    )
+    }
 }

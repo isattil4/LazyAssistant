@@ -1,11 +1,14 @@
 package satti.ibraheem.model
 
+import androidx.compose.runtime.Immutable
+
 enum class OsType {
     WINDOWS,
     LINUX,
     MACOS
 }
 
+@Immutable
 data class PcProfile(
     val id: Long = 0,
     val name: String,

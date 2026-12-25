@@ -384,14 +384,13 @@ class HostRebindCoordinatorTest {
                 vlcPort = 8080,
                 useHttps = false,
                 role = "admin",
-                token = "new_qr_tok",
                 serverId = "srv-qr-merge-1"
             )
         )
 
         awaitCondition {
             viewModel.uiState.value.selectedProfile?.host == "10.0.0.42" &&
-                viewModel.uiState.value.selectedProfile?.authToken == "new_qr_tok"
+                viewModel.uiState.value.selectedProfile?.authToken == "old_tok"
         }
 
         val rows = runBlocking { dao.getAllProfiles().first() }

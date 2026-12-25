@@ -1,12 +1,18 @@
 package satti.ibraheem.ui.screens.vlc
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -50,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -69,8 +77,10 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 internal val VLC_VIDEO_EXTENSIONS = listOf(
     ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".ts", ".flv"
@@ -85,6 +95,7 @@ internal fun VlcTrackArtworkCard(
     isCompactHeight: Boolean,
     artworkSize: Dp,
     artworkBitmap: Bitmap? = null,
+    playlistCount: Int = 0,
     onOpenTracks: () -> Unit,
     onOpenPlaylist: () -> Unit,
     onOpenEndAction: () -> Unit,
@@ -95,7 +106,22 @@ internal fun VlcTrackArtworkCard(
     // Only tick frame animation while actively playing audio (zero frame overhead when paused/video)
     val shouldSpinVinyl = isPlaying && !isVideoMedia
     val vinylRotationState = rememberVinylRotationState(shouldSpin = shouldSpinVinyl)
-    val accent = if (isVideoMedia) PulseCyan else PulseAmber
+    val accent by animateColorAsState(
+        targetValue = if (isVideoMedia) PulseCyan else PulseAmber,
+        animationSpec = tween(260),
+        label = "vlc_accent_color"
+    )
+
+    val borderColor = PulseBorder
+    val highlightColor = PulseSurfaceHighlight
+    val cardBorderBrush = remember(isPlaying, accent, borderColor, highlightColor) {
+        Brush.verticalGradient(
+            listOf(
+                if (isPlaying) accent.copy(alpha = 0.45f) else highlightColor,
+                borderColor
+            )
+        )
+    }
 
     Card(
         modifier = Modifier
@@ -103,8 +129,7 @@ internal fun VlcTrackArtworkCard(
             .testTag("vlc_track_info_card"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+        border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {
         Column(
             modifier = Modifier
@@ -126,14 +151,32 @@ internal fun VlcTrackArtworkCard(
                 }
                 val mediaTitleForCd = vlc.title.ifBlank { stringResource(R.string.vlc_player_name) }
 
+                val haloColor by animateColorAsState(
+                    targetValue = if (isPlaying) accent.copy(alpha = 0.22f) else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "vlc_artwork_halo"
+                )
+                val artBorderColor by animateColorAsState(
+                    targetValue = if (isPlaying) accent else PulseBorder,
+                    animationSpec = tween(220),
+                    label = "vlc_artwork_border"
+                )
+                val haloShape = if (isVideoMedia && validArtwork != null) {
+                    RoundedCornerShape(20.dp)
+                } else {
+                    CircleShape
+                }
                 Box(
                     modifier = Modifier
-                        .size(artworkSize)
+                        .size(artworkSize + 8.dp)
+                        .clip(haloShape)
+                        .background(haloColor)
+                        .padding(4.dp)
                         .clip(artworkShape)
                         .background(PulseCardBgElevated)
                         .border(
                             2.dp,
-                            if (isPlaying) accent else PulseBorder,
+                            artBorderColor,
                             artworkShape
                         )
                         .graphicsLayer {
@@ -141,73 +184,115 @@ internal fun VlcTrackArtworkCard(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (validArtwork != null) {
-                        Image(
-                            bitmap = validArtwork,
-                            contentDescription = stringResource(R.string.vlc_artwork_cd, mediaTitleForCd),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("vlc_artwork_image")
+                    val artworkKey = remember(validArtwork, vlc.title, isVideoMedia, isPlaying) {
+                        ArtworkTransitionKey(
+                            hasArtwork = validArtwork != null,
+                            artworkRef = validArtwork,
+                            trackKey = if (validArtwork != null) vlc.title else "",
+                            isVideoMedia = isVideoMedia,
+                            isPlayingPlaceholder = validArtwork == null && isPlaying
                         )
-                        if (!isVideoMedia) {
-                            // Subtle vinyl spindle ring over album cover
+                    }
+                    AnimatedContent(
+                        targetState = artworkKey,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + scaleIn(
+                                initialScale = 0.94f,
+                                animationSpec = tween(240)
+                            )) togetherWith fadeOut(tween(180))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "vlc_artwork_transition"
+                    ) { target ->
+                        if (target.artworkRef != null) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = target.artworkRef,
+                                    contentDescription = stringResource(R.string.vlc_artwork_cd, mediaTitleForCd),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("vlc_artwork_image")
+                                )
+                                if (!target.isVideoMedia) {
+                                    // Subtle vinyl spindle ring over album cover
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(PulseCardBg.copy(alpha = 0.85f))
+                                            .border(1.5.dp, accent, CircleShape)
+                                    )
+                                }
+                            }
+                        } else {
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(if (isCompactHeight) 44.dp else 52.dp)
                                     .clip(CircleShape)
-                                    .background(PulseCardBg.copy(alpha = 0.85f))
-                                    .border(1.5.dp, accent, CircleShape)
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(if (isCompactHeight) 44.dp else 52.dp)
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.2f))
-                                .border(1.dp, accent, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = when {
-                                    isVideoMedia -> Icons.Default.Movie
-                                    isPlaying -> Icons.Default.GraphicEq
-                                    else -> Icons.Default.MusicNote
-                                },
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
-                            )
+                                    .background(accent.copy(alpha = 0.2f))
+                                    .border(1.dp, accent, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        target.isVideoMedia -> Icons.Default.Movie
+                                        target.isPlayingPlaceholder -> Icons.Default.GraphicEq
+                                        else -> Icons.Default.MusicNote
+                                    },
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(if (isCompactHeight) 22.dp else 26.dp)
+                                )
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
 
-                Text(
-                    text = vlc.title.ifBlank { stringResource(R.string.vlc_no_media_loaded) },
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimaryDark
-                    ),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("vlc_track_title")
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = when {
-                        vlc.artist.isNotBlank() -> vlc.artist
-                        vlc.album.isNotBlank() -> vlc.album
-                        else -> stringResource(R.string.vlc_player_name)
+                val titleText = vlc.title.ifBlank { stringResource(R.string.vlc_no_media_loaded) }
+                val subtitleText = when {
+                    vlc.artist.isNotBlank() -> vlc.artist
+                    vlc.album.isNotBlank() -> vlc.album
+                    else -> stringResource(R.string.vlc_player_name)
+                }
+                AnimatedContent(
+                    targetState = titleText to subtitleText,
+                    transitionSpec = {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(150))
                     },
-                    style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark),
-                    textAlign = TextAlign.Center
-                )
+                    label = "vlc_track_text_transition"
+                ) { (displayTitle, displaySubtitle) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = displayTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimaryDark
+                            ),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("vlc_track_title")
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = displaySubtitle,
+                            style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondaryDark),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
+
+                val hasActiveSub = vlc.hasActiveMedia && vlc.currentSubtitleTrackId != -1
+                val hasCustomTools = vlc.aspectRatio != "default" ||
+                    !vlc.cropRatio.equals("Default", ignoreCase = true)
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -218,6 +303,7 @@ internal fun VlcTrackArtworkCard(
                         icon = Icons.Default.Subtitles,
                         label = stringResource(R.string.vlc_chip_subtitles),
                         iconTint = PulseCyan,
+                        hasActiveDot = hasActiveSub,
                         onClick = onOpenTracks,
                         modifier = Modifier.testTag("vlc_subtitles_button")
                     )
@@ -226,6 +312,7 @@ internal fun VlcTrackArtworkCard(
                         icon = Icons.AutoMirrored.Filled.QueueMusic,
                         label = stringResource(R.string.vlc_chip_playlist),
                         iconTint = PulseAmber,
+                        badgeCount = playlistCount,
                         onClick = onOpenPlaylist
                     )
 
@@ -257,6 +344,7 @@ internal fun VlcTrackArtworkCard(
                         icon = Icons.Default.Tune,
                         label = stringResource(R.string.vlc_chip_tools),
                         iconTint = PulseAmber,
+                        hasActiveDot = hasCustomTools,
                         onClick = onOpenTools,
                         modifier = Modifier.testTag("vlc_tools_button")
                     )
@@ -321,7 +409,9 @@ private fun VlcQuickActionChip(
     iconTint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    hasActiveDot: Boolean = false,
+    badgeCount: Int = 0
 ) {
     FilledTonalButton(
         onClick = onClick,
@@ -348,5 +438,40 @@ private fun VlcQuickActionChip(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
         )
+        if (badgeCount > 0) {
+            Spacer(modifier = Modifier.size(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(iconTint.copy(alpha = 0.2f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = badgeCount.toString(),
+                    style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
+                        color = iconTint,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                )
+            }
+        } else if (hasActiveDot) {
+            Spacer(modifier = Modifier.size(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(iconTint)
+            )
+        }
     }
 }
+
+private data class ArtworkTransitionKey(
+    val hasArtwork: Boolean,
+    val artworkRef: ImageBitmap?,
+    val trackKey: String,
+    val isVideoMedia: Boolean,
+    val isPlayingPlaceholder: Boolean
+)
+

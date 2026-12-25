@@ -131,33 +131,48 @@ class SecurityHardeningTest {
         val generated = QrConnectionPayload.fromProfile(
             profile = adminProfile,
             role = "admin",
-            pin = "4321",
+            pin = "A7K9M2",
             certFingerprint = fp
         )
         assertEquals(2, generated.version)
-        assertEquals("", generated.token)
         assertEquals(fp, generated.certFingerprint)
         assertEquals(
             QrConnectionPayload.computeQrSignature("192.168.1.77", 5000, "admin", generated.ts, "high-entropy-secret", fp),
             generated.sig
         )
 
-        val parsedJson = QrConnectionPayload.fromString(generated.toJson())!!
-        assertEquals("", parsedJson.token)
+        val serialized = generated.toJson()
+        assertFalse(serialized.contains("\"token\""))
+        assertFalse(serialized.contains("\"vlc_pwd\""))
+
+        val parsedJson = QrConnectionPayload.fromString(serialized)!!
         assertEquals(fp, parsedJson.certFingerprint)
         assertEquals(2, parsedJson.version)
+        assertEquals("A7K9M2", parsedJson.pin)
+
+        // Legacy token/vlc_pwd fields inside scanned JSON must not populate domain profile secrets
+        val legacyJson = """{"type":"lazyass_connection","v":2,"name":"Studio","host":"192.168.1.77","port":5000,"role":"admin","token":"legacy_tok","vlc_pwd":"legacy_pw","cert_fp":"$fp"}"""
+        val legacyParsed = QrConnectionPayload.fromString(legacyJson)!!.toDomainProfile()
+        assertEquals("", legacyParsed.authToken)
+        assertEquals("", legacyParsed.vlcPassword)
 
         val parsedUri = QrConnectionPayload.fromString(
             "lazyass://connect?host=192.168.1.77&port=5000&role=guest&cert_fp=$fp"
         )!!
         assertEquals(fp, parsedUri.certFingerprint)
 
-        // Blank authToken must NEVER fall back to using 4-digit PIN as HMAC secret
+        // Unpinned v=1 signature (blank cert_fp) must return empty string
+        assertEquals(
+            "",
+            QrConnectionPayload.computeQrSignature("192.168.1.77", 5000, "admin", generated.ts, "high-entropy-secret", "")
+        )
+
+        // Blank authToken must NEVER fall back to using Admin code as HMAC secret
         val pinOnlyProfile = adminProfile.copy(authToken = "")
         val noSigPayload = QrConnectionPayload.fromProfile(
             profile = pinOnlyProfile,
             role = "admin",
-            pin = "4321",
+            pin = "A7K9M2",
             certFingerprint = fp
         )
         assertEquals("", noSigPayload.sig)

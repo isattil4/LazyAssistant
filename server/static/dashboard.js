@@ -62,10 +62,7 @@ async function installUpdateNow() {
   if (result && result.status === 'installing') {
     showToast(`Verified installer launched for v${result.version}.`);
     setSseStatus('offline');
-    if (webEventSource) {
-      try { webEventSource.close(); } catch (_) {}
-      webEventSource = null;
-    }
+    closeWebEventSource();
   } else if (btn) {
     btn.disabled = false;
     btn.textContent = '1-Click Install';
@@ -76,8 +73,42 @@ function togglePinVisibility() {
   toggleSecretVisibility('pinInput', 'btnRevealPin', 'pin');
 }
 
-function toggleTokenVisibility() {
-  toggleSecretVisibility('tokenInput', 'btnRevealToken', 'token');
+async function toggleTokenVisibility() {
+  const inp = document.getElementById('tokenInput');
+  const btn = document.getElementById('btnRevealToken');
+  if (!secretRevealed.token) {
+    if (inp && !inp.value && currentState && currentState.has_auth_token) {
+      if (btn) btn.disabled = true;
+      try {
+        const val = await revealSecretValue('token');
+        if (val === null) return;
+        inp.value = val;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+    toggleSecretVisibility('tokenInput', 'btnRevealToken', 'token');
+  } else {
+    toggleSecretVisibility('tokenInput', 'btnRevealToken', 'token');
+    if (inp) {
+      inp.value = '';
+      inp.placeholder = (currentState && currentState.has_auth_token)
+        ? '•••••••••••••••• (click Reveal)'
+        : 'Not generated';
+    }
+  }
+}
+
+async function copyMasterToken() {
+  const inp = document.getElementById('tokenInput');
+  if (inp && inp.value) {
+    copyTextWithFallback(inp.value, 'Master Token');
+    return;
+  }
+  const val = await revealSecretValue('token');
+  if (val !== null) {
+    copyTextWithFallback(val, 'Master Token');
+  }
 }
 
 function showShutdownCompletedScreen() {
@@ -106,15 +137,56 @@ async function shutdownServer() {
   if (!ok) return;
   await fetchWithCsrfRetry('/api/web/shutdown', { method: 'POST' });
   setSseStatus('offline');
-  if (webEventSource) {
-    try { webEventSource.close(); } catch (_) {}
-    webEventSource = null;
-  }
+  closeWebEventSource();
   showShutdownCompletedScreen();
 }
 
+function stopLogsAutoRefreshTimer() {
+  if (logsAutoRefreshTimer) {
+    clearInterval(logsAutoRefreshTimer);
+    logsAutoRefreshTimer = null;
+  }
+}
+
+function toggleLogsAutoRefresh(enabled) {
+  stopLogsAutoRefreshTimer();
+  if (!enabled) return;
+  const details = document.getElementById('logsCardDetails');
+  if (details && details.open) {
+    loadServerLogs();
+  }
+  logsAutoRefreshTimer = setInterval(() => {
+    const det = document.getElementById('logsCardDetails');
+    if (!document.hidden && det && det.open) {
+      loadServerLogs();
+    }
+  }, 3000);
+}
+
 function onLogsToggle(isOpen) {
-  if (isOpen) loadServerLogs();
+  if (isOpen) {
+    loadServerLogs();
+    const toggle = document.getElementById('logsAutoRefreshToggle');
+    if (toggle && toggle.checked) {
+      toggleLogsAutoRefresh(true);
+    }
+  } else {
+    stopLogsAutoRefreshTimer();
+  }
+}
+
+function applyLogsFilter() {
+  renderLogsOutput(lastLogsLines);
+}
+
+function setLogsSeverityFilter(level) {
+  logsSeverityFilter = (level === 'warn' || level === 'error') ? level : 'all';
+  document.querySelectorAll('.level-pill').forEach(btn => {
+    const active = btn.getAttribute('data-log-level') === logsSeverityFilter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  applyLogsFilter();
 }
 
 async function loadServerLogs() {
@@ -127,10 +199,21 @@ async function loadServerLogs() {
       return;
     }
     const data = await res.json();
+    const dirEl = document.getElementById('logsDirPath');
+    if (dirEl && data.log_dir) {
+      dirEl.textContent = data.log_dir;
+    }
     lastLogsLines = Array.isArray(data.lines) ? data.lines : [];
     renderLogsOutput(lastLogsLines);
   } catch (e) {
     showToast('Error loading logs: ' + e, true);
+  }
+}
+
+async function openLogsFolder() {
+  const result = await postJsonAction('/api/web/logs/open-folder', {}, 'Failed to open logs folder.');
+  if (result) {
+    showToast('Opened logs folder on PC.');
   }
 }
 
@@ -139,7 +222,9 @@ function copyServerLogs() {
     showToast('Load logs first before copying.', true);
     return;
   }
-  copyTextWithFallback(lastLogsLines.join('\n'), 'Server logs');
+  const filtered = typeof getFilteredLogLines === 'function' ? getFilteredLogLines(lastLogsLines) : lastLogsLines;
+  const targetLines = filtered.length ? filtered : lastLogsLines;
+  copyTextWithFallback(targetLines.join('\n'), 'Server logs');
 }
 
 function downloadServerLogs() {
@@ -173,19 +258,167 @@ async function cancelWebPowerTimer() {
   }
 }
 
+function wireTablistKeyboard(containerSelector, onSelectTab) {
+  const tabs = Array.from(document.querySelectorAll(`${containerSelector} .qr-tab[role="tab"]`));
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener('keydown', ev => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'Home' && ev.key !== 'End') return;
+      ev.preventDefault();
+      let nextIdx = idx;
+      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      if (ev.key === 'Home') nextIdx = 0;
+      if (ev.key === 'End') nextIdx = tabs.length - 1;
+      const targetTab = tabs[nextIdx];
+      if (!targetTab) return;
+      onSelectTab(targetTab);
+      targetTab.focus();
+    });
+  });
+}
+
+function initDashboardAccessibilityAndNav() {
+  wireTablistKeyboard('#pairingCard', targetTab => setQrRole(targetTab.id === 'tabGuest' ? 'guest' : 'admin'));
+  wireTablistKeyboard('#helpModal', targetTab => setHelpModalTab(targetTab.id === 'tabHelpFaq' ? 'faq' : 'guide'));
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    const sections = ['pairingCard', 'adapterCard', 'securityCard', 'vlcCard', 'devicesCard', 'updatesCard', 'logsCard']
+      .map(id => document.getElementById(id))
+      .filter(Boolean);
+    if (sections.length > 0) {
+      window.addEventListener('scroll', () => {
+        const observer = new IntersectionObserver(entries => {
+          if (window.scrollY <= 10) return;
+          const top = entries
+            .filter(e => e.isIntersecting)
+            .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+          if (top && top.target && top.target.id) {
+            setActiveQuickNav(top.target.id);
+          }
+        }, { rootMargin: '-18% 0px -65% 0px', threshold: [0.1, 0.35] });
+        sections.forEach(sec => observer.observe(sec));
+      }, { passive: true, once: true });
+    }
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) fetchState();
+  if (document.hidden) {
+    stopPolling();
+    closeWebEventSource();
+  } else {
+    fetchState();
+    startWebEventStream();
+    startPolling();
+  }
 });
 
 window.addEventListener('hashchange', highlightPairingCardFromHash);
 
 window.addEventListener('beforeunload', () => {
-  if (webEventSource) {
-    try { webEventSource.close(); } catch (_) {}
-    webEventSource = null;
-  }
+  stopLogsAutoRefreshTimer();
+  stopPolling();
+  closeWebEventSource();
 });
 
+function initDashboardEventDelegation() {
+  const clickHandlers = {
+    openHelpModal: el => openHelpModal(el.dataset.tab || 'guide', el.dataset.faqQuery || ''),
+    closeHelpModal: () => closeHelpModal(),
+    setHelpModalTab: el => setHelpModalTab(el.dataset.tab || 'guide'),
+    runReachabilityFromHelpModal: () => runReachabilityFromHelpModal(),
+    jumpFromHelpModal: el => jumpFromHelpModal(el.dataset.target || ''),
+    shutdownServer: () => shutdownServer(),
+    dismissIpAlert: () => dismissIpAlert(),
+    runNetworkReachabilityCheck: () => runNetworkReachabilityCheck(true),
+    dismissNetworkAlert: () => dismissNetworkAlert(),
+    cancelWebPowerTimer: () => cancelWebPowerTimer(),
+    cancelWebVlcEndAction: () => cancelWebVlcEndAction(),
+    skipVlcSetup: () => skipVlcSetup(),
+    refreshQrCode: () => refreshQrCode(),
+    setQrRole: el => setQrRole(el.dataset.role || 'admin'),
+    copyManualPairingField: el => copyManualPairingField(el.dataset.field || ''),
+    togglePinVisibility: () => togglePinVisibility(),
+    toggleTokenVisibility: () => toggleTokenVisibility(),
+    copyMasterToken: () => copyMasterToken(),
+    copyFieldValue: el => copyFieldValue(el.dataset.inputId || '', el.dataset.label || ''),
+    applyAdapter: () => applyAdapter(),
+    checkForUpdatesNow: () => checkForUpdatesNow(),
+    installUpdateNow: () => installUpdateNow(),
+    saveUpdateConfig: () => saveUpdateConfig(),
+    openLogsFolder: () => openLogsFolder(),
+    loadServerLogs: () => loadServerLogs(),
+    copyServerLogs: () => copyServerLogs(),
+    downloadServerLogs: () => downloadServerLogs(),
+    randomizePin: () => randomizePin(),
+    rotateToken: () => rotateToken(),
+    toggleWebAutostart: () => toggleWebAutostart(),
+    toggleGuestVlcOnly: () => toggleGuestVlcOnly(),
+    exportServerConfig: () => exportServerConfig(),
+    triggerImportServerConfig: () => triggerImportServerConfig(),
+    autoconfigVlc: () => autoconfigVlc(),
+    focusHttpVlc: () => focusHttpVlc(),
+    closeExtraVlcWindows: () => closeExtraVlcWindows(),
+    toggleVlcPasswordVisibility: () => toggleVlcPasswordVisibility(),
+    copyVlcPassword: () => copyVlcPassword(),
+    saveVlcConfig: () => saveVlcConfig(),
+    pickAndAddMediaFolder: () => pickAndAddMediaFolder(),
+    addMediaFolder: () => addMediaFolder(),
+    revokeAllGuests: () => revokeAllGuests(),
+    copyFirewallRuleCommand: () => copyFirewallRuleCommand()
+  };
+
+  document.addEventListener('click', ev => {
+    const themeBtn = ev.target.closest('[data-theme-choice]');
+    if (themeBtn) {
+      setThemePreference(themeBtn.dataset.themeChoice);
+      return;
+    }
+    const jumpBtn = ev.target.closest('[data-jump-target]');
+    if (jumpBtn) {
+      jumpToSection(jumpBtn.dataset.jumpTarget);
+      return;
+    }
+    const levelBtn = ev.target.closest('[data-log-level]');
+    if (levelBtn) {
+      setLogsSeverityFilter(levelBtn.dataset.logLevel);
+      return;
+    }
+    const actionBtn = ev.target.closest('[data-action]');
+    if (actionBtn) {
+      const handler = clickHandlers[actionBtn.dataset.action];
+      if (handler) handler(actionBtn);
+    }
+  });
+
+  document.addEventListener('change', ev => {
+    const target = ev.target.closest('[data-change]');
+    if (!target) return;
+    const action = target.dataset.change;
+    if (action === 'saveUpdateConfig') saveUpdateConfig();
+    else if (action === 'loadServerLogs') loadServerLogs();
+    else if (action === 'toggleLogsAutoRefresh') toggleLogsAutoRefresh(target.checked);
+    else if (action === 'updateGuestAutoExpirePolicy') updateGuestAutoExpirePolicy(target.value);
+    else if (action === 'handleConfigImportFileChange') handleConfigImportFileChange(ev);
+  });
+
+  document.addEventListener('input', ev => {
+    const target = ev.target.closest('[data-input]');
+    if (!target) return;
+    const action = target.dataset.input;
+    if (action === 'applyLogsFilter') applyLogsFilter();
+    else if (action === 'filterFaqItems') filterFaqItems(target.value);
+  });
+
+  const logsDetails = document.getElementById('logsCardDetails');
+  if (logsDetails) {
+    logsDetails.addEventListener('toggle', () => onLogsToggle(logsDetails.open));
+  }
+}
+
+initThemePreference();
+initDashboardEventDelegation();
+initDashboardAccessibilityAndNav();
 fetchState();
 startWebEventStream();
 startPolling();

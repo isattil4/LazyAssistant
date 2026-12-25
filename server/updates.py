@@ -71,8 +71,8 @@ class UpdateChecker:
         self._install_error = None
         self._monitor_started = False
 
-    def _resolve_config(self):
-        st = load_settings()
+    def _resolve_config(self, settings=None):
+        st = settings if isinstance(settings, dict) else load_settings()
         manifest_url = (
             os.environ.get("LAZY_ASSISTANT_UPDATE_URL")
             or st.get("update_manifest_url")
@@ -117,18 +117,18 @@ class UpdateChecker:
             st["update_public_key"] = cleaned_key
         save_settings(st)
 
-        resolved_url, resolved_key, _, _ = self._resolve_config()
+        resolved_url, resolved_key, _, _ = self._resolve_config(settings=st)
         with self._lock:
             if not resolved_url or not resolved_key:
                 self._status = "unconfigured"
                 self._available_update = None
                 self._error = None
-        snap = self.get_status()
+        snap = self.get_status(settings=st)
         notify_web_subscribers("update_status_changed", snap)
         return snap
 
-    def get_status(self):
-        manifest_url, public_key, channel, policy = self._resolve_config()
+    def get_status(self, settings=None):
+        manifest_url, public_key, channel, policy = self._resolve_config(settings=settings)
         with self._lock:
             status = self._status
             if not manifest_url or not public_key:
@@ -202,7 +202,7 @@ class UpdateChecker:
                 self._error = f"Offline or manifest unreachable: {net_err}"
             logger.debug("[Updates] Offline-safe check skipped (%s)", net_err)
             snap = self.get_status()
-        except Exception as err:
+        except (ValueError, KeyError, TypeError, RuntimeError) as err:
             with self._lock:
                 self._status = "error"
                 self._last_checked_at = time.time()
@@ -308,8 +308,8 @@ class UpdateChecker:
                     manifest_url, public_key, _, policy = self._resolve_config()
                     if manifest_url and public_key and policy != "manual":
                         self.check_for_updates(force=True)
-                except Exception:
-                    pass
+                except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                    logger.debug("[Updates] Background update check failed: %s", exc)
                 if runtime_state.shutdown_event.wait(timeout=interval_sec):
                     break
 
@@ -414,11 +414,12 @@ class UpdateChecker:
                 "installer_path": dest_path,
             }
         except Exception as exc:
+            logger.debug("[Updates] Installer update flow failed: %s", exc)
             if dest_path and os.path.exists(dest_path):
                 try:
                     os.unlink(dest_path)
-                except OSError:
-                    pass
+                except OSError as cleanup_exc:
+                    logger.debug("[Updates] Failed removing temp installer: %s", cleanup_exc)
             with self._lock:
                 self._install_status = "error"
                 self._install_error = str(exc)

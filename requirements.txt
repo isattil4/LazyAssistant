@@ -1,0 +1,8 @@
+flask>=3.0,<4
+psutil>=5.9,<8
+cryptography>=42,<47
+screen_brightness_control>=0.22,<1
+pystray>=0.19,<1
+Pillow>=10,<13
+pycaw>=20230407; sys_platform == "win32"
+comtypes>=1.2; sys_platform == "win32"

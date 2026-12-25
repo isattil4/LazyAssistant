@@ -11,7 +11,12 @@ let sseConnectionState = 'connecting';
 let syncDebounceTimer = null;
 let activePowerTimer = null;
 let powerCountdownInterval = null;
+let qrExpiresAtLocalMs = 0;
+let qrCountdownInterval = null;
+let qrAutoRefreshTriggered = false;
 let lastLogsLines = [];
+let logsSeverityFilter = 'all';
+let logsAutoRefreshTimer = null;
 
 function showConfirmModal({
   title = 'Confirm Action',
@@ -24,6 +29,7 @@ function showConfirmModal({
 } = {}) {
   return new Promise(resolve => {
     const backdrop = document.getElementById('confirmModal');
+    const dialog = backdrop ? backdrop.querySelector('.modal-dialog') : null;
     const titleEl = document.getElementById('modalTitle');
     const msgEl = document.getElementById('modalMessage');
     const inputWrap = document.getElementById('modalInputWrap');
@@ -35,6 +41,7 @@ function showConfirmModal({
       return;
     }
 
+    const previouslyFocused = document.activeElement;
     if (titleEl) titleEl.textContent = title;
     if (msgEl) {
       msgEl.textContent = message;
@@ -48,6 +55,13 @@ function showConfirmModal({
     confirmBtn.textContent = confirmText;
     confirmBtn.className = 'btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary');
 
+    const getFocusableModalItems = () => {
+      const scope = dialog || backdrop;
+      return Array.from(
+        scope.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter(el => el.offsetParent !== null);
+    };
+
     const cleanup = result => {
       backdrop.classList.remove('open');
       cancelBtn.removeEventListener('click', onCancel);
@@ -55,6 +69,9 @@ function showConfirmModal({
       backdrop.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKeyDown);
       if (inputEl) inputEl.removeEventListener('keydown', onInputKey);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        try { previouslyFocused.focus(); } catch (_) {}
+      }
       resolve(result);
     };
 
@@ -70,7 +87,24 @@ function showConfirmModal({
       if (ev.target === backdrop) onCancel();
     };
     const onKeyDown = ev => {
-      if (ev.key === 'Escape') onCancel();
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onCancel();
+        return;
+      }
+      if (ev.key === 'Tab') {
+        const focusables = getFocusableModalItems();
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && document.activeElement === last) {
+          ev.preventDefault();
+          first.focus();
+        }
+      }
     };
     const onInputKey = ev => {
       if (ev.key === 'Enter') {
@@ -211,6 +245,11 @@ async function postJsonAction(url, bodyObj, fallbackError, reloadOnCsrf = false)
   }
 }
 
+async function revealSecretValue(field) {
+  const result = await postJsonAction('/api/web/secrets/reveal', { field }, 'Failed to reveal secret.');
+  return result && typeof result.value === 'string' ? result.value : null;
+}
+
 async function fetchState(forceQr = false) {
   if (document.hidden && !forceQr) return;
   try {
@@ -222,34 +261,58 @@ async function fetchState(forceQr = false) {
 
     const prevIp = currentState ? currentState.active_ip : null;
     const prevPrefix = currentState ? currentState.subnet_prefix : null;
-    const prevToken = currentState ? currentState.auth_token : null;
     const prevAdminQr = currentState ? currentState.admin_qr : null;
     const prevVlcPort = (currentState && currentState.vlc) ? currentState.vlc.port : null;
     const currentVlcPort = data.vlc ? data.vlc.port : null;
     currentState = data;
 
-    document.getElementById('headerSubtitle').textContent = `${data.hostname} (${data.os.toUpperCase()}) • v${data.server_version} • Port ${data.port}`;
-    document.getElementById('chipHost').textContent = `${data.active_ip || '0.0.0.0'}/${data.subnet_prefix || 24}`;
-    document.getElementById('chipPort').textContent = data.port;
+    const headerSub = document.getElementById('headerSubtitle');
+    if (headerSub) {
+      headerSub.textContent = `${data.hostname} (${data.os.toUpperCase()}) • v${data.server_version} • Port ${data.port} • Localhost Admin`;
+    }
+    const chipHostEl = document.getElementById('chipHost');
+    if (chipHostEl) chipHostEl.textContent = `${data.active_ip || '0.0.0.0'}/${data.subnet_prefix || 24}`;
+    const chipPortEl = document.getElementById('chipPort');
+    if (chipPortEl) chipPortEl.textContent = data.port;
+
     const metricEndpoint = document.getElementById('metricEndpoint');
     if (metricEndpoint) metricEndpoint.textContent = `${data.active_ip || '0.0.0.0'}:${data.port}`;
-    document.getElementById('activeDeviceCount').textContent = data.active_clients_count || 0;
+    const activeDevEl = document.getElementById('activeDeviceCount');
+    if (activeDevEl) activeDevEl.textContent = data.active_clients_count || 0;
 
-    document.getElementById('pinInput').value = data.admin_pin || '';
-    document.getElementById('tokenInput').value = data.auth_token || '';
+    const pinInputEl = document.getElementById('pinInput');
+    if (pinInputEl) pinInputEl.value = data.admin_pin || '';
+    const tokenInputEl = document.getElementById('tokenInput');
+    if (tokenInputEl && !secretRevealed.token) {
+      tokenInputEl.value = '';
+      tokenInputEl.placeholder = data.has_auth_token ? '•••••••••••••••• (click Reveal)' : 'Not generated';
+    }
     renderManualPairingDetails(data);
+    if (typeof renderPairingReadiness === 'function') {
+      renderPairingReadiness(data);
+    }
 
     const vlcPwdEl = document.getElementById('vlcPasswordInput');
-    if (!secretRevealed.vlc && vlcPwdEl && document.activeElement !== vlcPwdEl && data.vlc && data.vlc.password !== undefined) {
-      vlcPwdEl.value = data.vlc.password;
+    if (!secretRevealed.vlc && vlcPwdEl && document.activeElement !== vlcPwdEl && data.vlc) {
+      if (!vlcPwdEl.value) {
+        vlcPwdEl.placeholder = data.vlc.has_password
+          ? 'Saved (click Reveal or enter new)'
+          : 'Password from VLC / Auto-config';
+      }
     }
 
     const ipBanner = document.getElementById('ipAlertBanner');
     if (data.ip_changed) {
-      document.getElementById('ipAlertText').textContent = `Host IP shifted to ${data.new_ip}. Dynamic configuration updated.`;
-      ipBanner.style.display = 'flex';
+      const ipText = document.getElementById('ipAlertText');
+      if (ipText) ipText.textContent = `Host IP shifted to ${data.new_ip}. Dynamic configuration updated.`;
+      setElementVisible(ipBanner, true);
     } else {
-      ipBanner.style.display = 'none';
+      setElementVisible(ipBanner, false);
+    }
+
+    const logsDirEl = document.getElementById('logsDirPath');
+    if (logsDirEl && data.log_dir) {
+      logsDirEl.textContent = data.log_dir;
     }
 
     renderVlcSection(data.vlc);
@@ -257,19 +320,26 @@ async function fetchState(forceQr = false) {
     updatePowerTimerBanner(data.scheduled_power);
     renderUpdateSection(data.updates);
     renderAutostartSection(data.autostart);
-    renderGuestPolicySection(data.guest_vlc_only);
+    renderGuestPolicySection(data.guest_vlc_only, data.guest_auto_expire_days);
+    if (typeof renderNetworkCheck === 'function') {
+      renderNetworkCheck(data.network_check || null);
+    }
+    if (typeof updateHelpGuideChecklist === 'function') {
+      updateHelpGuideChecklist(data);
+    }
     const vlcPortEl = document.getElementById('vlcPortInput');
     if (vlcPortEl && document.activeElement !== vlcPortEl) {
       vlcPortEl.value = data.vlc.port;
     }
     renderAdapterOptions(data.adapters, data.active_ip);
 
-    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevToken !== data.auth_token || prevAdminQr !== data.admin_qr || prevVlcPort !== currentVlcPort) {
+    if (forceQr || !qrInstance || prevIp !== data.active_ip || prevPrefix !== data.subnet_prefix || prevAdminQr !== data.admin_qr || prevVlcPort !== currentVlcPort) {
       renderQrCode();
     }
+    updateQrCountdown(data.qr_expires_in_sec);
 
     renderClients(data.clients);
-    renderAllowedMediaFolders(data.vlc_media_folders || []);
+    renderAllowedMediaFolders(data.vlc_media_folders || [], data.vlc_media_folders_status || null);
   } catch (err) {
     console.error('State polling error:', err);
   }
@@ -284,14 +354,26 @@ function scheduleStateSync() {
   }, 80);
 }
 
+function closeWebEventSource() {
+  if (webEventSource) {
+    try { webEventSource.close(); } catch (_) {}
+    webEventSource = null;
+  }
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
 function startWebEventStream() {
   if (typeof EventSource === 'undefined') {
     setSseStatus('reconnecting');
     return;
   }
-  if (webEventSource) {
-    try { webEventSource.close(); } catch (_) {}
-  }
+  closeWebEventSource();
   setSseStatus('connecting');
   webEventSource = new EventSource('/api/web/events');
   webEventSource.onopen = () => {
@@ -311,7 +393,7 @@ function startWebEventStream() {
 }
 
 function startPolling() {
-  if (pollTimer) clearInterval(pollTimer);
+  stopPolling();
   pollTimer = setInterval(() => {
     if (!document.hidden) fetchState();
   }, pollIntervalMs);

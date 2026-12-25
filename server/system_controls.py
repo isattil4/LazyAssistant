@@ -372,10 +372,6 @@ def get_monitors_brightness(force=False):
     return _copy_brightness_payload(unsupported)
 
 
-def get_system_brightness():
-    return get_monitors_brightness().get("brightness", 0)
-
-
 def set_system_brightness(percent, display_id=None):
     global CURRENT_BRIGHTNESS
     clamped = max(0, min(100, int(percent)))

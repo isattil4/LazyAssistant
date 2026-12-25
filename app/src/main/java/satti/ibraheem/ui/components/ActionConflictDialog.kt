@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -28,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnAmber
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
@@ -45,12 +44,15 @@ fun ActionConflictDialog(
     activeActionDescriptions: List<String>,
     newActionDescription: String,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
-    AlertDialog(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("action_conflict_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -85,11 +87,41 @@ fun ActionConflictDialog(
                 }
             }
         },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseAmber,
+                    contentColor = PulseOnAmber
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("action_conflict_confirm_button")
             ) {
+                Text(
+                    text = stringResource(R.string.action_conflict_confirm),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("action_conflict_dismiss_button")
+            ) {
+                Text(stringResource(R.string.action_conflict_keep))
+            }
+        }
+    ) { _, _ ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
                 if (activeActionDescriptions.isNotEmpty()) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -162,37 +194,6 @@ fun ActionConflictDialog(
                         lineHeight = 18.sp
                     )
                 )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseAmber,
-                    contentColor = Color(0xFF04101D)
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("action_conflict_confirm_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.action_conflict_confirm),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("action_conflict_dismiss_button")
-            ) {
-                Text(stringResource(R.string.action_conflict_keep))
-            }
         }
-    )
+    }
 }

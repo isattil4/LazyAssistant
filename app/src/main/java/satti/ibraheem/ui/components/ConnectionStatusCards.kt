@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,9 +37,11 @@ import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 @Composable
 internal fun ServiceStatusRow(
@@ -46,7 +49,9 @@ internal fun ServiceStatusRow(
     endpoint: String,
     isOnline: Boolean,
     latencyMs: Long?,
-    icon: ImageVector
+    icon: ImageVector,
+    showLatency: Boolean = true,
+    badgeTestTag: String? = null
 ) {
     val accent = if (isOnline) PulseEmerald else PulseRose
     Card(
@@ -54,7 +59,7 @@ internal fun ServiceStatusRow(
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
         border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.horizontalGradient(listOf(PulseBorder, PulseBorder)))
+            .copy(brush = Brush.verticalGradient(listOf(PulseSurfaceHighlight, PulseBorder)))
     ) {
         Row(
             modifier = Modifier
@@ -97,7 +102,7 @@ internal fun ServiceStatusRow(
                     )
                     Text(
                         text = endpoint,
-                        style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+                        style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(color = TextMutedDark),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -106,6 +111,7 @@ internal fun ServiceStatusRow(
 
             Box(
                 modifier = Modifier
+                    .let { base -> if (badgeTestTag != null) base.testTag(badgeTestTag) else base }
                     .clip(RoundedCornerShape(12.dp))
                     .background(accent.copy(alpha = 0.18f))
                     .border(
@@ -116,12 +122,12 @@ internal fun ServiceStatusRow(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = if (isOnline) {
-                        stringResource(R.string.conn_latency_ms, latencyMs ?: 8)
-                    } else {
-                        stringResource(R.string.common_offline)
+                    text = when {
+                        !isOnline -> stringResource(R.string.common_offline)
+                        showLatency -> stringResource(R.string.conn_latency_ms, latencyMs ?: 8)
+                        else -> stringResource(R.string.conn_online)
                     },
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.labelSmall.withMonoNumerals().copy(
                         color = accent,
                         fontWeight = FontWeight.Bold
                     ),

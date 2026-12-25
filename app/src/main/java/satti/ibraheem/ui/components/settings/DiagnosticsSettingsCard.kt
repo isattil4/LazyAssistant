@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +25,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,23 +47,24 @@ import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
-import satti.ibraheem.ui.theme.TextPrimaryDark
+import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppLogger
-import satti.ibraheem.viewmodel.LazyAssUiState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiagnosticsSettingsSection(
-    state: LazyAssUiState,
+    isDebugMode: Boolean,
+    logLevel: LogLevel,
     onToggleDebugMode: (Boolean) -> Unit,
     onSetLogLevel: (LogLevel) -> Unit,
     onViewLogs: () -> Unit
 ) {
     val logs by AppLogger.logs.collectAsStateWithLifecycle()
-    val matchingLogCount = remember(logs, state.logLevel) {
-        logs.count { it.level.priority >= state.logLevel.priority }
+    val matchingLogCount = remember(logs, logLevel) {
+        logs.count { it.level.priority >= logLevel.priority }
     }
     SectionHeaderLabel(
         title = stringResource(R.string.diagnostics_section_title),
@@ -74,38 +72,17 @@ internal fun DiagnosticsSettingsSection(
     )
 
     SettingsCard(modifier = Modifier.testTag("diagnostics_settings_card")) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.diagnostics_debug_title),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimaryDark
-                    )
-                )
-                Text(
-                    text = stringResource(
-                        if (state.isDebugMode) R.string.diagnostics_debug_on else R.string.diagnostics_debug_off
-                    ),
-                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                )
-            }
-            Switch(
-                checked = state.isDebugMode,
-                onCheckedChange = onToggleDebugMode,
-                colors = settingsSwitchColors(),
-                modifier = Modifier.testTag("debug_mode_switch")
-            )
-        }
+        GranularToggleRow(
+            title = stringResource(R.string.diagnostics_debug_title),
+            subtitle = stringResource(
+                if (isDebugMode) R.string.diagnostics_debug_on else R.string.diagnostics_debug_off
+            ),
+            isChecked = isDebugMode,
+            onToggle = onToggleDebugMode,
+            titleBold = true,
+            verticalSpacing = 4.dp,
+            switchTestTag = "debug_mode_switch"
+        )
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
@@ -129,9 +106,9 @@ internal fun DiagnosticsSettingsSection(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 LogLevel.entries.forEach { level ->
-                    val isSelected = state.logLevel == level
+                    val isSelected = logLevel == level
                     val chipColor = when (level) {
-                        LogLevel.VERBOSE -> Color.Gray
+                        LogLevel.VERBOSE -> TextMutedDark
                         LogLevel.DEBUG -> PulseCyan
                         LogLevel.INFO -> PulseEmerald
                         LogLevel.WARN -> PulseAmber
@@ -181,7 +158,7 @@ internal fun DiagnosticsSettingsSection(
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = PulseCyan,
-                contentColor = Color.White
+                contentColor = PulseOnCyan
             ),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
         ) {
@@ -189,7 +166,7 @@ internal fun DiagnosticsSettingsSection(
                 Icons.Default.History,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = Color.White
+                tint = PulseOnCyan
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(

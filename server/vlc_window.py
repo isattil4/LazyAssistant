@@ -2,9 +2,69 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from server.config import OS_NAME, _check_output_quiet, logger
+
+_WIN32_LOCK = threading.Lock()
+_WIN32_APIS = None
+
+
+def _get_win32_apis():
+    """Initialize and cache ctypes user32/kernel32 function signatures once per process."""
+    global _WIN32_APIS
+    if _WIN32_APIS is not None:
+        return _WIN32_APIS
+    with _WIN32_LOCK:
+        if _WIN32_APIS is not None:
+            return _WIN32_APIS
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.EnumWindows.argtypes = [enum_proc_type, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        user32.AttachThreadInput.restype = wintypes.BOOL
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        user32.BringWindowToTop.restype = wintypes.BOOL
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        kernel32.GetCurrentThreadId.argtypes = []
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+        _WIN32_APIS = (ctypes, wintypes, user32, kernel32, enum_proc_type)
+        return _WIN32_APIS
 
 
 def _collect_vlc_pids(preferred_pid=None):
@@ -21,10 +81,13 @@ def _collect_vlc_pids(preferred_pid=None):
                     pid = proc.info.get("pid")
                     if isinstance(pid, int) and pid > 0:
                         pids.add(pid)
-            except Exception:
+            except Exception as exc:
+                logger.debug("[VLC] Skipping process during PID scan: %s", exc)
                 continue
-    except Exception:
+    except ImportError:
         pass
+    except Exception as exc:
+        logger.debug("[VLC] psutil PID scan failed: %s", exc)
     return pids
 
 
@@ -70,13 +133,14 @@ def _count_vlc_processes_and_owner(vlc_port):
                                 if laddr and getattr(laddr, "port", None) == target_port and status == "LISTEN":
                                     owner_pid = pid
                                     break
-            except Exception:
+            except Exception as exc:
+                logger.debug("[VLC] Skipping process during port scan: %s", exc)
                 continue
         return len(pids), owner_pid
     except ImportError:
         pass
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[VLC] psutil instance scan failed: %s", exc)
 
     try:
         if "windows" in OS_NAME:
@@ -85,7 +149,8 @@ def _count_vlc_processes_and_owner(vlc_port):
         out = _check_output_quiet(["pgrep", "-x", "vlc"], timeout=2.5)
         pids = [line.strip() for line in out.splitlines() if line.strip()]
         return len(pids), None
-    except Exception:
+    except Exception as exc:
+        logger.debug("[VLC] CLI process scan failed: %s", exc)
         return 0, None
 
 
@@ -157,49 +222,7 @@ def bring_vlc_window_to_front(preferred_pid=None, wait_timeout=1.5, win_raise_fn
 
 def _bring_vlc_window_to_front_windows_impl(preferred_pid=None, collect_pids_fn=_collect_vlc_pids):
     """Find visible VLC top-level window(s) and raise them to the top of Z-order on Windows."""
-    import ctypes
-    from ctypes import wintypes
-
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-    user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    user32.IsWindowVisible.restype = wintypes.BOOL
-    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
-    user32.GetWindow.restype = wintypes.HWND
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
-    user32.GetWindowTextLengthW.restype = ctypes.c_int
-    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-    user32.GetWindowTextW.restype = ctypes.c_int
-    user32.EnumWindows.argtypes = [enum_proc_type, wintypes.LPARAM]
-    user32.EnumWindows.restype = wintypes.BOOL
-    user32.GetForegroundWindow.argtypes = []
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-    user32.AttachThreadInput.restype = wintypes.BOOL
-    user32.IsIconic.argtypes = [wintypes.HWND]
-    user32.IsIconic.restype = wintypes.BOOL
-    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-    user32.ShowWindow.restype = wintypes.BOOL
-    user32.BringWindowToTop.argtypes = [wintypes.HWND]
-    user32.BringWindowToTop.restype = wintypes.BOOL
-    user32.SetWindowPos.argtypes = [
-        wintypes.HWND,
-        wintypes.HWND,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        wintypes.UINT,
-    ]
-    user32.SetWindowPos.restype = wintypes.BOOL
-    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-    user32.SetForegroundWindow.restype = wintypes.BOOL
-    kernel32.GetCurrentThreadId.argtypes = []
-    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    ctypes, wintypes, user32, kernel32, enum_proc_type = _get_win32_apis()
 
     target_pids = collect_pids_fn(preferred_pid=preferred_pid)
     matched_hwnds = []

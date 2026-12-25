@@ -14,7 +14,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 |  Jetpack Compose UI  <-->  LazyAssViewModel  <-->  Coordinators / Repos     |
 |    - Dashboard / VLC Remote / Computers / Settings / Setup Guide            |
 |    - 6 Quick Settings Tiles (LazyAssTileService) + Media/Power Notifications|
-|    - Persistence: Room (AppDatabase v7) + DataStore (AES-256-GCM secrets)    |
+|    - Persistence: Room (AppDatabase v1) + DataStore (AES-256-GCM secrets)    |
 |    - Networking: OkHttp (TLS 1.3/1.2 + TOFU / system CA), UDP :5001, WoL :9|
 +-----------------------------------------------------------------------------+
                                       |
@@ -24,25 +24,18 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 |                    PC Companion Server (lazy_assistant_server.py)           |
 |  - Pre-import Single-Instance & Folder-Picker Subprocess Entry (--pick-folder)
 |  - DualProtocolWSGIServer: Socket MSG_PEEK -> HTTP (localhost) / TLS 1.2+   |
-|  - Security Middleware (server/auth.py): Localhost/Host/CSRF + Nonce + HMAC |
-|  - Modules:                                                                 |
-|      server/config.py         (CLI, User Data Dir, 30d Logs, RuntimeState)  |
-|      server/config_store.py   (Atomic JSON Persistence, 0600 Perms, Cache)  |
-|      server/event_broker.py   (System & Web Dashboard SSE Pub/Sub Queues)   |
-|      server/network.py        (Adapter Ranking, SAN TLS Certs, UDP :5001)   |
-|      server/discovery_crypto.py (AES-256-GCM UDP Auto-Reconnect & Replay)   |
-|      server/system_controls.py(Audio/pycaw, Brightness/sbc, Media, Power)   |
-|      server/vlc.py            (Shared VlcEventBroker SSE Poller & Facade)   |
-|      server/vlc_state.py      (Local HTTP Pool, Runtime AV Tools & Delays)  |
-|      server/vlc_desktop.py    (Process/Port Diagnostics, vlcrc, Z-Order)    |
-|      server/vlc_media.py      (Folder Allowlist, Native Picker, Safe Browse)|
-|      server/vlc_end_action.py (After-Track/Playlist Power Timer & Grace)    |
-|      server/autostart.py      (Win Registry + StartupApproved, Mac, Linux)  |
-|      server/tray.py           (pystray Menu, app_icon.ico Icon, Notify)   |
-|      server/updates.py        (Signed latest.json Ed25519 + SHA-256)      |
-|      server/dashboard_ui.py   (+ server/static/* HTML/CSS/JS & favicon)   |
-|      server/routes_mobile.py  (Mobile REST + SSE)                           |
-|      server/routes_web.py     (Localhost Dashboard API + Static + SSE)      |
+|  - Security Middleware (server/auth*.py): Localhost/Host/CSRF + Nonce + HMAC|
+|  - Modules (50 focused Python files under server/):                         |
+|      config.py / config_store.py / config_backup.py / runtime_state.py      |
+|      event_broker.py / web_helpers.py                                       |
+|      network.py / network_adapters.py / network_diagnostics.py / tls_cert.py|
+|      discovery_crypto.py (AES-256-GCM UDP Auto-Reconnect & Replay)          |
+|      system_controls.py / power_controls.py (Audio, Brightness, Media, Pwr) |
+|      vlc*.py (pool, broker, state, desktop, window, media, library,         |
+|               subtitles, picker, episodes, next_up, history*, end_action)   |
+|      autostart.py / tray*.py / updates.py / update_manifest.py              |
+|      dashboard_ui.py (+ 14 static assets: split JS, CSS, fonts, qrcode)     |
+|      routes_mobile*.py / routes_web*.py (REST + SSE + Static + Backups/Logs)|
 +-----------------------------------------------------------------------------+
                                       |
                          HTTP Keep-Alive (127.0.0.1:8080)
@@ -70,7 +63,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
   - Override via `--data-dir` or `LAZY_ASSISTANT_DATA_DIR`.
   - Legacy files (`settings.json`, `clients.json`, `cert.pem`, `key.pem`) next to the script/executable are atomically migrated on startup (`migrate_legacy_user_files`).
 - **Atomic Writes & Caching (`server/config_store.py`)**: `ConfigStore` uses `tempfile.mkstemp` + `os.fsync` + `os.replace`, `0600` POSIX permissions (`private_perms=True`) for both `clients.json` and `settings.json`, `threading.RLock` mutation guards, and `os.path.getmtime` cache invalidation.
-- **30-Day Log Retention**: `setup_logging()` configures `TimedRotatingFileHandler(when="D", interval=1, backupCount=30)` and runs `prune_old_server_logs(retention_days=30)` on startup to delete rotated logs older than 30 days and trim timestamped lines older than 30 days from the active `lazy_assistant_server.log`. Server logs redact Admin PINs and VLC HTTP passwords.
+- **30-Day Log Retention**: `setup_logging()` configures `TimedRotatingFileHandler(when="D", interval=1, backupCount=30)` and runs `prune_old_server_logs(retention_days=30)` on startup to delete rotated logs older than 30 days and trim timestamped lines older than 30 days from the active `lazy_assistant_server.log`. Server logs redact Admin codes and VLC HTTP passwords.
 
 ### 2.3 Networking, TLS & Encrypted LAN Rebind (`server/network.py` & `server/discovery_crypto.py`)
 - **Physical Wi-Fi-First Adapter Ranking & Subnet Prefix Detection (`AdapterManager`)**:
@@ -114,7 +107,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
   - Windows writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LazyAssistantCompanion` (with `pythonw.exe` in dev script mode or `.exe` in frozen mode + `--no-browser`) and synchronizes `Explorer\StartupApproved\Run` bytes (`0x02...` enabled).
   - macOS manages `~/Library/LaunchAgents/com.lazyassistant.server.plist`.
   - Linux manages `$XDG_CONFIG_HOME/autostart/lazy-assistant.desktop`.
-- **Desktop Tray, Signed Updates & Static Dashboard Assets (`tray.py`, `updates.py`, `dashboard_ui.py`, `server/static/*`)**: Uses `pystray` + Pillow loading `app_icon.ico` (with Pillow bolt fallback); shows live LAN IP, Admin PIN, active client count, VLC port/window status, and active power/finish-timer Cancel actions. `UpdateChecker` polls signed `latest.json` manifests (24h interval + manual `/api/web/updates/check`) verifying Ed25519 signatures (with pure-Python RFC 8032 fallback) and rejecting downgrades. Web dashboard assets (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`) live in `server/static/` while `/favicon.ico` and `/static/app_icon.ico` serve `app_icon.ico` (`image/x-icon`), and the UI uses `fetchWithCsrfRetry()` to resync `csrf_token` from `/api/web/state` after server restarts while `is_localhost_ip()` accepts IPv4/IPv6 loopback and `::ffff:127.*`.
+- **Desktop Tray, Signed Updates & Static Dashboard Assets (`tray*.py`, `updates.py`, `dashboard_ui.py`, `server/static/*`)**: Uses `pystray` + Pillow loading `app_icon.ico` (with Pillow bolt fallback); shows live LAN IP, 6-char Admin code, active client count, VLC port/window status, and active power/finish-timer Cancel actions. `UpdateChecker` polls signed `latest.json` manifests (24h interval + manual `/api/web/updates/check`) verifying Ed25519 signatures (with pure-Python RFC 8032 fallback), enforcing `https:` artifact URLs, and rejecting downgrades. Web dashboard assets (`dashboard.html`, `dashboard.css`, `dashboard.js`, split `dashboard_*.js` modules, `qrcode.min.js`, and bundled offline `.ttf` fonts) live in `server/static/` (rendering QR codes safely on `<canvas>`) while `/favicon.ico` and `/static/app_icon.ico` serve `app_icon.ico` (`image/x-icon`). No credentials are embedded in dashboard HTML; `fetchWithCsrfRetry()` resyncs `csrf_token` from `/api/web/state` after server restarts while `is_localhost_ip()` accepts IPv4/IPv6 loopback and `::ffff:127.*`.
 
 ---
 
@@ -125,17 +118,17 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 | Package | Key Types | Role |
 |---|---|---|
 | Root (`satti.ibraheem`) | `MainActivity` | Edge-to-edge host Activity, lifecycle foreground/background tracking, portrait lock toggle, permission checks (`CAMERA`, `POST_NOTIFICATIONS`), top-level M3 Scaffold, Navigation Bar/Rail & modal dialogs. |
-| `viewmodel` | `LazyAssViewModel`, `LazyAssUiState`, `ConnectionCoordinator`, `DevicePairingCoordinator`, `HostRebindCoordinator`, `ProfileCoordinator`, `SystemControlCoordinator`, `VlcControlCoordinator`, `DemoTelemetryCoordinator` | Single unidirectional `StateFlow<LazyAssUiState>` (with computed `effectiveProfile`) plus specialized coordinators for heartbeat/SSE/QR-pairing/DHCP auto-rebind/TOFU/Demo telemetry, profile CRUD, VLC controls, and debounced audio/brightness/power/WoL. |
-| `data` | `AppDatabase`, `PcProfileDao`, `PcProfileEntity`, `LazyAssPreferencesRepository`, `PcSystemRepository`, `VlcPlaybackRepository`, `VlcStreamManager`, `VlcStatusMerger`, `VlcMediaSessionActions`, `VlcVolumeSynchronizer`, `VlcPlaybackTicker`, `VlcSimulationController`, `DemoSimulationDefaults`, `VlcMediaRepository`, `PcDiscoveryRepository`, `PowerScheduleRepository` | Room database (v7, migrations `4->5` `subnetPrefixLength`, `5->6` `serverId`, `6->7` `discoveryKey`; credentials encrypted via `LocalSecretBox`), Jetpack DataStore for user prefs & encrypted `deviceToken`, stateful Interactive Demo controller/defaults, and repository orchestration. |
-| `network` | `NetworkClientProvider`, `TofuCertStore`, `CompanionHttpHelper`, `PcCompanionClient`, `VlcClient`, `VlcArtworkRepository`, `NetworkDiscoveryManager`, `WakeOnLanUtil` | OkHttp singleton pooling (`sharedClient` & `sharedSseClient` with LAN TOFU SHA-256 verification; `publicHttpsClient` with system-CA verification for external `https://` artwork), mandatory Bearer + Nonce + HMAC-SHA256 signing, SSE line readers, encrypted UDP `:5001` rebind probes, and UDP `:9` WoL. |
+| `viewmodel` | `LazyAssViewModel`, `LazyAssUiState`, `ConnectionCoordinator`, `ConnectionSyncHelpers`, `DevicePairingCoordinator`, `HostRebindCoordinator`, `LazyAssSettingsHelpers`, `ProfileCoordinator`, `SystemControlCoordinator`, `SystemStreamController`, `UpdateCoordinator`, `VlcControlCoordinator`, `DemoTelemetryCoordinator` | Single unidirectional `StateFlow<LazyAssUiState>` (with computed `effectiveProfile`) plus specialized coordinators for heartbeat/SSE/QR-pairing/DHCP auto-rebind/TOFU/updates/Demo telemetry, profile CRUD, VLC controls, and debounced audio/brightness/power/WoL. |
+| `data` | `AppDatabase`, `PcProfileDao`, `PcProfileEntity`, `LazyAssPreferencesRepository`, `PcSystemRepository`, `VlcPlaybackRepository`, `VlcCommandDispatcher`, `VlcEpisodeUtils`, `VlcNextEpisodeResolver`, `VlcResumeCoordinator`, `VlcStreamManager`, `VlcStatusMerger`, `VlcMediaSessionActions`, `VlcTrackToolsActions`, `VlcTransportActions`, `VlcVolumeSynchronizer`, `VlcPlaybackTicker`, `VlcSimulationController`, `DemoSimulationDefaults`, `VlcMediaRepository`, `PcDiscoveryRepository`, `PowerScheduleRepository` | Room database (**schema v1**; credentials encrypted via `LocalSecretBox`, excluded from Auto Backup via XML rules), Jetpack DataStore for user prefs & encrypted `deviceToken`, stateful Interactive Demo controller/defaults, and repository orchestration. |
+| `network` | `NetworkClientProvider`, `TofuCertStore`, `CompanionHttpHelper`, `CompanionJsonParser`, `PcCompanionClient`, `AppUpdateRepository`, `VlcClient`, `VlcJsonParser`, `VlcBrowseJsonParser`, `VlcStreamJsonParser`, `VlcArtworkRepository`, `NetworkDiscoveryManager`, `WakeOnLanUtil` | OkHttp singleton pooling (`sharedClient` & `sharedSseClient` with LAN TOFU SHA-256 verification; `publicHttpsClient` with system-CA verification for external `https://` artwork/updates), mandatory Bearer + Nonce + HMAC-SHA256 signing, SSE line readers, encrypted UDP `:5001` rebind probes, and UDP `:9` WoL. |
 | `model` | `PcProfile`, `VlcStatus`, `VlcMediaBrowseResult`, `VlcEndActionState`, `DisplayBrightnessState`, `ConnectedClient`, `DashboardControlElement`, `PowerAction`, `DiscoveredPc`, `ReconnectionState`, `AppThemeMode` | Immutable Kotlin domain models and state enums. |
-| `service` | `LazyAssTileService` (+ 6 tile subclasses), `VlcMediaNotificationManager`, `VlcMediaReceiver`, `PowerScheduleNotificationManager`, `PowerScheduleReceiver` | Android `TileService` shortcuts (`Sleep`, `Mute`, `Hibernate`, `Lock`, `Restart`, `Shutdown`; lock-screen gate `quickTilesRequireUnlock` defaults to `true`), media notification controls, and persistent countdown/finish-timer notification with Cancel action. |
-| `ui` | `DashboardScreen`, `VlcScreen`, `ProfilesScreen`, `GuideScreen`, `ui/components/*`, `ui/screens/vlc/*`, `ui/screens/guide/*`, `ui/theme/*` | Jetpack Compose Material 3 adaptive screens, reorderable dashboard cards, VLC track/tools/browser/playlist/end-action bottom sheets, QR scanner/sharer, encrypted/redacted backup import/export, and simplified non-technical Guide tabs. |
-| `util` | `CryptoUtil`, `LocalSecretBox`, `QrCodeUtil`, `ProfileBackupUtil`, `HapticFeedbackManager`, `AppLogger`, `AppToast`, `ClipboardUtil` | HMAC-SHA256 + RFC 3986 query canonicalization + AES-GCM discovery helpers, AndroidKeyStore `LocalSecretBox`, QR `v=2` validator/encoder (`cert_fp`, `server_id`, `subnet_prefix`), PBKDF2 + AES-GCM encrypted or redacted profile backups, haptic engine, ring-buffer logger. |
+| `service` | `LazyAssTileService` (+ 6 tile subclasses), `PowerSyncForegroundService`, `BackgroundTimerSyncRunner`, `VlcMediaNotificationManager`, `VlcMediaReceiver`, `PowerScheduleNotificationManager`, `PowerNotificationBuilders`, `PowerScheduleReceiver` | Android `TileService` shortcuts (`Sleep`, `Mute`, `Hibernate`, `Lock`, `Restart`, `Shutdown`; lock-screen gate `quickTilesRequireUnlock` defaults to `true`), background power-timer foreground sync service, media notification controls, and persistent countdown/finish-timer notification with Cancel action. |
+| `ui` | `DashboardScreen`, `VlcScreen`, `ProfilesScreen`, `GuideScreen`, `ui/components/*`, `ui/screens/vlc/*`, `ui/screens/guide/*`, `ui/theme/*` | Jetpack Compose Material 3 adaptive screens, reorderable dashboard cards, VLC track/tools/browser/playlist/end-action bottom sheets, sticky mini player & resume/next-episode prompts, QR scanner/sharer, encrypted/redacted backup import/export, and concise Setup Guide tabs. |
+| `util` | `CryptoUtil`, `LocalSecretBox`, `QrCodeUtil`, `ProfileBackupUtil`, `Ed25519Verifier`, `ReleaseUrlResolver`, `ClipboardUtil`, `RemoteVolumeKeyHandler`, `HapticFeedbackManager`, `AppLogger`, `AppToast` | HMAC-SHA256 + RFC 3986 query canonicalization + AES-GCM discovery helpers, AndroidKeyStore `LocalSecretBox`, QR `v=2` validator/encoder (`cert_fp`, `server_id`, `subnet_prefix`), PBKDF2 + AES-GCM encrypted or redacted profile backups, Ed25519 update verification, `EXTRA_IS_SENSITIVE` clipboard helper, hardware volume key routing, haptic engine, ring-buffer logger. |
 
 ### 3.2 Key Client-Side Flows
-- **TOFU & Pre-Pinned TLS (`NetworkClientProvider.kt`)**: Custom `X509TrustManager` + `HostnameVerifier` pins the SHA-256 leaf certificate fingerprint per host and `server_id` (`TofuCertStore` backed by `SharedPreferences`). QR pairing (`v=2`) pre-pins `cert_fp` prior to dialing; mismatches raise `SSLPeerUnverifiedException` and prompt the user via `TlsMismatchDialog` (Re-trust or Re-scan QR). External `https://` artwork fetches use `publicHttpsClient` (standard system-CA verification, cleartext blocked via `android:usesCleartextTraffic="false"`).
-- **QR Payload (`v=2`) Verification**: `QrCodeUtil` encodes/decodes `lazyass_connection` `v=2` JSON payloads (`server_id`, `host`, `subnet_prefix`, `port`, `vlc_port`, `https`, `role`, `os`, `ts`, `cert_fp`, `sig`)—omitting reusable `token` fields and never using a 4-digit PIN as an HMAC key—and forwards `(ts, sig, host, port, cert_fp)` to `POST /pair` so the server validates HMAC authenticity and 10-minute freshness before issuing a per-device token and `discovery_key`.
+- **TOFU & Pre-Pinned TLS (`NetworkClientProvider.kt`)**: Custom `X509TrustManager` + `HostnameVerifier` pins the SHA-256 leaf certificate fingerprint per host and `server_id` (`TofuCertStore` backed by `SharedPreferences`). QR pairing (`v=2`) pre-pins `cert_fp` prior to dialing; mismatches raise `SSLPeerUnverifiedException` and prompt the user via `TlsMismatchDialog` (Re-trust or Re-scan QR). External `https://` artwork and update fetches use `publicHttpsClient` (standard system-CA verification, cleartext blocked via `android:usesCleartextTraffic="false"`).
+- **QR Payload (`v=2`) Verification**: `QrCodeUtil` encodes/decodes `lazyass_connection` `v=2` JSON payloads (`server_id`, `host`, `subnet_prefix`, `port`, `vlc_port`, `https`, `role`, `os`, `ts`, `cert_fp`, `sig`)—omitting `token`/`vlc_pwd`, rejecting unpinned `v=1` payloads, never using the Admin code as an HMAC key, and returning an empty signature when `cert_fp` is blank—and forwards `(ts, sig, host, port, cert_fp)` to `POST /pair` so the server validates HMAC authenticity and 10-minute freshness before issuing a per-device token and `discovery_key`. Guest clients receive `403` on `GET /clients` (handled silently on Android).
 - **Debounced Telemetry, Power Timers & Directed WoL**:
   - `SystemControlCoordinator` debounces rapid slider changes for volume and brightness while updating local state optimistically.
   - `PowerConfirmationDialog` offers preset and custom power timers (`1..1440` min with `-5m`/`+5m` steppers); `PowerScheduleRepository` + `PowerScheduleNotificationManager` surface ongoing countdowns and fire a 60-second high-priority pre-expiration warning (`CHANNEL_WARNING_ID`, `NOTIFICATION_ID_POWER_WARNING = 2004`) with a Cancel action.
@@ -144,7 +137,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 - **Interactive Demo Simulation Architecture (`DemoSimulationDefaults.kt` & `VlcSimulationController.kt`)**:
   - `LazyAssUiState.effectiveProfile` resolves `selectedProfile ?: DemoSimulationDefaults.demoProfile` whenever `isSimulatedMode` is enabled, allowing Dashboard, VLC, QR Invite, Power Timers, and Settings cards to function identically even with zero Room profiles.
   - `VlcSimulationController` maintains mutable Demo playback mode (`VIDEO`, `AUDIO`, `OFFLINE`), persistent playlist items, recent history (capped at 4), folder navigation (`/Simulated/Movies/Sci-Fi` and `/Simulated/Series`), spinning vinyl metadata, and simulated end-of-playback countdowns without touching live network sockets.
-  - `DemoTelemetryCoordinator` & `SystemControlCoordinator` support live role toggling (`4242` Admin / `0000` Guest PINs), simulated client revocation, Standby-to-Online Wake-on-LAN recovery, multi-monitor vs. unsupported display toggles, and clean state reset when exiting Demo Mode.
+  - `DemoTelemetryCoordinator` & `SystemControlCoordinator` support live role toggling (`A7K9M2` Admin / `G2U4E8` Guest codes), simulated client revocation, Standby-to-Online Wake-on-LAN recovery, multi-monitor vs. unsupported display toggles, and clean state reset when exiting Demo Mode.
 
 ---
 
@@ -153,12 +146,12 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 | Mechanism | Algorithm / Scope | Purpose |
 |---|---|---|
 | Transport Security | TLS 1.2+ (negotiates TLS 1.3 w/ TLS 1.2 fallback; ECDSA P-256 SAN cert w/ RSA-2048 fallback) + Android TOFU/`cert_fp` pinning + `426` cleartext rejection | Encrypts all mobile payloads and pins host identity across restarts and DHCP IP shifts. |
-| API Authentication | 48-hex Master Token / 32-hex Per-Device Token (`hmac.compare_digest`), fail-closed `401` | Authenticates mobile requests; supports individual device revocation and 1-click master token rotation. |
+| API Authentication | 48-hex Master Token / 32-hex Per-Device Token (`hmac.compare_digest`), fail-closed `401`, Admin-only `GET /clients` (`403` for Guests) | Authenticates mobile requests; supports individual device revocation, RBAC separation, and 1-click master token rotation. |
 | Request Integrity & Anti-Replay | Mandatory `HMAC-SHA256(key, f"{ts}\n{nonce}\n{METHOD}\n{canonical_path}\n{body}")`, `±120s` window + `RequestNonceCache` | Prevents tampering (including query param reordering) and packet replay on all authenticated routes. |
-| QR Pairing & Rate Limiting | `HMAC-SHA256(high_entropy_token, f"v=2&host={h}&port={p}&role={r}&ts={ts}&cert_fp={fp}")`, `600s` TTL + `PairRateLimiter` (`429`) | Prevents QR admin escalation, offline PIN cracking of QR signatures, and brute-force guessing against `/pair`. |
+| QR Pairing & Rate Limiting | `HMAC-SHA256(high_entropy_token, f"v=2&host={h}&port={p}&role={r}&ts={ts}&cert_fp={fp}")`, `600s` TTL, 6-char alphanumeric Admin code + `PairRateLimiter` (`429`) | Rejects legacy 4-digit PINs and unpinned `v=1` QR payloads; prevents QR escalation, offline cracking, and brute-force guessing against `/pair`. |
 | Encrypted UDP Rebind | `AES-256-GCM` + rotating `8`-byte HMAC `lookup_id` (`300s` bucket) + AAD + replay filter | Silently recovers paired PCs after DHCP IP shifts without plaintext LAN broadcasts. |
-| Credential Storage & Backups | `AndroidKeyStore` AES-256-GCM (`LocalSecretBox`), `0o600` POSIX server JSON (`settings.json`/`clients.json`), PBKDF2-HMAC-SHA256 (`120k`) + AES-GCM backups | Protects tokens, VLC passwords, and discovery keys at rest and in portable exports. |
-| Localhost Web Isolation | Loopback IP allowlist + loopback `Host` header check + Origin check + `X-CSRF-Token` | Prevents remote access and DNS rebinding against the host console dashboard. |
+| Credential Storage & Backups | `AndroidKeyStore` AES-256-GCM (`LocalSecretBox`), `EXTRA_IS_SENSITIVE` clipboard flag (API 33+), `allowBackup="true"` with DB/DataStore/TOFU exclusions, `0o600` POSIX server JSON, PBKDF2-HMAC-SHA256 (`120k`) + AES-GCM backups | Protects tokens, VLC passwords, Admin codes, and discovery keys at rest, in clipboard copies, and in portable exports. |
+| Localhost Web Isolation | Loopback IP allowlist + loopback `Host` header check + Origin check + `X-CSRF-Token`, `<canvas>` QR rendering, zero HTML-embedded secrets | Prevents remote access, DNS rebinding, and DOM injection against the host console dashboard. |
 | Media & VLC Sandboxing | `os.path.realpath` + `os.path.commonpath` allowlist, URL scheme allowlist, `/vlc/command` allowlist (no `input=` or target overrides), `vlcrc` creds | Prevents filesystem traversal, command/target injection, and OS process-list password leaks. |
 
 ---
@@ -168,7 +161,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 ### 5.1 Companion CLI Flags (`server/config.py`)
 - `-p, --port <PORT>` (env `LAZY_ASSISTANT_PORT`, default `5000`)
 - `-t, --token <TOKEN>` (overrides auto-generated `master_token`)
-- `--pin <PIN>` (overrides auto-generated 4-digit `admin_pin`)
+- `--pin <CODE>` (overrides auto-generated 6-character alphanumeric `admin_pin`)
 - `-a, --adapter <NAME|IP|INDEX>` (preferred network adapter)
 - `--cert <PATH>` / `--keyfile <PATH>` (custom PEM cert/key paths)
 - `--data-dir <DIR>` (env `LAZY_ASSISTANT_DATA_DIR`, overrides OS user data directory)
@@ -181,7 +174,7 @@ Lazy Assistant connects an Android controller app (**Kotlin + Jetpack Compose + 
 1. *(Optional)* Bump or sync versions across Android and Windows packaging files in one command using `python scripts/bump_version.py --both --patch` (or `--app` / `--server` independently) backed by `version.json`.
 2. Package `--onedir --windowed --noupx` with PyInstaller (`--icon=app_icon.ico --version-file=version_info.txt --add-data "server/static;server/static" --add-data "version.json;." --add-data "app_icon.ico;." --collect-submodules pystray --collect-submodules PIL`) into `dist\LazyAssistantServer\`.
    - `app_icon.ico` provides the multi-resolution (`16..256px`) icon shared across the Windows `.exe`/installer, system tray, and web `/favicon.ico`.
-   - `version_info.txt` embeds matching PE version metadata (`1.0.4.0`), kept synchronized with `version.json`, `installer.iss` (`MyAppVersion`), and `server.config.SERVER_VERSION` (`1.0.4`).
+   - `version_info.txt` embeds matching PE version metadata (`X.Y.Z.0`), kept synchronized with `version.json`, `installer.iss` (`MyAppVersion`), and `server.config.SERVER_VERSION` (`X.Y.Z`).
 3. *(Recommended)* Sign `dist\LazyAssistantServer\LazyAssistantServer.exe` with `signtool.exe`.
 4. Compile `installer.iss` via Inno Setup 6 (`ISCC.exe installer.iss`) to output `dist\installer\LazyAssistantSetup.exe`.
    - Installs x64 binaries to `{autopf}\Lazy Assistant`, registers `AppMutex=LazyAssistantSingleInstanceMutex`, configures optional HKCU autostart (`--no-browser`), adds program-scoped Windows Firewall inbound rules (`TCP 5000`, `UDP 5001` on `private,domain`, plus optional `public`), launches non-elevated post-install (`runasoriginaluser`), and cleans firewall + registry entries on uninstall.

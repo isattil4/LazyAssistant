@@ -8,14 +8,13 @@ from server.config import (
     runtime_state,
     save_settings,
 )
+import server.vlc as vlc_mod
 from server.vlc import (
     add_allowed_media_folder,
-    autoconfig_vlc_lua_http,
     cancel_vlc_end_action,
     close_extra_vlc_windows,
     focus_http_vlc_window,
     get_allowed_media_folders,
-    pick_media_folder_dialog,
     remove_allowed_media_folder,
 )
 
@@ -34,9 +33,16 @@ def register_web_vlc_routes(app, resolve_dep):
     @app.route("/api/web/vlc/config", methods=["POST"])
     def api_web_vlc_config():
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
         cur_port, cur_pass = runtime_state.get_vlc_config()
         v_port = max(1, min(65535, int(data.get("port", cur_port))))
-        v_pwd = str(data.get("password", cur_pass)).strip()
+        if data.get("clear_password") is True:
+            v_pwd = ""
+        elif "password" in data and str(data.get("password") or "").strip():
+            v_pwd = str(data.get("password")).strip()
+        else:
+            v_pwd = cur_pass
         runtime_state.set_vlc_config(v_port, v_pwd)
         st = load_settings()
         st["vlc_port"] = v_port
@@ -44,7 +50,7 @@ def register_web_vlc_routes(app, resolve_dep):
         st["vlc_skipped"] = False
         save_settings(st)
         notify_web_subscribers("vlc_changed", {"port": v_port})
-        return jsonify({"status": "ok", "vlc_port": v_port, "vlc_password": v_pwd})
+        return jsonify({"status": "ok", "vlc_port": v_port, "has_password": bool(v_pwd)})
 
     @app.route("/api/web/vlc/autoconfig", methods=["POST"])
     def api_web_vlc_autoconfig():
@@ -52,7 +58,7 @@ def register_web_vlc_routes(app, resolve_dep):
             data = request.get_json(silent=True) or {}
             cur_port, _ = runtime_state.get_vlc_config()
             port = int(data.get("port", cur_port or 8080))
-            autoconfig_fn = resolve_dep("autoconfig_vlc_lua_http", autoconfig_vlc_lua_http)
+            autoconfig_fn = resolve_dep("autoconfig_vlc_lua_http", vlc_mod.autoconfig_vlc_lua_http)
             pwd, v_port, v_path, v_running = autoconfig_fn(port=port)
             msg = "VLC Lua HTTP successfully configured."
             if v_running:
@@ -96,7 +102,7 @@ def register_web_vlc_routes(app, resolve_dep):
     @app.route("/api/web/vlc/folders/pick", methods=["POST"])
     def api_web_vlc_folders_pick():
         try:
-            pick_fn = resolve_dep("pick_media_folder_dialog", pick_media_folder_dialog)
+            pick_fn = resolve_dep("pick_media_folder_dialog", vlc_mod.pick_media_folder_dialog)
             chosen = pick_fn()
             if not chosen:
                 return jsonify(

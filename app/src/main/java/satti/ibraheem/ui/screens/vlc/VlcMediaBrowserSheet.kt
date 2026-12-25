@@ -1,5 +1,14 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,25 +19,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,16 +53,16 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.VlcMediaBrowseResult
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.LazyAssModalBottomSheet
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VlcMediaBrowserSheet(
     show: Boolean,
@@ -69,6 +72,8 @@ fun VlcMediaBrowserSheet(
     onBrowse: (String?) -> Unit,
     onOpenMediaPath: (String, Boolean) -> Unit,
     onOpenStreamUrl: (String, Boolean) -> Unit,
+    onQueueFolder: (String, String) -> Unit = { _, _ -> },
+    onClearResume: (String, String, String) -> Unit = { _, _, _ -> },
     onLoadSubtitlePath: (String) -> Unit = {},
     onPlayNextEpisode: (String) -> Unit = {},
     onRemoveRecent: (String, String) -> Unit = { _, _ -> },
@@ -86,20 +91,10 @@ fun VlcMediaBrowserSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = PulseCardBg,
-        contentColor = TextPrimaryDark,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-        ) {
+    LazyAssModalBottomSheet(
+        show = show,
+        onDismiss = onDismiss
+    ) { dismissAnimated ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -155,92 +150,104 @@ fun VlcMediaBrowserSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
                 BrowserTabButton(
                     label = stringResource(R.string.vlc_media_tab_folders),
                     selected = selectedTab == 0,
                     accent = PulseCyan,
                     onClick = { selectedTab = 0 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vlc_media_tab_folders")
+                    modifier = Modifier.testTag("vlc_media_tab_folders")
                 )
                 BrowserTabButton(
                     label = stringResource(R.string.vlc_media_tab_recent),
                     selected = selectedTab == 1,
                     accent = PulseAmber,
                     onClick = { selectedTab = 1 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vlc_media_tab_recent")
+                    modifier = Modifier.testTag("vlc_media_tab_recent")
                 )
                 BrowserTabButton(
                     label = stringResource(R.string.vlc_media_tab_stream),
                     selected = selectedTab == 2,
                     accent = PulseCyan,
                     onClick = { selectedTab = 2 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vlc_media_tab_stream")
+                    modifier = Modifier.testTag("vlc_media_tab_stream")
                 )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            when (selectedTab) {
-                0 -> FoldersTabContent(
-                    browse = browse,
-                    vlc = vlc,
-                    isLoading = isLoading,
-                    onBrowse = onBrowse,
-                    onOpenMediaPath = { path, enqueue ->
-                        onOpenMediaPath(path, enqueue)
-                        if (!enqueue) onDismiss()
-                    },
-                    onLoadSubtitlePath = onLoadSubtitlePath,
-                    onPlayNextEpisode = { path ->
-                        onPlayNextEpisode(path)
-                        onDismiss()
-                    },
-                    onSwitchToStreamTab = { selectedTab = 2 }
-                )
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val toRight = targetState > initialState
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    ) { width -> if (toRight) width / 8 else -width / 8 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                        ) { width -> if (toRight) -width / 10 else width / 10 } + fadeOut(tween(130))) using
+                        SizeTransform(clip = false)
+                },
+                label = "vlc_browser_tab_transition"
+            ) { tab ->
+                when (tab) {
+                    0 -> FoldersTabContent(
+                        browse = browse,
+                        vlc = vlc,
+                        isLoading = isLoading,
+                        onBrowse = onBrowse,
+                        onOpenMediaPath = { path, enqueue ->
+                            onOpenMediaPath(path, enqueue)
+                            if (!enqueue) dismissAnimated()
+                        },
+                        onQueueFolder = onQueueFolder,
+                        onClearResume = onClearResume,
+                        onLoadSubtitlePath = onLoadSubtitlePath,
+                        onPlayNextEpisode = { path ->
+                            onPlayNextEpisode(path)
+                            dismissAnimated()
+                        },
+                        onSwitchToStreamTab = { selectedTab = 2 }
+                    )
 
-                1 -> RecentTabContent(
-                    browse = browse,
-                    onPlayOrQueue = { target, mediaType, enqueue ->
-                        if (mediaType.equals("stream", ignoreCase = true)) {
-                            onOpenStreamUrl(target, enqueue)
-                        } else {
-                            onOpenMediaPath(target, enqueue)
-                        }
-                        if (!enqueue) onDismiss()
-                    },
-                    onRemoveRecent = onRemoveRecent,
-                    onClearRecent = onClearRecent
-                )
+                    1 -> RecentTabContent(
+                        browse = browse,
+                        onPlayOrQueue = { target, mediaType, enqueue ->
+                            if (mediaType.equals("stream", ignoreCase = true)) {
+                                onOpenStreamUrl(target, enqueue)
+                            } else {
+                                onOpenMediaPath(target, enqueue)
+                            }
+                            if (!enqueue) dismissAnimated()
+                        },
+                        onClearResume = onClearResume,
+                        onRemoveRecent = onRemoveRecent,
+                        onClearRecent = onClearRecent
+                    )
 
-                else -> StreamTabContent(
-                    streamUrlInput = streamUrlInput,
-                    onUrlChange = { streamUrlInput = it },
-                    onPlayNow = {
-                        val trimmed = streamUrlInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onOpenStreamUrl(trimmed, false)
-                            onDismiss()
+                    else -> StreamTabContent(
+                        streamUrlInput = streamUrlInput,
+                        onUrlChange = { streamUrlInput = it },
+                        onPlayNow = {
+                            val trimmed = streamUrlInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onOpenStreamUrl(trimmed, false)
+                                dismissAnimated()
+                            }
+                        },
+                        onEnqueue = {
+                            val trimmed = streamUrlInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onOpenStreamUrl(trimmed, true)
+                            }
                         }
-                    },
-                    onEnqueue = {
-                        val trimmed = streamUrlInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onOpenStreamUrl(trimmed, true)
-                        }
-                    }
-                )
+                    )
+                }
             }
-        }
     }
 }
 
@@ -277,6 +284,7 @@ private fun BrowserTabButton(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

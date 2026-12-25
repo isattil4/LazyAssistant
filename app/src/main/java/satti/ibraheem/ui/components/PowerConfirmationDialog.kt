@@ -2,16 +2,13 @@ package satti.ibraheem.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,14 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -34,8 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,15 +41,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
@@ -64,28 +56,22 @@ import satti.ibraheem.model.PowerAction
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseIndigo
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
-private val POWER_TIMER_OPTIONS = listOf(
-    0 to R.string.power_timer_now,
-    15 to R.string.power_timer_15m,
-    30 to R.string.power_timer_30m,
-    60 to R.string.power_timer_1h
-)
-
-private const val MAX_CUSTOM_TIMER_MINUTES = 1440
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PowerConfirmationDialog(
     action: PowerAction,
     pcName: String,
     deviceRole: String = "guest",
     onConfirm: (delayMinutes: Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     var selectedDelayMinutes by remember(action) { mutableIntStateOf(0) }
     var isCustomSelected by remember(action) { mutableStateOf(false) }
@@ -100,6 +86,7 @@ fun PowerConfirmationDialog(
         PowerAction.LOCK
     )
     val isRestrictedByRole = isRestrictedPowerAction && !deviceRole.equals("admin", ignoreCase = true)
+    val isConfirmEnabled = !isRestrictedByRole && (!isCustomSelected || parsedCustomMinutes != null)
 
     val (actionColor, actionIcon) = when (action) {
         PowerAction.SHUTDOWN -> Pair(PulseRose, Icons.Default.PowerSettingsNew)
@@ -108,324 +95,268 @@ fun PowerConfirmationDialog(
             ImageVector.vectorResource(R.drawable.ic_qs_hibernate)
         )
 
-        PowerAction.SLEEP -> Pair(Color(0xFF818CF8), Icons.Default.NightlightRound)
+        PowerAction.SLEEP -> Pair(PulseIndigo, Icons.Default.NightlightRound)
         PowerAction.RESTART -> Pair(PulseCyan, Icons.Default.RestartAlt)
-        PowerAction.LOCK -> Pair(Color(0xFF94A3B8), Icons.Default.Lock)
-        PowerAction.WAKE_ON_LAN -> Pair(Color(0xFF10B981), Icons.Default.PowerSettingsNew)
+        PowerAction.LOCK -> Pair(TextSecondaryDark, Icons.Default.Lock)
+        PowerAction.WAKE_ON_LAN -> Pair(PulseEmerald, Icons.Default.PowerSettingsNew)
     }
 
-    AlertDialog(
+    val confirmLabel = when {
+        isRestrictedByRole -> stringResource(R.string.power_admin_privileges_required)
+        effectiveDelayMinutes > 0 -> stringResource(R.string.power_confirm_schedule)
+        action == PowerAction.SHUTDOWN -> stringResource(R.string.power_confirm_shutdown_short)
+        action == PowerAction.RESTART -> stringResource(R.string.power_confirm_restart_short)
+        else -> action.title
+    }
+    val cancelLabel = stringResource(R.string.common_cancel)
+
+    LazyAssInWindowOverlayFrame(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("power_confirmation_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
+        expandInCompactHeight = true
+    ) { isCompactHeight, _, contentPadding ->
+        val sectionGap = if (isCompactHeight) 10.dp else 16.dp
+        val footerGap = if (isCompactHeight) 12.dp else 20.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding)
+        ) {
+                Column(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(actionColor.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    Icon(
-                        imageVector = actionIcon,
-                        contentDescription = null,
-                        tint = actionColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = stringResource(R.string.power_confirm_title, action.title),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimaryDark
-                        )
-                    )
-                    Text(
-                        text = stringResource(R.string.power_confirm_target, pcName),
-                        style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
-                    )
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                if (isRestrictedByRole) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = PulseRose.copy(alpha = 0.12f)
-                        ),
-                        border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = PulseRose,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = stringResource(R.string.power_admin_req_title),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = PulseRose
-                                    )
-                                )
-                                Text(
-                                    text = stringResource(R.string.power_admin_req_body, action.title),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = TextSecondaryDark,
-                                        lineHeight = 16.sp
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = stringResource(
-                        when (action) {
-                            PowerAction.SHUTDOWN -> R.string.power_confirm_shutdown
-                            PowerAction.HIBERNATE -> R.string.power_confirm_hibernate
-                            PowerAction.SLEEP -> R.string.power_confirm_sleep
-                            PowerAction.RESTART -> R.string.power_confirm_restart
-                            PowerAction.LOCK -> R.string.power_confirm_lock
-                            PowerAction.WAKE_ON_LAN -> R.string.power_confirm_wol
-                        }
-                    ),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = TextSecondaryDark,
-                        lineHeight = 20.sp
-                    )
-                )
-
-                if (action.supportsTimer && !isRestrictedByRole) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.power_schedule_timer),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = PulseCyan,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        POWER_TIMER_OPTIONS.forEach { (mins, labelRes) ->
-                            val isSelected = !isCustomSelected && selectedDelayMinutes == mins
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                    .semantics {
-                                        role = Role.RadioButton
-                                        selected = isSelected
-                                    }
-                                    .clickable {
-                                        isCustomSelected = false
-                                        selectedDelayMinutes = mins
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                                    .testTag("power_timer_option_$mins"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (isSelected) PulseCyan else TextMutedDark,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isCustomSelected) PulseCyan.copy(alpha = 0.25f) else PulseCardBgElevated)
-                                .semantics {
-                                    role = Role.RadioButton
-                                    selected = isCustomSelected
-                                }
-                                .clickable {
-                                    isCustomSelected = true
-                                    if (parsedCustomMinutes == null) {
-                                        customMinutesText = "10"
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .testTag("power_timer_option_custom"),
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(actionColor.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
+                            Icon(
+                                imageVector = actionIcon,
+                                contentDescription = null,
+                                tint = actionColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column {
                             Text(
-                                text = stringResource(R.string.power_timer_custom),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isCustomSelected) PulseCyan else TextMutedDark,
-                                    fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                maxLines = 1,
-                                softWrap = false
+                                text = stringResource(R.string.power_confirm_title, action.title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimaryDark
+                                )
+                            )
+                            Text(
+                                text = stringResource(R.string.power_confirm_target, pcName),
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
                             )
                         }
                     }
 
-                    if (isCustomSelected) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val base = parsedCustomMinutes ?: 10
-                                    customMinutesText = (base - 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("power_timer_custom_minus_5")
-                            ) {
-                                Text(stringResource(R.string.power_timer_minus5), fontWeight = FontWeight.Bold)
-                            }
+                    Spacer(modifier = Modifier.height(sectionGap))
 
-                            OutlinedTextField(
-                                value = customMinutesText,
-                                onValueChange = { raw ->
-                                    val digits = raw.filter { it.isDigit() }.take(4)
-                                    customMinutesText = if (digits.isEmpty()) {
-                                        ""
-                                    } else {
-                                        (digits.toIntOrNull() ?: MAX_CUSTOM_TIMER_MINUTES)
-                                            .coerceAtMost(MAX_CUSTOM_TIMER_MINUTES)
-                                            .toString()
-                                    }
-                                },
-                                label = { Text(stringResource(R.string.power_timer_minutes)) },
-                                singleLine = true,
-                                isError = parsedCustomMinutes == null,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = PulseCyan,
-                                    unfocusedBorderColor = Color(0xFF334155),
-                                    focusedLabelColor = PulseCyan,
-                                    unfocusedLabelColor = TextMutedDark,
-                                    focusedTextColor = TextPrimaryDark,
-                                    unfocusedTextColor = TextPrimaryDark
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("power_timer_custom_input")
-                            )
-
-                            OutlinedButton(
-                                onClick = {
-                                    val base = parsedCustomMinutes ?: 0
-                                    customMinutesText = (base + 5).coerceIn(1, MAX_CUSTOM_TIMER_MINUTES).toString()
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCyan),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("power_timer_custom_plus_5")
-                            ) {
-                                Text(stringResource(R.string.power_timer_plus5), fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-                        val customHelper = if (parsedCustomMinutes != null) {
-                            val hours = parsedCustomMinutes / 60
-                            val mins = parsedCustomMinutes % 60
-                            if (hours > 0) {
-                                stringResource(R.string.power_timer_exec_hm, hours, mins, parsedCustomMinutes)
-                            } else {
-                                stringResource(R.string.power_timer_exec_m, parsedCustomMinutes)
-                            }
-                        } else {
-                            stringResource(R.string.power_timer_range_error)
-                        }
-                        Text(
-                            text = customHelper,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = if (parsedCustomMinutes != null) PulseCyan else PulseRose
+                    if (isRestrictedByRole) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = PulseRose.copy(alpha = 0.12f)
                             ),
-                            modifier = Modifier.testTag("power_timer_custom_helper")
+                            border = BorderStroke(1.dp, PulseRose.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = PulseRose,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.power_admin_req_title),
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = PulseRose
+                                        )
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.power_admin_req_body, action.title),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = TextSecondaryDark,
+                                            lineHeight = 16.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(
+                            when (action) {
+                                PowerAction.SHUTDOWN -> R.string.power_confirm_shutdown
+                                PowerAction.HIBERNATE -> R.string.power_confirm_hibernate
+                                PowerAction.SLEEP -> R.string.power_confirm_sleep
+                                PowerAction.RESTART -> R.string.power_confirm_restart
+                                PowerAction.LOCK -> R.string.power_confirm_lock
+                                PowerAction.WAKE_ON_LAN -> R.string.power_confirm_wol
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = TextSecondaryDark,
+                            lineHeight = 20.sp
+                        )
+                    )
+
+                    if (action.supportsTimer && !isRestrictedByRole) {
+                        PowerTimerSelectorSection(
+                            selectedDelayMinutes = selectedDelayMinutes,
+                            isCustomSelected = isCustomSelected,
+                            customMinutesText = customMinutesText,
+                            parsedCustomMinutes = parsedCustomMinutes,
+                            isCompactHeight = isCompactHeight,
+                            onSelectPreset = { mins ->
+                                isCustomSelected = false
+                                selectedDelayMinutes = mins
+                            },
+                            onSelectCustom = {
+                                isCustomSelected = true
+                                if (parsedCustomMinutes == null) {
+                                    customMinutesText = "10"
+                                }
+                            },
+                            onCustomMinutesChange = { customMinutesText = it }
                         )
                     }
                 }
-            }
-        },
-        confirmButton = {
-            val isConfirmEnabled = !isRestrictedByRole && (!isCustomSelected || parsedCustomMinutes != null)
+
+                Spacer(modifier = Modifier.height(footerGap))
+
+                PowerDialogActionFooter(
+                    cancelLabel = cancelLabel,
+                    confirmLabel = confirmLabel,
+                    actionColor = actionColor,
+                    isConfirmEnabled = isConfirmEnabled,
+                    isRestrictedByRole = isRestrictedByRole,
+                    onConfirmClick = {
+                        if (isConfirmEnabled) {
+                            onConfirm(effectiveDelayMinutes)
+                            onDismiss()
+                        }
+                    },
+                    onDismiss = onDismiss
+                )
+        }
+    }
+}
+
+@Composable
+private fun PowerDialogActionFooter(
+    cancelLabel: String,
+    confirmLabel: String,
+    actionColor: Color,
+    isConfirmEnabled: Boolean,
+    isRestrictedByRole: Boolean,
+    onConfirmClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val requiredPerButton = remember(cancelLabel, confirmLabel, labelStyle, density) {
+        with(density) {
+            val cancelW = textMeasurer.measure(cancelLabel, style = labelStyle).size.width.toDp()
+            val confirmW = textMeasurer.measure(confirmLabel, style = labelStyle).size.width.toDp()
+            maxOf(cancelW, confirmW) + 28.dp
+        }
+    }
+
+    val buttonSpacing = 12.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val useSideBySide = !isRestrictedByRole &&
+            density.fontScale < 1.35f &&
+            (maxWidth - buttonSpacing) / 2 >= requiredPerButton
+
+        val confirmButton: @Composable (Modifier, Boolean) -> Unit = { mod, allowWrap ->
             Button(
-                onClick = {
-                    if (isConfirmEnabled) {
-                        onConfirm(effectiveDelayMinutes)
-                        onDismiss()
-                    }
-                },
+                onClick = onConfirmClick,
                 enabled = isConfirmEnabled,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = actionColor,
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF334155),
-                    disabledContentColor = Color(0xFF94A3B8)
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    disabledContainerColor = PulseCardBgElevated,
+                    disabledContentColor = TextMutedDark
                 ),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier = mod
                     .heightIn(min = 48.dp)
                     .testTag("confirm_power_action_button")
             ) {
                 Text(
-                    text = when {
-                        isRestrictedByRole -> stringResource(R.string.power_admin_privileges_required)
-                        effectiveDelayMinutes > 0 -> stringResource(R.string.power_schedule_action, action.title)
-                        else -> stringResource(R.string.power_execute_action, action.title)
-                    },
-                    fontWeight = FontWeight.Bold
+                    text = confirmLabel,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (allowWrap) 2 else 1,
+                    softWrap = allowWrap,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        },
-        dismissButton = {
+        }
+
+        val cancelButton: @Composable (Modifier, Boolean) -> Unit = { mod, allowWrap ->
             OutlinedButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = mod
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_power_action_button")
             ) {
-                Text(stringResource(R.string.common_cancel))
+                Text(
+                    text = cancelLabel,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (allowWrap) 2 else 1,
+                    softWrap = allowWrap,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-    )
+
+        if (useSideBySide) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(buttonSpacing)
+            ) {
+                cancelButton(Modifier.weight(1f), false)
+                confirmButton(Modifier.weight(1f), false)
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                confirmButton(Modifier.fillMaxWidth(), true)
+                cancelButton(Modifier.fillMaxWidth(), true)
+            }
+        }
+    }
 }

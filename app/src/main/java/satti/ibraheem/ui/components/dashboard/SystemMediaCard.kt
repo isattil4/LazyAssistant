@@ -33,9 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.SystemMediaAction
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -55,11 +56,13 @@ import satti.ibraheem.ui.theme.TextSecondaryDark
 
 @Composable
 fun SystemMediaCard(
-    onAction: (SystemMediaAction) -> Unit
+    onAction: (SystemMediaAction) -> Unit,
+    isCompanionOnline: Boolean = true
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isCompanionOnline) 1f else 0.6f)
             .testTag("system_media_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
@@ -73,18 +76,24 @@ fun SystemMediaCard(
         )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            if (!isCompanionOnline) {
+                ControlCardOfflineBadge(
+                    tag = "media_offline_badge",
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+
             // Header Row: Icon, Title, Supported services pill
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+                stackEndAligned = true,
+                minPrimaryWidth = 140.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -108,13 +117,13 @@ fun SystemMediaCard(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimaryDark
                             ),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = stringResource(R.string.media_subtitle),
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -135,7 +144,8 @@ fun SystemMediaCard(
                             fontSize = 10.sp
                         ),
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -151,6 +161,7 @@ fun SystemMediaCard(
                 // Previous Track
                 IconButton(
                     onClick = { onAction(SystemMediaAction.PREV_TRACK) },
+                    enabled = isCompanionOnline,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -160,7 +171,7 @@ fun SystemMediaCard(
                     Icon(
                         imageVector = Icons.Default.SkipPrevious,
                         contentDescription = stringResource(R.string.media_prev_cd),
-                        tint = TextPrimaryDark,
+                        tint = if (isCompanionOnline) TextPrimaryDark else TextMutedDark,
                         modifier = Modifier.size(26.dp)
                     )
                 }
@@ -168,10 +179,13 @@ fun SystemMediaCard(
                 // Play / Pause (Hero button with both play and pause symbols)
                 Button(
                     onClick = { onAction(SystemMediaAction.PLAY_PAUSE) },
+                    enabled = isCompanionOnline,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
-                        contentColor = PulseOnCyan
+                        contentColor = PulseOnCyan,
+                        disabledContainerColor = PulseCardBgElevated,
+                        disabledContentColor = TextMutedDark
                     ),
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier
@@ -205,6 +219,7 @@ fun SystemMediaCard(
                 // Next Track
                 IconButton(
                     onClick = { onAction(SystemMediaAction.NEXT_TRACK) },
+                    enabled = isCompanionOnline,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -214,7 +229,7 @@ fun SystemMediaCard(
                     Icon(
                         imageVector = Icons.Default.SkipNext,
                         contentDescription = stringResource(R.string.media_next_cd),
-                        tint = TextPrimaryDark,
+                        tint = if (isCompanionOnline) TextPrimaryDark else TextMutedDark,
                         modifier = Modifier.size(26.dp)
                     )
                 }
@@ -222,6 +237,7 @@ fun SystemMediaCard(
                 // Stop Playback
                 IconButton(
                     onClick = { onAction(SystemMediaAction.STOP) },
+                    enabled = isCompanionOnline,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -231,7 +247,7 @@ fun SystemMediaCard(
                     Icon(
                         imageVector = Icons.Default.Stop,
                         contentDescription = stringResource(R.string.media_stop_cd),
-                        tint = TextSecondaryDark,
+                        tint = if (isCompanionOnline) TextSecondaryDark else TextMutedDark,
                         modifier = Modifier.size(24.dp)
                     )
                 }

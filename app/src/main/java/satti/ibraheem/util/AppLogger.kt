@@ -33,25 +33,36 @@ object AppLogger {
         }
     }
 
+    private val SECRET_VALUE_REGEX = Regex(
+        """(?i)\b(authorization|bearer|token|auth_token|master_token|pin|password|passwd|sig|signature|secret)\b(\s*[:=]\s*(?:bearer\s+)?|\s+)(?:"[^"]*"|'[^']*'|[^\s,&;]+)""",
+    )
+
+    internal fun redactSecrets(input: String): String =
+        SECRET_VALUE_REGEX.replace(input) { match ->
+            "${match.groupValues[1]}${match.groupValues[2]}[REDACTED]"
+        }
+
     fun log(level: LogLevel, tag: String, message: String, details: String? = null) {
-        if (!_isDebugMode.value || level.priority < _minLevel.value.priority) {
+        if ((!_isDebugMode.value && level.priority < LogLevel.WARN.priority) || level.priority < _minLevel.value.priority) {
             return
         }
 
+        val safeMessage = redactSecrets(message)
+        val safeDetails = details?.let { redactSecrets(it) }
         val entry = AppLogEntry(
             level = level,
             tag = tag,
-            message = message,
-            details = details
+            message = safeMessage,
+            details = safeDetails
         )
 
-        // Native android LogCat mirror
+        // Native android LogCat mirror (only WARN/ERROR when debug mode is off)
         when (level) {
-            LogLevel.VERBOSE -> android.util.Log.v(tag, "$message ${details ?: ""}")
-            LogLevel.DEBUG -> android.util.Log.d(tag, "$message ${details ?: ""}")
-            LogLevel.INFO -> android.util.Log.i(tag, "$message ${details ?: ""}")
-            LogLevel.WARN -> android.util.Log.w(tag, "$message ${details ?: ""}")
-            LogLevel.ERROR -> android.util.Log.e(tag, "$message ${details ?: ""}")
+            LogLevel.VERBOSE -> if (_isDebugMode.value) android.util.Log.v(tag, "$safeMessage ${safeDetails ?: ""}")
+            LogLevel.DEBUG -> if (_isDebugMode.value) android.util.Log.d(tag, "$safeMessage ${safeDetails ?: ""}")
+            LogLevel.INFO -> if (_isDebugMode.value) android.util.Log.i(tag, "$safeMessage ${safeDetails ?: ""}")
+            LogLevel.WARN -> android.util.Log.w(tag, "$safeMessage ${safeDetails ?: ""}")
+            LogLevel.ERROR -> android.util.Log.e(tag, "$safeMessage ${safeDetails ?: ""}")
         }
 
         _logs.update { current ->

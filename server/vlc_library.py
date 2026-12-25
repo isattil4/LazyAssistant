@@ -20,6 +20,90 @@ ALLOWED_STREAM_SCHEMES = frozenset({"http", "https", "rtsp", "rtsps", "rtp", "ud
 MAX_RECENT_MEDIA_ITEMS = 4
 
 _MEDIA_LIST_LOCK = threading.Lock()
+_FOLDER_HEALTH_TTL_SECONDS = 20.0
+_FOLDER_HEALTH_MAX_ENTRIES = 1000
+_folder_health_cache = {}  # real_path -> (monotonic_ts, stats_dict)
+
+
+def invalidate_folder_health_cache():
+    with _MEDIA_LIST_LOCK:
+        _folder_health_cache.clear()
+
+
+def _scan_folder_health(folder_path, max_entries=_FOLDER_HEALTH_MAX_ENTRIES):
+    """Bounded non-blocking walk collecting video/audio/subtitle/playlist counts up to max_entries."""
+    exists = os.path.isdir(folder_path)
+    if not exists:
+        return {
+            "exists": False,
+            "video_count": 0,
+            "audio_count": 0,
+            "subtitle_count": 0,
+            "playlist_count": 0,
+            "dir_count": 0,
+            "total_media_count": 0,
+            "truncated": False,
+        }
+
+    now_mono = time.monotonic()
+    with _MEDIA_LIST_LOCK:
+        cached = _folder_health_cache.get(folder_path)
+        if cached and (now_mono - cached[0]) < _FOLDER_HEALTH_TTL_SECONDS:
+            return dict(cached[1])
+
+    video_count = 0
+    audio_count = 0
+    subtitle_count = 0
+    playlist_count = 0
+    dir_count = 0
+    scanned_entries = 0
+    truncated = False
+
+    stack = [folder_path]
+    while stack and not truncated:
+        cur_dir = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    if entry.name.startswith("."):
+                        continue
+                    scanned_entries += 1
+                    if scanned_entries > max_entries:
+                        truncated = True
+                        break
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            dir_count += 1
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            _, ext = os.path.splitext(entry.name)
+                            ext_lower = ext.lower()
+                            if ext_lower in VIDEO_EXTENSIONS:
+                                video_count += 1
+                            elif ext_lower in AUDIO_EXTENSIONS:
+                                audio_count += 1
+                            elif ext_lower in SUBTITLE_EXTENSIONS:
+                                subtitle_count += 1
+                            elif ext_lower in PLAYLIST_EXTENSIONS:
+                                playlist_count += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+    stats = {
+        "exists": True,
+        "video_count": video_count,
+        "audio_count": audio_count,
+        "subtitle_count": subtitle_count,
+        "playlist_count": playlist_count,
+        "dir_count": dir_count,
+        "total_media_count": video_count + audio_count + playlist_count,
+        "truncated": truncated,
+    }
+    with _MEDIA_LIST_LOCK:
+        _folder_health_cache[folder_path] = (time.monotonic(), stats)
+    return dict(stats)
 
 
 def classify_media_kind(ext):
@@ -45,8 +129,8 @@ def _path_match_keys(raw_path):
     for fn in (os.path.abspath, os.path.realpath):
         try:
             keys.add(os.path.normcase(fn(cleaned)))
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            logger.debug("[VLC Library] Failed normalizing path %r via %s: %s", cleaned, fn.__name__, exc)
     return keys
 
 
@@ -80,6 +164,17 @@ def get_allowed_media_folders():
     return folders
 
 
+def get_allowed_media_folders_status():
+    st = load_settings()
+    folders, _ = _normalize_unique_folder_paths(st.get("vlc_media_folders"), existing_only=False)
+    statuses = []
+    for p in folders:
+        health = _scan_folder_health(p)
+        health["path"] = p
+        statuses.append(health)
+    return statuses
+
+
 def add_allowed_media_folder(raw_path):
     candidate = str(raw_path or "").strip().strip('"').strip("'")
     if not candidate:
@@ -94,6 +189,7 @@ def add_allowed_media_folder(raw_path):
             cleaned.append(real_p)
         st["vlc_media_folders"] = cleaned
         save_settings(st)
+        _folder_health_cache.pop(real_p, None)
     notify_web_subscribers("vlc_folders_changed", {"folders": cleaned})
     return cleaned
 
@@ -108,6 +204,7 @@ def remove_allowed_media_folder(raw_path):
         cleaned, _ = _normalize_unique_folder_paths(st.get("vlc_media_folders"), exclude_key=exclude_keys)
         st["vlc_media_folders"] = cleaned
         save_settings(st)
+        _folder_health_cache.clear()
     notify_web_subscribers("vlc_folders_changed", {"folders": cleaned})
     return cleaned
 

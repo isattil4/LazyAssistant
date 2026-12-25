@@ -35,15 +35,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,10 +47,7 @@ import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.actions.ProfileActions
-import satti.ibraheem.ui.components.ProfileEditDialog
-import satti.ibraheem.ui.components.ProfileExportImportDialog
-import satti.ibraheem.ui.components.QrScanDialog
-import satti.ibraheem.ui.components.QrShareDialog
+import satti.ibraheem.ui.components.AdaptiveWeightedRow
 import satti.ibraheem.ui.components.profile.EmptyProfilesCard
 import satti.ibraheem.ui.components.profile.PcProfileItemCard
 import satti.ibraheem.ui.theme.LazyAssTheme
@@ -65,6 +55,7 @@ import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.viewmodel.LazyAssUiState
@@ -73,36 +64,14 @@ import satti.ibraheem.viewmodel.LazyAssUiState
 fun ProfilesScreen(
     state: LazyAssUiState,
     actions: ProfileActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAddProfile: () -> Unit = {},
+    onOpenEditProfile: (PcProfile) -> Unit = {},
+    onOpenBackupRestore: () -> Unit = {},
+    onOpenQrScan: () -> Unit = {},
+    onOpenQrShare: (PcProfile) -> Unit = {}
 ) {
-    var showEditDialog by rememberSaveable { mutableStateOf(false) }
-    var showBackupRestoreDialog by rememberSaveable { mutableStateOf(false) }
-    var showQrScanDialog by rememberSaveable { mutableStateOf(false) }
-    var qrShareProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var editingProfileId by rememberSaveable { mutableStateOf<Long?>(null) }
-
-    val editingProfile = remember(editingProfileId, state.profiles) {
-        editingProfileId?.let { id -> state.profiles.find { it.id == id } }
-    }
-    val qrShareProfile = remember(qrShareProfileId, state.profiles) {
-        qrShareProfileId?.let { id -> state.profiles.find { it.id == id } }
-    }
     val selectedIsNonAdmin = !state.deviceRole.equals("admin", ignoreCase = true)
-    val canEditCurrentProfile = editingProfile == null ||
-        (!editingProfile.isGuest && !(editingProfile.id == state.selectedProfile?.id && selectedIsNonAdmin))
-    val canShareQrProfile = qrShareProfile != null &&
-        !qrShareProfile.isGuest &&
-        !(qrShareProfile.id == state.selectedProfile?.id && selectedIsNonAdmin)
-
-    LaunchedEffect(canEditCurrentProfile, canShareQrProfile) {
-        if (!canEditCurrentProfile) {
-            editingProfileId = null
-            showEditDialog = false
-        }
-        if (!canShareQrProfile) {
-            qrShareProfileId = null
-        }
-    }
 
     val isDark = LocalLazyAssColors.current.isDark
 
@@ -135,7 +104,7 @@ fun ProfilesScreen(
             }
 
             FilledTonalIconButton(
-                onClick = { showBackupRestoreDialog = true },
+                onClick = onOpenBackupRestore,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = PulseCardBgElevated,
                     contentColor = PulseCyan
@@ -156,21 +125,21 @@ fun ProfilesScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             // Primary Action Bar: Scan QR (primary) and Manual Add
-            Row(
+            AdaptiveWeightedRow(
+                weights = listOf(1.25f, 1f),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 8.dp
             ) {
                 Button(
-                    onClick = { showQrScanDialog = true },
+                    onClick = onOpenQrScan,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
-                        contentColor = if (isDark) Color.Black else Color.White
+                        contentColor = PulseOnCyan
                     ),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1.25f)
                         .heightIn(min = 48.dp)
                         .testTag("scan_qr_button")
                 ) {
@@ -185,21 +154,18 @@ fun ProfilesScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 OutlinedButton(
-                    onClick = {
-                        editingProfileId = null
-                        showEditDialog = true
-                    },
+                    onClick = onOpenAddProfile,
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimaryDark),
                     border = BorderStroke(1.dp, PulseBorder),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("add_pc_button")
                 ) {
@@ -214,6 +180,7 @@ fun ProfilesScreen(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -234,11 +201,8 @@ fun ProfilesScreen(
                 EmptyProfilesCard(
                     isDark = isDark,
                     isSimulatedMode = state.isSimulatedMode,
-                    onScanQr = { showQrScanDialog = true },
-                    onAddManually = {
-                        editingProfileId = null
-                        showEditDialog = true
-                    },
+                    onScanQr = onOpenQrScan,
+                    onAddManually = onOpenAddProfile,
                     onTryDemo = actions.onTryDemo,
                     onExitDemo = actions.onExitDemo
                 )
@@ -268,13 +232,12 @@ fun ProfilesScreen(
                             onSelect = { actions.onSelectProfile(profile) },
                             onEdit = {
                                 if (!isGuestProfile) {
-                                    editingProfileId = profile.id
-                                    showEditDialog = true
+                                    onOpenEditProfile(profile)
                                 }
                             },
                             onShareQr = {
                                 if (!isGuestProfile) {
-                                    qrShareProfileId = profile.id
+                                    onOpenQrShare(profile)
                                 }
                             },
                             onDelete = { actions.onDeleteProfile(profile) },
@@ -284,44 +247,6 @@ fun ProfilesScreen(
                 }
             }
         }
-    }
-
-    if (showEditDialog && canEditCurrentProfile) {
-        ProfileEditDialog(
-            initialProfile = editingProfile,
-            onSave = { savedProfile ->
-                actions.onSaveProfile(savedProfile)
-                showEditDialog = false
-            },
-            onDismiss = { showEditDialog = false }
-        )
-    }
-
-    if (showBackupRestoreDialog) {
-        ProfileExportImportDialog(
-            profiles = state.profiles,
-            onImportProfiles = { imported, replace ->
-                actions.onImportProfiles(imported, replace)
-            },
-            onDismiss = { showBackupRestoreDialog = false }
-        )
-    }
-
-    if (showQrScanDialog) {
-        QrScanDialog(
-            onQrScanned = { payload ->
-                actions.onScanQr(payload)
-                showQrScanDialog = false
-            },
-            onDismiss = { showQrScanDialog = false }
-        )
-    }
-
-    if (qrShareProfile != null && canShareQrProfile) {
-        QrShareDialog(
-            profile = qrShareProfile,
-            onDismiss = { qrShareProfileId = null }
-        )
     }
 }
 

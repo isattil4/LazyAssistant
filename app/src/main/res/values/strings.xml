@@ -161,9 +161,9 @@
     <string name="pairing_sse_idle">Polling / Idle Standby Mode</string>
     <string name="pairing_change_name">Change Remote Name</string>
     <string name="pairing_pair_header">PAIR DEVICE (ADMIN PRIVILEGES)</string>
-    <string name="pairing_pair_desc">Enter the 4-digit PIN displayed on the PC server terminal or logs to authorize administrative power controls.</string>
-    <string name="pairing_demo_pin_hint">Demo PINs: 4242 (Admin) · 0000 (Guest)</string>
-    <string name="pairing_pin_label">4-digit PIN</string>
+    <string name="pairing_pair_desc">Enter the 6-character Admin code displayed on the PC dashboard to authorize administrative power controls.</string>
+    <string name="pairing_demo_pin_hint">Demo Codes: A7K9M2 (Admin) · G2U4E8 (Guest)</string>
+    <string name="pairing_pin_label">6-char Admin code</string>
     <string name="pairing_pair_button">Pair</string>
     <string name="pairing_invite_qr">Invite via QR</string>
     <string name="pairing_scan_qr">Scan QR Code</string>
@@ -213,6 +213,7 @@
     <string name="conn_test_connection">Test Connection</string>
     <string name="conn_setup_guide">Setup Guide</string>
     <string name="conn_latency_ms">%1$d ms</string>
+    <string name="conn_online">Online</string>
     <string name="conn_api_security_title">API Security</string>
     <string name="conn_tier_https">HTTPS TLS</string>
     <string name="conn_tier_token">TOKEN AUTH</string>
@@ -252,6 +253,14 @@
     <string name="onboarding_scan_qr">Scan Server QR Code</string>
     <string name="onboarding_add_manually">Add PC Manually</string>
     <string name="onboarding_try_demo">Try Interactive Demo</string>
+    <string name="onboarding_setup_guide">Open Setup Guide</string>
+    <string name="onboarding_checklist_header">QUICK 3-STEP SETUP</string>
+    <string name="onboarding_step_1_title">Run PC Companion</string>
+    <string name="onboarding_step_1_desc">Start Lazy Assistant Server on your computer and open its local dashboard.</string>
+    <string name="onboarding_step_2_title">Join the same Wi-Fi</string>
+    <string name="onboarding_step_2_desc">Make sure this phone and your PC share the same local network.</string>
+    <string name="onboarding_step_3_title">Scan QR or enter Admin code</string>
+    <string name="onboarding_step_3_desc">Scan the Admin or Guest QR code, or add Host IP, Port, and 6-character Admin code manually.</string>
     <string name="onboarding_footer">Explore power timers, Wake-on-LAN, brightness, and VLC controls without a PC.</string>
     <string name="demo_banner_title">INTERACTIVE DEMO</string>
     <string name="demo_banner_exit">Exit Demo</string>
@@ -288,7 +297,7 @@
     <string name="power_confirm_title">Confirm %1$s</string>
     <string name="power_confirm_target">Target: %1$s</string>
     <string name="power_admin_req_title">Admin Authorization Required</string>
-    <string name="power_admin_req_body">This device is connected as Guest. Power operations (%1$s) are restricted to Admin devices. Enter the PC\'s 4-digit PIN in App Settings to pair as Admin.</string>
+    <string name="power_admin_req_body">This device is connected as Guest. Power operations (%1$s) are restricted to Admin devices. Enter the PC\'s 6-character Admin code in App Settings to pair as Admin.</string>
     <string name="power_confirm_shutdown">Are you sure you want to shut down this computer? Any unsaved files may be lost.</string>
     <string name="power_confirm_hibernate">Are you sure you want to hibernate this computer? Current sessions and windows will be saved to disk before powering down.</string>
     <string name="power_confirm_sleep">Put this computer into sleep standby mode?</string>
@@ -304,8 +313,9 @@
     <string name="power_timer_exec_m">Executes in %1$d min</string>
     <string name="power_timer_range_error">Enter 1–1440 min (up to 24 hours)</string>
     <string name="power_admin_privileges_required">Admin Privileges Required</string>
-    <string name="power_schedule_action">Schedule %1$s</string>
-    <string name="power_execute_action">Execute %1$s</string>
+    <string name="power_confirm_schedule">Schedule</string>
+    <string name="power_confirm_shutdown_short">Shut Down</string>
+    <string name="power_confirm_restart_short">Restart</string>
 
     <!-- Volume, Brightness, Media & Quick VLC Dashboard Cards -->
     <string name="volume_icon_cd">System Volume Icon</string>
@@ -409,7 +419,7 @@
     <!-- VLC End Action Sheet -->
     <string name="vlc_end_sheet_title">Sleep / Shutdown on Finish</string>
     <string name="vlc_end_sheet_subtitle">Automatically run a PC power action when VLC finishes</string>
-    <string name="vlc_end_sheet_admin_req">Admin role required to schedule PC power actions. Pair via Admin QR or PIN on your PC.</string>
+    <string name="vlc_end_sheet_admin_req">Admin role required to schedule PC power actions. Pair via Admin QR or Admin code on your PC.</string>
     <string name="vlc_end_sheet_when_header">WHEN TO TRIGGER</string>
     <string name="vlc_end_sheet_after_track_sub">Triggers when the current video or track ends (pauses next track cleanly)</string>
     <string name="vlc_end_sheet_after_playlist_sub">Triggers when VLC reaches the end of the queue and stops</string>
@@ -456,7 +466,6 @@
     <string name="profiles_count">%1$d saved computer profiles</string>
     <string name="profiles_backup_cd">Backup or Restore Profiles</string>
     <string name="profiles_scan_qr">Scan QR</string>
-    <string name="profiles_add">Add</string>
     <string name="profiles_add_cd">Add PC Manually</string>
     <string name="backup_title">PROFILE BACKUP &amp; RESTORE</string>
     <string name="backup_subtitle">Export and import your configured PC setups via JSON</string>
@@ -588,7 +597,7 @@
     <string name="guide_start_step3_title">Control Your PC from the Couch</string>
     <string name="guide_start_step3_desc">Once paired, head back to the Control tab to control volume, screen brightness, VLC movies, or PC sleep/shutdown.</string>
     <string name="guide_start_tip_title">Prefer Typing Instead of Camera?</string>
-    <string name="guide_start_tip_body">Open Devices &gt; Add Manually, enter your PC\'s Wi-Fi IP address, and type the 4-digit PIN shown at the top of the PC setup page in App Settings.</string>
+    <string name="guide_start_tip_body">Open Devices &gt; Add Manually, enter your PC\'s Wi-Fi IP address, and type the 6-character Admin code shown at the top of the PC setup page in App Settings.</string>
     <string name="guide_quick_scan_qr">Scan QR</string>
     <string name="guide_quick_open_devices">Devices</string>
     <string name="guide_quick_open_settings">Settings</string>
@@ -630,6 +639,12 @@
     <string name="guide_vlc_media_badge3">PLAYLIST &amp; TOOLS</string>
     <string name="guide_vlc_media_item3_title">Manage Queue, Subtitles, Aspect Ratio &amp; Crop</string>
     <string name="guide_vlc_media_item3_desc">Open the Playlist sheet to jump tracks, remove single items, or clear the full list. Use the shuffle and repeat icons near the transport buttons to toggle shuffle or cycle Loop Queue, Loop One, and Off, and use Subtitles or Video Tools to scale text and adjust framing.</string>
+    <string name="guide_vlc_media_badge4">RESUME &amp; NEXT</string>
+    <string name="guide_vlc_media_item4_title">Resume Playback &amp; Next Episode</string>
+    <string name="guide_vlc_media_item4_desc">Pick up movies or shows where you left off and jump to the next episode using the floating prompts and compact sticky mini player.</string>
+    <string name="guide_vlc_media_badge5">QUEUE &amp; SUBS</string>
+    <string name="guide_vlc_media_item5_title">Queue Folders &amp; External Subtitles</string>
+    <string name="guide_vlc_media_item5_desc">Queue an entire allowlisted folder in one tap or load external subtitle files straight from your phone.</string>
     <string name="guide_vlc_timer_title">Sleep or Shut Down When Movie Ends</string>
     <string name="guide_vlc_timer_subtitle">Great for falling asleep to a film</string>
     <string name="guide_vlc_timer_body">Tap \'On Finish\' inside the VLC card, pick an action (Sleep, Lock, Hibernate, or Shut Down), and choose:\n• After Current Track: Triggers right after the current movie or episode finishes.\n• After Playlist Ends: Waits until the whole queue finishes.\n\nBefore your PC sleeps or shuts down, a 30-second countdown notification appears on both your phone and PC tray so you can cancel with one tap if you\'re still watching.</string>
@@ -661,10 +676,12 @@
     <string name="guide_roles_admin_desc">Scan the Admin QR code on the PC page for full access, including Sleep, Restart, Shutdown, Finish Timers, and removing paired phones.</string>
     <string name="guide_roles_badge_guest">GUEST QR</string>
     <string name="guide_roles_guest_title">Friends &amp; Family — Safe Remote Only</string>
-    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC or view your Admin PIN.</string>
+    <string name="guide_roles_guest_desc">Switch to the Guest QR tab on your PC so others can control volume, brightness, and VLC playback without being able to turn off your PC, list other paired remotes, or view your Admin code.</string>
     <string name="guide_extras_title">Handy Everyday Extras</string>
     <string name="guide_extras_subtitle">Custom layout, hardware volume keys, multi-monitor &amp; backups</string>
     <string name="guide_extras_body">• Hardware Volume Keys: Enable \'Volume Keys Control Remote Volume\' in Settings to adjust PC or VLC volume using your phone\'s side buttons.\n• Customize Layout: Drag or reorder Quick Controls on the Control tab.\n• Multi-Monitor Brightness: Tap \'All Displays\' or pick a specific screen right above the brightness slider.\n• Moving Phones &amp; Demo Mode: Export/import PC backups under Devices &gt; Backup, or enable Interactive Demo Mode in Settings.</string>
+    <string name="guide_extras_updates_title">Updates &amp; PC Dashboard Tools</string>
+    <string name="guide_extras_updates_body">Check for signed app and PC server updates in Settings &gt; About or the dashboard Updates panel. On the PC dashboard, you can also export/import server backups, browse redacted logs, manage Guest policies, rename or change device roles, revoke all Guests at once, and focus or close extra VLC windows.</string>
     <string name="guide_wol_title">Wake Up Your PC (Wake-on-LAN)</string>
     <string name="guide_wol_subtitle">Power on a sleeping desktop over your home network</string>
     <string name="guide_wol_body">If your desktop motherboard/network card has \'Wake on LAN / Wake on Magic Packet\' enabled in Windows Device Manager or BIOS, enter your PC\'s network MAC address in Devices &gt; Edit PC to wake it up remotely from sleep.</string>
@@ -677,13 +694,13 @@
     <string name="guide_priv_item1_desc">There are no accounts or cloud servers. Your phone talks directly to your PC over your local network.</string>
     <string name="guide_priv_badge2">ENCRYPTED</string>
     <string name="guide_priv_item2_title">Encrypted &amp; Device-Approved</string>
-    <string name="guide_priv_item2_desc">Only phones you explicitly pair via QR code or your 4-digit PIN can control your PC, and every request is encrypted.</string>
+    <string name="guide_priv_item2_desc">Only phones you explicitly pair via QR code or your 6-character Admin code can control your PC, and every request is encrypted.</string>
     <string name="guide_priv_badge3">PC-ONLY SETTINGS</string>
     <string name="guide_priv_item3_title">Setup Page Locked to Your PC</string>
     <string name="guide_priv_item3_desc">The settings and QR dashboard only opens on your computer screen itself—other devices on the Wi-Fi cannot view or change it.</string>
     <string name="guide_manage_title">Managing Paired Devices</string>
     <string name="guide_manage_subtitle">Remove access in one click anytime</string>
-    <string name="guide_manage_body">• Remove a Phone Anytime: Open the PC setup page (right-click the tray icon &gt; Open Dashboard) and click \'Revoke\' next to any phone to block it immediately.\n• Reset Everything Quickly: Click \'Rotate Token\' or \'Randomize PIN\' on the PC page if you ever want to disconnect old sessions and start fresh.</string>
+    <string name="guide_manage_body">• Remove a Phone Anytime: Open the PC setup page (right-click the tray icon &gt; Open Dashboard) and click \'Revoke\' next to any phone to block it immediately.\n• Reset Everything Quickly: Click \'Rotate Token\' or \'Randomize\' next to the Admin code on the PC page to disconnect old sessions and start fresh.\n• Guest Privacy: Guest devices cannot view the list of other connected remotes or manage roles.</string>
     <string name="guide_trouble_title">Quick Troubleshooting</string>
     <string name="guide_trouble_subtitle">Fast fixes for the most common hiccups</string>
     <string name="guide_trouble_badge1">OFFLINE PC</string>
@@ -692,9 +709,9 @@
     <string name="guide_trouble_badge2">OFFLINE VLC</string>
     <string name="guide_trouble_item2_title">VLC Shows Offline?</string>
     <string name="guide_trouble_item2_desc">Tap \'Launch VLC\' in the phone app. If it still says offline, open the PC setup page and click \'Auto-Configure VLC (1-Click)\', then restart VLC once.</string>
-    <string name="guide_trouble_badge3">LOGS</string>
-    <string name="guide_trouble_item3_title">Automatic Log Cleanup</string>
-    <string name="guide_trouble_item3_desc">Your PC keeps diagnostic logs for only the last 30 days automatically, so they never pile up and waste disk space.</string>
+    <string name="guide_trouble_badge3">CLEANUP</string>
+    <string name="guide_trouble_item3_title">Automatic Log &amp; History Cleanup</string>
+    <string name="guide_trouble_item3_desc">Your PC keeps diagnostic logs for only the last 30 days and caps VLC watch history at 300 KB automatically so they never pile up and waste disk space.</string>
 
     <!-- Profile Edit Dialog & LAN Discovery -->
     <string name="profile_edit_add_title">Add PC Profile</string>
@@ -766,20 +783,24 @@
     <string name="qr_share_guest_desc">Volume, displays &amp; VLC playback only</string>
     <string name="qr_share_admin_title">Admin</string>
     <string name="qr_share_admin_desc">Full power &amp; management controls</string>
-    <string name="qr_share_pin_label">PC 4-digit PIN (Optional)</string>
+    <string name="qr_share_pin_label">PC 6-char Admin code (Optional)</string>
     <string name="qr_share_pin_placeholder">Leave blank to use auth token</string>
     <string name="qr_share_badge_admin">ADMIN ACCESS QR CODE</string>
     <string name="qr_share_badge_guest">GUEST ACCESS QR CODE</string>
     <string name="qr_share_image_cd">QR Code for %1$s (%2$s)</string>
     <string name="qr_share_generating">Generating QR Code...</string>
+    <string name="qr_share_fetching">Requesting signed QR from PC…</string>
+    <string name="qr_share_offline_error">PC is unreachable. Reconnect to generate a signed QR code, or enter the PC\'s 6-character Admin code manually on the new device.</string>
+    <string name="qr_share_retry">Retry</string>
+    <string name="qr_share_expiry_hint">Signed by your PC master token. Expires automatically in 10 minutes.</string>
     <string name="qr_share_instructions">Scan this QR code from the Lazy Assistant app on another device to configure and connect immediately.</string>
     <string name="qr_share_copied_toast">Connection payload copied to clipboard</string>
     <string name="qr_share_copy_code">Copy Connection Code</string>
 
     <string name="qr_scan_title">Scan Connection QR</string>
     <string name="qr_scan_subtitle">Point camera at Lazy Assistant QR code</string>
-    <string name="qr_scan_not_lazyass_error">Valid QR code found, but not a Lazy Assistant connection payload.</string>
-    <string name="qr_scan_not_detected_error">No QR code could be detected in this image.</string>
+    <string name="qr_scan_not_lazyass_error">Valid QR code found, but not a Lazy Assistant code. Open the PC dashboard and scan its pairing QR.</string>
+    <string name="qr_scan_not_detected_error">No QR code detected. Raise screen brightness, avoid glare, or try Paste Code.</string>
     <string name="qr_scan_load_image_error">Failed to load image: %1$s</string>
     <string name="qr_scan_cam_perm_title">Camera Permission Required</string>
     <string name="qr_scan_cam_perm_body">Allow camera access to scan connection QR codes directly.</string>
@@ -787,7 +808,7 @@
     <string name="qr_scan_paste_header">Paste Connection Code or JSON Payload</string>
     <string name="qr_scan_paste_placeholder">{\"type\":\"lazyass_connection\", ...}</string>
     <string name="qr_scan_paste_clip">Paste Clip</string>
-    <string name="qr_scan_invalid_format">Invalid connection code format.</string>
+    <string name="qr_scan_invalid_format">Invalid connection code. Copy the full JSON from the PC dashboard or click Refresh QR and scan again.</string>
     <string name="qr_scan_apply">Apply</string>
     <string name="qr_scan_from_gallery">From Gallery</string>
     <string name="qr_scan_use_camera">Use Camera</string>
@@ -830,4 +851,77 @@
     <string name="vlc_next_episode_play_cta">Play Next Episode</string>
     <string name="vlc_next_episode_chip">Next Episode</string>
     <string name="vlc_next_episode_browser_title">Next Episode</string>
+    <string name="vlc_next_episode_dismiss_cd">Minimize next episode prompt</string>
+    <string name="vlc_next_episode_pill_expand_cd">Expand next episode prompt for %1$s</string>
+    <string name="vlc_next_episode_pill_short">Up Next</string>
+    <string name="vlc_next_episode_pill_labeled">Up Next • %1$s</string>
+
+    <!-- VLC UX Polish: Timeline Preview, Collapsible Tuning, Mini-Player & Browser Filters -->
+    <string name="vlc_timeline_seeking_to">Seeking to %1$s</string>
+    <string name="vlc_timeline_remaining">-%1$s</string>
+    <string name="vlc_timeline_toggle_remaining_cd">Toggle remaining or total duration</string>
+    <string name="vlc_tuning_title">Playback Tuning</string>
+    <string name="vlc_tuning_summary">Seek ±%1$ds • Speed %2$s</string>
+    <string name="vlc_tuning_expand_cd">Toggle playback speed and seek interval controls</string>
+    <string name="vlc_mini_player_jump_top_cd">Scroll to player card</string>
+    <string name="vlc_media_search_placeholder">Filter files &amp; folders…</string>
+    <string name="vlc_media_search_clear_cd">Clear search filter</string>
+    <string name="vlc_media_search_empty">No items match your filter in this folder.</string>
+    <string name="vlc_media_filter_all">All</string>
+    <string name="vlc_media_filter_videos">Videos</string>
+    <string name="vlc_media_filter_music">Music</string>
+    <string name="vlc_media_filter_subs">Subs</string>
+    <string name="vlc_media_search_toggle_cd">Toggle folder filter</string>
+    <string name="vlc_media_badge_playing">Playing</string>
+    <string name="dashboard_move_up_cd">Move %1$s up</string>
+    <string name="dashboard_move_down_cd">Move %1$s down</string>
+    <string name="dashboard_move_earlier_cd">Move %1$s earlier</string>
+    <string name="dashboard_move_later_cd">Move %1$s later</string>
+    <string name="dashboard_move_earlier_menu">Move Earlier</string>
+    <string name="dashboard_move_later_menu">Move Later</string>
+    <string name="dashboard_slot_badge">#%1$d</string>
+    <string name="dashboard_edit_layout_hint">Drag handle or tap arrows to reorder controls</string>
+
+    <!-- Offline Control Card Clarity -->
+    <string name="dashboard_card_pc_offline">PC OFFLINE</string>
+    <string name="dashboard_card_offline_hint">Reconnect PC or wake via WoL to use controls</string>
+
+    <!-- VLC Batch Actions, Playlist Search & Resume Clear -->
+    <string name="vlc_media_queue_folder">Queue Folder (%1$d)</string>
+    <string name="vlc_playlist_search_toggle_cd">Search playlist</string>
+    <string name="vlc_playlist_search_placeholder">Filter playlist tracks…</string>
+    <string name="vlc_playlist_search_clear_cd">Clear playlist search</string>
+    <string name="vlc_playlist_search_empty">No playlist items match your search.</string>
+    <string name="vlc_playlist_filtered_count">Showing %1$d of %2$d items</string>
+    <string name="vlc_resume_clear_cd">Clear saved resume point for %1$s</string>
+
+    <!-- Dashboard Section Lock & Reorder Menu -->
+    <string name="dashboard_section_locked">LOCKED</string>
+    <string name="dashboard_section_locked_cd">Locked section</string>
+    <string name="dashboard_move_up_menu">Move Up</string>
+    <string name="dashboard_move_down_menu">Move Down</string>
+    <string name="dashboard_reset_order_menu">Reset Order</string>
+    <string name="dashboard_drag_reorder_cd">Drag to reorder %1$s</string>
+
+    <!-- Coordinator Notification Strings -->
+    <string name="notif_no_pc_selected">No PC selected. Add or select a computer first.</string>
+    <string name="notif_sim_connection_active">Connection active: 8ms latency [Simulator]</string>
+    <string name="notif_server_rejection">⚠️ Server Rejection: %1$s</string>
+    <string name="notif_admin_required_update">Admin role required to trigger a PC companion update check.</string>
+    <string name="notif_connect_pc_for_update">Connect to your PC companion first to check for updates.</string>
+    <string name="notif_update_check_failed">Failed to check PC companion updates</string>
+    <string name="notif_playlist_cleared">Playlist cleared</string>
+    <string name="notif_audio_track_named">Audio: %1$s</string>
+    <string name="notif_audio_track_changed">Audio track changed</string>
+    <string name="notif_subtitles_disabled">Subtitles disabled</string>
+    <string name="notif_subtitles_named">Subtitles: %1$s</string>
+    <string name="notif_subtitle_track_changed">Subtitle track changed</string>
+    <string name="notif_subtitle_scale_pct">Subtitle scale: %1$d%%</string>
+    <string name="notif_subtitle_scale_reset">Subtitle scale reset to 100%</string>
+    <string name="notif_aspect_ratio">Aspect ratio: %1$s</string>
+    <string name="notif_recent_cleared">Recent list cleared</string>
+    <string name="notif_enter_valid_stream_url">Enter a valid stream URL.</string>
+    <string name="notif_admin_required_power">Admin role required to schedule PC power actions.</string>
+    <string name="notif_admin_required_vlc_end_cancel">Admin role required to cancel VLC finish actions.</string>
+    <string name="notif_cancel_power_failed">Failed to cancel scheduled power action</string>
 </resources>

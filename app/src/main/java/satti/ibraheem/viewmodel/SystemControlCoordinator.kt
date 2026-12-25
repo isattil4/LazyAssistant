@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -378,7 +379,7 @@ internal class SystemControlCoordinator(
                         isCompanionOnline = true,
                         companionLatencyMs = 8L,
                         isSseConnected = true,
-                        lastCheckedTimestamp = System.currentTimeMillis()
+                        lastCheckedTimestamp = SystemClock.elapsedRealtime()
                     )
                 }
                 onTriggerSuccessHaptic()

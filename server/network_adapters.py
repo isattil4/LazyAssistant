@@ -7,7 +7,7 @@ import socket
 import threading
 import time
 
-from server.config import OS_NAME, _check_output_quiet, cli_args, load_settings
+from server.config import OS_NAME, _check_output_quiet, cli_args, load_settings, logger
 
 
 class AdapterManager:
@@ -168,8 +168,8 @@ class AdapterManager:
                             "broadcast": bcast,
                             "subnet_prefix": prefix,
                         })
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Adapters] Windows PowerShell adapter scan skipped: %s", exc)
 
         if adapters:
             return adapters
@@ -201,8 +201,8 @@ class AdapterManager:
                         "subnet_prefix": prefix,
                     })
                     current_ip = None
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Adapters] Windows ipconfig adapter scan failed: %s", exc)
         return adapters
 
     def _scan_darwin(self):
@@ -244,8 +244,8 @@ class AdapterManager:
                             "broadcast": bcast,
                             "subnet_prefix": prefix,
                         })
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Adapters] macOS ifconfig adapter scan failed: %s", exc)
         return adapters
 
     def _scan_linux(self):
@@ -269,8 +269,8 @@ class AdapterManager:
                         "broadcast": bcast,
                         "subnet_prefix": prefix,
                     })
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Adapters] Linux ip addr scan failed: %s", exc)
         return adapters
 
     def _scan_adapters(self):
@@ -278,8 +278,8 @@ class AdapterManager:
             adapters = self._scan_psutil()
             if adapters:
                 return self._finalize(adapters)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Adapters] psutil scan unavailable: %s", exc)
 
         if "windows" in OS_NAME:
             adapters = self._scan_windows()
@@ -299,8 +299,8 @@ class AdapterManager:
                             "broadcast": "255.255.255.255",
                             "subnet_prefix": 24,
                         })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Adapters] gethostbyname_ex fallback failed: %s", exc)
 
         return self._finalize(adapters)
 

@@ -1,10 +1,14 @@
 package satti.ibraheem.ui.screens.vlc
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,13 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
@@ -31,14 +32,11 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,11 +57,12 @@ import satti.ibraheem.R
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.ui.components.LazyAssModalBottomSheet
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
-import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnAmber
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -82,13 +81,12 @@ private val END_POWER_CHOICES = listOf(
     EndPowerChoice(PowerAction.LOCK, R.string.power_lock_pc, Icons.Default.Lock)
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VlcEndActionSheet(
     show: Boolean,
     vlc: VlcStatus,
     isAdmin: Boolean,
-    isSimulatedMode: Boolean,
     onDismiss: () -> Unit,
     onArmEndAction: (PowerAction, VlcEndActionMode) -> Unit,
     onCancelEndAction: () -> Unit
@@ -102,8 +100,6 @@ fun VlcEndActionSheet(
         mutableStateOf(vlc.endAction.action ?: PowerAction.SLEEP)
     }
 
-    @Suppress("UNUSED_VARIABLE")
-    val simulatedUnused = isSimulatedMode
     val canSchedule = isAdmin
     val repeatOneWarn = stringResource(R.string.vlc_end_sheet_repeat_one_warn)
     val repeatLoopWarn = stringResource(R.string.vlc_end_sheet_repeat_loop_warn)
@@ -114,20 +110,10 @@ fun VlcEndActionSheet(
         else -> null
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = PulseCardBg,
-        contentColor = TextPrimaryDark,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-        ) {
+    LazyAssModalBottomSheet(
+        show = show,
+        onDismiss = onDismiss
+    ) { dismissAnimated ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -247,29 +233,35 @@ fun VlcEndActionSheet(
                 }
             }
 
-            if (repeatLoopWarning != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PulseAmber.copy(alpha = 0.14f))
-                        .border(1.dp, PulseAmber.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
-                        .padding(12.dp)
-                        .testTag("vlc_end_action_repeat_warning"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = PulseAmber,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = repeatLoopWarning,
-                        style = MaterialTheme.typography.bodySmall.copy(color = PulseAmber)
-                    )
+            AnimatedVisibility(
+                visible = repeatLoopWarning != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PulseAmber.copy(alpha = 0.14f))
+                            .border(1.dp, PulseAmber.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
+                            .testTag("vlc_end_action_repeat_warning"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = PulseAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = repeatLoopWarning.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall.copy(color = PulseAmber)
+                        )
+                    }
                 }
             }
 
@@ -342,14 +334,14 @@ fun VlcEndActionSheet(
             Button(
                 onClick = {
                     onArmEndAction(selectedAction, selectedMode)
-                    onDismiss()
+                    dismissAnimated()
                 },
                 enabled = canSchedule,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(vertical = 14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PulseAmber,
-                    contentColor = Color(0xFF04101D)
+                    contentColor = PulseOnAmber
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -371,7 +363,7 @@ fun VlcEndActionSheet(
                 OutlinedButton(
                     onClick = {
                         onCancelEndAction()
-                        onDismiss()
+                        dismissAnimated()
                     },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
@@ -387,6 +379,5 @@ fun VlcEndActionSheet(
                     )
                 }
             }
-        }
     }
 }

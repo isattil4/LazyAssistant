@@ -36,23 +36,25 @@ def parse_port_from_argv(default_port=5000):
     return max(1, min(65535, port))
 
 
+def _is_port_already_listening(port, timeout=0.5):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            return s.connect_ex(("127.0.0.1", port)) == 0
+    except OSError:
+        return False
+
+
 def check_already_running_early():
     """Detect before heavy imports if an instance is already listening on the configured port."""
     port = parse_port_from_argv(5000)
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            if s.connect_ex(("127.0.0.1", port)) == 0:
-                from server.network import open_dashboard_and_exit
+    if _is_port_already_listening(port):
+        from server.network import open_dashboard_and_exit
 
-                open_dashboard_and_exit(
-                    port,
-                    reason=f"Lazy Assistant Companion Server is already active on port {port}.",
-                )
-    except SystemExit:
-        raise
-    except Exception:
-        pass
+        open_dashboard_and_exit(
+            port,
+            reason=f"Lazy Assistant Companion Server is already active on port {port}.",
+        )
 
 
 def _maybe_run_folder_picker_helper():
@@ -147,6 +149,7 @@ from server.network import (  # noqa: F401
     open_dashboard_and_exit,
     run_dual_server,
     select_network_adapter,
+    start_startup_network_check,
 )
 from server.autostart import get_autostart_status
 from server.routes_mobile import register_mobile_routes
@@ -182,8 +185,12 @@ def _acquire_windows_app_mutex():
         pass
 
 
+MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024
+
+
 def create_app():
     flask_app = Flask(__name__, static_folder=None)
+    flask_app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BODY_BYTES
     register_auth_hooks(flask_app)
     register_mobile_routes(flask_app)
     register_web_routes(flask_app)
@@ -204,18 +211,11 @@ def main():
     server_port = runtime_state.port
 
     # Double-check single-instance port before binding
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            if s.connect_ex(("127.0.0.1", server_port)) == 0:
-                open_dashboard_and_exit(
-                    server_port,
-                    reason=f"Lazy Assistant Companion Server is already active on port {server_port}.",
-                )
-    except SystemExit:
-        raise
-    except Exception:
-        pass
+    if _is_port_already_listening(server_port):
+        open_dashboard_and_exit(
+            server_port,
+            reason=f"Lazy Assistant Companion Server is already active on port {server_port}.",
+        )
 
     selected_adapter = select_network_adapter()
     if selected_adapter:
@@ -251,7 +251,7 @@ def main():
     logger.info(" OS: %s | Host: %s", OS_NAME.capitalize(), platform.node())
     logger.info(" Transport Protocol: [%s]", "HTTPS (TLS Enabled by Default)" if runtime_state.active_use_https else "HTTP")
     logger.info(" Security Mode: [TOKEN AUTHENTICATED - HMAC-SHA256]")
-    logger.info(" Multi-Device Pairing: Active | 4-Digit Admin PIN configured (view on localhost dashboard)")
+    logger.info(" Multi-Device Pairing: Active | 6-character Admin code configured (view on localhost dashboard)")
     logger.info(" Multi-Client Sync: SSE Pub/Sub broker enabled at %s://0.0.0.0:%s/events", protocol_str, server_port)
     vlc_auth_str = "password configured" if vlc_pass else "no password"
     logger.info(" VLC Proxying: Active on %s://0.0.0.0:%s/vlc/ (VLC port %s, %s)", protocol_str, server_port, vlc_port, vlc_auth_str)
@@ -278,6 +278,7 @@ def main():
 
     NetworkDiscoveryService.start_network_monitoring()
     NetworkDiscoveryService.start_discovery_beacon(selected_adapter)
+    start_startup_network_check()
     update_checker.start_background_monitor()
     vlc_watch_history_monitor.start()
     auto_open_browser(server_port)

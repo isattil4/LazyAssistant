@@ -1,5 +1,6 @@
 package satti.ibraheem.ui.components
 
+import android.os.SystemClock
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -14,13 +15,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,34 +42,55 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.ReaderException
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.QrConnectionPayload
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val FRAME_ANALYSIS_INTERVAL_MS = 150L
+private const val SCANNER_TAG = "QrCameraScanner"
 
 @Composable
 internal fun QrCameraScannerBox(
     lifecycleOwner: LifecycleOwner,
-    cameraExecutor: ExecutorService,
+    cameraExecutor: Executor,
     onQrScanned: (QrConnectionPayload) -> Unit,
     onScanError: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier.size(260.dp)
 ) {
-    Box(
-        modifier = Modifier
-            .size(260.dp)
+    val isDisposed = remember(lifecycleOwner) { AtomicBoolean(false) }
+    val cameraProviderRef = remember(lifecycleOwner) { AtomicReference<ProcessCameraProvider?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        onDispose {
+            isDisposed.set(true)
+            cameraProviderRef.getAndSet(null)?.unbindAll()
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color.Black)
             .border(2.dp, PulseCyan, RoundedCornerShape(16.dp)),
         contentAlignment = Alignment.Center
     ) {
+        val minSide = minOf(maxWidth, maxHeight)
+        val reticleSize = (minSide * 0.74f).coerceAtLeast(minOf(80.dp, minSide))
+        val laserTravelDp = (reticleSize - 8.dp).coerceAtLeast(0.dp)
+
         AndroidView(
             factory = { ctx ->
-                val previewView = PreviewView(ctx)
+                val previewView = PreviewView(ctx).apply {
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                }
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 val hasDispatchedScan = AtomicBoolean(false)
 
@@ -76,28 +101,26 @@ internal fun QrCameraScannerBox(
                 )
                 val reader = MultiFormatReader().apply { setHints(hints) }
 
-                var lastAnalyzedAtMs = 0L
+                var lastAnalyzedAtMs = -FRAME_ANALYSIS_INTERVAL_MS
                 var reusableYBytes = ByteArray(0)
                 var reusableRotBytes = ByteArray(0)
 
                 fun tryDecode(lumSource: LuminanceSource): String? {
-                    try {
-                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource))).text
-                    } catch (_: Exception) {
-                    } finally {
-                        reader.reset()
-                    }
-                    try {
-                        return reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(lumSource))).text
-                    } catch (_: Exception) {
-                    } finally {
-                        reader.reset()
-                    }
-                    try {
-                        return reader.decodeWithState(BinaryBitmap(HybridBinarizer(lumSource.invert()))).text
-                    } catch (_: Exception) {
-                    } finally {
-                        reader.reset()
+                    val attempts: List<() -> BinaryBitmap> = listOf(
+                        { BinaryBitmap(HybridBinarizer(lumSource)) },
+                        { BinaryBitmap(GlobalHistogramBinarizer(lumSource)) },
+                        { BinaryBitmap(HybridBinarizer(lumSource.invert())) }
+                    )
+                    for (bitmapProvider in attempts) {
+                        try {
+                            return reader.decodeWithState(bitmapProvider()).text
+                        } catch (_: ReaderException) {
+                            // Expected when frame does not contain a readable QR code
+                        } catch (e: Exception) {
+                            AppLogger.d(SCANNER_TAG, "QR decode attempt error: ${e.message}")
+                        } finally {
+                            reader.reset()
+                        }
                     }
                     return null
                 }
@@ -123,7 +146,27 @@ internal fun QrCameraScannerBox(
                 }
 
                 cameraProviderFuture.addListener({
-                    val cameraProvider = cameraProviderFuture.get()
+                    if (isDisposed.get()) return@addListener
+                    val cameraProvider = try {
+                        cameraProviderFuture.get()
+                    } catch (e: Exception) {
+                        previewView.post {
+                            if (!isDisposed.get()) {
+                                onScanError(
+                                    ctx.getString(
+                                        satti.ibraheem.R.string.qr_scan_camera_init_error,
+                                        e.message ?: ""
+                                    )
+                                )
+                            }
+                        }
+                        return@addListener
+                    }
+                    if (isDisposed.get()) {
+                        cameraProvider.unbindAll()
+                        return@addListener
+                    }
+                    cameraProviderRef.set(cameraProvider)
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
@@ -135,7 +178,7 @@ internal fun QrCameraScannerBox(
                     imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                         try {
                             if (hasDispatchedScan.get()) return@setAnalyzer
-                            val now = System.currentTimeMillis()
+                            val now = SystemClock.elapsedRealtime()
                             if (now - lastAnalyzedAtMs < FRAME_ANALYSIS_INTERVAL_MS) {
                                 return@setAnalyzer
                             }
@@ -220,14 +263,18 @@ internal fun QrCameraScannerBox(
                                     }
                                 }
                             }
-                        } catch (_: Exception) {
-                            // Frame analysis skipped
+                        } catch (e: Exception) {
+                            AppLogger.d(SCANNER_TAG, "Camera frame analysis skipped: ${e.message}")
                         } finally {
                             imageProxy.close()
                         }
                     }
 
                     val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+                    if (isDisposed.get()) {
+                        cameraProvider.unbindAll()
+                        return@addListener
+                    }
                     try {
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(
@@ -238,12 +285,14 @@ internal fun QrCameraScannerBox(
                         )
                     } catch (e: Exception) {
                         previewView.post {
-                            onScanError(
-                                ctx.getString(
-                                    satti.ibraheem.R.string.qr_scan_camera_init_error,
-                                    e.message ?: ""
+                            if (!isDisposed.get()) {
+                                onScanError(
+                                    ctx.getString(
+                                        satti.ibraheem.R.string.qr_scan_camera_init_error,
+                                        e.message ?: ""
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }, ContextCompat.getMainExecutor(ctx))
@@ -256,28 +305,31 @@ internal fun QrCameraScannerBox(
         )
 
         val infiniteTransition = rememberInfiniteTransition(label = "scanner_laser")
-        val laserOffsetDp by infiniteTransition.animateFloat(
-            initialValue = 4f,
-            targetValue = 182f,
+        val laserProgress by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(1800, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "laser_y"
+            label = "laser_progress"
         )
         val density = LocalDensity.current
+        val travelPx = with(density) { laserTravelDp.toPx() }
+        val topOffsetPx = with(density) { 4.dp.toPx() }
 
         Box(
             modifier = Modifier
-                .size(190.dp)
+                .size(reticleSize)
                 .border(2.dp, PulseCyan.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                .testTag("qr_scanner_reticle")
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
                     .graphicsLayer {
-                        translationY = with(density) { laserOffsetDp.dp.toPx() }
+                        translationY = topOffsetPx + travelPx * laserProgress
                     }
                     .background(PulseCyan)
             )

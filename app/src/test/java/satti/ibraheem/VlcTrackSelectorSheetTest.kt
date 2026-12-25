@@ -207,7 +207,6 @@ class VlcTrackSelectorSheetTest {
                     show = true,
                     vlc = VlcStatus(isConnected = true, repeatEnabled = true),
                     isAdmin = false,
-                    isSimulatedMode = false,
                     onDismiss = {},
                     onArmEndAction = { _, _ -> },
                     onCancelEndAction = {}
@@ -231,7 +230,6 @@ class VlcTrackSelectorSheetTest {
                     show = true,
                     vlc = VlcStatus(isConnected = true, loopEnabled = true),
                     isAdmin = true,
-                    isSimulatedMode = false,
                     onDismiss = {},
                     onArmEndAction = { action, mode ->
                         armedAction = action
@@ -717,7 +715,7 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithText("SCHEDULE TIMER").assertIsDisplayed()
         composeRule.onNodeWithTag("power_timer_option_30").performClick()
-        composeRule.onNodeWithText("Schedule Restart").assertIsDisplayed()
+        composeRule.onNodeWithText("Schedule").assertIsDisplayed()
         composeRule.onNodeWithTag("confirm_power_action_button").performClick()
         composeRule.waitForIdle()
 
@@ -841,13 +839,13 @@ class VlcTrackSelectorSheetTest {
 
         composeRule.onNodeWithTag("power_timer_custom_plus_5").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Executes in 50 min").assertIsDisplayed()
+        composeRule.onNodeWithText("Executes in 50 min").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("power_timer_custom_minus_5").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Executes in 45 min").assertIsDisplayed()
+        composeRule.onNodeWithText("Executes in 45 min").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithText("Schedule Shutdown").assertIsDisplayed()
+        composeRule.onNodeWithText("Schedule").assertIsDisplayed()
         composeRule.onNodeWithTag("confirm_power_action_button").assertIsEnabled().performClick()
         composeRule.waitForIdle()
 
@@ -1381,7 +1379,6 @@ class VlcTrackSelectorSheetTest {
                         )
                     ),
                     isAdmin = false,
-                    isSimulatedMode = true,
                     onDismiss = {},
                     onArmEndAction = { _, _ -> },
                     onCancelEndAction = {}

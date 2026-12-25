@@ -6,6 +6,16 @@ import webbrowser
 
 from server.autostart import is_autostart_enabled, is_autostart_supported, set_autostart_enabled
 from server.config import LOG_FILE, OS_NAME, cli_args, get_active_clients, logger, runtime_state
+from server.event_broker import register_tray_notifier
+from server.tray_labels import (
+    compute_tray_visual_state,
+    format_pin_and_clients_label,
+    format_power_timer_label,
+    format_status_header,
+    format_updates_menu_label,
+    format_vlc_end_action_label,
+    format_vlc_status_label,
+)
 from server.tray_utils import (  # noqa: F401
     _create_fallback_tray_icon_image,
     _preload_tray_freeze_hints,
@@ -57,6 +67,17 @@ def stop_active_tray():
         ctrl.stop_icon()
 
 
+def notify_tray_state_changed():
+    """Wake the active tray controller to refresh icon/tooltip immediately on state changes."""
+    with _active_tray_lock:
+        ctrl = _active_tray_controller
+    if ctrl is not None:
+        ctrl.notify_visual_change()
+
+
+register_tray_notifier(notify_tray_state_changed)
+
+
 class TrayController:
     """Manages the pystray icon, dynamic status labels, quick actions, and clean server quit."""
 
@@ -67,47 +88,24 @@ class TrayController:
         self._stopping = False
         self._icon_image_cache = {}
         self._last_visual_state = None
+        self._visual_wake = threading.Event()
+        self._update_check_lock = threading.Lock()
+        self._update_checking = False
+
+    def notify_visual_change(self):
+        self._visual_wake.set()
 
     def _status_header(self, _item=None):
-        net = runtime_state.get_network_snapshot()
-        ip = net.get("active_ip") or "127.0.0.1"
-        return f"Lazy Assistant • {ip}:{self.server_port}"
+        return format_status_header(self.server_port, runtime_state)
 
     def _pin_and_clients_label(self, _item=None):
-        with runtime_state._lock:
-            pin = runtime_state.admin_pin or "----"
-        active_cnt = len(get_active_clients())
-        return f"Admin PIN: {pin} • {active_cnt} active"
+        return format_pin_and_clients_label(runtime_state, get_active_clients)
 
     def _vlc_status_label(self, _item=None):
-        from server.vlc import check_vlc_http_running, check_vlc_installed, get_vlc_instance_info
-
-        vlc_port, _ = runtime_state.get_vlc_config()
-        if not check_vlc_installed():
-            return "VLC: Not Installed"
-        running = check_vlc_http_running(vlc_port)
-        diag = get_vlc_instance_info(vlc_port=vlc_port, http_reachable=running)
-        count = diag.get("vlc_instance_count", 0)
-        if running and count > 1:
-            return f"VLC: Active :{vlc_port} ({count} windows open)"
-        if running:
-            return f"VLC: Active on port {vlc_port}"
-        if count > 0:
-            return f"VLC: {count} window(s), HTTP off"
-        return f"VLC: Idle (port {vlc_port})"
+        return format_vlc_status_label(runtime_state)
 
     def _vlc_end_action_label(self, _item=None):
-        from server.vlc import get_vlc_end_action_state
-
-        st = get_vlc_end_action_state()
-        if not st.get("armed"):
-            return "No Sleep/Shutdown Timer Armed"
-        action_name = (st.get("action") or "sleep").capitalize()
-        cd = st.get("countdown_remaining")
-        if cd is not None:
-            return f"Cancel {action_name} ({cd}s left)"
-        mode_lbl = "After Track" if st.get("mode") == "after_track" else "After Playlist"
-        return f"Cancel {action_name} ({mode_lbl})"
+        return format_vlc_end_action_label()
 
     def _is_vlc_end_action_armed(self, _item=None):
         from server.vlc import get_vlc_end_action_state
@@ -120,15 +118,7 @@ class TrayController:
         return get_scheduled_power_state() is not None
 
     def _power_timer_label(self, _item=None):
-        from server.system_controls import get_scheduled_power_state
-
-        st = get_scheduled_power_state()
-        if not st:
-            return "No Power Timer Scheduled"
-        action_name = str(st.get("action") or "shutdown").capitalize()
-        rem = max(0, int(st.get("seconds_remaining") or 0))
-        mins, secs = divmod(rem, 60)
-        return f"Cancel {action_name} ({mins:02d}:{secs:02d} left)"
+        return format_power_timer_label()
 
     def _launch_dashboard_url(self, anchor=""):
         url = f"http://localhost:{self.server_port}{anchor}"
@@ -143,21 +133,19 @@ class TrayController:
     def show_qr_and_pin(self, _icon=None, _item=None):
         net = runtime_state.get_network_snapshot()
         ip = net.get("active_ip") or "127.0.0.1"
-        with runtime_state._lock:
-            pin = runtime_state.admin_pin or "----"
+        pin = runtime_state.get_admin_pin() or "------"
         self._launch_dashboard_url(anchor="/#pairing")
         self.notify(
             "Lazy Assistant Pairing",
-            f"Host: {ip}:{self.server_port} | Admin PIN: {pin}",
+            f"Host: {ip}:{self.server_port} | Admin code: {pin}",
         )
 
     def copy_admin_pin(self, _icon=None, _item=None):
-        with runtime_state._lock:
-            pin = runtime_state.admin_pin or ""
+        pin = runtime_state.get_admin_pin() or ""
         if copy_text_to_clipboard(pin):
-            self.notify("Admin PIN Copied", f"PIN {pin} copied to clipboard.")
+            self.notify("Admin Code Copied", f"Admin code {pin} copied to clipboard.")
         else:
-            self.notify("Admin PIN", f"Current Admin PIN: {pin or '----'}")
+            self.notify("Admin Code", f"Clipboard unavailable — Admin code: {pin or '------'}")
 
     def open_logs_folder(self, _icon=None, _item=None):
         try:
@@ -193,6 +181,49 @@ class TrayController:
         _dispatch_power_action("cancel", source_device_id="pc_tray")
         self.notify("Lazy Assistant", "Scheduled power timer cancelled.")
 
+    def _updates_menu_label(self, _item=None):
+        return format_updates_menu_label(self._update_checking)
+
+    def _run_update_check_sync(self):
+        from server.updates import update_checker
+
+        with self._update_check_lock:
+            if self._update_checking:
+                return None
+            self._update_checking = True
+        self._refresh_visual_state()
+        try:
+            snap = update_checker.check_for_updates(force=True)
+            status = snap.get("status")
+            avail = snap.get("available_update") if snap.get("update_available") else None
+            if status == "update_available" and avail and avail.get("version"):
+                self.notify(
+                    "Update Available",
+                    f"Lazy Assistant v{avail['version']} is ready. Open Dashboard to install.",
+                )
+            elif status == "up_to_date":
+                cur = snap.get("current_version") or ""
+                self.notify("Up to Date", f"Running latest version v{cur}.")
+            elif status == "unconfigured":
+                self.notify("Updates", "Configure manifest URL and Ed25519 key in the Dashboard.")
+            elif snap.get("error"):
+                self.notify("Update Check", str(snap["error"]))
+            return snap
+        except Exception as exc:
+            logger.warning("[Tray] Update check failed: %s", exc)
+            self.notify("Update Check Failed", str(exc))
+            return None
+        finally:
+            with self._update_check_lock:
+                self._update_checking = False
+            self._refresh_visual_state()
+
+    def check_for_updates(self, _icon=None, _item=None):
+        with self._update_check_lock:
+            if self._update_checking:
+                return
+        threading.Thread(target=self._run_update_check_sync, daemon=True, name="TrayUpdateCheck").start()
+
     def toggle_autostart(self, _icon=None, _item=None):
         try:
             current = is_autostart_enabled()
@@ -205,24 +236,26 @@ class TrayController:
 
     def stop_icon(self):
         self._stopping = True
+        self._visual_wake.set()
         target_icon = self._icon
         if target_icon is not None and hasattr(target_icon, "stop"):
             try:
                 target_icon.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Tray] Ignoring stop_icon error: %s", exc)
 
     def quit_app(self, icon=None, _item=None):
         if self._stopping:
             return
         self._stopping = True
+        self._visual_wake.set()
         logger.info("[Tray] Quit requested from system tray. Shutting down safely...")
         target_icon = icon or self._icon
         if target_icon is not None and hasattr(target_icon, "stop"):
             try:
                 target_icon.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[Tray] Ignoring icon stop error during quit: %s", exc)
         try:
             self.shutdown_callback()
         except Exception as e:
@@ -233,8 +266,8 @@ class TrayController:
             return
         try:
             self._icon.notify(str(message), str(title))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Tray] Desktop notification failed: %s", exc)
 
     def _build_menu(self):
         import pystray  # type: ignore
@@ -262,10 +295,11 @@ class TrayController:
                 visible=self._is_power_timer_active,
             ),
             Item("Open Dashboard", self.open_dashboard, default=True),
-            Item("Show QR & PIN", self.show_qr_and_pin),
-            Item("Copy Admin PIN", self.copy_admin_pin),
+            Item("Show QR & Admin Code", self.show_qr_and_pin),
+            Item("Copy Admin Code", self.copy_admin_pin),
             Item("Open Logs Folder", self.open_logs_folder),
             Item("VLC Status", vlc_submenu),
+            Item(self._updates_menu_label, self.check_for_updates),
         ]
         if is_autostart_supported():
             items.append(
@@ -284,23 +318,7 @@ class TrayController:
         return pystray.Menu(*items)
 
     def _compute_visual_state(self):
-        from server.system_controls import get_scheduled_power_state
-        from server.vlc import get_vlc_end_action_state
-
-        power_st = get_scheduled_power_state()
-        vlc_end = get_vlc_end_action_state()
-        active_cnt = len(get_active_clients())
-
-        if power_st is not None:
-            act = str(power_st.get("action") or "timer").capitalize()
-            return (245, 158, 11, 255), f"Lazy Assistant • {act} Scheduled"
-        if vlc_end.get("armed"):
-            act = str(vlc_end.get("action") or "timer").capitalize()
-            return (245, 158, 11, 255), f"Lazy Assistant • VLC Finish {act} Armed"
-        if active_cnt > 0:
-            suffix = "client" if active_cnt == 1 else "clients"
-            return (16, 185, 129, 255), f"Lazy Assistant • {active_cnt} {suffix} active"
-        return None, f"Lazy Assistant Companion (Port {self.server_port})"
+        return compute_tray_visual_state(self.server_port, get_active_clients)
 
     def _get_cached_icon_image(self, badge_color):
         if badge_color not in self._icon_image_cache:
@@ -321,18 +339,20 @@ class TrayController:
             icon.title = title
             if hasattr(icon, "update_menu"):
                 icon.update_menu()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Tray] Visual state refresh failed: %s", exc)
 
     def _start_visual_monitor(self):
         def _worker():
-            while not self._stopping and not runtime_state.shutdown_event.wait(timeout=2.0):
-                if self._icon is None:
+            while not self._stopping and not runtime_state.shutdown_event.is_set():
+                self._visual_wake.wait(timeout=10.0)
+                self._visual_wake.clear()
+                if self._stopping or runtime_state.shutdown_event.is_set() or self._icon is None:
                     break
                 try:
                     self._refresh_visual_state()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("[Tray] Visual monitor refresh failed: %s", exc)
 
         threading.Thread(target=_worker, daemon=True, name="TrayStatusMonitor").start()
 
@@ -349,8 +369,8 @@ class TrayController:
             except Exception as exc:
                 if attempt == 4:
                     logger.warning("[Tray] Could not make tray icon visible after retries: %s", exc)
-                else:
-                    time.sleep(1.5)
+                elif runtime_state.shutdown_event.wait(timeout=1.5):
+                    return
 
     def run(self):
         global _active_tray_controller

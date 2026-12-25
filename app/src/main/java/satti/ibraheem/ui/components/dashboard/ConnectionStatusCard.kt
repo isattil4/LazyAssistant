@@ -1,5 +1,7 @@
 package satti.ibraheem.ui.components.dashboard
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,17 +56,19 @@ import satti.ibraheem.R
 import satti.ibraheem.model.OsType
 import satti.ibraheem.model.PcProfile
 import satti.ibraheem.ui.components.FindMovedPcButton
-import satti.ibraheem.ui.theme.LocalLazyAssColors
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseGuestPillText
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 import satti.ibraheem.viewmodel.LazyAssUiState
 import satti.ibraheem.viewmodel.OverallConnectionStatus
 
@@ -115,6 +121,27 @@ private fun ConnectionStatusCardContent(
     onOpenDetails: () -> Unit,
     onFindMovedPc: () -> Unit
 ) {
+    val borderColor = PulseBorder
+    val highlightColor = PulseSurfaceHighlight
+    val targetStatusTint = when (overallStatus) {
+        OverallConnectionStatus.ONLINE -> PulseEmerald
+        OverallConnectionStatus.PARTIAL -> PulseAmber
+        OverallConnectionStatus.OFFLINE -> PulseRose
+        OverallConnectionStatus.SIMULATED -> PulseCyan
+    }
+    val statusIconTint by animateColorAsState(
+        targetValue = targetStatusTint,
+        animationSpec = tween(durationMillis = 260),
+        label = "connection_card_status_tint"
+    )
+    val cardBorderBrush = remember(borderColor, highlightColor) {
+        Brush.verticalGradient(
+            listOf(
+                highlightColor,
+                borderColor
+            )
+        )
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -123,14 +150,7 @@ private fun ConnectionStatusCardContent(
             .testTag("connection_status_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = Brush.horizontalGradient(
-                listOf(
-                    PulseBorder,
-                    PulseBorder.copy(alpha = 0.5f)
-                )
-            )
-        )
+        border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -143,17 +163,12 @@ private fun ConnectionStatusCardContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val statusIconTint = when (overallStatus) {
-                        OverallConnectionStatus.ONLINE -> PulseEmerald
-                        OverallConnectionStatus.PARTIAL -> PulseAmber
-                        OverallConnectionStatus.OFFLINE -> PulseRose
-                        OverallConnectionStatus.SIMULATED -> PulseCyan
-                    }
                     Box(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(statusIconTint.copy(alpha = 0.15f)),
+                            .background(statusIconTint.copy(alpha = 0.15f))
+                            .border(1.dp, statusIconTint.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -208,7 +223,14 @@ private fun ConnectionStatusCardContent(
                         }
                         Text(
                             text = metaSubtitle,
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark),
+                            style = if (profile != null) {
+                                MaterialTheme.typography.bodySmall.withMonoNumerals().copy(
+                                    color = TextSecondaryDark,
+                                    fontSize = 11.sp
+                                )
+                            } else {
+                                MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -273,7 +295,6 @@ private fun ConnectionStatusCardContent(
                 )
 
                 if (profile != null && ((!isSimulatedMode && profile.isGuest) || deviceRole.equals("guest", ignoreCase = true))) {
-                    val isDark = LocalLazyAssColors.current.isDark
                     Box(
                         modifier = Modifier
                             .testTag(if (isGuestSystemControlsLocked) "guest_vlc_only_pill" else "guest_role_pill")
@@ -286,7 +307,7 @@ private fun ConnectionStatusCardContent(
                             text = stringResource(
                                 if (isGuestSystemControlsLocked) R.string.common_guest_vlc_only_badge else R.string.common_guest_badge
                             ),
-                            color = if (isDark) Color(0xFFFDE68A) else PulseAmber,
+                            color = PulseGuestPillText,
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,
                             maxLines = 1,
@@ -402,83 +423,6 @@ private fun ConnectionStatusCardContent(
                     Text(stringResource(R.string.dashboard_wake_wol), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StatusPillBadge(
-    label: String,
-    color: Color,
-    isOutlined: Boolean
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(color.copy(alpha = 0.18f))
-            .then(
-                if (isOutlined) {
-                    Modifier.border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(color)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = color,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusDotPill(
-    label: String,
-    isActive: Boolean,
-    activeDotColor: Color
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(PulseCardBgElevated)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (isActive) activeDotColor else PulseRose)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = if (isActive) TextPrimaryDark else TextMutedDark,
-                    fontSize = 10.sp
-                ),
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }

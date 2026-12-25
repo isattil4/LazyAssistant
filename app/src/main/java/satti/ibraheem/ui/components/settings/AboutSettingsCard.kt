@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,20 +43,36 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.BuildConfig
 import satti.ibraheem.R
+import satti.ibraheem.model.PcProfile
+import satti.ibraheem.network.AppUpdateInfo
+import satti.ibraheem.network.CompanionUpdateInfo
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
-import satti.ibraheem.ui.theme.PulseEmerald
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 import satti.ibraheem.util.AppToast
-import satti.ibraheem.viewmodel.LazyAssUiState
+import satti.ibraheem.util.ReleaseUrlResolver
 
 @Composable
 internal fun AboutSettingsSection(
-    state: LazyAssUiState,
+    effectiveProfile: PcProfile?,
+    isSimulatedMode: Boolean,
+    isCompanionOnline: Boolean,
+    isVlcOnline: Boolean,
+    companionServerVersion: String?,
+    companionApiVersion: Int?,
+    companionUpdateAvailable: CompanionUpdateInfo?,
+    isCheckingCompanionUpdate: Boolean,
+    lastCompanionUpdateCheckStatus: String?,
+    appUpdateAvailable: AppUpdateInfo?,
+    isCheckingAppUpdate: Boolean,
+    lastAppUpdateCheckStatus: String?,
+    lastAppUpdateCheckMs: Long,
+    deviceRole: String,
     onCheckCompanionUpdate: () -> Unit = {},
     onCheckAppUpdate: () -> Unit = {}
 ) {
@@ -65,17 +80,14 @@ internal fun AboutSettingsSection(
     SectionHeaderLabel(title = stringResource(R.string.about_section_title), icon = Icons.Default.Info)
 
     SettingsCard(modifier = Modifier.testTag("about_settings_card")) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalSpacing = 12.dp,
+            verticalSpacing = 6.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 140.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -98,6 +110,8 @@ internal fun AboutSettingsSection(
             ) {
                 Text(
                     text = stringResource(R.string.about_version_badge, BuildConfig.VERSION_NAME),
+                    maxLines = 1,
+                    softWrap = false,
                     style = MaterialTheme.typography.labelMedium.copy(
                         color = PulseCyan,
                         fontWeight = FontWeight.Bold
@@ -109,10 +123,12 @@ internal fun AboutSettingsSection(
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 100.dp
         ) {
             Text(
                 text = stringResource(R.string.about_app_version_label),
@@ -127,6 +143,9 @@ internal fun AboutSettingsSection(
                     BuildConfig.VERSION_NAME,
                     BuildConfig.VERSION_CODE
                 ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextMutedDark,
                     fontWeight = FontWeight.SemiBold
@@ -135,18 +154,17 @@ internal fun AboutSettingsSection(
             )
         }
 
-        val appUpdate = state.appUpdateAvailable
-        if (appUpdate != null) {
+        if (appUpdateAvailable != null) {
             ReleaseUpdateBanner(
                 title = stringResource(
                     R.string.about_app_update_available,
-                    appUpdate.versionName,
-                    appUpdate.channel
+                    appUpdateAvailable.versionName,
+                    appUpdateAvailable.channel
                 ),
-                releaseNotes = appUpdate.releaseNotes,
-                releaseUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
-                    rawUrl = appUpdate.url,
-                    versionName = appUpdate.versionName,
+                releaseNotes = appUpdateAvailable.releaseNotes,
+                releaseUrl = ReleaseUrlResolver.resolveApkDownloadUrl(
+                    rawUrl = appUpdateAvailable.url,
+                    versionName = appUpdateAvailable.versionName,
                     allowHttp = false,
                     fallbackToDefaultWhenBlank = true
                 ),
@@ -157,7 +175,7 @@ internal fun AboutSettingsSection(
 
         OutlinedButton(
             onClick = onCheckAppUpdate,
-            enabled = !state.isCheckingAppUpdate,
+            enabled = !isCheckingAppUpdate,
             shape = RoundedCornerShape(10.dp),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             modifier = Modifier
@@ -165,7 +183,7 @@ internal fun AboutSettingsSection(
                 .heightIn(min = 48.dp)
                 .testTag("about_check_app_update_button")
         ) {
-            if (state.isCheckingAppUpdate) {
+            if (isCheckingAppUpdate) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
@@ -181,11 +199,13 @@ internal fun AboutSettingsSection(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (state.isCheckingAppUpdate) {
+                text = if (isCheckingAppUpdate) {
                     stringResource(R.string.about_checking_app_updates)
                 } else {
                     stringResource(R.string.about_check_app_update)
                 },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = TextPrimaryDark,
                     fontWeight = FontWeight.SemiBold
@@ -193,19 +213,18 @@ internal fun AboutSettingsSection(
             )
         }
 
-        val appStatusNote = state.lastAppUpdateCheckStatus
-        if (!appStatusNote.isNullOrBlank()) {
+        if (!lastAppUpdateCheckStatus.isNullOrBlank()) {
             Text(
-                text = appStatusNote,
+                text = lastAppUpdateCheckStatus,
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = TextSecondaryDark,
                     fontSize = 11.sp
                 ),
                 modifier = Modifier.testTag("about_check_app_update_status")
             )
-        } else if (state.lastAppUpdateCheckMs > 0L) {
+        } else if (lastAppUpdateCheckMs > 0L) {
             val relativeTime = DateUtils.getRelativeTimeSpanString(
-                state.lastAppUpdateCheckMs,
+                lastAppUpdateCheckMs,
                 System.currentTimeMillis(),
                 DateUtils.MINUTE_IN_MILLIS
             ).toString()
@@ -230,27 +249,29 @@ internal fun AboutSettingsSection(
 
         HorizontalDivider(color = PulseBorder, thickness = 0.8.dp)
 
-        val serverVer = state.companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
-        val isVersionMismatch = state.isCompanionOnline &&
+        val serverVer = companionServerVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val isVersionMismatch = isCompanionOnline &&
             serverVer != null &&
             !serverVer.equals(BuildConfig.VERSION_NAME, ignoreCase = true)
 
         val companionLabel = when {
-            state.isCompanionOnline && serverVer != null -> {
-                if (state.isSimulatedMode) {
+            isCompanionOnline && serverVer != null -> {
+                if (isSimulatedMode) {
                     stringResource(R.string.about_companion_version_demo, serverVer)
                 } else {
                     stringResource(R.string.about_version_badge, serverVer)
                 }
             }
-            state.isCompanionOnline -> stringResource(R.string.about_companion_connected_unknown)
+            isCompanionOnline -> stringResource(R.string.about_companion_connected_unknown)
             else -> stringResource(R.string.about_companion_not_connected)
         }
 
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 110.dp
         ) {
             Text(
                 text = stringResource(R.string.about_pc_companion_label),
@@ -261,10 +282,13 @@ internal fun AboutSettingsSection(
             )
             Text(
                 text = companionLabel,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = when {
                         isVersionMismatch -> PulseAmber
-                        state.isCompanionOnline && serverVer != null -> PulseCyan
+                        isCompanionOnline && serverVer != null -> PulseCyan
                         else -> TextMutedDark
                     },
                     fontWeight = FontWeight.SemiBold
@@ -273,7 +297,7 @@ internal fun AboutSettingsSection(
             )
         }
 
-        val availableUpdate = if (state.isCompanionOnline) state.companionUpdateAvailable else null
+        val availableUpdate = if (isCompanionOnline) companionUpdateAvailable else null
         if (availableUpdate != null) {
             val minBuild = availableUpdate.minAndroidVersionCode
                 ?.takeIf { it > BuildConfig.VERSION_CODE }
@@ -285,7 +309,7 @@ internal fun AboutSettingsSection(
                 ),
                 releaseNotes = availableUpdate.releaseNotes,
                 warningText = minBuild?.let { stringResource(R.string.about_requires_android_build, it) },
-                releaseUrl = satti.ibraheem.util.ReleaseUrlResolver.resolveApkDownloadUrl(
+                releaseUrl = ReleaseUrlResolver.resolveApkDownloadUrl(
                     rawUrl = availableUpdate.url,
                     versionName = availableUpdate.version,
                     allowHttp = true,
@@ -329,10 +353,10 @@ internal fun AboutSettingsSection(
             }
         }
 
-        val isAdmin = state.deviceRole.equals("admin", ignoreCase = true)
-        val canCheckUpdate = !state.isCheckingCompanionUpdate &&
+        val isAdmin = deviceRole.equals("admin", ignoreCase = true)
+        val canCheckUpdate = !isCheckingCompanionUpdate &&
             isAdmin &&
-            (state.isSimulatedMode || state.isCompanionOnline)
+            (isSimulatedMode || isCompanionOnline)
 
         OutlinedButton(
             onClick = onCheckCompanionUpdate,
@@ -344,7 +368,7 @@ internal fun AboutSettingsSection(
                 .heightIn(min = 48.dp)
                 .testTag("about_check_update_button")
         ) {
-            if (state.isCheckingCompanionUpdate) {
+            if (isCheckingCompanionUpdate) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
@@ -360,11 +384,13 @@ internal fun AboutSettingsSection(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (state.isCheckingCompanionUpdate) {
+                text = if (isCheckingCompanionUpdate) {
                     stringResource(R.string.about_checking_updates)
                 } else {
                     stringResource(R.string.about_check_pc_update)
                 },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = if (canCheckUpdate) TextPrimaryDark else TextMutedDark,
                     fontWeight = FontWeight.SemiBold
@@ -372,19 +398,18 @@ internal fun AboutSettingsSection(
             )
         }
 
-        val statusNote = state.lastCompanionUpdateCheckStatus
-        if (!statusNote.isNullOrBlank()) {
+        if (!lastCompanionUpdateCheckStatus.isNullOrBlank()) {
             Text(
-                text = statusNote,
+                text = lastCompanionUpdateCheckStatus,
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = TextSecondaryDark,
                     fontSize = 11.sp
                 ),
                 modifier = Modifier.testTag("about_check_update_status")
             )
-        } else if (!isAdmin || (!state.isSimulatedMode && !state.isCompanionOnline)) {
+        } else if (!isAdmin || (!isSimulatedMode && !isCompanionOnline)) {
             Text(
-                text = if (!state.isSimulatedMode && !state.isCompanionOnline) {
+                text = if (!isSimulatedMode && !isCompanionOnline) {
                     stringResource(R.string.about_check_update_connect_hint)
                 } else {
                     stringResource(R.string.about_check_update_admin_hint)
@@ -405,7 +430,15 @@ internal fun AboutSettingsSection(
 
         OutlinedButton(
             onClick = {
-                val summary = buildDiagnosticsSummary(state)
+                val summary = buildDiagnosticsSummary(
+                    profile = effectiveProfile,
+                    companionServerVersion = companionServerVersion,
+                    companionApiVersion = companionApiVersion,
+                    isCompanionOnline = isCompanionOnline,
+                    isVlcOnline = isVlcOnline,
+                    appUpdateAvailable = appUpdateAvailable,
+                    companionUpdateAvailable = companionUpdateAvailable
+                )
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 if (clipboard != null) {
                     clipboard.setPrimaryClip(ClipData.newPlainText(diagnosticsLabel, summary))
@@ -430,6 +463,8 @@ internal fun AboutSettingsSection(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.about_copy_diagnostics),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium.copy(
                     color = TextPrimaryDark,
                     fontWeight = FontWeight.SemiBold

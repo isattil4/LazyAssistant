@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.components.horizontalScrollWithPagerGuard
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,6 +60,7 @@ import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -123,7 +125,7 @@ internal fun EmptyProfilesCard(
                 onClick = onScanQr,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PulseCyan,
-                    contentColor = if (isDark) Color.Black else Color.White
+                    contentColor = PulseOnCyan
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -315,16 +317,15 @@ internal fun PcProfileItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+                stackEndAligned = true,
+                minPrimaryWidth = 88.dp
             ) {
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
-                        .horizontalScrollWithPagerGuard(rememberScrollState()),
+                    modifier = Modifier.horizontalScrollWithPagerGuard(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

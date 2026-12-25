@@ -165,6 +165,7 @@ def _dispatch_power_action(action, delay=0, source_device_id=None, cancel_vlc_en
         target_cmd = win_cmd if "windows" in os_name else (mac_cmd if "darwin" in os_name else linux_cmd)
         _schedule_power_command(target_cmd, 1.5)
         ver = broadcast_system_event("power_action", {"action": action}, source_device_id=source_id)
+        notify_web_subscribers("power_action", {"action": action})
         return {"result": f"{action} initiated", "status": "scheduled", "state_version": ver}
 
     if action == "lock":

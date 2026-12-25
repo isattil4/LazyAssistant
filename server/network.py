@@ -31,6 +31,11 @@ from server.network_adapters import (  # noqa: F401
     detect_adapters,
     select_network_adapter,
 )
+from server.network_diagnostics import (  # noqa: F401
+    get_cached_network_check,
+    reset_network_diagnostics_cache_for_tests,
+    run_network_reachability_check,
+)
 from server.tls_cert import (  # noqa: F401
     TlsCertManager,
     ensure_self_signed_cert,
@@ -48,15 +53,15 @@ def open_dashboard_and_exit(port, reason=None, no_browser=None):
             print(f" [Launcher] {msg}")
             print(f" [Launcher] Opening management dashboard at http://localhost:{port} and exiting.")
             print("=" * 60)
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.debug("[Launcher] Could not print status banner: %s", exc)
     if not no_browser:
         try:
             import webbrowser
 
             webbrowser.open(f"http://localhost:{port}")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[Launcher] Could not open browser: %s", exc)
     sys.exit(0)
 
 
@@ -89,24 +94,20 @@ class NetworkDiscoveryService:
 
                     if found:
                         new_ip = found["ip"]
-                        notify_shift = False
-                        with runtime_state._lock:
-                            prev_ip = runtime_state.current_active_ip
-                            if prev_ip and new_ip != prev_ip:
-                                runtime_state.ip_changed = True
-                                runtime_state.new_detected_ip = new_ip
-                                runtime_state.set_adapter(found)
-                                logger.info("[Network Shift] Detected IP change: %s -> %s", prev_ip, new_ip)
-                                st["selected_adapter_ip"] = new_ip
-                                save_settings(st)
-                                notify_shift = True
-                            elif not prev_ip:
-                                runtime_state.set_adapter(found)
-                                notify_shift = True
+                        notify_shift, shifted_from_prev = runtime_state.apply_monitored_adapter(found)
+                        if shifted_from_prev:
+                            logger.info("[Network Shift] Detected IP change -> %s", new_ip)
+                            st["selected_adapter_ip"] = new_ip
+                            save_settings(st)
                         if notify_shift:
                             notify_web_subscribers("network_change", {"active_ip": new_ip})
-                except Exception:
-                    pass
+                            run_and_report_network_check(
+                                trigger="network_shift",
+                                force=True,
+                                notify_tray_on_issue=True,
+                            )
+                except Exception as exc:
+                    logger.debug("[Network Monitor] Polling iteration skipped: %s", exc)
 
         threading.Thread(target=monitor_worker, daemon=True).start()
 
@@ -168,6 +169,7 @@ class NetworkDiscoveryService:
         """Start silent UDP port 5001 listener for paired encrypted auto-reconnect probes."""
         def responder_worker():
             if not is_discovery_crypto_available():
+                runtime_state.set_udp_discovery_listening(False)
                 logger.warning(
                     "[Discovery Warning] 'cryptography' library unavailable; encrypted UDP auto-reconnect disabled."
                 )
@@ -176,19 +178,21 @@ class NetworkDiscoveryService:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            except Exception:
-                pass
+            except OSError as exc:
+                logger.debug("[Discovery] SO_REUSEADDR skipped: %s", exc)
 
             try:
                 sock.bind(("", DISCOVERY_PORT))
-            except Exception as e:
+            except OSError as e:
+                runtime_state.set_udp_discovery_listening(False)
                 logger.warning("[Discovery Warning] Could not bind UDP socket to port %s: %s", DISCOVERY_PORT, e)
                 try:
                     sock.close()
-                except Exception:
-                    pass
+                except OSError as close_exc:
+                    logger.debug("[Discovery] Socket close after bind error failed: %s", close_exc)
                 return
 
+            runtime_state.set_udp_discovery_listening(True)
             sock.settimeout(1.0)
             try:
                 while not runtime_state.shutdown_event.is_set():
@@ -196,8 +200,10 @@ class NetworkDiscoveryService:
                         data, addr = sock.recvfrom(2048)
                     except socket.timeout:
                         continue
-                    except Exception:
-                        time.sleep(0.2)
+                    except OSError as exc:
+                        logger.debug("[Discovery] UDP recv failed: %s", exc)
+                        if runtime_state.shutdown_event.wait(timeout=0.2):
+                            break
                         continue
 
                     if not data or not addr:
@@ -206,13 +212,14 @@ class NetworkDiscoveryService:
                     if reply_bytes:
                         try:
                             sock.sendto(reply_bytes, addr)
-                        except Exception:
-                            pass
+                        except OSError as exc:
+                            logger.debug("[Discovery] UDP reply send failed: %s", exc)
             finally:
+                runtime_state.set_udp_discovery_listening(False)
                 try:
                     sock.close()
-                except Exception:
-                    pass
+                except OSError as exc:
+                    logger.debug("[Discovery] UDP socket close failed: %s", exc)
 
         threading.Thread(target=responder_worker, daemon=True).start()
         target_desc = (
@@ -227,12 +234,71 @@ class NetworkDiscoveryService:
         )
 
 
+def run_and_report_network_check(trigger="startup", force=True, notify_tray_on_issue=True):
+    """Execute LAN/firewall diagnostics, log problems, notify tray on error, and push SSE update."""
+    adapters = detect_adapters(force=force)
+    net = runtime_state.get_network_snapshot()
+    active_ip = net.get("active_ip") or (adapters[0]["ip"] if adapters else "")
+    server_port, vlc_port = runtime_state.get_port_config()
+    result = run_network_reachability_check(
+        port=server_port,
+        active_ip=active_ip,
+        adapters=adapters,
+        vlc_port=vlc_port,
+        force=force,
+        udp_discovery_ok=runtime_state.is_udp_discovery_listening(),
+    )
+    overall = str(result.get("overall") or "ok").lower()
+    summary = result.get("summary") or "Network reachability check finished."
+    hints = result.get("hints") or []
+    if overall == "error":
+        logger.error("[Network Check] (%s) %s", trigger, summary)
+        for hint in hints:
+            logger.warning("[Network Check] Hint: %s", hint)
+        if notify_tray_on_issue:
+            try:
+                from server.tray import notify_tray
+
+                notify_tray("Network Reachability Issue", summary)
+            except Exception as exc:
+                logger.debug("[Network Check] Tray notification failed: %s", exc)
+    elif overall == "warn":
+        logger.warning("[Network Check] (%s) %s", trigger, summary)
+        for hint in hints:
+            logger.warning("[Network Check] Hint: %s", hint)
+    else:
+        logger.info("[Network Check] (%s) %s", trigger, summary)
+
+    notify_web_subscribers("network_check", {"overall": overall, "trigger": trigger})
+    return result
+
+
+def start_startup_network_check(timeout_wait_bind=2.5):
+    """Run startup reachability & firewall diagnostics in background once WSGI sockets bind."""
+    def _worker():
+        deadline = time.monotonic() + max(0.0, float(timeout_wait_bind))
+        while not runtime_state.shutdown_event.is_set():
+            if runtime_state.has_wsgi_server() or time.monotonic() >= deadline:
+                break
+            if runtime_state.shutdown_event.wait(timeout=0.15):
+                return
+        if runtime_state.shutdown_event.is_set():
+            return
+        try:
+            run_and_report_network_check(trigger="startup", force=True, notify_tray_on_issue=True)
+        except Exception as exc:
+            logger.warning("[Network Check] Startup diagnostic failed: %s", exc)
+
+    threading.Thread(target=_worker, daemon=True, name="StartupNetworkCheck").start()
+
+
 def auto_open_browser(port):
     if getattr(cli_args, "no_browser", False):
         return
 
     def opener():
-        time.sleep(1.2)
+        if runtime_state.shutdown_event.wait(timeout=1.2):
+            return
         try:
             import webbrowser
 
@@ -249,16 +315,21 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
     try:
         from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
+        TLS_PEEK_TIMEOUT_SEC = 2.0
+        TLS_HANDSHAKE_TIMEOUT_SEC = 5.0
+        SOCKET_IO_TIMEOUT_SEC = 30.0
+
         class CustomWSGIRequestHandler(WSGIRequestHandler):
             protocol_version = "HTTP/1.1"
             disable_nagle_algorithm = True
+            timeout = SOCKET_IO_TIMEOUT_SEC
 
             def setup(self):
                 super().setup()
                 try:
                     self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    logger.debug("[Server] TCP_NODELAY skipped on handler socket: %s", exc)
 
             def log_request(self, code="-", size="-"):
                 path = getattr(self, "path", "") or ""
@@ -301,21 +372,28 @@ def run_dual_server(flask_app, host, port, ssl_ctx=None):
                 active_sock = client_socket
                 try:
                     active_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                except Exception:
-                    pass
+                except OSError as exc:
+                    logger.debug("[Server] TCP_NODELAY skipped on accepted socket: %s", exc)
                 if self._tls_context is not None:
                     try:
-                        active_sock.settimeout(2.0)
+                        active_sock.settimeout(TLS_PEEK_TIMEOUT_SEC)
                         peek = active_sock.recv(1, socket.MSG_PEEK)
-                        active_sock.settimeout(None)
                         if peek == b"\x16":
+                            active_sock.settimeout(TLS_HANDSHAKE_TIMEOUT_SEC)
                             active_sock = self._tls_context.wrap_socket(active_sock, server_side=True)
-                    except Exception:
+                        active_sock.settimeout(SOCKET_IO_TIMEOUT_SEC)
+                    except (OSError, ssl.SSLError) as exc:
+                        logger.debug("[Server] TLS peek/wrap aborted for %s: %s", client_address, exc)
                         try:
                             active_sock.close()
-                        except Exception:
+                        except OSError:
                             pass
                         return
+                else:
+                    try:
+                        active_sock.settimeout(SOCKET_IO_TIMEOUT_SEC)
+                    except OSError as exc:
+                        logger.debug("[Server] Socket timeout skipped for %s: %s", client_address, exc)
                 super().process_request_thread(active_sock, client_address)
 
         server = DualProtocolWSGIServer((host, port), flask_app, tls_context=ssl_ctx)

@@ -117,6 +117,27 @@ class VlcMediaRepository(private val vlcClient: VlcClient = VlcClient()) {
         return vlcClient.dismissVlcResume(profile, deviceId, deviceName)
     }
 
+    suspend fun queueFolderMedia(
+        profile: PcProfile,
+        path: String,
+        mediaKind: String = "all",
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Int> {
+        return vlcClient.queueFolderMedia(profile, path, mediaKind, deviceId, deviceName)
+    }
+
+    suspend fun clearResumeMarker(
+        profile: PcProfile,
+        target: String? = null,
+        filename: String? = null,
+        title: String? = null,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<Int> {
+        return vlcClient.clearResumeMarker(profile, target, filename, title, deviceId, deviceName)
+    }
+
     fun streamVlcEvents(
         profile: PcProfile,
         deviceId: String = "",

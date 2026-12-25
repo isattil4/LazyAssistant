@@ -12,8 +12,11 @@ from server.auth_clients import (  # noqa: F401
     _serialize_clients,
     ensure_device_discovery_key,
     flush_client_persist_executor,
+    get_guest_auto_expire_days,
+    prune_expired_guest_clients,
     rename_client_by_id,
     resolve_request_device_identity,
+    revoke_all_guest_clients,
     revoke_client_by_id,
     schedule_persist_client_seen,
     set_client_role_by_id,
@@ -35,7 +38,6 @@ from server.config import (
     cli_args,
     get_clients_snapshot,
     get_device_role,
-    load_clients_data,
     load_settings,
     logger,
     record_client_activity,
@@ -104,11 +106,13 @@ def require_admin(action_label="This action"):
     return decorator
 
 
-def is_guest_vlc_only():
+def is_guest_vlc_only(settings=None):
     try:
-        return bool(load_settings().get("guest_vlc_only", False))
-    except Exception:
-        return False
+        st = settings if isinstance(settings, dict) else load_settings()
+        return bool(st.get("guest_vlc_only", False))
+    except Exception as exc:
+        logger.warning("[Security] Could not read guest_vlc_only setting; failing closed to VLC-only: %s", exc)
+        return True
 
 
 def require_guest_system_control_allowed(action_label="System controls"):
@@ -147,16 +151,12 @@ def _is_qr_timestamp_valid(ts_raw, now=None):
 def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
     if not sig or not _is_qr_timestamp_valid(ts, now=now):
         return False
-    with runtime_state._lock:
-        master_token = runtime_state.auth_token
-        server_port = runtime_state.port
+    server_port, _admin_pin, master_token = runtime_state.get_pairing_config()
 
-    # Never accept the low-entropy 4-digit admin_pin as an HMAC signing secret.
+    # Accept only the PC server master token as the QR HMAC signing secret.
     candidate_secrets = {master_token} if master_token else set()
-    cdata = load_clients_data()
-    for dev in cdata.get("devices", {}).values():
-        if dev.get("role") == "admin" and dev.get("token"):
-            candidate_secrets.add(dev["token"])
+    if not candidate_secrets:
+        return False
 
     candidate_ports = [port] if port else []
     if server_port not in candidate_ports:
@@ -168,12 +168,15 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
         if h and h not in candidate_hosts:
             candidate_hosts.append(h)
 
-    server_fp = get_cert_sha256_fingerprint(getattr(cli_args, "cert", None))
+    server_fp = str(get_cert_sha256_fingerprint(getattr(cli_args, "cert", None)) or "").strip().lower()
     clean_req_fp = str(cert_fp or "").strip().lower()
-    candidate_fps = []
-    for cfp in (clean_req_fp, server_fp, ""):
-        if cfp not in candidate_fps:
-            candidate_fps.append(cfp)
+    # Strictly enforce pinned v2 QR signatures whenever TLS cert fingerprint is active.
+    if server_fp:
+        if not clean_req_fp or not hmac.compare_digest(clean_req_fp, server_fp):
+            return False
+        candidate_fps = (server_fp,)
+    else:
+        candidate_fps = (clean_req_fp,) if clean_req_fp else ("",)
 
     sig_lower = sig.strip().lower()
 
@@ -196,8 +199,8 @@ def verify_qr_signature(role, ts, sig, host="", port=0, cert_fp="", now=None):
             ip = adapter.get("ip")
             if ip and ip not in candidate_hosts and ip not in fallback_hosts:
                 fallback_hosts.append(ip)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[QR Verify] Adapter fallback scan failed: %s", exc)
     return bool(fallback_hosts and _matches_hosts(fallback_hosts))
 
 
@@ -223,11 +226,30 @@ def register_auth_hooks(app):
 
     @app.errorhandler(401)
     def handle_unauthorized_error(e):
-        return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or PIN required.")}), 401
+        return jsonify({"error": getattr(e, "description", "Unauthorized: Valid token or Admin code required.")}), 401
+
+    @app.errorhandler(404)
+    def handle_not_found_error(_e):
+        return jsonify({"error": "Endpoint not found."}), 404
+
+    @app.errorhandler(405)
+    def handle_method_not_allowed_error(_e):
+        return jsonify({"error": "HTTP method not allowed for this endpoint."}), 405
+
+    @app.errorhandler(413)
+    def handle_payload_too_large_error(_e):
+        return jsonify({"error": "Request payload too large."}), 413
 
     @app.errorhandler(500)
     def handle_internal_error(e):
         return jsonify({"error": "Internal server error occurred on PC companion."}), 500
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     @app.before_request
     def guard_web_dashboard():
@@ -292,15 +314,23 @@ def register_auth_hooks(app):
         custom_token = get_multi_header("X-LazyAssistant-Token", "X-LazyAss-Token")
         token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else (custom_token.strip() if custom_token else "")
 
-        with runtime_state._lock:
-            master_token = runtime_state.auth_token
+        master_token = runtime_state.get_master_token()
 
         cdata = get_clients_snapshot()
         known_devices = cdata.get("devices", {})
         revoked_devices = cdata.get("revoked_devices", {})
-        is_valid_device_token, matched_did, auto_register_alias, matched_alias_info = _resolve_device_token_and_id(
+        is_valid_device_token, matched_did, token_device_mismatch = _resolve_device_token_and_id(
             raw_device_id, token, known_devices, revoked_devices
         )
+        if token_device_mismatch:
+            return (
+                jsonify(
+                    {
+                        "error": "Unauthorized: Paired device token does not match the supplied device ID. Re-pair this device.",
+                    }
+                ),
+                401,
+            )
 
         device_id, device_name = resolve_request_device_identity(
             raw_device_id, raw_device_name, matched_did, known_devices, request.remote_addr
@@ -312,7 +342,7 @@ def register_auth_hooks(app):
             return (
                 jsonify(
                     {
-                        "error": "Access revoked: This device was revoked by the PC host. Re-pair with PIN or QR code to reconnect.",
+                        "error": "Access revoked: This device was revoked by the PC host. Re-pair with the 6-character Admin code or QR code to reconnect.",
                         "revoked": True,
                     }
                 ),
@@ -325,7 +355,7 @@ def register_auth_hooks(app):
             return (
                 jsonify(
                     {
-                        "error": "Authentication required: PC server requires an Auth Token or paired device PIN, "
+                        "error": "Authentication required: PC server requires an Auth Token or paired device Admin code, "
                         "but your app profile has an invalid or missing token."
                     }
                 ),
@@ -344,7 +374,7 @@ def register_auth_hooks(app):
                 )
             if not _validate_hmac_timestamp(ts):
                 return jsonify({"error": "Forbidden: Request timestamp expired or outside replay window."}), 403
-            body_str = request.get_data(as_text=True) if request.content_length else ""
+            body_str = request.get_data(cache=True, as_text=True) or ""
             expected = compute_request_hmac(
                 effective_key, ts, nonce, request.method, canonical_request_path(request), body_str
             )
@@ -377,7 +407,5 @@ def register_auth_hooks(app):
             raw_device_name=raw_device_name,
             remote_ip=request.remote_addr,
             known_entry=known_entry,
-            auto_register_alias=auto_register_alias,
-            matched_alias_info=matched_alias_info,
         )
         return None

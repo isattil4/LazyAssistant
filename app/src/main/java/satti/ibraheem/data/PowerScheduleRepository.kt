@@ -256,7 +256,10 @@ class PowerScheduleRepository internal constructor(
         return try {
             val dao = AppDatabase.getInstance(appContext).pcProfileDao()
             (dao.getDefaultProfile() ?: dao.getFirstProfile())?.toDomain()
-        } catch (_: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            satti.ibraheem.util.AppLogger.d("PowerScheduleRepo", "Failed resolving fallback profile: ${e.message}")
             null
         }
     }
@@ -266,7 +269,10 @@ class PowerScheduleRepository internal constructor(
         try {
             val prefs = LazyAssPreferencesRepository.getInstance(appContext)
             CompanionHttpHelper.setDefaultDeviceIdentity(prefs.getDeviceId(), prefs.getDeviceName())
-        } catch (_: Exception) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            satti.ibraheem.util.AppLogger.d("PowerScheduleRepo", "Failed initializing device identity: ${e.message}")
         }
     }
 

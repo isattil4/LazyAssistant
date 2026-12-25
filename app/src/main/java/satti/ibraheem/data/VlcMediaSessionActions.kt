@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import satti.ibraheem.model.PcProfile
 import satti.ibraheem.model.PowerAction
 import satti.ibraheem.model.VlcEndActionMode
 import satti.ibraheem.model.VlcEndActionState
@@ -148,14 +149,126 @@ internal class VlcMediaSessionActions(
                     if (enqueue) {
                         host.fetchPlaylist()
                     }
-                    host.mediaRepo.browseMedia(profile, host.mediaBrowseResult.value.currentFolder, devId, devName)
-                        .onSuccess(::applyBrowseResult)
                     val label = returnedStatus.title.takeIf { it.isNotBlank() && it != "No media loaded" }
                         ?: VlcStatus.filenameFromPath(path, fallback = url ?: "Media")
                     onResult?.invoke(true, if (enqueue) "Added to playlist: $label" else "Playing on PC: $label")
+                    val browseSnapshot = host.mediaBrowseResult.value
+                    if (browseSnapshot.currentFolder != null ||
+                        browseSnapshot.folders.isNotEmpty() ||
+                        browseSnapshot.recent.isNotEmpty()
+                    ) {
+                        host.scope.launch {
+                            host.mediaRepo.browseMedia(profile, browseSnapshot.currentFolder, devId, devName)
+                                .onSuccess(::applyBrowseResult)
+                        }
+                    }
                 }
                 .onFailure { err ->
                     val detail = err.message ?: "Failed to open media in VLC"
+                    host.emitCommandError(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
+    }
+
+    fun queueFolder(
+        folderPath: String,
+        mediaKind: String = "all",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanedPath = folderPath.trim()
+        if (cleanedPath.isBlank()) {
+            notifyResult(onResult, false, "Select a folder to queue.")
+            return
+        }
+        if (host.isSimulatedMode) {
+            simulationController.queueFolder(cleanedPath, mediaKind, onResult)
+            return
+        }
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.mediaRepo.queueFolderMedia(profile, cleanedPath, mediaKind, devId, devName)
+                .onSuccess { queuedCount ->
+                    host.fetchPlaylist()
+                    onResult?.invoke(true, "Queued $queuedCount item(s) to VLC")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to queue folder in VLC"
+                    host.emitCommandError(detail)
+                    onResult?.invoke(false, detail)
+                }
+        }
+    }
+
+    fun clearResumeMarker(
+        target: String = "",
+        filename: String = "",
+        title: String = "",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanTarget = target.trim()
+        val cleanFilename = filename.trim()
+        val cleanTitle = title.trim()
+        if (cleanTarget.isBlank() && cleanFilename.isBlank() && cleanTitle.isBlank()) {
+            notifyResult(onResult, false, "No media entry selected.")
+            return
+        }
+        if (host.isSimulatedMode) {
+            simulationController.clearResumeMarker(cleanTarget, cleanFilename, cleanTitle, onResult)
+            return
+        }
+
+        fun matchesMedia(candidatePath: String, candidateName: String): Boolean {
+            val baseName = VlcStatus.filenameFromPath(candidatePath, candidateName)
+            val targetName = VlcStatus.filenameFromPath(cleanTarget, cleanFilename)
+            return (cleanTarget.isNotBlank() && candidatePath.equals(cleanTarget, ignoreCase = true)) ||
+                (cleanFilename.isNotBlank() && (candidateName.equals(cleanFilename, ignoreCase = true) || baseName.equals(cleanFilename, ignoreCase = true))) ||
+                (targetName.isNotBlank() && baseName.equals(targetName, ignoreCase = true)) ||
+                (cleanTitle.isNotBlank() && candidateName.equals(cleanTitle, ignoreCase = true))
+        }
+
+        host.mediaBrowseResult.update { browse ->
+            browse.copy(
+                entries = browse.entries.map { entry ->
+                    if (!entry.isDirectory && matchesMedia(entry.path, entry.name)) {
+                        entry.copy(resumeTimeSeconds = 0L)
+                    } else {
+                        entry
+                    }
+                },
+                recent = browse.recent.map { item ->
+                    if (matchesMedia(item.target, item.name)) {
+                        item.copy(resumeTimeSeconds = 0L)
+                    } else {
+                        item
+                    }
+                }
+            )
+        }
+        val curr = host.currentStatus
+        val rs = curr.resumeState
+        if (rs != null && (matchesMedia(curr.filename, curr.title) || matchesMedia(rs.filename, rs.title))) {
+            host.mutateStatus { it.copy(resumeState = null) }
+        }
+
+        host.withDefaultProfile(true, { msg -> onResult?.invoke(false, msg) }) { profile, devId, devName ->
+            host.mediaRepo.clearResumeMarker(
+                profile = profile,
+                target = cleanTarget.takeIf { it.isNotBlank() },
+                filename = cleanFilename.takeIf { it.isNotBlank() },
+                title = cleanTitle.takeIf { it.isNotBlank() },
+                deviceId = devId,
+                deviceName = devName
+            )
+                .onSuccess {
+                    val activeFolder = host.mediaBrowseResult.value.currentFolder
+                    if (!activeFolder.isNullOrBlank()) {
+                        host.mediaRepo.browseMedia(profile, activeFolder, devId, devName)
+                            .onSuccess(::applyBrowseResult)
+                    }
+                    onResult?.invoke(true, "Cleared resume point")
+                }
+                .onFailure { err ->
+                    val detail = err.message ?: "Failed to clear resume point"
                     host.emitCommandError(detail)
                     onResult?.invoke(false, detail)
                 }
@@ -212,15 +325,23 @@ internal class VlcMediaSessionActions(
         }
     }
 
+    private fun endActionAdminDenialMessage(
+        actionVerb: String,
+        profile: PcProfile? = host.activeProfile
+    ): String? = if (!host.canCancelEndAction || (!host.isSimulatedMode && profile?.isGuest == true)) {
+        "Admin role required to $actionVerb."
+    } else {
+        null
+    }
+
     fun armEndAction(
         action: PowerAction,
         mode: VlcEndActionMode,
         graceSeconds: Int = 30,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val profileSnapshot = host.activeProfile
-        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
-            notifyResult(onResult, false, "Admin role required to schedule PC power actions.")
+        endActionAdminDenialMessage("schedule PC power actions")?.let { denial ->
+            notifyResult(onResult, false, denial)
             return
         }
         if (host.isSimulatedMode) {
@@ -248,9 +369,8 @@ internal class VlcMediaSessionActions(
     }
 
     suspend fun cancelEndActionAndAwait(): Result<String> {
-        val profileSnapshot = host.activeProfile
-        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
-            return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
+        endActionAdminDenialMessage("cancel VLC finish actions")?.let { denial ->
+            return Result.failure(IllegalStateException(denial))
         }
         if (host.isSimulatedMode) {
             var simResult: Result<String> = Result.success("VLC finish action cancelled [Simulated]")
@@ -265,8 +385,8 @@ internal class VlcMediaSessionActions(
             host.syncEndActionNotification(cleared)
             return Result.failure(IllegalStateException("No PC profile selected."))
         }
-        if (profile.isGuest) {
-            return Result.failure(IllegalStateException("Admin role required to cancel VLC finish actions."))
+        endActionAdminDenialMessage("cancel VLC finish actions", profile)?.let { denial ->
+            return Result.failure(IllegalStateException(denial))
         }
         val (devId, devName) = host.ensureDeviceIdentity()
         return host.mediaRepo.cancelVlcEndAction(profile, devId, devName)
@@ -309,9 +429,8 @@ internal class VlcMediaSessionActions(
         onComplete: (() -> Unit)? = null,
         onResult: (Boolean, String) -> Unit
     ) {
-        val profileSnapshot = host.activeProfile
-        if (!host.canCancelEndAction || (!host.isSimulatedMode && profileSnapshot?.isGuest == true)) {
-            onResult(false, "Admin role required to cancel VLC finish actions.")
+        endActionAdminDenialMessage("cancel VLC finish actions")?.let { denial ->
+            onResult(false, denial)
             onComplete?.invoke()
             return
         }
@@ -330,8 +449,9 @@ internal class VlcMediaSessionActions(
                     onResult(false, "No PC profile selected.")
                     return@launch
                 }
-                if (profile.isGuest) {
-                    onResult(false, "Admin role required to cancel VLC finish actions.")
+                val denial = endActionAdminDenialMessage("cancel VLC finish actions", profile)
+                if (denial != null) {
+                    onResult(false, denial)
                     return@launch
                 }
                 val (devId, devName) = host.ensureDeviceIdentity()

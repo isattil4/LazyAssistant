@@ -10,7 +10,7 @@ This guide explains how to package `lazy_assistant_server.py` into a standalone 
    ```powershell
    pip install flask psutil pycaw comtypes cryptography screen_brightness_control pystray pillow pyinstaller
    ```
-   > `pystray` and `pillow` power the native Windows/macOS/Linux system tray icon (`Open Dashboard`, `Show QR & PIN`, `VLC Status`, `Launch at Login`, `Quit`).
+   > `pystray` and `pillow` power the native Windows/macOS/Linux system tray icon (`Open Dashboard`, `Show QR & Admin Code`, `VLC Status`, `Launch at Login`, `Quit`).
 2. **Windows 10/11 SDK** (provides `signtool.exe` for Authenticode signing):
    - Installed via Visual Studio Installer (*Windows 11 SDK* / *Windows 10 SDK*) or the standalone [Windows SDK](https://developer.microsoft.com/en-us/windows/downloads/windows-sdk/).
    - Default `signtool.exe` location:
@@ -31,7 +31,7 @@ This guide explains how to package `lazy_assistant_server.py` into a standalone 
   magick -background none icon.svg -define icon:auto-resize=256,128,64,48,32,16 app_icon.ico
   ```
 * **Browser Dashboard Assets (`/favicon.ico` & `/static/*`)**:
-  Dashboard UI files live under `server/static/` (`dashboard.html`, `dashboard.css`, `dashboard.js`, `qrcode.min.js`) and are rendered by `server/dashboard_ui.py`. Include `--add-data "server/static;server/static"` (Windows) when packaging with PyInstaller so frozen `.exe` builds serve `/`, `/favicon.ico`, and `/static/*` cleanly.
+  Dashboard UI files live under `server/static/` (`dashboard.html`, `dashboard.css`, `dashboard.js`, split `dashboard_*.js` modules, `qrcode.min.js`, and bundled `.ttf` fonts) and are rendered by `server/dashboard_ui.py`. Include `--add-data "server/static;server/static"` (Windows) when packaging with PyInstaller so frozen `.exe` builds serve `/`, `/favicon.ico`, and `/static/*` cleanly.
 
 ---
 
@@ -43,17 +43,17 @@ Versions for both the Android app (`versionName`, `versionCode`) and PC companio
 python scripts/bump_version.py --both --patch
 
 # Or bump only one platform independently (API compatibility uses API_VERSION = 1)
-python scripts/bump_version.py --server 1.0.5
+python scripts/bump_version.py --server X.Y.Z
 python scripts/bump_version.py --app --patch
 ```
 
-Adding PE version metadata reduces antivirus/SmartScreen false positives and displays proper file details in Windows **Properties > Details**. `version_info.txt` (kept in sync by `scripts/bump_version.py`, matching `1.0.4.0`):
+Adding PE version metadata reduces antivirus/SmartScreen false positives and displays proper file details in Windows **Properties > Details**. `version_info.txt` (kept in sync by `scripts/bump_version.py`, matching `X.Y.Z.0`):
 
 ```python
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 4, 0),
-    prodvers=(1, 0, 4, 0),
+    filevers=(X, Y, Z, 0),
+    prodvers=(X, Y, Z, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -68,11 +68,11 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Lazy Assistant'),
           StringStruct('FileDescription', 'Lazy Assistant PC Companion Server'),
-          StringStruct('FileVersion', '1.0.4.0'),
+          StringStruct('FileVersion', 'X.Y.Z.0'),
           StringStruct('InternalName', 'LazyAssistantServer'),
           StringStruct('OriginalFilename', 'LazyAssistantServer.exe'),
           StringStruct('ProductName', 'Lazy Assistant Companion'),
-          StringStruct('ProductVersion', '1.0.4.0')
+          StringStruct('ProductVersion', 'X.Y.Z.0')
         ]
       )
     ]),

@@ -1,5 +1,7 @@
 package satti.ibraheem.ui.screens.vlc
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeMute
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -38,7 +39,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,18 +57,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveChipGrid
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
-import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSurfaceHighlight
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
+import satti.ibraheem.ui.theme.withMonoNumerals
 
 private val VLC_VOLUME_STEP_DELTAS = listOf(
     -10 to "-10%",
@@ -77,7 +80,6 @@ private val VLC_VOLUME_STEP_DELTAS = listOf(
     10 to "+10%"
 )
 private val VLC_VOLUME_PRESETS = listOf(0, 50, 100, 150, 200)
-private val VLC_PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
 @Composable
 internal fun VlcVolumeControlCard(
@@ -121,9 +123,10 @@ internal fun VlcVolumeControlCard(
         }
     }
 
+    val committedVolume = pendingCommittedVolume
     val displayVolume = when {
         isUserDraggingVolume -> localVolume.roundToInt()
-        pendingCommittedVolume != null -> pendingCommittedVolume!!
+        committedVolume != null -> committedVolume
         else -> volumePercent
     }
     val isBoosted = displayVolume > 100
@@ -136,13 +139,14 @@ internal fun VlcVolumeControlCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
         border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
+            .copy(brush = Brush.verticalGradient(listOf(PulseSurfaceHighlight, PulseBorder)))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(
+            AdaptiveOverflowPair(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 4.dp,
+                stackEndAligned = true
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -188,7 +192,7 @@ internal fun VlcVolumeControlCard(
                     } else {
                         stringResource(R.string.common_percent, displayVolume)
                     },
-                    style = MaterialTheme.typography.titleMedium.copy(
+                    style = MaterialTheme.typography.titleMedium.withMonoNumerals().copy(
                         fontWeight = FontWeight.Bold,
                         color = accentColor
                     ),
@@ -230,9 +234,10 @@ internal fun VlcVolumeControlCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 6.dp
             ) {
                 VLC_VOLUME_STEP_DELTAS.forEach { (delta, label) ->
                     VlcControlChip(
@@ -242,7 +247,6 @@ internal fun VlcVolumeControlCard(
                         selectedContentColor = PulseAmber,
                         unselectedContentColor = TextSecondaryDark,
                         unselectedFontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
                         onClick = {
                             commitVolume(displayVolume + delta)
                         }
@@ -252,9 +256,10 @@ internal fun VlcVolumeControlCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
+            AdaptiveChipGrid(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalSpacing = 4.dp,
+                verticalSpacing = 6.dp
             ) {
                 VLC_VOLUME_PRESETS.forEach { vol ->
                     val isSelected = displayVolume == vol
@@ -270,69 +275,12 @@ internal fun VlcVolumeControlCard(
                         selectedContainerColor = accent.copy(alpha = 0.25f),
                         selectedContentColor = accent,
                         unselectedContentColor = TextMutedDark,
+                        horizontalPadding = 4.dp,
                         fontSize = 10.sp,
                         selectableRole = Role.Tab,
-                        modifier = Modifier.weight(1f),
                         onClick = {
                             commitVolume(vol)
                         }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun VlcPlaybackSpeedCard(
-    playbackRate: Float,
-    onSetPlaybackRate: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = PulseCardBg),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseBorder, PulseBorder)))
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    Icons.Default.Speed,
-                    contentDescription = null,
-                    tint = PulseCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = stringResource(R.string.vlc_ctrl_speed_title),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimaryDark
-                    )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                VLC_PLAYBACK_SPEEDS.forEach { rate ->
-                    val isSelected = abs(playbackRate - rate) < 0.05f
-                    VlcControlChip(
-                        label = "${rate}x",
-                        isSelected = isSelected,
-                        selectedContainerColor = PulseCyan.copy(alpha = 0.25f),
-                        selectedContentColor = PulseCyan,
-                        unselectedContentColor = TextMutedDark,
-                        selectableRole = Role.Tab,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSetPlaybackRate(rate) }
                     )
                 }
             }
@@ -371,18 +319,35 @@ internal fun VlcControlChip(
         )
         else -> Modifier.clickable(onClick = onClick)
     }
-    val fgColor = if (isSelected) selectedContentColor else unselectedContentColor
+    val targetContainerColor = if (isSelected) selectedContainerColor else PulseCardBgElevated
+    val targetBorderColor = if (showSelectedBorder && isSelected) selectedContentColor else Color.Transparent
+    val targetFgColor = if (isSelected) selectedContentColor else unselectedContentColor
+    val containerColor by animateColorAsState(
+        targetValue = targetContainerColor,
+        animationSpec = tween(180),
+        label = "vlc_chip_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = tween(180),
+        label = "vlc_chip_border"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = targetFgColor,
+        animationSpec = tween(180),
+        label = "vlc_chip_fg"
+    )
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(if (isSelected) selectedContainerColor else PulseCardBgElevated)
+            .background(containerColor)
             .then(
                 if (showSelectedBorder) {
                     Modifier.border(
                         1.dp,
-                        if (isSelected) selectedContentColor else Color.Transparent,
+                        borderColor,
                         shape
                     )
                 } else {
@@ -411,7 +376,8 @@ internal fun VlcControlChip(
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = fgColor,
                     fontWeight = if (isSelected) FontWeight.Bold else unselectedFontWeight,
-                    fontSize = fontSize
+                    fontSize = fontSize,
+                    letterSpacing = 0.sp
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

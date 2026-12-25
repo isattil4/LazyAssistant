@@ -1,5 +1,6 @@
 package satti.ibraheem.network
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.Flow
 import okhttp3.OkHttpClient
 import org.json.JSONObject
@@ -40,6 +41,7 @@ data class CompanionStatusResult(
     val supportsRepeatMode: Boolean = false
 )
 
+@Immutable
 data class CompanionUpdateInfo(
     val version: String,
     val channel: String = "stable",
@@ -347,6 +349,32 @@ class PcCompanionClient(
         ) { true }
     }
 
+    suspend fun fetchInviteQr(
+        profile: PcProfile,
+        role: String,
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Result<String> {
+        val normalizedRole = if (role.equals("admin", ignoreCase = true)) "admin" else "guest"
+        val body = JSONObject().put("role", normalizedRole).toString()
+        return CompanionHttpHelper.executeProfilePost(
+            client = client,
+            profile = profile,
+            path = "/clients/qr",
+            jsonBody = body,
+            deviceId = deviceId,
+            deviceName = deviceName
+        ) { response ->
+            val raw = response.body?.string().orEmpty()
+            val json = JSONObject(raw)
+            val qrPayload = json.optString("qr_payload", "").trim()
+            if (qrPayload.isBlank()) {
+                throw IllegalStateException("Server response missing invite QR payload")
+            }
+            qrPayload
+        }
+    }
+
     fun streamSystemEvents(
         profile: PcProfile,
         deviceId: String = "",
@@ -370,7 +398,11 @@ class PcCompanionClient(
                     powerAction = errMsg
                 )
             } else {
-                null
+                SystemBroadcastEvent(
+                    version = 0L,
+                    event = "stream_disconnected",
+                    powerAction = errMsg
+                )
             }
         }
     )

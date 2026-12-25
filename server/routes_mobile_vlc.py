@@ -19,8 +19,10 @@ from server.vlc import (
     browse_allowed_media,
     cancel_vlc_end_action,
     check_vlc_installed,
+    clear_resume_entry,
     clear_vlc_rate_reset,
     dismiss_resume_state,
+    enqueue_folder_media,
     execute_vlc_resume,
     finalize_vlc_status_payload,
     get_vlc_end_action_state,
@@ -66,10 +68,10 @@ _ALLOWED_VLC_HOTKEYS = frozenset({
 })
 
 
-def _fetch_via_routes_mobile(subpath, params=None, vlc_port=8080, vlc_pass=""):
+def _fetch_active_vlc_http(subpath, params=None, vlc_port=8080, vlc_pass=""):
     from server.vlc_pool import _resolve_active_fetch_vlc_http
 
-    fetch_fn = _resolve_active_fetch_vlc_http(include_routes_mobile=True)
+    fetch_fn = _resolve_active_fetch_vlc_http()
     return fetch_fn(subpath, params=params, vlc_port=vlc_port, vlc_pass=vlc_pass)
 
 
@@ -88,6 +90,11 @@ def _run_vlc_media_action(fn):
 def register_mobile_vlc_routes(app):
     """Register all /vlc/* REST and SSE endpoints on the Flask application."""
 
+    def _record_vlc_action(label):
+        dev_id = getattr(request, "_device_id", None)
+        if dev_id:
+            runtime_state.record_client_action(dev_id, label)
+
     def _finalize_vlc_response(data, code, vlc_port, vlc_pass, record_params=None, notify_sse=True):
         cmd = str((record_params or {}).get("command") or "").strip()
         data, code = finalize_vlc_status_payload(
@@ -95,7 +102,7 @@ def register_mobile_vlc_routes(app):
             code,
             vlc_port,
             vlc_pass,
-            fetch_fn=_fetch_via_routes_mobile,
+            fetch_fn=_fetch_active_vlc_http,
             record_params=record_params,
             rate_check=(cmd != "rate"),
             from_initial_command=(cmd == "pl_play"),
@@ -109,7 +116,7 @@ def register_mobile_vlc_routes(app):
     @app.route("/vlc/status", methods=["GET"])
     def vlc_proxy_status():
         vlc_port, vlc_pass = _resolve_vlc_target()
-        data, code = _fetch_via_routes_mobile("status.json", params=None, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        data, code = _fetch_active_vlc_http("status.json", params=None, vlc_port=vlc_port, vlc_pass=vlc_pass)
         return _finalize_vlc_response(data, code, vlc_port, vlc_pass, notify_sse=False)
 
     @app.route("/vlc/command", methods=["GET", "POST"])
@@ -122,17 +129,20 @@ def register_mobile_vlc_routes(app):
         vlc_port, vlc_pass = _resolve_vlc_target()
         cmd = str(req_params.get("command", "") or "").strip()
 
-        special_handlers = {
-            "subtitle_scale": lambda: _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass),
-            "audiodelay_ms": lambda: _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass),
-            "subdelay_ms": lambda: _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass),
-            "aspectratio": lambda: _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass),
-            "crop_reset": lambda: _execute_vlc_crop_reset(vlc_port, vlc_pass),
-            "repeat_mode": lambda: _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass),
-        }
-        special_fn = special_handlers.get(cmd)
-        if special_fn is not None:
-            data, code = special_fn()
+        if cmd == "subtitle_scale":
+            data, code = _execute_vlc_subtitle_scale(req_params.get("val", 100), vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd in ("audiodelay_ms", "subdelay_ms"):
+            data, code = _execute_vlc_delay_ms(cmd, req_params, vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "aspectratio":
+            data, code = _execute_vlc_aspect_ratio(req_params.get("val", ""), vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "crop_reset":
+            data, code = _execute_vlc_crop_reset(vlc_port, vlc_pass)
+            return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
+        if cmd == "repeat_mode":
+            data, code = _execute_vlc_repeat_mode(req_params.get("val", ""), vlc_port, vlc_pass)
             return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
         if cmd == "key":
@@ -156,7 +166,9 @@ def register_mobile_vlc_routes(app):
         elif cmd == "rate":
             clear_vlc_rate_reset(vlc_port)
 
-        data, code = _fetch_via_routes_mobile("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        data, code = _fetch_active_vlc_http("status.json", params=safe_params, vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if code < 400:
+            _record_vlc_action(f"VLC: {cmd}")
         return _finalize_vlc_response(
             data,
             code,
@@ -169,6 +181,8 @@ def register_mobile_vlc_routes(app):
     def vlc_launch():
         vlc_port, vlc_pass = _resolve_vlc_target()
         res = launch_vlc(vlc_port=vlc_port, vlc_pass=vlc_pass)
+        if res.get("launched"):
+            _record_vlc_action("Launched VLC")
         return jsonify(res), 200 if res.get("launched") else 404
 
     @app.route("/vlc/media/browse", methods=["GET"])
@@ -195,12 +209,31 @@ def register_mobile_vlc_routes(app):
         recent = remove_recent_media(target=target, media_type=media_type, clear_all=clear_all)
         return jsonify({"status": "ok", "recent": recent, "vlc_installed": check_vlc_installed()}), 200
 
+    @app.route("/vlc/media/queue-folder", methods=["POST"])
+    def vlc_queue_folder():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        folder_path = body.get("path") or request.args.get("path")
+        media_kind = body.get("media_kind") or request.args.get("media_kind") or "all"
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        _record_vlc_action("Queued VLC Folder")
+        return _run_vlc_media_action(
+            lambda: enqueue_folder_media(
+                folder_path=folder_path,
+                media_kind=media_kind,
+                vlc_port=vlc_port,
+                vlc_pass=vlc_pass,
+            )
+        )
+
     @app.route("/vlc/open", methods=["POST"])
     def vlc_open_media():
         body = request.get_json(silent=True) or {}
         if not isinstance(body, dict):
             body = {}
         vlc_port, vlc_pass = _resolve_vlc_target()
+        _record_vlc_action("Queued VLC Media" if body.get("enqueue") else "Opened VLC Media")
         return _run_vlc_media_action(
             lambda: open_media_or_stream(
                 path=body.get("path"),
@@ -217,6 +250,7 @@ def register_mobile_vlc_routes(app):
         if not isinstance(body, dict):
             body = {}
         vlc_port, vlc_pass = _resolve_vlc_target()
+        _record_vlc_action("Loaded Subtitle")
         return _run_vlc_media_action(
             lambda: load_subtitle_file(
                 path=body.get("path"),
@@ -238,6 +272,8 @@ def register_mobile_vlc_routes(app):
             audio_track_id=body.get("audio_track_id"),
             subtitle_track_id=body.get("subtitle_track_id"),
         )
+        if code < 400:
+            _record_vlc_action("Resumed VLC")
         return _finalize_vlc_response(data, code, vlc_port, vlc_pass)
 
     @app.route("/vlc/resume/dismiss", methods=["POST"])
@@ -246,6 +282,23 @@ def register_mobile_vlc_routes(app):
         dismiss_resume_state(vlc_port)
         vlc_event_broker.notify_command(vlc_port, vlc_pass)
         return jsonify({"status": "dismissed"}), 200
+
+    @app.route("/vlc/resume/clear", methods=["POST"])
+    def vlc_clear_resume():
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            body = {}
+        target = body.get("target") or body.get("path") or request.args.get("target") or request.args.get("path") or ""
+        filename = body.get("filename") or request.args.get("filename") or ""
+        title = body.get("title") or request.args.get("title") or ""
+        vlc_port, vlc_pass = _resolve_vlc_target()
+        try:
+            res = clear_resume_entry(target=target, filename=filename, title=title, vlc_port=vlc_port)
+        except ValueError as ve:
+            return jsonify({"error": str(ve)}), 400
+        _record_vlc_action("Cleared Resume Marker")
+        vlc_event_broker.notify_command(vlc_port, vlc_pass)
+        return jsonify(res), 200
 
     @app.route("/vlc/playlist", methods=["GET"])
     def vlc_proxy_playlist():
@@ -289,6 +342,7 @@ def register_mobile_vlc_routes(app):
                 grace_seconds=grace_seconds,
                 armed_by=dev_id,
             )
+            _record_vlc_action(f"VLC End Action: {action}")
             return jsonify({"status": "armed", "end_action": snap})
         except ValueError as ve:
             return jsonify({"error": str(ve)}), 400
@@ -300,6 +354,7 @@ def register_mobile_vlc_routes(app):
     @require_admin("Cancelling VLC end-of-playback action")
     def clear_vlc_end_action():
         dev_id = getattr(request, "_device_id", None)
+        _record_vlc_action("Cancelled VLC End Action")
         return jsonify({"status": "cancelled", "end_action": cancel_vlc_end_action(source_device_id=dev_id)})
 
     @app.route("/vlc/events", methods=["GET"])
@@ -314,18 +369,18 @@ def register_mobile_vlc_routes(app):
         def event_stream():
             runtime_state.increment_sse_client(sse_dev_id, sse_dev_name, sse_ip)
             try:
-                while True:
+                while not runtime_state.shutdown_event.is_set():
                     if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                         break
                     try:
                         payload_str = client_queue.get(timeout=15.0)
-                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        if runtime_state.shutdown_event.is_set() or runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                             break
                         if payload_str is None:
                             continue
                         yield f"data: {payload_str}\n\n"
                     except queue.Empty:
-                        if runtime_state.get_device_generation(sse_dev_id) != connect_gen:
+                        if runtime_state.shutdown_event.is_set() or runtime_state.get_device_generation(sse_dev_id) != connect_gen:
                             break
                         yield ": keep-alive\n\n"
             finally:

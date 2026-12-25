@@ -374,13 +374,19 @@ internal object CanonicalManifestJson {
                 sb.append(']')
             }
             is Map<*, *> -> {
-                val sorted = TreeMap<String, Any?>()
-                value.forEach { (k, v) ->
-                    if (k is String) sorted[k] = v
+                val sorted: Map<*, *> = if (value is java.util.SortedMap<*, *>) {
+                    value
+                } else {
+                    TreeMap<String, Any?>().also { map ->
+                        value.forEach { (k, v) ->
+                            if (k is String) map[k] = v
+                        }
+                    }
                 }
                 sb.append('{')
                 var first = true
                 for ((k, v) in sorted) {
+                    if (k !is String) continue
                     if (!first) sb.append(',')
                     first = false
                     appendEscapedString(sb, k)

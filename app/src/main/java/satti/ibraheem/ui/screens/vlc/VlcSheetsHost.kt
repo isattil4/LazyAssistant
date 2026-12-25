@@ -63,7 +63,6 @@ internal fun VlcSheetsHost(
             show = true,
             vlc = staticVlc,
             isAdmin = isAdmin,
-            isSimulatedMode = state.isSimulatedMode,
             onDismiss = onDismissEndActionSheet,
             onArmEndAction = { selectedAction, selectedMode ->
                 if (state.scheduledShutdownSecondsRemaining != null) {
@@ -112,6 +111,8 @@ internal fun VlcSheetsHost(
             onDismiss = onDismissMediaBrowserSheet,
             onBrowse = actions.onBrowseMedia,
             onOpenMediaPath = actions.onOpenMediaPath,
+            onQueueFolder = actions.onQueueFolder,
+            onClearResume = actions.onClearResume,
             onLoadSubtitlePath = actions.onLoadSubtitlePath,
             onOpenStreamUrl = actions.onOpenStreamUrl,
             onPlayNextEpisode = actions.onPlayNextEpisode,

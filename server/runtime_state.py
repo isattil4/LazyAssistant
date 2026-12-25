@@ -1,19 +1,42 @@
 # Thread-safe companion runtime state and device role resolution.
 import hmac
+import logging
 import os
+import re
 import secrets
 import threading
 import time
 import uuid
 
-from server.event_broker import notify_web_subscribers
+from server.client_presence import CLIENT_ACTIVE_TTL_SECONDS, ClientPresenceTracker
+from server.event_broker import (
+    wake_all_system_subscribers,
+    wake_all_web_subscribers,
+)
+
+_logger = logging.getLogger("lazy_assistant")
 
 DEFAULT_USE_HTTPS = True
 DEFAULT_TOKEN = ""
 DEFAULT_VLC_PORT = 8080
 DEFAULT_VLC_PASSWORD = ""
 QR_MAX_AGE_SECONDS = 600.0
-CLIENT_ACTIVE_TTL_SECONDS = 120.0
+ADMIN_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+ADMIN_PIN_LENGTH = 6
+_ADMIN_PIN_RE = re.compile(r"^[A-Z0-9]{6}$")
+
+
+def generate_admin_pin():
+    """Generate a 6-character unambiguous uppercase alphanumeric Admin pairing code."""
+    return "".join(secrets.choice(ADMIN_PIN_ALPHABET) for _ in range(ADMIN_PIN_LENGTH))
+
+
+def normalize_admin_pin(raw_pin):
+    return str(raw_pin or "").strip().upper()
+
+
+def is_valid_admin_pin(raw_pin):
+    return bool(_ADMIN_PIN_RE.match(normalize_admin_pin(raw_pin)))
 
 
 class RuntimeState:
@@ -38,12 +61,14 @@ class RuntimeState:
         self.auth_token = token
 
         env_pin = os.environ.get("LAZY_ASSISTANT_PIN", "") or os.environ.get("LAZYASS_PIN", "")
-        pin = (getattr(args, "pin", "") or env_pin or clients_init.get("admin_pin", "")).strip()
-        if not pin:
-            pin = f"{secrets.randbelow(9000) + 1000}"
-            clients_init["admin_pin"] = pin
+        raw_pin = normalize_admin_pin(getattr(args, "pin", "") or env_pin or clients_init.get("admin_pin", ""))
+        if not is_valid_admin_pin(raw_pin):
+            if raw_pin:
+                _logger.warning("[Security] Legacy/invalid Admin pairing code rejected; generating a new 6-character code.")
+            raw_pin = generate_admin_pin()
+            clients_init["admin_pin"] = raw_pin
             store.save_clients(clients_init)
-        self.admin_pin = pin
+        self.admin_pin = raw_pin
 
         env_vlc_port = os.environ.get("VLC_PORT")
         if args.vlc_port is not None:
@@ -51,12 +76,14 @@ class RuntimeState:
         elif env_vlc_port:
             try:
                 self.vlc_port = max(1, min(65535, int(env_vlc_port)))
-            except Exception:
+            except (TypeError, ValueError) as exc:
+                _logger.debug("[State] Invalid VLC_PORT %r; using default: %s", env_vlc_port, exc)
                 self.vlc_port = DEFAULT_VLC_PORT
         else:
             try:
                 self.vlc_port = max(1, min(65535, int(settings_init.get("vlc_port") or DEFAULT_VLC_PORT)))
-            except Exception:
+            except (TypeError, ValueError) as exc:
+                _logger.debug("[State] Invalid saved vlc_port; using default: %s", exc)
                 self.vlc_port = DEFAULT_VLC_PORT
 
         env_vlc_pass = os.environ.get("VLC_PASSWORD")
@@ -90,11 +117,11 @@ class RuntimeState:
         self.is_connected = False
         self.last_connection_time = 0.0
         self.qr_cache = {"key": None, "ts": 0}
-        self.active_clients = {}
-        self.active_sse_clients = {}
+        self._presence = ClientPresenceTracker(lock=self._lock, active_ttl_seconds=CLIENT_ACTIVE_TTL_SECONDS)
         self.device_generations = {}
         self._wsgi_server = None
         self.tls_serving = False
+        self.udp_discovery_listening = None
         self.shutdown_event = threading.Event()
 
     def next_state_version(self):
@@ -140,149 +167,72 @@ class RuntimeState:
                 "authenticated": bool(self.auth_token),
             }
 
-    def _clear_default_device_fallback_unlocked(self, device_id, resolved_ip):
-        if device_id and device_id != "default_device" and resolved_ip:
-            fallback = self.active_clients.get("default_device")
-            if fallback and fallback.get("ip") == resolved_ip:
-                self.active_clients.pop("default_device", None)
+    @property
+    def active_clients(self):
+        return self._presence.active_clients
+
+    @active_clients.setter
+    def active_clients(self, value):
+        with self._lock:
+            self._presence.active_clients = value
+
+    @property
+    def active_sse_clients(self):
+        return self._presence.active_sse_clients
+
+    @active_sse_clients.setter
+    def active_sse_clients(self, value):
+        with self._lock:
+            self._presence.active_sse_clients = value
+
+    @property
+    def client_last_actions(self):
+        return self._presence.client_last_actions
+
+    @client_last_actions.setter
+    def client_last_actions(self, value):
+        with self._lock:
+            self._presence.client_last_actions = value
 
     def record_client_activity(self, device_id, device_name, ip):
-        now = time.time()
-        with self._lock:
-            prev_active = set(self.active_clients.keys())
-            existing = self.active_clients.get(device_id, {})
-            resolved_name = device_name or existing.get("name") or ip or "Unknown"
-            resolved_ip = ip or existing.get("ip") or ""
-            is_new = (
-                device_id not in existing
-                or existing.get("ip") != resolved_ip
-                or existing.get("name") != resolved_name
-            )
-            self.active_clients[device_id] = {
-                "device_id": device_id,
-                "name": resolved_name,
-                "ip": resolved_ip,
-                "last_seen": now,
-            }
-            self._clear_default_device_fallback_unlocked(device_id, resolved_ip)
-            cutoff = now - CLIENT_ACTIVE_TTL_SECONDS
-            expired = [
-                did
-                for did, info in self.active_clients.items()
-                if info["last_seen"] < cutoff and self.active_sse_clients.get(did, 0) <= 0
-            ]
-            for did in expired:
-                self.active_clients.pop(did, None)
-            changed = is_new or set(self.active_clients.keys()) != prev_active
-        if changed:
-            notify_web_subscribers("client_activity", {"device_id": device_id})
+        self._presence.record_activity(device_id, device_name, ip)
 
     def find_active_device_by_ip(self, ip):
-        if not ip:
-            return None
-        cutoff = time.time() - CLIENT_ACTIVE_TTL_SECONDS
-        with self._lock:
-            best = None
-            for did, info in self.active_clients.items():
-                if did == "default_device":
-                    continue
-                if info.get("ip") == ip and (
-                    info["last_seen"] >= cutoff or self.active_sse_clients.get(did, 0) > 0
-                ):
-                    if best is None or info["last_seen"] > best["last_seen"]:
-                        best = info
-            return dict(best) if best else None
+        return self._presence.find_active_by_ip(ip)
 
     def increment_sse_client(self, device_id, device_name, ip):
-        if not device_id:
-            return
-        now = time.time()
-        with self._lock:
-            self.active_sse_clients[device_id] = self.active_sse_clients.get(device_id, 0) + 1
-            existing = self.active_clients.get(device_id, {})
-            resolved_ip = ip or existing.get("ip") or ""
-            self.active_clients[device_id] = {
-                "device_id": device_id,
-                "name": device_name or existing.get("name") or resolved_ip or "Unknown",
-                "ip": resolved_ip,
-                "last_seen": now,
-            }
-            self._clear_default_device_fallback_unlocked(device_id, resolved_ip)
-        notify_web_subscribers("client_activity", {"device_id": device_id, "sse": "connected"})
+        self._presence.increment_sse_client(device_id, device_name, ip)
 
     def decrement_sse_client(self, device_id):
-        if not device_id:
-            return
-        now = time.time()
-        with self._lock:
-            count = self.active_sse_clients.get(device_id, 0)
-            if count <= 1:
-                self.active_sse_clients.pop(device_id, None)
-            else:
-                self.active_sse_clients[device_id] = count - 1
-            if device_id in self.active_clients:
-                self.active_clients[device_id]["last_seen"] = now
-        notify_web_subscribers("client_activity", {"device_id": device_id, "sse": "disconnected"})
+        self._presence.decrement_sse_client(device_id)
 
     def is_client_active(self, device_id):
-        cutoff = time.time() - CLIENT_ACTIVE_TTL_SECONDS
-        with self._lock:
-            if self.active_sse_clients.get(device_id, 0) > 0:
-                return True
-            info = self.active_clients.get(device_id)
-            return bool(info and info.get("last_seen", 0) >= cutoff)
+        return self._presence.is_active(device_id)
 
     def get_client_last_seen(self, device_id):
-        now = time.time()
-        with self._lock:
-            if self.active_sse_clients.get(device_id, 0) > 0:
-                return now
-            info = self.active_clients.get(device_id)
-            return info.get("last_seen", 0) if info else 0
+        return self._presence.get_last_seen(device_id)
+
+    def get_live_client_entry(self, device_id):
+        return self._presence.get_live_entry(device_id)
 
     def get_active_clients(self):
-        now = time.time()
-        cutoff = now - CLIENT_ACTIVE_TTL_SECONDS
-        with self._lock:
-            result = []
-            seen_ids = set()
-            for did, info in self.active_clients.items():
-                sse_count = self.active_sse_clients.get(did, 0)
-                if info["last_seen"] >= cutoff or sse_count > 0:
-                    entry = dict(info)
-                    if sse_count > 0:
-                        entry["last_seen"] = max(entry["last_seen"], now)
-                    result.append(entry)
-                    seen_ids.add(did)
-            for did, sse_count in self.active_sse_clients.items():
-                if sse_count > 0 and did not in seen_ids:
-                    result.append({"device_id": did, "name": did, "ip": "", "last_seen": now})
-            return result
+        return self._presence.get_active_clients()
 
     def pop_active_client(self, device_id):
-        with self._lock:
-            self.active_sse_clients.pop(device_id, None)
-            popped = self.active_clients.pop(device_id, None)
-            popped_ip = (popped or {}).get("ip")
-            if popped_ip:
-                has_other = any(
-                    did != "default_device" and info.get("ip") == popped_ip
-                    for did, info in self.active_clients.items()
-                )
-                if not has_other:
-                    fallback = self.active_clients.get("default_device")
-                    if fallback and fallback.get("ip") == popped_ip:
-                        self.active_clients.pop("default_device", None)
-                        self.active_sse_clients.pop("default_device", None)
-            return popped
+        return self._presence.pop_client(device_id)
+
+    def record_client_action(self, device_id, action_label):
+        self._presence.record_action(device_id, action_label)
+
+    def get_client_last_action(self, device_id):
+        return self._presence.get_last_action(device_id)
 
     def update_active_client_name(self, device_id, new_name):
-        if not device_id or not new_name:
-            return
+        self._presence.update_name(device_id, new_name)
+
+    def invalidate_qr_cache(self):
         with self._lock:
-            entry = self.active_clients.get(device_id)
-            if isinstance(entry, dict):
-                entry["name"] = new_name
+            self.qr_cache = {"key": None, "ts": 0}
 
     def get_device_generation(self, device_id):
         if not device_id:
@@ -318,13 +268,24 @@ class RuntimeState:
         with self._lock:
             return bool(self.tls_serving)
 
+    def set_udp_discovery_listening(self, listening):
+        with self._lock:
+            self.udp_discovery_listening = None if listening is None else bool(listening)
+
+    def is_udp_discovery_listening(self):
+        with self._lock:
+            return self.udp_discovery_listening
+
     def set_auth_token(self, new_token):
         with self._lock:
             self.auth_token = new_token
 
     def set_admin_pin(self, new_pin):
+        normalized = normalize_admin_pin(new_pin)
+        if not is_valid_admin_pin(normalized):
+            raise ValueError("Admin pairing code must be a 6-character alphanumeric code.")
         with self._lock:
-            self.admin_pin = new_pin
+            self.admin_pin = normalized
 
     def set_vlc_config(self, port, password):
         with self._lock:
@@ -335,6 +296,61 @@ class RuntimeState:
         with self._lock:
             return self.vlc_port, self.vlc_password
 
+    def get_master_token(self):
+        with self._lock:
+            return self.auth_token
+
+    def get_pairing_config(self):
+        with self._lock:
+            return self.port, self.admin_pin, self.auth_token
+
+    def get_server_runtime_snapshot(self):
+        with self._lock:
+            return {
+                "port": self.port,
+                "vlc_port": self.vlc_port,
+                "auth_token": self.auth_token,
+                "admin_pin": self.admin_pin,
+                "server_id": self.server_id,
+            }
+
+    def get_port_config(self):
+        with self._lock:
+            return self.port, self.vlc_port
+
+    def get_admin_pin(self):
+        with self._lock:
+            return self.admin_pin
+
+    def get_redact_secrets(self):
+        with self._lock:
+            return self.auth_token, self.vlc_password, self.admin_pin
+
+    def apply_monitored_adapter(self, adapter_dict):
+        """Update active adapter from network monitor; returns (changed, shifted_from_prev_ip)."""
+        if not adapter_dict:
+            return False, False
+        new_ip = adapter_dict.get("ip", "")
+        with self._lock:
+            prev_ip = self.current_active_ip
+            if prev_ip and new_ip != prev_ip:
+                self.ip_changed = True
+                self.new_detected_ip = new_ip
+                self.set_adapter(adapter_dict)
+                return True, True
+            if not prev_ip:
+                self.set_adapter(adapter_dict)
+                return True, False
+        return False, False
+
+    def dismiss_ip_alert(self):
+        with self._lock:
+            self.ip_changed = False
+
+    def has_wsgi_server(self):
+        with self._lock:
+            return self._wsgi_server is not None
+
     def set_wsgi_server(self, server):
         with self._lock:
             self._wsgi_server = server
@@ -344,12 +360,22 @@ class RuntimeState:
             srv = self._wsgi_server
             self._wsgi_server = None
         self.shutdown_event.set()
+        wake_all_web_subscribers()
+        wake_all_system_subscribers()
+        try:
+            from server.vlc_broker import vlc_event_broker
+            from server.vlc_end_action import wake_vlc_end_countdown
+
+            wake_vlc_end_countdown()
+            vlc_event_broker.wake_all_subscribers()
+        except (ImportError, RuntimeError, AttributeError) as exc:
+            _logger.debug("[State] Failed waking VLC shutdown waiters: %s", exc)
         if srv is not None:
             for fn in (srv.shutdown, srv.server_close):
                 try:
                     fn()
-                except Exception:
-                    pass
+                except (OSError, RuntimeError, ValueError) as exc:
+                    _logger.debug("[State] WSGI shutdown step failed: %s", exc)
 
 
 def resolve_device_role(state_obj, snapshot_fn, device_id, provided_token="", cdata=None):

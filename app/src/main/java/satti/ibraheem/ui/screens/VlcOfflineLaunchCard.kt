@@ -23,9 +23,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -33,11 +33,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import satti.ibraheem.R
+import satti.ibraheem.ui.components.AdaptiveWeightedRow
 import satti.ibraheem.ui.components.FindMovedPcButton
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnCyan
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
 
@@ -52,14 +54,18 @@ fun VlcOfflineLaunchCard(
     isSearchingMovedPc: Boolean = false,
     onFindMovedPc: () -> Unit = {}
 ) {
+    val cyanColor = PulseCyan
+    val borderColor = PulseBorder
+    val borderBrush = remember(cyanColor, borderColor) {
+        Brush.verticalGradient(listOf(cyanColor.copy(alpha = 0.55f), borderColor))
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("vlc_offline_launch_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = PulseCardBgElevated),
-        border = CardDefaults.outlinedCardBorder()
-            .copy(brush = Brush.verticalGradient(listOf(PulseCyan.copy(alpha = 0.45f), PulseBorder)))
+        border = CardDefaults.outlinedCardBorder().copy(brush = borderBrush)
     ) {
         Column(
             modifier = Modifier
@@ -84,9 +90,11 @@ fun VlcOfflineLaunchCard(
                 },
                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondaryDark)
             )
-            Row(
+            AdaptiveWeightedRow(
+                weights = listOf(1f, 1f),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalSpacing = 10.dp,
+                verticalSpacing = 10.dp
             ) {
                 Button(
                     onClick = onLaunchVlc,
@@ -95,23 +103,25 @@ fun VlcOfflineLaunchCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PulseCyan,
-                        contentColor = Color(0xFF04101D)
+                        contentColor = PulseOnCyan
                     ),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("vlc_launch_button")
                 ) {
                     if (isLaunching) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            color = Color(0xFF04101D),
+                            color = PulseOnCyan,
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
                             text = stringResource(R.string.vlc_launching),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     } else {
                         Icon(
@@ -126,6 +136,7 @@ fun VlcOfflineLaunchCard(
                             ),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -138,7 +149,6 @@ fun VlcOfflineLaunchCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseAmber),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("vlc_offline_browse_button")
                 ) {
@@ -152,6 +162,7 @@ fun VlcOfflineLaunchCard(
                         text = stringResource(R.string.vlc_open_media_button),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

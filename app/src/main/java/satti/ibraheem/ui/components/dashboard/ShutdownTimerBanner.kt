@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +41,7 @@ import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseRose
+import satti.ibraheem.ui.theme.PulseSkyAccent
 import satti.ibraheem.ui.theme.TextPrimaryDark
 
 @Composable
@@ -56,7 +56,7 @@ fun ShutdownTimerBanner(
     val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 
     val accentColor = if (action == PowerAction.RESTART) PulseCyan else PulseRose
-    val secondaryBorderColor = if (action == PowerAction.RESTART) Color(0xFF38BDF8) else PulseAmber
+    val secondaryBorderColor = if (action == PowerAction.RESTART) PulseSkyAccent else PulseAmber
     val actionIcon = if (action == PowerAction.RESTART) Icons.Default.RestartAlt else Icons.Default.PowerSettingsNew
 
     Card(
@@ -92,7 +92,7 @@ fun ShutdownTimerBanner(
                     Icon(
                         imageVector = actionIcon,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onError,
                         modifier = Modifier.size(20.dp)
                     )
                 }

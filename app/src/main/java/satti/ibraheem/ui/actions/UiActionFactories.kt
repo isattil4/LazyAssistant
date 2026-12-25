@@ -50,6 +50,7 @@ internal fun rememberLazyAssUiActionBundle(
             onNavigateToVlc = { viewModel.setCurrentTabName(LazyAssNavTab.VLC.name) },
             onNavigateToProfiles = { viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name) },
             onOpenQrScan = onOpenDashboardQrScan,
+            onOpenGuide = { viewModel.setCurrentTabName(LazyAssNavTab.GUIDE.name) },
             onReorderControls = { from, to -> viewModel.reorderControls(from, to) },
             onMoveControl = { element, direction -> viewModel.moveControl(element, direction) },
             onResetControlOrder = { viewModel.resetControlOrder() },
@@ -73,6 +74,7 @@ internal fun rememberLazyAssUiActionBundle(
             onPrevious = { viewModel.vlcPrevious() },
             onSeekDelta = { viewModel.vlcSeekDelta(it) },
             onSeekPosition = { viewModel.vlcSeekPosition(it) },
+            onTimelineScrubHaptic = { isEndpoint -> viewModel.triggerTimelineScrubHaptic(isEndpoint) },
             onSetVlcVolume = { viewModel.vlcSetVolume(it) },
             onVlcVolumeSliderTick = { viewModel.triggerSliderTickHaptic() },
             onToggleFullscreen = { viewModel.vlcToggleFullscreen() },
@@ -100,6 +102,10 @@ internal fun rememberLazyAssUiActionBundle(
             },
             onClearRecentMedia = { viewModel.clearVlcRecentMedia() },
             onOpenMediaPath = { path, enqueue -> viewModel.openVlcMediaPath(path, enqueue) },
+            onQueueFolder = { folderPath, mediaKind -> viewModel.queueVlcFolder(folderPath, mediaKind) },
+            onClearResume = { target, filename, title ->
+                viewModel.clearVlcResumeMarker(target, filename, title)
+            },
             onLoadSubtitlePath = { path -> viewModel.loadVlcSubtitlePath(path) },
             onOpenStreamUrl = { url, enqueue -> viewModel.openVlcStreamUrl(url, enqueue) },
             onResumePlayback = { viewModel.resumeVlcPlayback() },

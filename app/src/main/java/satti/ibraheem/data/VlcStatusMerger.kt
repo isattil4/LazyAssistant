@@ -1,6 +1,7 @@
 package satti.ibraheem.data
 
 import satti.ibraheem.model.VlcStatus
+import satti.ibraheem.model.VlcTrackInfo
 import kotlin.math.abs
 
 internal object VlcStatusMerger {
@@ -112,18 +113,80 @@ internal object VlcStatusMerger {
             activeExternalSubtitle = mergedExternalSubtitle,
             resumeState = mergedResumeState,
             nextEpisode = mergedNextEpisode,
-            audioTracks = incoming.audioTracks.map { it.copy(isSelected = it.id == mergedAudioId) },
-            subtitleTracks = incoming.subtitleTracks.map { track ->
-                val isSelected = track.id == mergedSubtitleId
-                val shouldUseExternalName = isSelected &&
-                    mergedExternalSubtitle.isNotBlank() &&
-                    track.isGenericLabel
-                track.copy(
-                    name = if (shouldUseExternalName) mergedExternalSubtitle else track.name,
-                    isSelected = isSelected
-                )
-            }
+            audioTracks = reconcileMergedAudioTracks(incoming.audioTracks, current.audioTracks, mergedAudioId),
+            subtitleTracks = reconcileMergedSubtitleTracks(
+                tracks = incoming.subtitleTracks,
+                previousTracks = current.subtitleTracks,
+                selectedId = mergedSubtitleId,
+                externalSubtitle = mergedExternalSubtitle
+            )
         )
+    }
+
+    private fun reconcileMergedAudioTracks(
+        tracks: List<VlcTrackInfo>,
+        previousTracks: List<VlcTrackInfo>,
+        selectedId: Int
+    ): List<VlcTrackInfo> {
+        if (tracks.isEmpty()) return previousTracks.ifEmpty { tracks }
+        var allMatch = true
+        for (i in tracks.indices) {
+            val track = tracks[i]
+            if (track.isSelected != (track.id == selectedId)) {
+                allMatch = false
+                break
+            }
+        }
+        val resolved = if (allMatch) {
+            tracks
+        } else {
+            tracks.map { track ->
+                val shouldSelect = track.id == selectedId
+                if (track.isSelected == shouldSelect) track else track.copy(isSelected = shouldSelect)
+            }
+        }
+        return if (resolved == previousTracks) previousTracks else resolved
+    }
+
+    private fun reconcileMergedSubtitleTracks(
+        tracks: List<VlcTrackInfo>,
+        previousTracks: List<VlcTrackInfo>,
+        selectedId: Int,
+        externalSubtitle: String
+    ): List<VlcTrackInfo> {
+        if (tracks.isEmpty()) return previousTracks.ifEmpty { tracks }
+        var allMatch = true
+        for (i in tracks.indices) {
+            val track = tracks[i]
+            val isSelected = track.id == selectedId
+            val desiredName = if (isSelected && externalSubtitle.isNotBlank() && track.isGenericLabel) {
+                externalSubtitle
+            } else {
+                track.name
+            }
+            if (track.isSelected != isSelected || track.name != desiredName) {
+                allMatch = false
+                break
+            }
+        }
+        val resolved = if (allMatch) {
+            tracks
+        } else {
+            tracks.map { track ->
+                val isSelected = track.id == selectedId
+                val desiredName = if (isSelected && externalSubtitle.isNotBlank() && track.isGenericLabel) {
+                    externalSubtitle
+                } else {
+                    track.name
+                }
+                if (track.isSelected == isSelected && track.name == desiredName) {
+                    track
+                } else {
+                    track.copy(name = desiredName, isSelected = isSelected)
+                }
+            }
+        }
+        return if (resolved == previousTracks) previousTracks else resolved
     }
 
     fun shouldSyncNotification(

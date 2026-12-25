@@ -13,9 +13,6 @@ interface PcProfileDao {
     @Query("SELECT * FROM pc_profiles ORDER BY isDefault DESC, id ASC")
     fun getAllProfiles(): Flow<List<PcProfileEntity>>
 
-    @Query("SELECT * FROM pc_profiles WHERE id = :id LIMIT 1")
-    suspend fun getProfileById(id: Long): PcProfileEntity?
-
     @Query("SELECT * FROM pc_profiles WHERE isDefault = 1 LIMIT 1")
     suspend fun getDefaultProfile(): PcProfileEntity?
 
@@ -36,9 +33,6 @@ interface PcProfileDao {
 
     @Query("UPDATE pc_profiles SET isDefault = 1 WHERE id = :id")
     suspend fun setDefaultProfile(id: Long)
-
-    @Query("SELECT COUNT(*) FROM pc_profiles")
-    suspend fun getCount(): Int
 
     @Query("DELETE FROM pc_profiles")
     suspend fun deleteAllProfiles()

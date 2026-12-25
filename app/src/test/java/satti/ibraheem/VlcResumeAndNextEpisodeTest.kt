@@ -4,12 +4,21 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -440,7 +449,7 @@ class VlcResumeAndNextEpisodeTest {
 
     @Test
     @Config(qualifiers = "w412dp-h915dp")
-    fun ui_resumeBannerRendersAboveArtworkCard_suppressesNextBanner_andTriggersCallbacks() {
+    fun ui_resumeBannerFloatsAtBottom_suppressesNextBanner_andStaysInteractiveWhenScrolled() {
         var resumedTapped = 0
         var dismissedTapped = 0
 
@@ -518,12 +527,18 @@ class VlcResumeAndNextEpisodeTest {
             .fetchSemanticsNode()
             .boundsInRoot
         assertTrue(
-            "Expected resume banner ($resumeBounds) above track artwork card ($cardBounds)",
-            resumeBounds.bottom <= cardBounds.top + 4f
+            "Expected floating resume banner ($resumeBounds) below track artwork card ($cardBounds)",
+            resumeBounds.top >= cardBounds.top
         )
 
-        composeRule.onNodeWithTag("vlc_resume_play_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("vlc_resume_dismiss_button").performScrollTo().performClick()
+        // Scroll down to bottom tuning card and confirm resume prompt stays visible and clickable without scrolling back up
+        composeRule.onNodeWithTag("vlc_lazy_column")
+            .performScrollToNode(hasTestTag("vlc_tuning_card"))
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_resume_play_button").performClick()
+        composeRule.onNodeWithTag("vlc_resume_dismiss_button").performClick()
         assertEquals(1, resumedTapped)
         assertEquals(1, dismissedTapped)
     }
@@ -666,6 +681,10 @@ class VlcResumeAndNextEpisodeTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_lazy_column")
+            .performScrollToNode(hasTestTag("vlc_tuning_card"))
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
@@ -1121,5 +1140,150 @@ class VlcResumeAndNextEpisodeTest {
         composeRule.onNodeWithTag("vlc_quick_resume_dismiss").performClick()
         assertEquals(1, resumeTapped)
         assertEquals(1, dismissTapped)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun ui_resumeOverlay_swipeToDismiss_removesBannerCompletely() {
+        var resumeState by mutableStateOf<VlcResumeState?>(
+            VlcResumeState(
+                filename = "Show.S01E01.mkv",
+                title = "Show S01E01",
+                timeSeconds = 900L,
+                lengthSeconds = 2700L
+            )
+        )
+        var dismissCount = 0
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        vlcStatus = VlcStatus(
+                            isConnected = true,
+                            state = PlaybackState.PLAYING,
+                            title = "Show S01E01",
+                            filename = "Show.S01E01.mkv",
+                            timeSeconds = 8L,
+                            lengthSeconds = 2700L,
+                            resumeState = resumeState
+                        )
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onDismissResumePrompt = {
+                            dismissCount++
+                            resumeState = null
+                        },
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_resume_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_resume_banner").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+
+        assertEquals(1, dismissCount)
+        composeRule.onNodeWithTag("vlc_resume_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun ui_nextEpisodeOverlay_dismissButtonAndSwipeCollapseToPill_tapExpandsAndSwipeHidesPill() {
+        val finishedStatus = VlcStatus(
+            isConnected = true,
+            state = PlaybackState.STOPPED,
+            title = "Cosmos S01E01",
+            filename = "Cosmos.S01E01.mkv",
+            nextEpisode = VlcNextEpisodeInfo(
+                name = "Cosmos.S01E02.mkv",
+                path = "/Simulated/Series/Cosmos.S01E02.mkv",
+                episodeLabel = "S01E02",
+                afterName = "Cosmos.S01E01.mkv",
+                isFinished = true
+            )
+        )
+
+        composeRule.setContent {
+            LazyAssTheme {
+                VlcScreen(
+                    state = LazyAssUiState(
+                        isCompanionOnline = true,
+                        isVlcOnline = true,
+                        isSimulatedMode = true,
+                        vlcStatus = finishedStatus
+                    ),
+                    actions = VlcActions(
+                        onTogglePlayPause = {},
+                        onStop = {},
+                        onNext = {},
+                        onPrevious = {},
+                        onSeekDelta = {},
+                        onSeekPosition = {},
+                        onSetVlcVolume = {},
+                        onToggleFullscreen = {},
+                        onFetchPlaylist = {},
+                        onPlayPlaylistItem = {},
+                        onSetAudioTrack = {},
+                        onSetSubtitleTrack = {},
+                        onPlayNextEpisode = {},
+                        onRefreshConnection = {}
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Pressing X collapses Next Episode banner into the compact floating pill
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_next_episode_dismiss_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("Up Next • S01E02").assertIsDisplayed()
+
+        // Tapping the pill re-expands the full Next Episode banner
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertDoesNotExist()
+
+        // Horizontal swipe must NOT collapse the banner (keeps HorizontalPager free for tab switching)
+        composeRule.onNodeWithTag("vlc_next_episode_banner").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertIsDisplayed()
+
+        // Swiping down on the banner collapses it into the pill
+        composeRule.onNodeWithTag("vlc_next_episode_banner").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertIsDisplayed()
+
+        // Swiping down on the pill hides it completely for this episode
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vlc_next_episode_collapsed_pill").assertDoesNotExist()
+        composeRule.onNodeWithTag("vlc_next_episode_banner").assertDoesNotExist()
     }
 }

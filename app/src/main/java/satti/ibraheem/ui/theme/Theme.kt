@@ -15,11 +15,11 @@ import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
     primary = RawPulseCyanDark,
-    onPrimary = Color(0xFF00363F),
+    onPrimary = Color(0xFF03171E),
     primaryContainer = Color(0xFF083344),
     onPrimaryContainer = Color(0xFFCFFAFE),
     secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF003548),
+    onSecondary = Color(0xFF002D40),
     secondaryContainer = Color(0xFF0C4A6E),
     onSecondaryContainer = Color(0xFFE0F2FE),
     tertiary = RawPulseEmeraldDark,
@@ -36,22 +36,29 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = RawDarkTextPrimary,
     surfaceVariant = RawDarkCardBgElevated,
     onSurfaceVariant = RawDarkTextSecondary,
-    outline = RawDarkBorder
+    outline = RawDarkBorder,
+    outlineVariant = Color(0xFF1B2639),
+    surfaceContainerLowest = Color(0xFF05080F),
+    surfaceContainerLow = Color(0xFF0B111C),
+    surfaceContainer = RawDarkCardBg,
+    surfaceContainerHigh = RawDarkCardBgElevated,
+    surfaceContainerHighest = Color(0xFF1D2940)
 )
 
 private fun ColorScheme.withAmoledSurfaces(): ColorScheme = copy(
     background = Color(0xFF000000),
     onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF000000),
+    surface = Color(0xFF0B0E14),
     onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF0E1116),
+    surfaceVariant = Color(0xFF121721),
     onSurfaceVariant = Color(0xFFA1A1AA),
-    outline = Color(0xFF202632),
+    outline = Color(0xFF222A38),
+    outlineVariant = Color(0xFF19202C),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF000000),
-    surfaceContainer = Color(0xFF0A0C10),
-    surfaceContainerHigh = Color(0xFF0E1116),
-    surfaceContainerHighest = Color(0xFF141820)
+    surfaceContainerLow = Color(0xFF05070A),
+    surfaceContainer = Color(0xFF0B0E14),
+    surfaceContainerHigh = Color(0xFF121721),
+    surfaceContainerHighest = Color(0xFF19202E)
 )
 
 private val AmoledDarkColorScheme = DarkColorScheme.withAmoledSurfaces()
@@ -79,7 +86,13 @@ private val LightColorScheme = lightColorScheme(
     onSurface = RawLightTextPrimary,
     surfaceVariant = RawLightCardBgElevated,
     onSurfaceVariant = RawLightTextSecondary,
-    outline = RawLightBorder
+    outline = RawLightBorder,
+    outlineVariant = Color(0xFFE5ECF4),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF9FBFD),
+    surfaceContainer = RawLightBg,
+    surfaceContainerHigh = RawLightCardBgElevated,
+    surfaceContainerHighest = Color(0xFFE3EAF3)
 )
 
 @Composable
@@ -113,11 +126,29 @@ fun LazyAssTheme(
         else -> LightLazyAssColors
     }
     val customColors = if (useDynamic) {
-        baseCustomColors.copy(
-            cyan = colorScheme.primary,
-            onCyan = colorScheme.onPrimary,
-            cyanGlow = colorScheme.secondary
-        )
+        if (isAmoled) {
+            baseCustomColors.copy(
+                cyan = colorScheme.primary,
+                onCyan = colorScheme.onPrimary,
+                cyanGlow = colorScheme.secondary,
+                rose = colorScheme.error
+            )
+        } else {
+            baseCustomColors.copy(
+                background = colorScheme.background,
+                cardBg = colorScheme.surfaceContainerLow,
+                cardBgElevated = colorScheme.surfaceContainerHigh,
+                border = colorScheme.outlineVariant,
+                surfaceHighlight = if (darkTheme) Color(0x14FFFFFF) else Color(0xE6FFFFFF),
+                textPrimary = colorScheme.onSurface,
+                textSecondary = colorScheme.onSurfaceVariant,
+                textMuted = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                cyan = colorScheme.primary,
+                onCyan = colorScheme.onPrimary,
+                cyanGlow = colorScheme.secondary,
+                rose = colorScheme.error
+            )
+        }
     } else {
         baseCustomColors
     }
@@ -129,20 +160,4 @@ fun LazyAssTheme(
             content = content
         )
     }
-}
-
-// Backwards-compatible alias if needed
-@Composable
-fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    amoledDark: Boolean = false,
-    dynamicColor: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    LazyAssTheme(
-        darkTheme = darkTheme,
-        amoledDark = amoledDark,
-        dynamicColor = dynamicColor,
-        content = content
-    )
 }

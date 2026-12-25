@@ -18,16 +18,14 @@ import satti.ibraheem.model.PcProfile
 
 data class QrConnectionPayload(
     val type: String = "lazyass_connection",
-    val version: Int = 1,
+    val version: Int = 2,
     val name: String,
     val host: String,
     val port: Int = 5000,
     val vlcPort: Int = 8080,
     val useHttps: Boolean = true,
     val role: String = "guest", // "guest" or "admin"
-    val token: String = "",
     val pin: String = "",
-    val vlcPassword: String = "",
     val macAddress: String = "",
     val osType: String = "WINDOWS",
     val ts: Long = 0L,
@@ -49,9 +47,7 @@ data class QrConnectionPayload(
             if (vlcPort > 0) put("vlc_port", vlcPort)
             put("https", useHttps)
             put("role", role)
-            if (token.isNotBlank()) put("token", token)
-            if (pin.isNotBlank()) put("pin", pin)
-            if (vlcPassword.isNotBlank()) put("vlc_pwd", vlcPassword)
+            if (pin.isNotBlank()) put("pin", pin.trim().uppercase())
             if (macAddress.isNotBlank()) put("mac", macAddress)
             put("os", osType)
             if (ts > 0L) put("ts", ts)
@@ -73,8 +69,8 @@ data class QrConnectionPayload(
             agentPort = port,
             vlcPort = if (vlcPort > 0) vlcPort else port,
             useHttps = true,
-            authToken = token,
-            vlcPassword = vlcPassword,
+            authToken = "",
+            vlcPassword = "",
             macAddress = macAddress,
             isWolEnabled = macAddress.isNotBlank(),
             osType = detectedOs,
@@ -95,11 +91,8 @@ data class QrConnectionPayload(
         ): String {
             if (secret.isBlank()) return ""
             val cleanFp = certFingerprint.trim().lowercase()
-            val canonicalData = if (cleanFp.isNotBlank()) {
-                "v=2&host=$host&port=$port&role=${role.lowercase()}&ts=$ts&cert_fp=$cleanFp"
-            } else {
-                "v=1&host=$host&port=$port&role=${role.lowercase()}&ts=$ts"
-            }
+            if (cleanFp.isBlank()) return ""
+            val canonicalData = "v=2&host=$host&port=$port&role=${role.lowercase()}&ts=$ts&cert_fp=$cleanFp"
             return CryptoUtil.computeHmacSha256(canonicalData, secret)
         }
 
@@ -112,8 +105,8 @@ data class QrConnectionPayload(
             val isAdmin = role.equals("admin", ignoreCase = true)
             val ts = System.currentTimeMillis()
             val cleanFp = certFingerprint.trim().lowercase()
-            // Sign QR invites strictly with high-entropy authToken; never use a 4-digit PIN as an HMAC key.
-            val calculatedSig = if (profile.authToken.isNotBlank()) {
+            // Sign QR invites strictly with high-entropy authToken and pinned cert_fp; never use an Admin code as an HMAC key.
+            val calculatedSig = if (profile.authToken.isNotBlank() && cleanFp.isNotBlank()) {
                 computeQrSignature(
                     host = profile.host,
                     port = profile.agentPort,
@@ -125,17 +118,14 @@ data class QrConnectionPayload(
             } else ""
 
             return QrConnectionPayload(
-                version = if (cleanFp.isNotBlank()) 2 else 1,
+                version = 2,
                 name = profile.name,
                 host = profile.host,
                 port = profile.agentPort,
                 vlcPort = 0,
                 useHttps = true,
                 role = if (isAdmin) "admin" else "guest",
-                // Never embed reusable master/device bearer tokens inside shareable QR payloads.
-                token = "",
-                pin = if (isAdmin) pin else "",
-                vlcPassword = "",
+                pin = if (isAdmin) pin.trim().uppercase() else "",
                 macAddress = if (isAdmin) profile.macAddress else "",
                 osType = profile.osType.name,
                 ts = ts,
@@ -159,16 +149,14 @@ data class QrConnectionPayload(
                     val parsedServerId = json.optString("server_id", "").trim()
                     val parsedCertFp = json.optString("cert_fp", "").trim().lowercase()
                     QrConnectionPayload(
-                        version = json.optInt("v", if (parsedCertFp.isNotBlank()) 2 else 1),
+                        version = json.optInt("v", 2),
                         name = json.optString("name", "Remote PC"),
                         host = host,
                         port = json.optInt("port", 5000),
                         vlcPort = json.optInt("vlc_port", 0),
                         useHttps = useHttps,
                         role = json.optString("role", "guest"),
-                        token = json.optString("token", ""),
-                        pin = json.optString("pin", ""),
-                        vlcPassword = json.optString("vlc_pwd", ""),
+                        pin = json.optString("pin", "").trim().uppercase(),
                         macAddress = json.optString("mac", ""),
                         osType = json.optString("os", "WINDOWS"),
                         ts = json.optLong("ts", 0L),
@@ -196,16 +184,14 @@ data class QrConnectionPayload(
                     val parsedServerId = (uri.getQueryParameter("server_id") ?: "").trim()
                     val parsedCertFp = (uri.getQueryParameter("cert_fp") ?: "").trim().lowercase()
                     QrConnectionPayload(
-                        version = uri.getQueryParameter("v")?.toIntOrNull() ?: if (parsedCertFp.isNotBlank()) 2 else 1,
+                        version = uri.getQueryParameter("v")?.toIntOrNull() ?: 2,
                         name = uri.getQueryParameter("name") ?: "Remote PC",
                         host = host,
                         port = port,
                         vlcPort = uri.getQueryParameter("vlc_port")?.toIntOrNull() ?: 0,
                         useHttps = useHttps,
                         role = uri.getQueryParameter("role") ?: "guest",
-                        token = uri.getQueryParameter("token") ?: "",
-                        pin = uri.getQueryParameter("pin") ?: "",
-                        vlcPassword = uri.getQueryParameter("vlc_pwd") ?: "",
+                        pin = (uri.getQueryParameter("pin") ?: "").trim().uppercase(),
                         macAddress = uri.getQueryParameter("mac") ?: "",
                         osType = uri.getQueryParameter("os") ?: "WINDOWS",
                         ts = uri.getQueryParameter("ts")?.toLongOrNull() ?: 0L,

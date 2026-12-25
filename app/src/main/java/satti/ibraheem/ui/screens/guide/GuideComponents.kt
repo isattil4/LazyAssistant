@@ -43,6 +43,8 @@ import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
 import satti.ibraheem.ui.theme.PulseEmerald
+import satti.ibraheem.ui.theme.PulseGuideBlue
+import satti.ibraheem.ui.theme.PulseGuidePurple
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextPrimaryDark
 import satti.ibraheem.ui.theme.TextSecondaryDark
@@ -64,8 +66,8 @@ internal fun GuideAccent.toColor(): Color = when (this) {
     GuideAccent.EMERALD -> PulseEmerald
     GuideAccent.AMBER -> PulseAmber
     GuideAccent.ROSE -> PulseRose
-    GuideAccent.PURPLE -> Color(0xFFA855F7)
-    GuideAccent.BLUE -> Color(0xFF3B82F6)
+    GuideAccent.PURPLE -> PulseGuidePurple
+    GuideAccent.BLUE -> PulseGuideBlue
 }
 
 @Immutable

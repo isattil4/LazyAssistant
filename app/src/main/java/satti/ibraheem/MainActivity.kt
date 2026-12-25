@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -15,6 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -52,13 +56,14 @@ import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.network.NetworkClientProvider
 import satti.ibraheem.ui.actions.rememberLazyAssUiActionBundle
 import satti.ibraheem.ui.components.DashboardPageHost
-import satti.ibraheem.ui.components.DialogOverlayHost
 import satti.ibraheem.ui.components.LazyAssBottomNav
 import satti.ibraheem.ui.components.LazyAssNavRail
 import satti.ibraheem.ui.components.LazyAssNavTab
 import satti.ibraheem.ui.components.ProfilesPageHost
+import satti.ibraheem.ui.components.RootDialogOverlays
 import satti.ibraheem.ui.components.TopBarHost
 import satti.ibraheem.ui.components.VlcPageHost
+import satti.ibraheem.ui.components.rememberRootOverlayState
 import satti.ibraheem.ui.screens.GuideScreen
 import satti.ibraheem.ui.theme.LazyAssTheme
 import satti.ibraheem.util.AppToast
@@ -160,7 +165,25 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val initialUiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val initialThemeMode = satti.ibraheem.data.LazyAssPreferencesRepository.readThemeModeMirror(this)
+        val initialIsDark = when (initialThemeMode) {
+            AppThemeMode.SYSTEM -> initialUiMode == Configuration.UI_MODE_NIGHT_YES
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.DARK -> true
+        }
+        val initialBarStyle = if (initialIsDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle
+        )
         NetworkClientProvider.init(applicationContext)
 
         savedInstanceState?.getString(KEY_CURRENT_TAB_NAME)?.let { savedTab ->
@@ -188,20 +211,16 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
 
-            // Keep system status bar & navigation bar icon colors synced with forced Light/Dark theme
+            // Keep system status bar & navigation bar icon colors synced without re-running full edge-to-edge setup
             LaunchedEffect(isDarkTheme) {
-                val barStyle = if (isDarkTheme) {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    )
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                val useLightIcons = !isDarkTheme
+                if (insetsController.isAppearanceLightStatusBars != useLightIcons) {
+                    insetsController.isAppearanceLightStatusBars = useLightIcons
                 }
-                this@MainActivity.enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle
-                )
+                if (insetsController.isAppearanceLightNavigationBars != useLightIcons) {
+                    insetsController.isAppearanceLightNavigationBars = useLightIcons
+                }
             }
 
             // Pause heartbeat and SSE streams while app is backgrounded
@@ -234,14 +253,17 @@ class MainActivity : ComponentActivity() {
                     pageCount = { tabs.size }
                 )
 
-                // 1. Sync external tab changes -> Pager (jump directly across distant tabs, animate adjacent)
+                // 1. Sync external tab changes -> Pager with smooth, responsive animation
                 LaunchedEffect(currentPageIndex) {
                     if (pagerState.currentPage != currentPageIndex) {
-                        if (abs(pagerState.currentPage - currentPageIndex) > 1) {
-                            pagerState.scrollToPage(currentPageIndex)
-                        } else {
-                            pagerState.animateScrollToPage(currentPageIndex)
-                        }
+                        val isDistantJump = abs(pagerState.currentPage - currentPageIndex) > 1
+                        pagerState.animateScrollToPage(
+                            page = currentPageIndex,
+                            animationSpec = tween(
+                                durationMillis = if (isDistantJump) 260 else 300,
+                                easing = FastOutSlowInEasing
+                            )
+                        )
                     }
                 }
 
@@ -258,11 +280,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var isDashboardReorderActive by rememberSaveable { mutableStateOf(false) }
-                var showConnectionDialog by rememberSaveable { mutableStateOf(false) }
-                var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
-                var showDashboardQrScan by rememberSaveable { mutableStateOf(false) }
+                val overlayState = rememberRootOverlayState()
 
-                val anyOverlayOpen = showConnectionDialog || showSettingsDialog || showDashboardQrScan
+                val anyOverlayOpen = overlayState.hasAnyOverlayOpen
                 LaunchedEffect(anyOverlayOpen) {
                     isModalOverlayOpen = anyOverlayOpen
                     if (anyOverlayOpen) {
@@ -272,8 +292,8 @@ class MainActivity : ComponentActivity() {
 
                 val uiActions = rememberLazyAssUiActionBundle(
                     viewModel = viewModel,
-                    onOpenConnectionDialog = { showConnectionDialog = true },
-                    onOpenDashboardQrScan = { showDashboardQrScan = true }
+                    onOpenConnectionDialog = overlayState::openConnectionDialog,
+                    onOpenDashboardQrScan = overlayState::openQrScan
                 )
 
                 val context = LocalContext.current
@@ -312,10 +332,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(shellState.isPortraitLocked) {
-                    requestedOrientation = if (shellState.isPortraitLocked) {
+                    val targetOrientation = if (shellState.isPortraitLocked) {
                         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    if (requestedOrientation != targetOrientation) {
+                        requestedOrientation = targetOrientation
                     }
                 }
 
@@ -350,11 +373,11 @@ class MainActivity : ComponentActivity() {
                                         viewModel = viewModel,
                                         onOpenConnectionStatus = {
                                             viewModel.triggerClickHaptic()
-                                            showConnectionDialog = true
+                                            overlayState.openConnectionDialog()
                                         },
                                         onOpenSettings = {
                                             viewModel.triggerClickHaptic()
-                                            showSettingsDialog = true
+                                            overlayState.openSettingsDialog()
                                         },
                                         onOpenProfiles = {
                                             viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
@@ -399,33 +422,40 @@ class MainActivity : ComponentActivity() {
                                                         viewModel = viewModel,
                                                         actions = uiActions.dashboard,
                                                         modifier = contentModifier,
-                                                        onEditLayoutModeChange = { isDashboardReorderActive = it }
+                                                        onEditLayoutModeChange = { isDashboardReorderActive = it },
+                                                        onRequestPowerAction = overlayState::requestPowerAction
                                                     )
 
                                                     LazyAssNavTab.VLC -> VlcPageHost(
                                                         viewModel = viewModel,
                                                         actions = uiActions.vlc,
-                                                        modifier = contentModifier
+                                                        modifier = contentModifier,
+                                                        onRequestEndActionConflict = overlayState::requestVlcEndActionConflict
                                                     )
 
                                                     LazyAssNavTab.PROFILES -> ProfilesPageHost(
                                                         viewModel = viewModel,
                                                         actions = uiActions.profiles,
-                                                        modifier = contentModifier
+                                                        modifier = contentModifier,
+                                                        onOpenAddProfile = overlayState::openAddProfile,
+                                                        onOpenEditProfile = overlayState::openEditProfile,
+                                                        onOpenBackupRestore = overlayState::openBackupRestore,
+                                                        onOpenQrScan = overlayState::openQrScan,
+                                                        onOpenQrShare = overlayState::openQrShare
                                                     )
 
                                                     LazyAssNavTab.GUIDE -> GuideScreen(
                                                         modifier = contentModifier,
                                                         onOpenQrScan = {
                                                             viewModel.triggerClickHaptic()
-                                                            showDashboardQrScan = true
+                                                            overlayState.openQrScan()
                                                         },
                                                         onOpenDevices = {
                                                             viewModel.setCurrentTabName(LazyAssNavTab.PROFILES.name)
                                                         },
                                                         onOpenSettings = {
                                                             viewModel.triggerClickHaptic()
-                                                            showSettingsDialog = true
+                                                            overlayState.openSettingsDialog()
                                                         }
                                                     )
                                                 }
@@ -437,16 +467,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    DialogOverlayHost(
+                    RootDialogOverlays(
                         viewModel = viewModel,
                         uiActions = uiActions,
                         isDarkTheme = isDarkTheme,
-                        showConnectionDialog = showConnectionDialog,
-                        onDismissConnectionDialog = { showConnectionDialog = false },
-                        showSettingsDialog = showSettingsDialog,
-                        onDismissSettingsDialog = { showSettingsDialog = false },
-                        showDashboardQrScan = showDashboardQrScan,
-                        onDismissDashboardQrScan = { showDashboardQrScan = false }
+                        overlayState = overlayState
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import android.os.SystemClock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,7 +62,10 @@ internal suspend fun fetchOnlineTelemetrySnapshot(
 ) = coroutineScope {
     val audioDeferred = async { systemRepo.getSystemAudio(targetProfile) }
     val brightnessDeferred = async { systemRepo.getDisplayBrightnessStatus(targetProfile) }
-    val clientsDeferred = async { systemRepo.getClients(targetProfile, devId, devName) }
+    val isAdmin = uiState.value.deviceRole.equals("admin", ignoreCase = true)
+    val clientsDeferred = if (isAdmin) {
+        async { systemRepo.getClients(targetProfile, devId, devName) }
+    } else null
 
     audioDeferred.await()
         .onSuccess { audio -> uiState.update { it.copy(systemAudio = audio) } }
@@ -78,8 +82,12 @@ internal suspend fun fetchOnlineTelemetrySnapshot(
         }
         .onFailure { err -> onHandleRejectionError(err.message) }
 
-    clientsDeferred.await().onSuccess { clients ->
-        uiState.update { it.copy(connectedClients = clients) }
+    if (clientsDeferred != null) {
+        clientsDeferred.await().onSuccess { clients ->
+            uiState.update { it.copy(connectedClients = clients) }
+        }
+    } else {
+        uiState.update { it.copy(connectedClients = emptyList()) }
     }
 }
 
@@ -134,17 +142,17 @@ internal fun applySystemEventToState(
         vlcPlaybackRepo.updateEndActionFromSystemEvent(event.vlcEndAction)
     }
     if (event.event == "power_action" || event.event == "initial_state") {
-        when (event.powerAction?.lowercase()) {
+        val actionName = event.powerAction?.lowercase()
+        val delaySec = event.powerDelaySeconds ?: 0
+        when (actionName) {
             "cancel" -> onPowerTimerCancelled()
-            "shutdown" -> if ((event.powerDelaySeconds ?: 0) > 0) {
-                onPowerTimerScheduled(PowerAction.SHUTDOWN, event.powerDelaySeconds!!)
-            } else if (event.event == "initial_state") {
-                onPowerTimerCancelled()
-            }
-            "restart" -> if ((event.powerDelaySeconds ?: 0) > 0) {
-                onPowerTimerScheduled(PowerAction.RESTART, event.powerDelaySeconds!!)
-            } else if (event.event == "initial_state") {
-                onPowerTimerCancelled()
+            "shutdown", "restart" -> {
+                val targetAction = if (actionName == "shutdown") PowerAction.SHUTDOWN else PowerAction.RESTART
+                if (delaySec > 0) {
+                    onPowerTimerScheduled(targetAction, delaySec)
+                } else if (event.event == "initial_state") {
+                    onPowerTimerCancelled()
+                }
             }
             null -> if (event.event == "initial_state") {
                 onPowerTimerCancelled()
@@ -228,6 +236,7 @@ internal fun applyConnectionStatusResult(
     vlcStreamAlreadyActive: Boolean
 ): LazyAssUiState {
     val online = statusResult.isOnline
+    val effectiveVlcOnline = online && vlcRes.isConnected
     val modeMismatch = statusResult.modeMismatchWarning
     return current.copy(
         isCompanionOnline = online,
@@ -236,16 +245,21 @@ internal fun applyConnectionStatusResult(
         companionApiVersion = if (online) statusResult.apiVersion else null,
         companionUpdateAvailable = if (online) statusResult.availableUpdate else null,
         lastCompanionUpdateCheckStatus = if (online) current.lastCompanionUpdateCheckStatus else null,
-        isVlcOnline = vlcRes.isConnected,
-        vlcLatencyMs = vlcRes.latencyMs ?: if (vlcStreamAlreadyActive) current.vlcLatencyMs else null,
-        vlcStatus = if (vlcRes.isConnected) vlcRes else current.vlcStatus.copy(
+        isVlcOnline = effectiveVlcOnline,
+        vlcLatencyMs = if (effectiveVlcOnline) {
+            vlcRes.latencyMs ?: if (vlcStreamAlreadyActive) current.vlcLatencyMs else null
+        } else {
+            null
+        },
+        vlcStatus = if (effectiveVlcOnline) vlcRes else current.vlcStatus.copy(
             isConnected = false,
+            latencyMs = null,
             subtitleScalePercent = 100,
             hasReportedSubtitleScale = false
         ),
         isCheckingConnection = false,
         isManualRefreshing = false,
-        lastCheckedTimestamp = System.currentTimeMillis(),
+        lastCheckedTimestamp = SystemClock.elapsedRealtime(),
         modeMismatchWarning = modeMismatch,
         deviceRole = when {
             online -> statusResult.deviceRole
@@ -260,7 +274,7 @@ internal fun applyConnectionStatusResult(
         connectedClients = if (statusResult.isAuthRejected) emptyList() else current.connectedClients,
         stateVersion = statusResult.stateVersion,
         isSseConnected = if (online) current.isSseConnected else false,
-        connectionError = if (!online && !vlcRes.isConnected) {
+        connectionError = if (!online) {
             modeMismatch ?: "Target ${targetProfile.host} unreachable. Verify PC IP and server script."
         } else {
             modeMismatch
@@ -280,6 +294,10 @@ internal suspend fun handleSystemEventItem(
     onPowerTimerCancelled: () -> Unit,
     onRefreshConnectedClients: () -> Unit
 ): Long = when {
+    event.event == "stream_disconnected" -> {
+        uiState.update { it.copy(isSseConnected = false) }
+        lastKnownStateVersion
+    }
     event.event == "auth_rejected" -> {
         pairingCoordinator.handleCurrentDeviceRevoked(profile, event.powerAction)
         lastKnownStateVersion

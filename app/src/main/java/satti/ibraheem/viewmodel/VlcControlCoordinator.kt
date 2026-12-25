@@ -1,5 +1,7 @@
 package satti.ibraheem.viewmodel
 
+import android.content.Context
+import androidx.annotation.StringRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -7,6 +9,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import satti.ibraheem.R
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.PowerScheduleRepository
 import satti.ibraheem.data.VlcPlaybackRepository
@@ -24,8 +27,15 @@ internal class VlcControlCoordinator(
     private val onTriggerSuccessHaptic: () -> Unit,
     private val onTriggerErrorHaptic: () -> Unit,
     private val onHandleRejectionError: (String?) -> Unit,
-    private val onShowNotification: (String, Boolean) -> Unit
+    private val onShowNotification: (String, Boolean) -> Unit,
+    private val appContext: Context? = null
 ) {
+
+    private fun resolveStr(@StringRes resId: Int, fallback: String): String =
+        appContext?.getString(resId) ?: fallback
+
+    private fun resolveFmt(@StringRes resId: Int, fallback: String, vararg args: Any): String =
+        appContext?.getString(resId, *args) ?: fallback
 
     fun startObserving() {
         observeVlcTargetSync()
@@ -62,10 +72,16 @@ internal class VlcControlCoordinator(
         scope.launch {
             vlcPlaybackRepo.vlcStatus.collectLatest { status ->
                 uiState.update { current ->
+                    val effectiveVlcOnline = status.isConnected && (current.isCompanionOnline || current.isSimulatedMode)
+                    val effectiveStatus = if (effectiveVlcOnline || !status.isConnected) {
+                        status
+                    } else {
+                        status.copy(isConnected = false, latencyMs = null)
+                    }
                     current.copy(
-                        vlcStatus = status,
-                        isVlcOnline = status.isConnected,
-                        vlcLatencyMs = status.latencyMs ?: current.vlcLatencyMs
+                        vlcStatus = effectiveStatus,
+                        isVlcOnline = effectiveVlcOnline,
+                        vlcLatencyMs = if (effectiveVlcOnline) (status.latencyMs ?: current.vlcLatencyMs) else null
                     )
                 }
             }
@@ -101,8 +117,6 @@ internal class VlcControlCoordinator(
             }
         }
     }
-
-    fun syncNotification() = vlcPlaybackRepo.syncNotification()
 
     fun togglePlayPause() {
         onTriggerClickHaptic()
@@ -183,7 +197,7 @@ internal class VlcControlCoordinator(
     fun clearPlaylist() {
         onTriggerClickHaptic()
         vlcPlaybackRepo.clearPlaylist()
-        onShowNotification("Playlist cleared", false)
+        onShowNotification(resolveStr(R.string.notif_playlist_cleared, "Playlist cleared"), false)
     }
 
     fun setAudioTrack(trackId: Int) {
@@ -191,7 +205,14 @@ internal class VlcControlCoordinator(
         uiState.update { it.copy(selectedAudioTrackId = trackId) }
         vlcPlaybackRepo.setAudioTrack(trackId)
         val trackName = uiState.value.vlcStatus.audioTracks.find { it.id == trackId }?.name
-        onShowNotification(if (trackName != null) "Audio: $trackName" else "Audio track changed", false)
+        onShowNotification(
+            if (trackName != null) {
+                resolveFmt(R.string.notif_audio_track_named, "Audio: $trackName", trackName)
+            } else {
+                resolveStr(R.string.notif_audio_track_changed, "Audio track changed")
+            },
+            false
+        )
     }
 
     fun setSubtitleTrack(trackId: Int) {
@@ -201,9 +222,9 @@ internal class VlcControlCoordinator(
         val trackName = uiState.value.vlcStatus.subtitleTracks.find { it.id == trackId }?.name
         onShowNotification(
             when {
-                trackId < 0 -> "Subtitles disabled"
-                trackName != null -> "Subtitles: $trackName"
-                else -> "Subtitle track changed"
+                trackId < 0 -> resolveStr(R.string.notif_subtitles_disabled, "Subtitles disabled")
+                trackName != null -> resolveFmt(R.string.notif_subtitles_named, "Subtitles: $trackName", trackName)
+                else -> resolveStr(R.string.notif_subtitle_track_changed, "Subtitle track changed")
             },
             false
         )
@@ -213,7 +234,10 @@ internal class VlcControlCoordinator(
         onTriggerClickHaptic()
         val clamped = scalePercent.coerceIn(10, 500)
         vlcPlaybackRepo.setSubtitleScale(clamped)
-        onShowNotification("Subtitle scale: $clamped%", false)
+        onShowNotification(
+            resolveFmt(R.string.notif_subtitle_scale_pct, "Subtitle scale: $clamped%", clamped),
+            false
+        )
     }
 
     fun stepSubtitleScale(deltaPercent: Int) {
@@ -224,14 +248,20 @@ internal class VlcControlCoordinator(
     fun resetSubtitleScale() {
         onTriggerClickHaptic()
         vlcPlaybackRepo.resetSubtitleScale()
-        onShowNotification("Subtitle scale reset to 100%", false)
+        onShowNotification(
+            resolveStr(R.string.notif_subtitle_scale_reset, "Subtitle scale reset to 100%"),
+            false
+        )
     }
 
     fun setAspectRatio(ratio: String) {
         onTriggerClickHaptic()
         vlcPlaybackRepo.setAspectRatio(ratio)
         val displayLabel = if (ratio.equals("default", ignoreCase = true)) "Default" else ratio
-        onShowNotification("Aspect ratio: $displayLabel", false)
+        onShowNotification(
+            resolveFmt(R.string.notif_aspect_ratio, "Aspect ratio: $displayLabel", displayLabel),
+            false
+        )
     }
 
     fun cycleAspectRatio() {
@@ -249,10 +279,16 @@ internal class VlcControlCoordinator(
         vlcPlaybackRepo.resetCrop()
     }
 
-    private fun notifyOperationResult(success: Boolean, message: String) {
+    private fun notifyOperationResult(
+        success: Boolean,
+        message: String,
+        showSuccessToast: Boolean = true
+    ) {
         if (success) {
             onTriggerSuccessHaptic()
-            onShowNotification(message, false)
+            if (showSuccessToast) {
+                onShowNotification(message, false)
+            }
         } else {
             onTriggerErrorHaptic()
             onShowNotification(message, true)
@@ -276,12 +312,35 @@ internal class VlcControlCoordinator(
     fun clearRecentMedia() {
         onTriggerClickHaptic()
         vlcPlaybackRepo.clearRecentMedia()
-        onShowNotification("Recent list cleared", false)
+        onShowNotification(resolveStr(R.string.notif_recent_cleared, "Recent list cleared"), false)
     }
 
     fun openMediaPath(path: String, enqueue: Boolean = false) {
         onTriggerClickHaptic()
-        vlcPlaybackRepo.openMedia(path = path, enqueue = enqueue, onResult = ::notifyOperationResult)
+        vlcPlaybackRepo.openMedia(
+            path = path,
+            enqueue = enqueue,
+            onResult = { ok, msg -> notifyOperationResult(ok, msg, showSuccessToast = enqueue) }
+        )
+    }
+
+    fun queueFolder(folderPath: String, mediaKind: String = "all") {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.queueFolderMedia(
+            folderPath = folderPath,
+            mediaKind = mediaKind,
+            onResult = ::notifyOperationResult
+        )
+    }
+
+    fun clearResumeMarker(target: String, filename: String, title: String) {
+        onTriggerClickHaptic()
+        vlcPlaybackRepo.clearResumeMarker(
+            target = target,
+            filename = filename,
+            title = title,
+            onResult = ::notifyOperationResult
+        )
     }
 
     fun loadSubtitlePath(path: String) {
@@ -292,11 +351,18 @@ internal class VlcControlCoordinator(
     fun openStreamUrl(url: String, enqueue: Boolean = false) {
         val cleaned = url.trim()
         if (cleaned.isBlank()) {
-            onShowNotification("Enter a valid stream URL.", true)
+            onShowNotification(
+                resolveStr(R.string.notif_enter_valid_stream_url, "Enter a valid stream URL."),
+                true
+            )
             return
         }
         onTriggerClickHaptic()
-        vlcPlaybackRepo.openMedia(url = cleaned, enqueue = enqueue, onResult = ::notifyOperationResult)
+        vlcPlaybackRepo.openMedia(
+            url = cleaned,
+            enqueue = enqueue,
+            onResult = { ok, msg -> notifyOperationResult(ok, msg, showSuccessToast = enqueue) }
+        )
     }
 
     fun resumePlayback() {
@@ -310,7 +376,9 @@ internal class VlcControlCoordinator(
                 )
             }
         }
-        vlcPlaybackRepo.resumeSavedPlayback(::notifyOperationResult)
+        vlcPlaybackRepo.resumeSavedPlayback { ok, msg ->
+            notifyOperationResult(ok, msg, showSuccessToast = false)
+        }
     }
 
     fun dismissResumePrompt() {
@@ -322,25 +390,28 @@ internal class VlcControlCoordinator(
         val cleaned = path.trim()
         if (cleaned.isBlank()) return
         onTriggerClickHaptic()
-        vlcPlaybackRepo.openMedia(path = cleaned, enqueue = false, onResult = ::notifyOperationResult)
+        vlcPlaybackRepo.openMedia(
+            path = cleaned,
+            enqueue = false,
+            onResult = { ok, msg -> notifyOperationResult(ok, msg, showSuccessToast = false) }
+        )
+    }
+
+    private fun requireAdminRole(errorMessage: String): Boolean {
+        if (uiState.value.deviceRole.equals("admin", ignoreCase = true)) return true
+        onTriggerErrorHaptic()
+        onShowNotification(errorMessage, true)
+        return false
     }
 
     fun armEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to schedule PC power actions.", true)
-            return
-        }
+        if (!requireAdminRole(resolveStr(R.string.notif_admin_required_power, "Admin role required to schedule PC power actions."))) return
         onTriggerPowerHaptic()
         vlcPlaybackRepo.armEndAction(action, mode, onResult = ::notifyOperationResult)
     }
 
     fun replaceWithVlcEndAction(action: PowerAction, mode: VlcEndActionMode) {
-        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to schedule PC power actions.", true)
-            return
-        }
+        if (!requireAdminRole(resolveStr(R.string.notif_admin_required_power, "Admin role required to schedule PC power actions."))) return
         if (powerScheduleRepo.scheduledState.value.secondsRemaining == null) {
             armEndAction(action, mode)
             return
@@ -358,7 +429,7 @@ internal class VlcControlCoordinator(
             if (cancelRes.isFailure) {
                 onTriggerErrorHaptic()
                 val msg = cancelRes.exceptionOrNull()?.message
-                    ?: "Failed to cancel scheduled power action"
+                    ?: resolveStr(R.string.notif_cancel_power_failed, "Failed to cancel scheduled power action")
                 onHandleRejectionError(msg)
                 onShowNotification(msg, true)
                 return@launch
@@ -368,11 +439,7 @@ internal class VlcControlCoordinator(
     }
 
     fun cancelEndAction() {
-        if (!uiState.value.deviceRole.equals("admin", ignoreCase = true)) {
-            onTriggerErrorHaptic()
-            onShowNotification("Admin role required to cancel VLC finish actions.", true)
-            return
-        }
+        if (!requireAdminRole(resolveStr(R.string.notif_admin_required_vlc_end_cancel, "Admin role required to cancel VLC finish actions."))) return
         onTriggerClickHaptic()
         vlcPlaybackRepo.cancelEndAction(::notifyOperationResult)
     }

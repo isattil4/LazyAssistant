@@ -82,6 +82,11 @@ internal fun LazyListScope.guideFeaturesItems() {
                     lineHeight = 19.sp
                 )
             )
+            GuideTipBox(
+                title = stringResource(R.string.guide_extras_updates_title),
+                body = stringResource(R.string.guide_extras_updates_body),
+                accentColor = PulseAmber
+            )
         }
     }
 

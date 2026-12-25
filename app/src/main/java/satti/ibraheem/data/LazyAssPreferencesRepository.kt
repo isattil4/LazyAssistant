@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
+import androidx.core.content.edit
+import satti.ibraheem.util.AppLogger
 import satti.ibraheem.util.HapticIntensity
 import satti.ibraheem.util.LocalSecretBox
 import java.io.IOException
@@ -110,14 +112,16 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
             val hapticIntensityStr = prefs[KEY_HAPTIC_INTENSITY] ?: HapticIntensity.MEDIUM.name
             val hapticIntensity = try {
                 HapticIntensity.valueOf(hapticIntensityStr)
-            } catch (_: Exception) {
+            } catch (e: IllegalArgumentException) {
+                AppLogger.d(TAG, "Unknown haptic intensity '$hapticIntensityStr', falling back to MEDIUM: ${e.message}")
                 HapticIntensity.MEDIUM
             }
 
             val themeModeStr = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
             val themeMode = try {
                 AppThemeMode.valueOf(themeModeStr)
-            } catch (_: Exception) {
+            } catch (e: IllegalArgumentException) {
+                AppLogger.d(TAG, "Unknown theme mode '$themeModeStr', falling back to SYSTEM: ${e.message}")
                 AppThemeMode.SYSTEM
             }
 
@@ -211,6 +215,7 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
+        writeThemeModeMirror(context, mode)
         dataStore.edit { it[KEY_THEME_MODE] = mode.name }
     }
 
@@ -336,8 +341,30 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
     }
 
     companion object {
+        private const val TAG = "PreferencesRepo"
+        private const val THEME_MIRROR_PREFS = "lazyass_theme_mirror"
+        private const val THEME_MIRROR_KEY = "theme_mode"
+
         @Volatile
         private var INSTANCE: LazyAssPreferencesRepository? = null
+
+        fun readThemeModeMirror(context: Context): AppThemeMode {
+            val raw = context.getSharedPreferences(THEME_MIRROR_PREFS, Context.MODE_PRIVATE)
+                .getString(THEME_MIRROR_KEY, null)
+                ?: return AppThemeMode.SYSTEM
+            return try {
+                AppThemeMode.valueOf(raw)
+            } catch (e: IllegalArgumentException) {
+                AppLogger.d(TAG, "Unknown mirrored theme mode '$raw', falling back to SYSTEM: ${e.message}")
+                AppThemeMode.SYSTEM
+            }
+        }
+
+        private fun writeThemeModeMirror(context: Context, mode: AppThemeMode) {
+            context.getSharedPreferences(THEME_MIRROR_PREFS, Context.MODE_PRIVATE).edit {
+                putString(THEME_MIRROR_KEY, mode.name)
+            }
+        }
 
         fun getInstance(context: Context): LazyAssPreferencesRepository {
             return INSTANCE ?: synchronized(this) {

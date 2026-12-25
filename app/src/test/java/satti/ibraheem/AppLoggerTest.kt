@@ -32,18 +32,34 @@ class AppLoggerTest {
     }
 
     @Test
-    fun log_capturesNothingWhenDebugModeIsOff() {
+    fun log_whenDebugModeIsOff_retainsOnlyWarningsAndErrors_andRedactsSecrets() {
         AppLogger.setDebugMode(false)
         AppLogger.setMinLogLevel(LogLevel.VERBOSE, pruneBuffered = true)
 
         AppLogger.v("Tag", "verbose msg")
         AppLogger.d("Tag", "debug msg")
         AppLogger.i("Tag", "info msg")
-        AppLogger.w("Tag", "warn msg")
-        AppLogger.e("Tag", "error msg")
-        AppLogger.clear()
+        AppLogger.w("Tag", "warn token=abc123def")
+        AppLogger.e("Tag", "error", "Authorization: Bearer supersecret99 pin=4829")
+        AppLogger.clear() // INFO clear log is ignored when debug mode is off
+        AppLogger.w("Tag", "post-clear warn")
+        AppLogger.e("Tag", "post-clear error token=xyz987")
 
-        assertTrue(AppLogger.logs.value.isEmpty())
+        val captured = AppLogger.logs.value
+        assertEquals(listOf(LogLevel.WARN, LogLevel.ERROR), captured.map { it.level })
+        assertEquals("post-clear warn", captured[0].message)
+        assertEquals("post-clear error token=[REDACTED]", captured[1].message)
+    }
+
+    @Test
+    fun redactSecrets_scrubsBearerTokensPinsAndPasswords() {
+        val raw = "Authorization: Bearer tok_12345 pin: 4829 password=\"my pass\" sig=deadbeef"
+        val redacted = AppLogger.redactSecrets(raw)
+        assertTrue(!redacted.contains("tok_12345"))
+        assertTrue(!redacted.contains("4829"))
+        assertTrue(!redacted.contains("my pass"))
+        assertTrue(!redacted.contains("deadbeef"))
+        assertTrue(redacted.contains("Bearer [REDACTED]"))
     }
 
     @Test
@@ -86,10 +102,14 @@ class AppLoggerTest {
         AppLogger.e("Tag", "kept error")
         assertEquals(listOf("kept error"), AppLogger.logs.value.map { it.message })
 
-        // Turning debug mode back off immediately stops capturing new logs including errors
+        // Turning debug mode back off still retains ERROR breadcrumbs while blocking lower levels
         AppLogger.setDebugMode(false)
-        AppLogger.e("Tag", "ignored error when debug mode off")
-        assertEquals(listOf("kept error"), AppLogger.logs.value.map { it.message })
+        AppLogger.i("Tag", "ignored info when debug mode off")
+        AppLogger.e("Tag", "kept error when debug mode off")
+        assertEquals(
+            listOf("kept error", "kept error when debug mode off"),
+            AppLogger.logs.value.map { it.message }
+        )
     }
 
     @Test

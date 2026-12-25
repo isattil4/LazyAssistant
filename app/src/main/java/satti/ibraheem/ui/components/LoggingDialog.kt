@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -99,8 +98,9 @@ fun LoggingDialog(
     }
 
     val filteredLogs = remember(logs, selectedFilterLevel, debouncedQuery) {
+        val activeFilter = selectedFilterLevel
         logs.filter { entry ->
-            val matchesLevel = selectedFilterLevel == null || entry.level.priority >= selectedFilterLevel!!.priority
+            val matchesLevel = activeFilter == null || entry.level.priority >= activeFilter.priority
             val matchesSearch = debouncedQuery.isBlank() ||
                 entry.message.contains(debouncedQuery, ignoreCase = true) ||
                 entry.tag.contains(debouncedQuery, ignoreCase = true) ||
@@ -151,8 +151,7 @@ fun LoggingDialog(
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .fillMaxWidth()
+                    .wideDialogWidth()
                     .heightIn(max = maxHeight)
                     .fillMaxHeight()
                     .testTag("app_logging_dialog"),

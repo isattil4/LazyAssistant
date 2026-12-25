@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import satti.ibraheem.R
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcDiscoveryRepository
 import satti.ibraheem.data.PcProfileDao
@@ -64,7 +65,7 @@ internal class ConnectionCoordinator(
         onPowerTimerCancelled = onPowerTimerCancelled
     )
 
-    private lateinit var streamController: SystemStreamController
+    private var streamControllerRef: SystemStreamController? = null
 
     private val pairingCoordinator = DevicePairingCoordinator(
         scope = scope,
@@ -75,7 +76,7 @@ internal class ConnectionCoordinator(
         dao = dao,
         demoCoordinator = demoCoordinator,
         onResetTrackingForProfileSwitch = ::resetTrackingForProfileSwitch,
-        onStopStreams = { streamController.stopAllStreams() },
+        onStopStreams = { streamControllerRef?.stopAllStreams() },
         onRefreshConnectionStatus = ::refreshConnectionStatus,
         onHandleRejectionError = ::handleRejectionError,
         onSyncDemoOverride = onSyncDemoOverride,
@@ -85,27 +86,31 @@ internal class ConnectionCoordinator(
         onShowNotification = onShowNotification
     )
 
+    private val streamController: SystemStreamController = SystemStreamController(
+        scope = scope,
+        uiState = uiState,
+        isAppInForeground = isAppInForeground,
+        prefsRepo = prefsRepo,
+        systemRepo = systemRepo,
+        vlcPlaybackRepo = vlcPlaybackRepo,
+        pairingCoordinator = pairingCoordinator,
+        profileStreamKey = ::profileStreamKey,
+        getLastKnownStateVersion = { lastKnownStateVersion },
+        updateLastKnownStateVersion = { lastKnownStateVersion = it },
+        onHandleRejectionError = ::handleRejectionError,
+        onPowerTimerScheduled = onPowerTimerScheduled,
+        onPowerTimerCancelled = onPowerTimerCancelled,
+        onRefreshConnectedClients = ::refreshConnectedClients,
+        onTriggerClickHaptic = onTriggerClickHaptic,
+        onTriggerSuccessHaptic = onTriggerSuccessHaptic,
+        onTriggerErrorHaptic = onTriggerErrorHaptic,
+        onShowNotification = onShowNotification,
+        onStreamDisconnected = { refreshConnectionStatus(isManual = false) },
+        appContext = appContext
+    )
+
     init {
-        streamController = SystemStreamController(
-            scope = scope,
-            uiState = uiState,
-            isAppInForeground = isAppInForeground,
-            prefsRepo = prefsRepo,
-            systemRepo = systemRepo,
-            vlcPlaybackRepo = vlcPlaybackRepo,
-            pairingCoordinator = pairingCoordinator,
-            profileStreamKey = ::profileStreamKey,
-            getLastKnownStateVersion = { lastKnownStateVersion },
-            updateLastKnownStateVersion = { lastKnownStateVersion = it },
-            onHandleRejectionError = ::handleRejectionError,
-            onPowerTimerScheduled = onPowerTimerScheduled,
-            onPowerTimerCancelled = onPowerTimerCancelled,
-            onRefreshConnectedClients = ::refreshConnectedClients,
-            onTriggerClickHaptic = onTriggerClickHaptic,
-            onTriggerSuccessHaptic = onTriggerSuccessHaptic,
-            onTriggerErrorHaptic = onTriggerErrorHaptic,
-            onShowNotification = onShowNotification
-        )
+        streamControllerRef = streamController
     }
 
     private val hostRebindCoordinator: HostRebindCoordinator? = discoveryRepo?.let { repo ->
@@ -221,7 +226,13 @@ internal class ConnectionCoordinator(
         val profile = uiState.value.selectedProfile
         if (!isSimulated && profile == null) {
             uiState.update { it.copy(isCheckingConnection = false, isManualRefreshing = false) }
-            if (isManual) onShowNotification("No PC selected. Add or select a computer first.", false)
+            if (isManual) {
+                onShowNotification(
+                    appContext?.getString(R.string.notif_no_pc_selected)
+                        ?: "No PC selected. Add or select a computer first.",
+                    false
+                )
+            }
             return
         }
 
@@ -241,7 +252,11 @@ internal class ConnectionCoordinator(
                     populateDemoTelemetry(forceDefaults = false)
                     if (isManual) {
                         onTriggerSuccessHaptic()
-                        onShowNotification("Connection active: 8ms latency [Simulator]", false)
+                        onShowNotification(
+                            appContext?.getString(R.string.notif_sim_connection_active)
+                                ?: "Connection active: 8ms latency [Simulator]",
+                            false
+                        )
                     }
                     return@launch
                 }
@@ -271,19 +286,25 @@ internal class ConnectionCoordinator(
                 }
 
                 val isRevoked = statusResult.isRevoked && targetProfile.authToken.isNotBlank()
+                vlcPlaybackRepo.setCompanionOnline(online && !isRevoked)
                 if (online && !isRevoked) {
                     vlcPlaybackRepo.setSupportsAtomicRepeatMode(statusResult.supportsRepeatMode)
                 }
-                if (!vlcStreamAlreadyActive && !isRevoked) {
+                if (!online) {
+                    streamController.stopSystemEventStream()
+                    streamController.stopVlcEventStream()
+                    vlcPlaybackRepo.markDisconnected()
+                } else if (!vlcStreamAlreadyActive && !isRevoked) {
                     vlcPlaybackRepo.updateStatus(vlcRes)
                 }
-                val effectiveVlcRes = if (!vlcStreamAlreadyActive && !isRevoked && vlcRes.isConnected) {
-                    vlcPlaybackRepo.vlcStatus.value
-                } else {
-                    vlcRes
+                val effectiveVlcStreamActive = online && vlcStreamAlreadyActive
+                val effectiveVlcRes = when {
+                    !online -> vlcPlaybackRepo.vlcStatus.value.copy(isConnected = false, latencyMs = null)
+                    !vlcStreamAlreadyActive && !isRevoked && vlcRes.isConnected -> vlcPlaybackRepo.vlcStatus.value
+                    else -> vlcRes
                 }
 
-                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, effectiveVlcRes, vlcStreamAlreadyActive) }
+                uiState.update { applyConnectionStatusResult(it, targetProfile, statusResult, effectiveVlcRes, effectiveVlcStreamActive) }
 
                 if (isRevoked) {
                     pairingCoordinator.handleCurrentDeviceRevoked(targetProfile, modeMismatch)
@@ -313,13 +334,12 @@ internal class ConnectionCoordinator(
                         streamController.startSystemEventStream(targetProfile, forceRestart = isManual)
                     }
                 } else {
-                    streamController.stopSystemEventStream()
                     if (!statusResult.isAuthRejected && !statusResult.isRevoked) {
                         hostRebindCoordinator?.onTargetUnreachable(targetProfile, isManualRefresh = isManual)
                     }
                 }
 
-                if (vlcRes.isConnected) {
+                if (online && effectiveVlcRes.isConnected) {
                     if (!streamController.isVlcStreamActiveFor(profileKey) || isManual) {
                         streamController.startVlcEventStream(targetProfile)
                     }
@@ -363,7 +383,9 @@ internal class ConnectionCoordinator(
         }
         uiState.update { applyRejectionState(it, msg, isAuthFail) }
         onTriggerErrorHaptic()
-        onShowNotification("⚠️ Server Rejection: $msg", true)
+        val formattedMsg = appContext?.getString(R.string.notif_server_rejection, msg)
+            ?: "⚠️ Server Rejection: $msg"
+        onShowNotification(formattedMsg, true)
     }
 
     fun startSystemEventStream(profile: PcProfile?, forceRestart: Boolean = false) =

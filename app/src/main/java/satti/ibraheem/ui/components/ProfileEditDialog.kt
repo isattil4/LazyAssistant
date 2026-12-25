@@ -3,19 +3,19 @@ package satti.ibraheem.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -29,15 +29,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.OsType
@@ -56,7 +62,9 @@ import satti.ibraheem.util.CryptoUtil
 fun ProfileEditDialog(
     initialProfile: PcProfile? = null,
     onSave: (PcProfile) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    cardModifier: Modifier = Modifier,
+    drawScrim: Boolean = true
 ) {
     if (initialProfile?.isGuest == true) {
         LaunchedEffect(Unit) {
@@ -82,10 +90,12 @@ fun ProfileEditDialog(
 
     val fallbackPcName = stringResource(R.string.profile_edit_fallback_pc_name)
 
-    AlertDialog(
+    LazyAssInWindowOverlayShell(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("profile_edit_dialog"),
-        containerColor = MaterialTheme.colorScheme.surface,
+        cardModifier = cardModifier,
+        drawScrim = drawScrim,
+        expandInCompactHeight = true,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -120,13 +130,77 @@ fun ProfileEditDialog(
                 )
             }
         },
-        text = {
-            Column(
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (host.isBlank()) {
+                        hostError = true
+                        return@Button
+                    }
+                    val validAgentPort = agentPort.toIntOrNull() ?: 5000
+                    val validPrefix = subnetPrefixLength.toIntOrNull()?.coerceIn(1, 32) ?: 24
+
+                    val profile = PcProfile(
+                        id = initialProfile?.id ?: 0L,
+                        name = name.ifBlank { fallbackPcName },
+                        host = host,
+                        agentPort = validAgentPort,
+                        vlcPort = initialProfile?.vlcPort ?: 8080,
+                        vlcPassword = initialProfile?.vlcPassword ?: "",
+                        macAddress = macAddress,
+                        isWolEnabled = isWolEnabled,
+                        osType = osType,
+                        isDefault = isDefault,
+                        authToken = authToken.trim(),
+                        useHttps = true,
+                        role = initialProfile?.role ?: "admin",
+                        subnetPrefixLength = validPrefix,
+                        serverId = preservedServerId,
+                        discoveryKey = preservedDiscoveryKey
+                    )
+                    onSave(profile)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PulseCyan,
+                    contentColor = PulseOnCyan
+                ),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("save_profile_button")
             ) {
+                Text(
+                    text = stringResource(R.string.profile_edit_save),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_profile_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.common_cancel),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    ) { isCompactHeight, _ ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp)
+        ) {
 
                 OutlinedTextField(
                     value = name,
@@ -134,6 +208,7 @@ fun ProfileEditDialog(
                     label = { Text(stringResource(R.string.profile_edit_name_label)) },
                     placeholder = { Text(stringResource(R.string.profile_edit_name_placeholder)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pc_name_input"),
@@ -150,39 +225,112 @@ fun ProfileEditDialog(
                     placeholder = { Text(stringResource(R.string.profile_edit_host_placeholder)) },
                     isError = hostError,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pc_host_input"),
                     colors = profileTextFieldColors()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = agentPort,
-                        onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
-                        label = { Text(stringResource(R.string.profile_edit_port_label)) },
-                        placeholder = { Text("5000") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("pc_agent_port_input"),
-                        colors = profileTextFieldColors()
-                    )
+                val portLabel = stringResource(R.string.profile_edit_port_label)
+                val subnetLabel = stringResource(R.string.profile_edit_subnet_label)
+                val textMeasurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val labelStyle = MaterialTheme.typography.bodySmall
+                val (portNeeded, subnetNeeded) = remember(portLabel, subnetLabel, labelStyle, density) {
+                    val portW = with(density) {
+                        textMeasurer.measure(portLabel, style = labelStyle).size.width.toDp()
+                    } + 40.dp
+                    val subnetW = with(density) {
+                        textMeasurer.measure(subnetLabel, style = labelStyle).size.width.toDp()
+                    } + 40.dp
+                    portW to subnetW
+                }
 
-                    OutlinedTextField(
-                        value = subnetPrefixLength,
-                        onValueChange = { subnetPrefixLength = it.filter { ch -> ch.isDigit() }.take(2) },
-                        label = { Text(stringResource(R.string.profile_edit_subnet_label)) },
-                        placeholder = { Text("24") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(0.75f)
-                            .testTag("pc_subnet_prefix_input"),
-                        colors = profileTextFieldColors()
-                    )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val availableForSlots = (maxWidth - 8.dp).coerceAtLeast(0.dp)
+                    val portSlot = availableForSlots * (1f / 1.75f)
+                    val subnetSlot = availableForSlots * (0.75f / 1.75f)
+                    val fitsSideBySide = portSlot >= portNeeded && subnetSlot >= subnetNeeded
+
+                    if (fitsSideBySide) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = agentPort,
+                                onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
+                                label = { Text(portLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                placeholder = { Text("5000") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pc_agent_port_input"),
+                                colors = profileTextFieldColors()
+                            )
+
+                            OutlinedTextField(
+                                value = subnetPrefixLength,
+                                onValueChange = { subnetPrefixLength = it.filter { ch -> ch.isDigit() }.take(2) },
+                                label = { Text(subnetLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                placeholder = { Text("24") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .weight(0.75f)
+                                    .testTag("pc_subnet_prefix_input"),
+                                colors = profileTextFieldColors()
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = agentPort,
+                                onValueChange = { agentPort = it.filter { ch -> ch.isDigit() } },
+                                label = { Text(portLabel) },
+                                placeholder = { Text("5000") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pc_agent_port_input"),
+                                colors = profileTextFieldColors()
+                            )
+
+                            OutlinedTextField(
+                                value = subnetPrefixLength,
+                                onValueChange = { subnetPrefixLength = it.filter { ch -> ch.isDigit() }.take(2) },
+                                label = { Text(subnetLabel) },
+                                placeholder = { Text("24") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pc_subnet_prefix_input"),
+                                colors = profileTextFieldColors()
+                            )
+                        }
+                    }
                 }
 
                 ProfileWolConfigCard(
@@ -233,59 +381,5 @@ fun ProfileEditDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (host.isBlank()) {
-                        hostError = true
-                        return@Button
-                    }
-                    val validAgentPort = agentPort.toIntOrNull() ?: 5000
-                    val validPrefix = subnetPrefixLength.toIntOrNull()?.coerceIn(1, 32) ?: 24
-
-                    val profile = PcProfile(
-                        id = initialProfile?.id ?: 0L,
-                        name = name.ifBlank { fallbackPcName },
-                        host = host,
-                        agentPort = validAgentPort,
-                        vlcPort = initialProfile?.vlcPort ?: 8080,
-                        vlcPassword = initialProfile?.vlcPassword ?: "",
-                        macAddress = macAddress,
-                        isWolEnabled = isWolEnabled,
-                        osType = osType,
-                        isDefault = isDefault,
-                        authToken = authToken.trim(),
-                        useHttps = true,
-                        role = initialProfile?.role ?: "admin",
-                        subnetPrefixLength = validPrefix,
-                        serverId = preservedServerId,
-                        discoveryKey = preservedDiscoveryKey
-                    )
-                    onSave(profile)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PulseCyan,
-                    contentColor = PulseOnCyan
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("save_profile_button")
-            ) {
-                Text(stringResource(R.string.profile_edit_save), fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        }
-    )
+    }
 }

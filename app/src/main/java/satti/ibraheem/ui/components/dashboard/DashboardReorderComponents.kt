@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -24,9 +26,11 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,13 +39,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import satti.ibraheem.R
 import satti.ibraheem.model.DashboardControlElement
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBgElevated
@@ -56,6 +65,7 @@ fun SectionHeader(
     title: String,
     subtitle: String,
     isLocked: Boolean = false,
+    slotNumber: Int? = null,
     dragHandle: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -68,6 +78,26 @@ fun SectionHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (slotNumber != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = PulseCyan.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, PulseCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("slot_badge_$slotNumber")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dashboard_slot_badge, slotNumber),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = PulseCyan,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium.copy(
@@ -90,12 +120,12 @@ fun SectionHeader(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
-                                contentDescription = "Locked section",
+                                contentDescription = stringResource(R.string.dashboard_section_locked_cd),
                                 tint = TextMutedDark,
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
-                                text = "LOCKED",
+                                text = stringResource(R.string.dashboard_section_locked),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
@@ -133,98 +163,197 @@ fun ReorderDragHandle(
     onCancelDrag: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
-    onResetOrder: () -> Unit
+    onResetOrder: () -> Unit,
+    isTwoColumnGrid: Boolean = false,
+    onDragOffset: (Offset) -> Unit = {}
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    Box {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (isBeingDragged) PulseCyan else PulseCardBgElevated,
-            border = BorderStroke(
-                1.dp,
-                if (isBeingDragged) PulseCyan else PulseBorder
-            ),
+    val earlierIcon = if (isTwoColumnGrid) {
+        Icons.AutoMirrored.Filled.KeyboardArrowLeft
+    } else {
+        Icons.Default.KeyboardArrowUp
+    }
+    val laterIcon = if (isTwoColumnGrid) {
+        Icons.AutoMirrored.Filled.KeyboardArrowRight
+    } else {
+        Icons.Default.KeyboardArrowDown
+    }
+    val earlierCd = stringResource(
+        if (isTwoColumnGrid) R.string.dashboard_move_earlier_cd else R.string.dashboard_move_up_cd,
+        element.title
+    )
+    val laterCd = stringResource(
+        if (isTwoColumnGrid) R.string.dashboard_move_later_cd else R.string.dashboard_move_down_cd,
+        element.title
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        IconButton(
+            onClick = onMoveUp,
+            enabled = !isFirst,
             modifier = Modifier
-                .size(36.dp)
-                .pointerInput(element.id) {
-                    detectDragGestures(
-                        onDragStart = { onStartDrag() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            onDragDelta(dragAmount.y)
-                        },
-                        onDragEnd = { onEndDrag() },
-                        onDragCancel = { onCancelDrag() }
-                    )
-                }
-                .clickable { showMenu = true }
-                .testTag("drag_handle_${element.id}")
+                .minimumInteractiveComponentSize()
+                .testTag("move_up_${element.id}")
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DragHandle,
-                    contentDescription = "Drag to reorder ${element.title}",
-                    tint = if (isBeingDragged) PulseOnCyan else PulseCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        DropdownMenu(
-            expanded = showMenu,
-            onDismissRequest = { showMenu = false },
-            modifier = Modifier.background(PulseCardBgElevated)
-        ) {
-            if (!isFirst) {
-                DropdownMenuItem(
-                    text = { Text("Move Up", color = TextPrimaryDark) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowUp,
-                            contentDescription = null,
-                            tint = PulseCyan
-                        )
-                    },
-                    onClick = {
-                        onMoveUp()
-                        showMenu = false
-                    }
-                )
-            }
-            if (!isLast) {
-                DropdownMenuItem(
-                    text = { Text("Move Down", color = TextPrimaryDark) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = PulseCyan
-                        )
-                    },
-                    onClick = {
-                        onMoveDown()
-                        showMenu = false
-                    }
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("Reset Order", color = TextSecondaryDark) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.RestartAlt,
-                        contentDescription = null,
-                        tint = TextSecondaryDark
-                    )
-                },
-                onClick = {
-                    onResetOrder()
-                    showMenu = false
-                }
+            Icon(
+                imageVector = earlierIcon,
+                contentDescription = earlierCd,
+                tint = if (!isFirst) PulseCyan else TextMutedDark.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp)
             )
+        }
+        IconButton(
+            onClick = onMoveDown,
+            enabled = !isLast,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("move_down_${element.id}")
+        ) {
+            Icon(
+                imageVector = laterIcon,
+                contentDescription = laterCd,
+                tint = if (!isLast) PulseCyan else TextMutedDark.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Box {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isBeingDragged) PulseCyan else PulseCardBgElevated,
+                border = BorderStroke(
+                    1.dp,
+                    if (isBeingDragged) PulseCyan else PulseBorder
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(40.dp)
+                    .onGloballyPositioned { handleCoords = it }
+                    .pointerInput(element.id) {
+                        var dragStartRoot: Offset? = null
+                        var fallbackOffset = Offset.Zero
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
+                                val coords = handleCoords
+                                dragStartRoot = if (coords != null && coords.isAttached) {
+                                    coords.localToRoot(startOffset)
+                                } else {
+                                    null
+                                }
+                                fallbackOffset = Offset.Zero
+                                onStartDrag()
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val coords = handleCoords
+                                val startRoot = dragStartRoot
+                                val totalOffset = if (coords != null && coords.isAttached && startRoot != null) {
+                                    coords.localToRoot(change.position) - startRoot
+                                } else {
+                                    fallbackOffset += dragAmount
+                                    fallbackOffset
+                                }
+                                onDragOffset(totalOffset)
+                                onDragDelta(dragAmount.y)
+                            },
+                            onDragEnd = {
+                                dragStartRoot = null
+                                onEndDrag()
+                            },
+                            onDragCancel = {
+                                dragStartRoot = null
+                                onCancelDrag()
+                            }
+                        )
+                    }
+                    .clickable { showMenu = true }
+                    .testTag("drag_handle_${element.id}")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragHandle,
+                        contentDescription = stringResource(R.string.dashboard_drag_reorder_cd, element.title),
+                        tint = if (isBeingDragged) PulseOnCyan else PulseCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+                modifier = Modifier.background(PulseCardBgElevated)
+            ) {
+                if (!isFirst) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(
+                                    if (isTwoColumnGrid) R.string.dashboard_move_earlier_menu
+                                    else R.string.dashboard_move_up_menu
+                                ),
+                                color = TextPrimaryDark
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = earlierIcon,
+                                contentDescription = null,
+                                tint = PulseCyan
+                            )
+                        },
+                        onClick = {
+                            onMoveUp()
+                            showMenu = false
+                        }
+                    )
+                }
+                if (!isLast) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(
+                                    if (isTwoColumnGrid) R.string.dashboard_move_later_menu
+                                    else R.string.dashboard_move_down_menu
+                                ),
+                                color = TextPrimaryDark
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = laterIcon,
+                                contentDescription = null,
+                                tint = PulseCyan
+                            )
+                        },
+                        onClick = {
+                            onMoveDown()
+                            showMenu = false
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.dashboard_reset_order_menu), color = TextSecondaryDark) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = null,
+                            tint = TextSecondaryDark
+                        )
+                    },
+                    onClick = {
+                        onResetOrder()
+                        showMenu = false
+                    }
+                )
+            }
         }
     }
 }
@@ -262,7 +391,7 @@ fun DropIndicatorLine(
             shape = RoundedCornerShape(12.dp),
             color = PulseCyan,
             shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+            border = BorderStroke(1.dp, PulseOnCyan.copy(alpha = 0.5f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -304,12 +433,16 @@ internal fun DashboardControlCard(
                 isMuted = state.systemAudio.isMuted,
                 onVolumeChange = actions.onSetVolume,
                 onStepVolume = actions.onStepVolume,
-                onToggleMute = actions.onToggleMute
+                onToggleMute = actions.onToggleMute,
+                isCompanionOnline = state.isCompanionOnline
             )
         }
 
         DashboardControlElement.UNIVERSAL_MEDIA -> {
-            SystemMediaCard(onAction = actions.onSystemMediaAction)
+            SystemMediaCard(
+                onAction = actions.onSystemMediaAction,
+                isCompanionOnline = state.isCompanionOnline
+            )
         }
 
         DashboardControlElement.DISPLAY_BRIGHTNESS -> {
@@ -317,7 +450,8 @@ internal fun DashboardControlCard(
                 brightnessState = state.displayBrightnessState,
                 onBrightnessChange = actions.onSetBrightness,
                 onStepBrightness = actions.onStepBrightness,
-                onSelectMonitor = actions.onSelectBrightnessMonitor
+                onSelectMonitor = actions.onSelectBrightnessMonitor,
+                isCompanionOnline = state.isCompanionOnline
             )
         }
 
@@ -337,43 +471,3 @@ internal fun DashboardControlCard(
         }
     }
 }
-
-internal fun computeDropIndex(
-    controlList: List<DashboardControlElement>,
-    fromIndex: Int,
-    dragOffsetY: Float,
-    itemHeights: Map<DashboardControlElement, Int>,
-    spacingPx: Float,
-    defaultHeightPx: Float
-): Int {
-    if (kotlin.math.abs(dragOffsetY) < 12f) return fromIndex
-
-    var target = fromIndex
-    if (dragOffsetY > 0f) {
-        var remaining = dragOffsetY
-        for (i in (fromIndex + 1) until controlList.size) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    } else {
-        var remaining = -dragOffsetY
-        for (i in (fromIndex - 1) downTo 0) {
-            val neighborHeight = (itemHeights[controlList[i]] ?: defaultHeightPx.toInt()).toFloat()
-            val threshold = (neighborHeight + spacingPx) * 0.55f
-            if (remaining >= threshold) {
-                remaining -= (neighborHeight + spacingPx)
-                target = i
-            } else {
-                break
-            }
-        }
-    }
-    return target.coerceIn(0, controlList.size - 1)
-}
-

@@ -1,5 +1,6 @@
 package satti.ibraheem.viewmodel
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import satti.ibraheem.R
 import satti.ibraheem.data.LazyAssPreferencesRepository
 import satti.ibraheem.data.PcSystemRepository
 import satti.ibraheem.data.VlcPlaybackRepository
@@ -34,7 +36,9 @@ internal class SystemStreamController(
     private val onTriggerClickHaptic: () -> Unit,
     private val onTriggerSuccessHaptic: () -> Unit,
     private val onTriggerErrorHaptic: () -> Unit,
-    private val onShowNotification: (String, Boolean) -> Unit
+    private val onShowNotification: (String, Boolean) -> Unit,
+    private val onStreamDisconnected: () -> Unit = {},
+    private val appContext: Context? = null
 ) {
     private var sseEventsJob: Job? = null
     private var updateCheckJob: Job? = null
@@ -69,14 +73,15 @@ internal class SystemStreamController(
         vlcPlaybackRepo.startStream(
             profile = profile,
             onStatus = { status ->
-                if (!uiState.value.isVlcOnline && status.isConnected) {
-                    uiState.update { it.copy(isVlcOnline = true) }
+                val cur = uiState.value
+                if (!cur.isVlcOnline && status.isConnected && (cur.isCompanionOnline || cur.isSimulatedMode)) {
+                    uiState.update { it.copy(isVlcOnline = true, vlcLatencyMs = status.latencyMs ?: it.vlcLatencyMs) }
                 }
             },
             onError = { errMsg ->
                 if (activeVlcStreamProfileKey == key) activeVlcStreamProfileKey = null
-                if (uiState.value.isVlcOnline) {
-                    uiState.update { it.copy(isVlcOnline = false) }
+                if (uiState.value.isVlcOnline || uiState.value.vlcLatencyMs != null) {
+                    uiState.update { it.copy(isVlcOnline = false, vlcLatencyMs = null) }
                 }
                 AppLogger.w("VlcStream", errMsg)
             }
@@ -119,6 +124,17 @@ internal class SystemStreamController(
                     }
                 }
                 .collect { event ->
+                    if (event.event == "stream_disconnected") {
+                        AppLogger.w("SSE", "System event stream disconnected: ${event.powerAction}")
+                        if (activeSseProfileKey == key) {
+                            activeSseProfileKey = null
+                            uiState.update { it.copy(isSseConnected = false) }
+                        }
+                        if (isAppInForeground.value && uiState.value.isCompanionOnline && !uiState.value.isSimulatedMode) {
+                            onStreamDisconnected()
+                        }
+                        return@collect
+                    }
                     val nextVersion = handleSystemEventItem(
                         event = event,
                         profile = profile,
@@ -141,7 +157,11 @@ internal class SystemStreamController(
         onTriggerClickHaptic()
         if (!state.deviceRole.equals("admin", ignoreCase = true)) {
             onTriggerErrorHaptic()
-            onShowNotification("Admin role required to trigger a PC companion update check.", true)
+            onShowNotification(
+                appContext?.getString(R.string.notif_admin_required_update)
+                    ?: "Admin role required to trigger a PC companion update check.",
+                true
+            )
             return
         }
         if (state.isSimulatedMode) {
@@ -152,7 +172,11 @@ internal class SystemStreamController(
         val profile = state.selectedProfile
         if (profile == null || !state.isCompanionOnline) {
             onTriggerErrorHaptic()
-            onShowNotification("Connect to your PC companion first to check for updates.", true)
+            onShowNotification(
+                appContext?.getString(R.string.notif_connect_pc_for_update)
+                    ?: "Connect to your PC companion first to check for updates.",
+                true
+            )
             return
         }
         if (state.isCheckingCompanionUpdate) return
@@ -177,7 +201,9 @@ internal class SystemStreamController(
                         onShowNotification(statusMsg, isErr)
                     }
                     .onFailure { err ->
-                        val msg = err.message ?: "Failed to check PC companion updates"
+                        val msg = err.message
+                            ?: appContext?.getString(R.string.notif_update_check_failed)
+                            ?: "Failed to check PC companion updates"
                         onHandleRejectionError(msg)
                         uiState.update { it.copy(isCheckingCompanionUpdate = false, lastCompanionUpdateCheckStatus = msg) }
                         onTriggerErrorHaptic()

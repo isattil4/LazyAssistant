@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,12 +52,14 @@ import androidx.compose.ui.unit.dp
 import satti.ibraheem.R
 import satti.ibraheem.model.PlaybackState
 import satti.ibraheem.model.VlcResumeState
+import satti.ibraheem.ui.components.AdaptiveOverflowPair
 import satti.ibraheem.ui.components.SeekJumpIcon
 import satti.ibraheem.ui.theme.PulseAmber
 import satti.ibraheem.ui.theme.PulseBorder
 import satti.ibraheem.ui.theme.PulseCardBg
 import satti.ibraheem.ui.theme.PulseCardBgElevated
 import satti.ibraheem.ui.theme.PulseCyan
+import satti.ibraheem.ui.theme.PulseOnAmber
 import satti.ibraheem.ui.theme.PulseRose
 import satti.ibraheem.ui.theme.TextMutedDark
 import satti.ibraheem.ui.theme.TextPrimaryDark
@@ -80,6 +83,7 @@ fun VlcQuickPlayerCard(
     onPlayNextEpisode: ((String) -> Unit)? = null
 ) {
     val vlc = state.vlcStatus
+    val isCompanionOnline = state.isCompanionOnline
     val isPlaying = vlc.state == PlaybackState.PLAYING
     val amber = PulseAmber
     val borderColor = PulseBorder
@@ -90,12 +94,20 @@ fun VlcQuickPlayerCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isCompanionOnline) 1f else 0.65f)
             .testTag("vlc_quick_player_card"),
         shape = QuickCardShape,
         colors = CardDefaults.cardColors(containerColor = PulseCardBg),
         border = CardDefaults.outlinedCardBorder().copy(brush = cardBorderBrush)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            if (!isCompanionOnline) {
+                ControlCardOfflineBadge(
+                    tag = "vlc_offline_badge",
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
+
             VlcQuickHeader(
                 title = vlc.title,
                 artist = vlc.artist,
@@ -128,6 +140,7 @@ fun VlcQuickPlayerCard(
             VlcQuickTransportRow(
                 isPlaying = isPlaying,
                 seekSeconds = state.vlcSeekSeconds,
+                enabled = isCompanionOnline,
                 onPrevious = onPrevious,
                 onSeekDelta = onSeekDelta,
                 onTogglePlayPause = onTogglePlayPause,
@@ -144,6 +157,7 @@ fun VlcQuickPlayerCard(
                 }
                 FilledTonalButton(
                     onClick = { onPlayNextEpisode(nextEp.path) },
+                    enabled = isCompanionOnline,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
@@ -187,58 +201,69 @@ private fun VlcQuickResumeRow(
             .fillMaxWidth()
             .testTag("vlc_quick_resume_banner")
     ) {
-        Row(
+        AdaptiveOverflowPair(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            stackEndAligned = true,
+            minPrimaryWidth = 110.dp
         ) {
-            Icon(
-                imageVector = Icons.Default.History,
-                contentDescription = null,
-                tint = PulseAmber,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = stringResource(R.string.vlc_resume_title, resumeState.formattedResumeTime),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = PulseAmber,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            FilledTonalButton(
-                onClick = onResume,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = PulseAmber.copy(alpha = 0.24f),
-                    contentColor = PulseAmber
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("vlc_quick_resume_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.vlc_resume_cta),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("vlc_quick_resume_dismiss")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.vlc_resume_dismiss_cd),
-                    tint = TextSecondaryDark,
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = PulseAmber,
                     modifier = Modifier.size(16.dp)
                 )
+                Text(
+                    text = stringResource(R.string.vlc_resume_title, resumeState.formattedResumeTime),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = PulseAmber,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(
+                    onClick = onResume,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = PulseAmber.copy(alpha = 0.24f),
+                        contentColor = PulseAmber
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vlc_quick_resume_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.vlc_resume_cta),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vlc_quick_resume_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.vlc_resume_dismiss_cd),
+                        tint = TextSecondaryDark,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -265,7 +290,7 @@ private fun VlcQuickHeader(
             val amber = PulseAmber
             val cardElevated = PulseCardBgElevated
             val discGradient = remember(amber, cardElevated) {
-                Brush.radialGradient(listOf(amber, Color(0xFFD97706), cardElevated))
+                Brush.radialGradient(listOf(amber, amber.copy(alpha = 0.72f), cardElevated))
             }
             Box(
                 modifier = Modifier
@@ -277,7 +302,7 @@ private fun VlcQuickHeader(
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.PlayArrow else Icons.Default.Pause,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = PulseOnAmber,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -337,14 +362,17 @@ private fun VlcQuickProgressSection(
 
     Spacer(modifier = Modifier.height(6.dp))
 
-    Row(
+    AdaptiveOverflowPair(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 2.dp,
+        stackEndAligned = true
     ) {
         Text(
             text = "$formattedTime / $formattedLength",
-            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark)
+            style = MaterialTheme.typography.labelSmall.copy(color = TextMutedDark),
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = stringResource(
@@ -354,7 +382,9 @@ private fun VlcQuickProgressSection(
             style = MaterialTheme.typography.labelSmall.copy(
                 color = if (volumePercent > 100) PulseRose else PulseAmber,
                 fontWeight = FontWeight.Bold
-            )
+            ),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -363,6 +393,7 @@ private fun VlcQuickProgressSection(
 private fun VlcQuickTransportRow(
     isPlaying: Boolean,
     seekSeconds: Int,
+    enabled: Boolean = true,
     onPrevious: () -> Unit,
     onSeekDelta: (Int) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -375,33 +406,38 @@ private fun VlcQuickTransportRow(
     ) {
         IconButton(
             onClick = onPrevious,
+            enabled = enabled,
             modifier = Modifier.testTag("vlc_previous_button")
         ) {
             Icon(
                 Icons.Default.SkipPrevious,
                 contentDescription = stringResource(R.string.media_prev_cd),
-                tint = TextPrimaryDark
+                tint = if (enabled) TextPrimaryDark else TextMutedDark
             )
         }
 
         IconButton(
             onClick = { onSeekDelta(-seekSeconds) },
+            enabled = enabled,
             modifier = Modifier.testTag("vlc_jump_back_button")
         ) {
             SeekJumpIcon(
                 seconds = seekSeconds,
                 isForward = false,
-                tint = TextSecondaryDark,
+                tint = if (enabled) TextSecondaryDark else TextMutedDark,
                 size = 28.dp
             )
         }
 
         Button(
             onClick = onTogglePlayPause,
+            enabled = enabled,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = PulseAmber,
-                contentColor = Color.Black
+                contentColor = PulseOnAmber,
+                disabledContainerColor = PulseCardBgElevated,
+                disabledContentColor = TextMutedDark
             ),
             contentPadding = PaddingValues(0.dp),
             modifier = Modifier
@@ -417,24 +453,26 @@ private fun VlcQuickTransportRow(
 
         IconButton(
             onClick = { onSeekDelta(seekSeconds) },
+            enabled = enabled,
             modifier = Modifier.testTag("vlc_jump_forward_button")
         ) {
             SeekJumpIcon(
                 seconds = seekSeconds,
                 isForward = true,
-                tint = TextSecondaryDark,
+                tint = if (enabled) TextSecondaryDark else TextMutedDark,
                 size = 28.dp
             )
         }
 
         IconButton(
             onClick = onNext,
+            enabled = enabled,
             modifier = Modifier.testTag("vlc_next_button")
         ) {
             Icon(
                 Icons.Default.SkipNext,
                 contentDescription = stringResource(R.string.media_next_cd),
-                tint = TextPrimaryDark
+                tint = if (enabled) TextPrimaryDark else TextMutedDark
             )
         }
     }
