@@ -1,6 +1,6 @@
 # Lazy Assistant (Lazy Ass)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Non-Commercial](https://img.shields.io/badge/License-Non--Commercial-orange.svg)](LICENSE)
 
 **Lazy Assistant** is a native **Android** remote control and telemetry app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS** — operating completely over your local network (LAN) with no cloud backend.
 
@@ -129,4 +129,4 @@ On Windows, run `gradlew.bat` instead of `./gradlew` (or invoke `gradle` directl
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is released under the [Lazy Assistant Non-Commercial License](LICENSE). It is free to use, modify, and share for non-commercial purposes, but selling it or distributing it commercially is not permitted without prior written permission.
