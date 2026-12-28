@@ -1,8 +1,22 @@
 # Lazy Assistant (Lazy Ass)
 
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/isattil4/LazyAssistant_Updates?label=Download)](https://github.com/isattil4/LazyAssistant_Updates/releases/latest)
+![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
+![PC: Windows | Linux | macOS](https://img.shields.io/badge/PC-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
 
-**Lazy Assistant** is a native **Android** remote control and telemetry app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS** — operating completely over your local network (LAN) with no cloud backend.
+**Control your PC's power, volume, monitor brightness, and VLC from your couch — 100% local Wi-Fi, no account, no cloud, no ads.**
+
+**Lazy Assistant** is a native **Android** remote control app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS**. Free for personal and noncommercial use (source-available under [PolyForm Noncommercial 1.0.0](LICENSE)).
+
+## Download
+
+- **Latest Release (Android APK & Windows Installer):** [**Download from GitHub Releases**](https://github.com/isattil4/LazyAssistant_Updates/releases/latest)
+- **Linux / macOS PC Companion:** Run from source with Python 3.10+ (see [Quick Start](#quick-start))
+- **Auto-Updates on Android:** Both the app and server include **Ed25519 + SHA-256 verified** update checks. Power users can also track `https://github.com/isattil4/LazyAssistant_Updates` in **Obtainium**.
+- **Want to try it first?** Install just the Android app and tap **Try Interactive Demo** to explore every feature with no PC setup required.
+
+> **Sideload note:** Because releases are distributed directly via GitHub (no store intermediary), Android or Windows SmartScreen may show a standard unknown-publisher prompt. All update artifacts are verified with SHA-256 checksums and Ed25519 signatures, and full source code is available right here to inspect.
 
 ---
 
