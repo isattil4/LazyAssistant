@@ -232,6 +232,7 @@ class ConnectionOfflineSyncAndParserTest {
     fun companionHttpHelper_streamSse_emitsOnFailureOnUnexpectedEofAndTimeout() = runBlocking {
         // 1) Unexpected EOF after one SSE event triggers onFailure
         ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
             val localProfile = testProfile.copy(host = "127.0.0.1", agentPort = server.localPort, useHttps = false)
             val serverThread = thread(isDaemon = true) {
                 server.accept().use { sock ->
@@ -247,13 +248,15 @@ class ConnectionOfflineSyncAndParserTest {
                 }
             }
             val sseClient = OkHttpClient.Builder().readTimeout(2, TimeUnit.SECONDS).build()
-            val items = CompanionHttpHelper.streamSse(
-                sseClient = sseClient,
-                profile = localProfile,
-                path = "/events",
-                parseData = { "data:$it" },
-                onFailure = { "fail:$it" }
-            ).toList()
+            val items = withTimeout(5_000L) {
+                CompanionHttpHelper.streamSse(
+                    sseClient = sseClient,
+                    profile = localProfile,
+                    path = "/events",
+                    parseData = { "data:$it" },
+                    onFailure = { "fail:$it" }
+                ).toList()
+            }
             serverThread.join(1000)
 
             assertEquals(listOf("data:hello", "fail:Stream closed by 127.0.0.1"), items)
@@ -262,6 +265,7 @@ class ConnectionOfflineSyncAndParserTest {
         // 2) Read timeout exception triggers onFailure cleanly
         val releaseLatch = CountDownLatch(1)
         ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
             val localProfile = testProfile.copy(host = "127.0.0.1", agentPort = server.localPort, useHttps = false)
             val serverThread = thread(isDaemon = true) {
                 server.accept().use { sock ->
@@ -278,13 +282,15 @@ class ConnectionOfflineSyncAndParserTest {
             }
             try {
                 val fastTimeoutClient = OkHttpClient.Builder().readTimeout(120, TimeUnit.MILLISECONDS).build()
-                val items = CompanionHttpHelper.streamSse(
-                    sseClient = fastTimeoutClient,
-                    profile = localProfile,
-                    path = "/events",
-                    parseData = { "data:$it" },
-                    onFailure = { "fail:$it" }
-                ).toList()
+                val items = withTimeout(5_000L) {
+                    CompanionHttpHelper.streamSse(
+                        sseClient = fastTimeoutClient,
+                        profile = localProfile,
+                        path = "/events",
+                        parseData = { "data:$it" },
+                        onFailure = { "fail:$it" }
+                    ).toList()
+                }
                 assertEquals(1, items.size)
                 assertTrue(items.single().startsWith("fail:"))
             } finally {
@@ -297,6 +303,7 @@ class ConnectionOfflineSyncAndParserTest {
     @Test
     fun vlcStreamManager_shortCircuitsImmediately_whenCompanionIsOffline() = runBlocking {
         ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
             val localProfile = testProfile.copy(host = "127.0.0.1", agentPort = server.localPort, useHttps = false)
             val serverThread = thread(isDaemon = true) {
                 server.accept().use { sock ->
@@ -449,6 +456,7 @@ class ConnectionOfflineSyncAndParserTest {
 
             val runDisconnectCase: (Boolean) -> Int = { companionOnline ->
                 ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+                    server.soTimeout = 5_000
                     val localProfile = testProfile.copy(
                         host = "127.0.0.1",
                         agentPort = server.localPort,

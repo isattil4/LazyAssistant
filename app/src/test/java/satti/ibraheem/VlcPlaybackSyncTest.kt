@@ -4,10 +4,12 @@ import android.app.Application
 import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -139,10 +141,10 @@ class VlcPlaybackSyncTest {
             simulated = false
         )
 
-        val errorDeferred = async { playbackRepo.commandErrors.first() }
+        val errorDeferred = async(start = CoroutineStart.UNDISPATCHED) { playbackRepo.commandErrors.first() }
         playbackRepo.togglePlayPause()
 
-        val errMsg = errorDeferred.await()
+        val errMsg = withTimeout(5_000L) { errorDeferred.await() }
         assertTrue(errMsg.contains("Unauthorized", ignoreCase = true))
 
         val sent = recordedRequests.firstOrNull { it.url.encodedPath == "/vlc/command" }
@@ -1161,9 +1163,12 @@ class VlcPlaybackSyncTest {
 
         // Background heartbeat refresh must never trigger pull-to-refresh indicator
         holdSecondStatus = true
-        viewModel.refreshConnectionStatus(isManual = false)
-        assertFalse(viewModel.uiState.value.isManualRefreshing)
-        statusLatch.countDown()
+        try {
+            viewModel.refreshConnectionStatus(isManual = false)
+            assertFalse(viewModel.uiState.value.isManualRefreshing)
+        } finally {
+            statusLatch.countDown()
+        }
         awaitCondition { !viewModel.uiState.value.isCheckingConnection }
         assertFalse(viewModel.uiState.value.isManualRefreshing)
 
@@ -1194,11 +1199,14 @@ class VlcPlaybackSyncTest {
             hapticManager = HapticFeedbackManager(app),
             dao = dao
         )
-        awaitCondition { manualVm.uiState.value.selectedProfile != null }
-        manualVm.refreshConnectionStatus(isManual = true)
-        awaitCondition { manualVm.uiState.value.isManualRefreshing }
-        assertTrue(manualVm.uiState.value.isManualRefreshing)
-        manualLatch.countDown()
+        try {
+            awaitCondition { manualVm.uiState.value.selectedProfile != null }
+            manualVm.refreshConnectionStatus(isManual = true)
+            awaitCondition { manualVm.uiState.value.isManualRefreshing }
+            assertTrue(manualVm.uiState.value.isManualRefreshing)
+        } finally {
+            manualLatch.countDown()
+        }
         awaitCondition { !manualVm.uiState.value.isManualRefreshing }
         assertFalse(manualVm.uiState.value.isManualRefreshing)
     }
@@ -1235,7 +1243,7 @@ class VlcPlaybackSyncTest {
         assertEquals(PowerAction.RESTART, status.scheduledPowerAction)
         assertEquals(890, status.scheduledPowerSecondsRemaining)
 
-        val initialEvent = pcClient.streamSystemEvents(profile).first()
+        val initialEvent = withTimeout(5_000L) { pcClient.streamSystemEvents(profile).first() }
         assertEquals("initial_state", initialEvent.event)
         assertEquals("restart", initialEvent.powerAction)
         assertEquals(885, initialEvent.powerDelaySeconds)

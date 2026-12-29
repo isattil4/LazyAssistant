@@ -10,6 +10,7 @@ jobs:
   python-checks:
     name: Python Companion Server
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,7 +21,7 @@ jobs:
           python-version: '3.11'
 
       - name: Verify Python syntax
-        run: python -m py_compile lazy_assistant_server.py server/*.py tests/test_server.py
+        run: python -m py_compile lazy_assistant_server.py server/*.py tests/*.py
 
       - name: Run Python server unit and integration tests
         run: python -m unittest discover -s tests -v
@@ -28,6 +29,7 @@ jobs:
   android-checks:
     name: Android Client
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,6 +39,14 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Cache Robolectric dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -51,3 +61,14 @@ jobs:
 
       - name: Run JVM & Robolectric tests and assemble debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Upload Android test reports on failure or cancellation
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7

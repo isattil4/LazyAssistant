@@ -87,6 +87,13 @@ android {
                 if (localRobolectricDir.exists()) {
                     it.systemProperty("robolectric.dependency.dir", localRobolectricDir.absolutePath)
                 }
+                it.testLogging {
+                    events("started", "passed", "failed", "skipped")
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                    showCauses = true
+                    showExceptions = true
+                    showStackTraces = true
+                }
             }
         }
     }
