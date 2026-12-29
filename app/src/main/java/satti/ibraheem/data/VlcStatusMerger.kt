@@ -113,12 +113,18 @@ internal object VlcStatusMerger {
             activeExternalSubtitle = mergedExternalSubtitle,
             resumeState = mergedResumeState,
             nextEpisode = mergedNextEpisode,
-            audioTracks = reconcileMergedAudioTracks(incoming.audioTracks, current.audioTracks, mergedAudioId),
+            audioTracks = reconcileMergedAudioTracks(
+                tracks = incoming.audioTracks,
+                previousTracks = current.audioTracks,
+                selectedId = mergedAudioId,
+                preservePreviousWhenEmpty = sameMedia
+            ),
             subtitleTracks = reconcileMergedSubtitleTracks(
                 tracks = incoming.subtitleTracks,
                 previousTracks = current.subtitleTracks,
                 selectedId = mergedSubtitleId,
-                externalSubtitle = mergedExternalSubtitle
+                externalSubtitle = mergedExternalSubtitle,
+                preservePreviousWhenEmpty = sameMedia
             )
         )
     }
@@ -126,9 +132,12 @@ internal object VlcStatusMerger {
     private fun reconcileMergedAudioTracks(
         tracks: List<VlcTrackInfo>,
         previousTracks: List<VlcTrackInfo>,
-        selectedId: Int
+        selectedId: Int,
+        preservePreviousWhenEmpty: Boolean
     ): List<VlcTrackInfo> {
-        if (tracks.isEmpty()) return previousTracks.ifEmpty { tracks }
+        if (tracks.isEmpty()) {
+            return if (preservePreviousWhenEmpty) previousTracks.ifEmpty { tracks } else tracks
+        }
         var allMatch = true
         for (i in tracks.indices) {
             val track = tracks[i]
@@ -152,9 +161,12 @@ internal object VlcStatusMerger {
         tracks: List<VlcTrackInfo>,
         previousTracks: List<VlcTrackInfo>,
         selectedId: Int,
-        externalSubtitle: String
+        externalSubtitle: String,
+        preservePreviousWhenEmpty: Boolean
     ): List<VlcTrackInfo> {
-        if (tracks.isEmpty()) return previousTracks.ifEmpty { tracks }
+        if (tracks.isEmpty()) {
+            return if (preservePreviousWhenEmpty) previousTracks.ifEmpty { tracks } else tracks
+        }
         var allMatch = true
         for (i in tracks.indices) {
             val track = tracks[i]

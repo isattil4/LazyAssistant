@@ -29,7 +29,7 @@ jobs:
   android-checks:
     name: Android Client
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -60,7 +60,33 @@ jobs:
           fi
 
       - name: Run JVM & Robolectric tests and assemble debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleDebug &
+          GRADLE_PID=$!
+          MAX_SECONDS=480
+          ELAPSED=0
+          while kill -0 "$GRADLE_PID" 2>/dev/null; do
+            if [ "$ELAPSED" -ge "$MAX_SECONDS" ]; then
+              echo "::error::Gradle exceeded ${MAX_SECONDS}s — capturing JVM thread dumps before terminating"
+              mkdir -p app/build/test-results/testDebugUnitTest
+              {
+                echo "=== Process List ==="
+                jps -lv || true
+                for PID in $(jps -q 2>/dev/null || true); do
+                  echo ""
+                  echo "=== jstack -l $PID ==="
+                  jstack -l "$PID" 2>&1 || true
+                done
+              } | tee app/build/test-results/testDebugUnitTest/thread-dump.txt
+              kill -TERM "$GRADLE_PID" 2>/dev/null || true
+              sleep 5
+              kill -KILL "$GRADLE_PID" 2>/dev/null || true
+              exit 124
+            fi
+            sleep 5
+            ELAPSED=$((ELAPSED + 5))
+          done
+          wait "$GRADLE_PID"
 
       - name: Upload Android test reports on failure or cancellation
         if: ${{ !success() }}

@@ -3,6 +3,7 @@ package satti.ibraheem.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -11,10 +12,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import satti.ibraheem.model.AppThemeMode
 import satti.ibraheem.model.DashboardControlElement
 import androidx.core.content.edit
@@ -176,75 +179,81 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
             )
         }
 
+    private suspend fun editPrefs(transform: (MutablePreferences) -> Unit) {
+        withContext(Dispatchers.IO) {
+            dataStore.edit(transform)
+        }
+    }
+
     suspend fun getSettings(): UserSettings = settingsFlow.first()
 
     suspend fun setHapticEnabled(enabled: Boolean) {
-        dataStore.edit { it[KEY_HAPTIC_ENABLED] = enabled }
+        editPrefs { it[KEY_HAPTIC_ENABLED] = enabled }
     }
 
     suspend fun setHapticIntensity(intensity: HapticIntensity) {
-        dataStore.edit { it[KEY_HAPTIC_INTENSITY] = intensity.name }
+        editPrefs { it[KEY_HAPTIC_INTENSITY] = intensity.name }
     }
 
     suspend fun setHapticOnButtons(enabled: Boolean) {
-        dataStore.edit { it[KEY_HAPTIC_BUTTONS] = enabled }
+        editPrefs { it[KEY_HAPTIC_BUTTONS] = enabled }
     }
 
     suspend fun setHapticOnSliders(enabled: Boolean) {
-        dataStore.edit { it[KEY_HAPTIC_SLIDERS] = enabled }
+        editPrefs { it[KEY_HAPTIC_SLIDERS] = enabled }
     }
 
     suspend fun setHapticOnPowerActions(enabled: Boolean) {
-        dataStore.edit { it[KEY_HAPTIC_POWER] = enabled }
+        editPrefs { it[KEY_HAPTIC_POWER] = enabled }
     }
 
     suspend fun setAutoHeartbeatEnabled(enabled: Boolean) {
-        dataStore.edit { it[KEY_HEARTBEAT_ENABLED] = enabled }
+        editPrefs { it[KEY_HEARTBEAT_ENABLED] = enabled }
     }
 
     suspend fun setHeartbeatIntervalSeconds(seconds: Int) {
-        dataStore.edit { it[KEY_HEARTBEAT_INTERVAL] = seconds.coerceIn(1, 120) }
+        editPrefs { it[KEY_HEARTBEAT_INTERVAL] = seconds.coerceIn(1, 120) }
     }
 
     suspend fun setVlcSeekSeconds(seconds: Int) {
-        dataStore.edit { it[KEY_VLC_SEEK_SECONDS] = seconds.coerceIn(1, 300) }
+        editPrefs { it[KEY_VLC_SEEK_SECONDS] = seconds.coerceIn(1, 300) }
     }
 
     suspend fun setDemoModeExplicit(enabled: Boolean) {
-        dataStore.edit { it[KEY_DEMO_EXPLICIT] = enabled }
+        editPrefs { it[KEY_DEMO_EXPLICIT] = enabled }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         writeThemeModeMirror(context, mode)
-        dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+        editPrefs { it[KEY_THEME_MODE] = mode.name }
     }
 
     suspend fun setAmoledDark(enabled: Boolean) {
-        dataStore.edit { it[KEY_AMOLED_DARK] = enabled }
+        editPrefs { it[KEY_AMOLED_DARK] = enabled }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
-        dataStore.edit { it[KEY_DYNAMIC_COLOR] = enabled }
+        editPrefs { it[KEY_DYNAMIC_COLOR] = enabled }
     }
 
     suspend fun setPortraitLocked(locked: Boolean) {
-        dataStore.edit { it[KEY_PORTRAIT_LOCKED] = locked }
+        editPrefs { it[KEY_PORTRAIT_LOCKED] = locked }
     }
 
     suspend fun setQuickTilesRequireUnlock(require: Boolean) {
-        dataStore.edit { it[KEY_QUICK_TILES_REQUIRE_UNLOCK] = require }
+        editPrefs { it[KEY_QUICK_TILES_REQUIRE_UNLOCK] = require }
     }
 
     suspend fun setQuickTilesShutdownDelaySeconds(seconds: Int) {
-        dataStore.edit { it[KEY_QUICK_TILES_SHUTDOWN_DELAY] = seconds.coerceIn(0, 300) }
+        editPrefs { it[KEY_QUICK_TILES_SHUTDOWN_DELAY] = seconds.coerceIn(0, 300) }
     }
 
     suspend fun setQuickTilesRestartDelaySeconds(seconds: Int) {
-        dataStore.edit { it[KEY_QUICK_TILES_RESTART_DELAY] = seconds.coerceIn(0, 300) }
+        editPrefs { it[KEY_QUICK_TILES_RESTART_DELAY] = seconds.coerceIn(0, 300) }
     }
 
     suspend fun setControlOrder(list: List<DashboardControlElement>) {
-        dataStore.edit { it[KEY_CONTROL_ORDER] = list.joinToString(",") { item -> item.id } }
+        editPrefs { it[KEY_CONTROL_ORDER] = list.joinToString(",") { item -> item.id } }
     }
 
     private fun parseControlOrder(saved: String?): List<DashboardControlElement> {
@@ -259,7 +268,7 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
         val current = dataStore.data.first()[KEY_DEVICE_ID]
         if (!current.isNullOrBlank()) return current
         val generated = java.util.UUID.randomUUID().toString()
-        dataStore.edit { it[KEY_DEVICE_ID] = generated }
+        editPrefs { it[KEY_DEVICE_ID] = generated }
         return generated
     }
 
@@ -267,22 +276,22 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
         val current = dataStore.data.first()[KEY_DEVICE_NAME]
         if (!current.isNullOrBlank()) return current
         val defaultName = android.os.Build.MODEL.takeIf { !it.isNullOrBlank() } ?: "Android Remote"
-        dataStore.edit { it[KEY_DEVICE_NAME] = defaultName }
+        editPrefs { it[KEY_DEVICE_NAME] = defaultName }
         return defaultName
     }
 
     suspend fun setDeviceName(name: String) {
         val clean = name.trim().takeIf { it.isNotBlank() } ?: (android.os.Build.MODEL ?: "Android Remote")
-        dataStore.edit { it[KEY_DEVICE_NAME] = clean }
+        editPrefs { it[KEY_DEVICE_NAME] = clean }
     }
 
     suspend fun setDeviceRole(role: String) {
-        dataStore.edit { it[KEY_DEVICE_ROLE] = role }
+        editPrefs { it[KEY_DEVICE_ROLE] = role }
     }
 
     suspend fun setDeviceToken(token: String) {
         val stored = if (token.isBlank()) "" else LocalSecretBox.encrypt(token)
-        dataStore.edit { it[KEY_DEVICE_TOKEN] = stored }
+        editPrefs { it[KEY_DEVICE_TOKEN] = stored }
     }
 
     suspend fun hasInitializedProfiles(): Boolean {
@@ -290,26 +299,26 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun markProfilesInitialized() {
-        dataStore.edit { it[KEY_PROFILES_INITIALIZED] = true }
+        editPrefs { it[KEY_PROFILES_INITIALIZED] = true }
     }
 
     suspend fun setDebugMode(enabled: Boolean) {
-        dataStore.edit { it[KEY_DEBUG_MODE] = enabled }
+        editPrefs { it[KEY_DEBUG_MODE] = enabled }
     }
 
     suspend fun setLogLevel(level: satti.ibraheem.model.LogLevel) {
-        dataStore.edit { it[KEY_LOG_LEVEL] = level.name }
+        editPrefs { it[KEY_LOG_LEVEL] = level.name }
     }
 
     suspend fun setVolumeKeysControlRemote(enabled: Boolean) {
-        dataStore.edit { it[KEY_VOLUME_KEYS_REMOTE] = enabled }
+        editPrefs { it[KEY_VOLUME_KEYS_REMOTE] = enabled }
     }
 
     suspend fun saveAppUpdateCheckResult(
         checkedAtMs: Long,
         availableUpdate: satti.ibraheem.network.AppUpdateInfo?
     ) {
-        dataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[KEY_LAST_APP_UPDATE_CHECK_MS] = checkedAtMs
             if (availableUpdate != null) {
                 prefs[KEY_CACHED_APP_UPD_VER] = availableUpdate.versionName
@@ -330,7 +339,7 @@ class LazyAssPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun setDismissedUpdates(appVersionCode: Int?, companionVersion: String?) {
-        dataStore.edit { prefs ->
+        editPrefs { prefs ->
             if (appVersionCode != null && appVersionCode > 0) {
                 prefs[KEY_DISMISSED_APP_UPDATE_CODE] = appVersionCode
             }

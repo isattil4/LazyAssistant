@@ -40,7 +40,8 @@ class LazyAssViewModel(
     private val vlcMediaRepo: VlcMediaRepository,
     private val hapticManager: HapticFeedbackManager,
     private val dao: PcProfileDao,
-    private val powerScheduleRepo: PowerScheduleRepository = PowerScheduleRepository.getInstance(application)
+    private val powerScheduleRepo: PowerScheduleRepository = PowerScheduleRepository.getInstance(application),
+    private val enablePeriodicUpdateChecks: Boolean = true
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -149,7 +150,9 @@ class LazyAssViewModel(
         profileCoordinator.observeProfiles()
         initDeviceIdentity()
         connectionCoordinator.startHeartbeat()
-        updateCoordinator.startPeriodicChecks()
+        if (enablePeriodicUpdateChecks) {
+            updateCoordinator.startPeriodicChecks()
+        }
     }
 
     fun setForegroundState(inForeground: Boolean) {
@@ -159,7 +162,9 @@ class LazyAssViewModel(
         if (inForeground) {
             AppLogger.d("Lifecycle", "App entered foreground - resuming monitoring")
             connectionCoordinator.startHeartbeat()
-            updateCoordinator.onForegroundResumed()
+            if (enablePeriodicUpdateChecks) {
+                updateCoordinator.onForegroundResumed()
+            }
             if (!_uiState.value.isSimulatedMode && _uiState.value.selectedProfile != null) {
                 refreshConnectionStatus(isManual = false)
             }

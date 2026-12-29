@@ -18,7 +18,6 @@ import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,9 +82,7 @@ class GuestVlcOnlyPolicyTest {
         prefsRepo = LazyAssPreferencesRepository.getInstance(app)
         powerScheduleRepo = PowerScheduleRepository.getInstance(app)
         vlcPlaybackRepo = VlcPlaybackRepository.getInstance(app)
-        runBlocking {
-            prefsRepo.setDemoModeExplicit(false)
-        }
+        runPrefsBlocking { prefsRepo.setDemoModeExplicit(false) }
         viewModelStore = ViewModelStore()
         viewModel = ViewModelProvider(
             viewModelStore,
@@ -100,7 +97,8 @@ class GuestVlcOnlyPolicyTest {
                         vlcMediaRepo = VlcMediaRepository(),
                         hapticManager = HapticFeedbackManager(app),
                         dao = dao,
-                        powerScheduleRepo = powerScheduleRepo
+                        powerScheduleRepo = powerScheduleRepo,
+                        enablePeriodicUpdateChecks = false
                     ) as T
                 }
             }
@@ -114,19 +112,14 @@ class GuestVlcOnlyPolicyTest {
         }
         powerScheduleRepo.clearLocalTimer()
         vlcPlaybackRepo.setActiveProfile(null, false)
-        runBlocking { prefsRepo.setDemoModeExplicit(false) }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runPrefsBlocking { prefsRepo.setDemoModeExplicit(false) }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         db.close()
     }
 
-    private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (!condition() && System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(25, TimeUnit.MILLISECONDS)
-            Thread.sleep(10)
-        }
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-    }
+    private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) =
+        awaitMainCondition(maxWaitMs, condition)
 
     private fun sampleProfile(role: String = "guest") = PcProfile(
         id = 10L,

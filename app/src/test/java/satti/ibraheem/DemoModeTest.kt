@@ -13,7 +13,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +26,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import java.util.concurrent.TimeUnit
 import satti.ibraheem.data.AppDatabase
 import satti.ibraheem.data.DemoSimulationDefaults
 import satti.ibraheem.data.LazyAssPreferencesRepository
@@ -75,9 +73,7 @@ class DemoModeTest {
         prefsRepo = LazyAssPreferencesRepository.getInstance(app)
         powerScheduleRepo = PowerScheduleRepository.getInstance(app)
         vlcPlaybackRepo = VlcPlaybackRepository.getInstance(app)
-        runBlocking {
-            prefsRepo.setDemoModeExplicit(false)
-        }
+        runPrefsBlocking { prefsRepo.setDemoModeExplicit(false) }
         viewModelStore = ViewModelStore()
         viewModel = ViewModelProvider(
             viewModelStore,
@@ -92,7 +88,8 @@ class DemoModeTest {
                         vlcMediaRepo = VlcMediaRepository(),
                         hapticManager = HapticFeedbackManager(app),
                         dao = dao,
-                        powerScheduleRepo = powerScheduleRepo
+                        powerScheduleRepo = powerScheduleRepo,
+                        enablePeriodicUpdateChecks = false
                     ) as T
                 }
             }
@@ -107,19 +104,14 @@ class DemoModeTest {
         powerScheduleRepo.clearLocalTimer()
         vlcPlaybackRepo.setActiveProfile(null, false)
         vlcPlaybackRepo.setCanCancelEndAction(true)
-        runBlocking { prefsRepo.setDemoModeExplicit(false) }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        runPrefsBlocking { prefsRepo.setDemoModeExplicit(false) }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         db.close()
     }
 
-    private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (!condition() && System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(25, TimeUnit.MILLISECONDS)
-            Thread.sleep(10)
-        }
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-    }
+    private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) =
+        awaitMainCondition(maxWaitMs, condition)
 
     @Test
     fun enteringAndExitingDemoMode_populatesAndClearsFullTelemetry_withZeroProfiles() {
