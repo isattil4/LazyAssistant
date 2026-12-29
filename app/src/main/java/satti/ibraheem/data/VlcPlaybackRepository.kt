@@ -23,6 +23,7 @@ import satti.ibraheem.model.VlcPlaylistItem
 import satti.ibraheem.model.VlcStatus
 import satti.ibraheem.network.CompanionHttpHelper
 import satti.ibraheem.network.NetworkClientProvider
+import java.util.concurrent.atomic.AtomicLong
 
 class VlcPlaybackRepository internal constructor(
     private val appContext: Context,
@@ -31,6 +32,7 @@ class VlcPlaybackRepository internal constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val statusLock = Any()
+    private val statusGeneration = AtomicLong(0L)
 
     private val _vlcStatus = MutableStateFlow(VlcStatus())
     val vlcStatus: StateFlow<VlcStatus> = _vlcStatus.asStateFlow()
@@ -107,6 +109,9 @@ class VlcPlaybackRepository internal constructor(
         notificationSyncProvider = { notificationSync },
         transportActionsProvider = { transportActions },
         updateStatusCallback = ::updateStatus,
+        updateStatusIfCurrentCallback = ::updateStatusIfCurrent,
+        currentStatusGenerationProvider = { statusGeneration.get() },
+        advanceStatusGenerationCallback = { synchronized(statusLock) { statusGeneration.incrementAndGet() } },
         mutateStatusCallback = ::updateStatusState,
         ensureTickerCallback = ::ensureTickerState
     )
@@ -273,9 +278,15 @@ class VlcPlaybackRepository internal constructor(
         }
     }
 
-    fun updateStatus(status: VlcStatus) {
+    fun updateStatus(status: VlcStatus) = applyStatus(status, expectedGeneration = null)
+
+    internal fun updateStatusIfCurrent(expectedGeneration: Long, status: VlcStatus) =
+        applyStatus(status, expectedGeneration = expectedGeneration)
+
+    private fun applyStatus(status: VlcStatus, expectedGeneration: Long?) {
         val mergedStatus: VlcStatus
         synchronized(statusLock) {
+            if (expectedGeneration != null && statusGeneration.get() != expectedGeneration) return
             val previousStatus = _vlcStatus.value
             val rawMerged = VlcStatusMerger.merge(
                 current = previousStatus,

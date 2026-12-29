@@ -33,6 +33,9 @@ internal class VlcPlaybackSessionHost(
     private val notificationSyncProvider: () -> VlcNotificationSync,
     private val transportActionsProvider: () -> VlcTransportActions,
     private val updateStatusCallback: (VlcStatus) -> Unit,
+    private val updateStatusIfCurrentCallback: (Long, VlcStatus) -> Unit,
+    private val currentStatusGenerationProvider: () -> Long,
+    private val advanceStatusGenerationCallback: () -> Long,
     private val mutateStatusCallback: ((VlcStatus) -> VlcStatus) -> Unit,
     private val ensureTickerCallback: () -> Unit
 ) : VlcSessionHost {
@@ -79,21 +82,41 @@ internal class VlcPlaybackSessionHost(
         params: Map<String, String>,
         forceApplyStatus: Boolean,
         onComplete: (() -> Unit)?,
+        expectedGeneration: Long,
         afterSend: (suspend (PcProfile) -> Unit)?
-    ) = commandDispatcherProvider().dispatchVlcCommand(command, params, forceApplyStatus, onComplete, afterSend)
+    ) = commandDispatcherProvider().dispatchVlcCommand(
+        command,
+        params,
+        forceApplyStatus,
+        onComplete,
+        expectedGeneration,
+        afterSend
+    )
 
     override suspend fun refreshStatusAfterCommand(
         profile: PcProfile,
         delayMs: Long,
         refreshPlaylist: Boolean,
-        onlyIfNoError: Boolean
-    ) = commandDispatcherProvider().refreshStatusAfterCommand(profile, delayMs, refreshPlaylist, onlyIfNoError)
+        onlyIfNoError: Boolean,
+        expectedGeneration: Long
+    ) = commandDispatcherProvider().refreshStatusAfterCommand(
+        profile,
+        delayMs,
+        refreshPlaylist,
+        onlyIfNoError,
+        expectedGeneration
+    )
 
     override fun withDefaultProfile(
         emitMissingError: Boolean,
         onMissingProfile: (suspend (String) -> Unit)?,
         block: suspend (PcProfile, String, String) -> Unit
     ) = commandDispatcherProvider().withDefaultProfile(emitMissingError, onMissingProfile, block)
+
+    override fun currentStatusGeneration(): Long = currentStatusGenerationProvider()
+    override fun advanceStatusGeneration(): Long = advanceStatusGenerationCallback()
+    override fun updateStatusIfCurrent(expectedGeneration: Long, status: VlcStatus) =
+        updateStatusIfCurrentCallback(expectedGeneration, status)
 
     override fun markSeekCooldown() = transportActionsProvider().markSeekCooldown()
     override fun clearRateCooldown() = transportActionsProvider().clearRateCooldown()

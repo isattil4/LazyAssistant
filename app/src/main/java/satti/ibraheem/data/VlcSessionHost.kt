@@ -52,13 +52,15 @@ internal interface VlcSessionHost {
         params: Map<String, String> = emptyMap(),
         forceApplyStatus: Boolean = false,
         onComplete: (() -> Unit)? = null,
+        expectedGeneration: Long = currentStatusGeneration(),
         afterSend: (suspend (PcProfile) -> Unit)? = null
     )
     suspend fun refreshStatusAfterCommand(
         profile: PcProfile,
         delayMs: Long,
         refreshPlaylist: Boolean = false,
-        onlyIfNoError: Boolean = false
+        onlyIfNoError: Boolean = false,
+        expectedGeneration: Long = currentStatusGeneration()
     )
     fun withDefaultProfile(
         emitMissingError: Boolean = true,
@@ -66,6 +68,11 @@ internal interface VlcSessionHost {
         block: suspend (PcProfile, String, String) -> Unit
     )
 
+    fun currentStatusGeneration(): Long = 0L
+    fun advanceStatusGeneration(): Long = 0L
+    fun updateStatusIfCurrent(expectedGeneration: Long, status: VlcStatus) {
+        if (expectedGeneration == currentStatusGeneration()) updateStatus(status)
+    }
     fun markSeekCooldown()
     fun clearRateCooldown()
 }

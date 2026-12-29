@@ -364,13 +364,15 @@ class ConnectionOfflineSyncAndParserTest {
                         params: Map<String, String>,
                         forceApplyStatus: Boolean,
                         onComplete: (() -> Unit)?,
+                        expectedGeneration: Long,
                         afterSend: (suspend (PcProfile) -> Unit)?
                     ) {}
                     override suspend fun refreshStatusAfterCommand(
                         profile: PcProfile,
                         delayMs: Long,
                         refreshPlaylist: Boolean,
-                        onlyIfNoError: Boolean
+                        onlyIfNoError: Boolean,
+                        expectedGeneration: Long
                     ) {}
                     override fun withDefaultProfile(
                         emitMissingError: Boolean,

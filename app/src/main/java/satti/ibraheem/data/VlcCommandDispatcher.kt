@@ -74,15 +74,18 @@ internal class VlcCommandDispatcher(
         profile: PcProfile,
         delayMs: Long,
         refreshPlaylist: Boolean = false,
-        onlyIfNoError: Boolean = false
+        onlyIfNoError: Boolean = false,
+        expectedGeneration: Long = host.currentStatusGeneration()
     ) {
         delay(delayMs)
+        if (host.currentStatusGeneration() != expectedGeneration) return
         val (devId, devName) = ensureDeviceIdentity()
         val updated = host.mediaRepo.getStatus(profile, devId, devName)
+        if (host.currentStatusGeneration() != expectedGeneration) return
         if (!onlyIfNoError || updated.errorMessage.isNullOrBlank()) {
-            host.updateStatus(updated)
+            host.updateStatusIfCurrent(expectedGeneration, updated)
         }
-        if (refreshPlaylist) fetchPlaylist()
+        if (refreshPlaylist && host.currentStatusGeneration() == expectedGeneration) fetchPlaylist()
     }
 
     fun reportMissingProfile(command: String) {
@@ -101,6 +104,7 @@ internal class VlcCommandDispatcher(
         params: Map<String, String> = emptyMap(),
         forceApplyStatus: Boolean = false,
         onComplete: (() -> Unit)? = null,
+        expectedGeneration: Long = host.currentStatusGeneration(),
         afterSend: (suspend (PcProfile) -> Unit)? = null
     ) {
         if (host.isSimulatedMode) {
@@ -120,9 +124,14 @@ internal class VlcCommandDispatcher(
                         if (returnedStatus.errorMessage.isNullOrBlank() &&
                             (forceApplyStatus || !host.isStreamActive || !host.currentStatus.isConnected)
                         ) {
-                            host.updateStatus(returnedStatus.copy(latencyMs = host.currentStatus.latencyMs))
+                            host.updateStatusIfCurrent(
+                                expectedGeneration,
+                                returnedStatus.copy(latencyMs = host.currentStatus.latencyMs)
+                            )
                         }
-                        afterSend?.invoke(profile)
+                        if (host.currentStatusGeneration() == expectedGeneration) {
+                            afterSend?.invoke(profile)
+                        }
                     }
                     .onFailure { err -> reportVlcCommandFailure(command, profile, err) }
             } finally {
@@ -156,8 +165,9 @@ internal class VlcCommandDispatcher(
             return
         }
         host.clearRateCooldown()
-        dispatchVlcCommand("pl_play", mapOf("id" to itemId)) { profile ->
-            refreshStatusAfterCommand(profile, delayMs = 400L, refreshPlaylist = true)
+        val generation = host.advanceStatusGeneration()
+        dispatchVlcCommand("pl_play", mapOf("id" to itemId), expectedGeneration = generation) { profile ->
+            refreshStatusAfterCommand(profile, delayMs = 400L, refreshPlaylist = true, expectedGeneration = generation)
         }
     }
 
@@ -177,6 +187,7 @@ internal class VlcCommandDispatcher(
             onSimulationClearPlaylist()
             return
         }
+        val generation = host.advanceStatusGeneration()
         host.playlistFlow.value = emptyList()
         host.mutateStatus { state ->
             state.copy(
@@ -192,8 +203,8 @@ internal class VlcCommandDispatcher(
         }
         host.ensureTickerState()
         host.clearMediaNotification()
-        dispatchVlcCommand("pl_empty") { profile ->
-            refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true)
+        dispatchVlcCommand("pl_empty", expectedGeneration = generation) { profile ->
+            refreshStatusAfterCommand(profile, delayMs = 300L, refreshPlaylist = true, expectedGeneration = generation)
         }
     }
 

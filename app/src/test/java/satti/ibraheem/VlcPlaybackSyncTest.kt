@@ -80,12 +80,13 @@ class VlcPlaybackSyncTest {
     }
 
     private fun awaitCondition(maxWaitMs: Long = 5000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (!condition() && System.currentTimeMillis() < deadline) {
+        val deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(maxWaitMs)
+        while (!condition() && System.nanoTime() < deadlineNs) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(25)
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Timed out waiting ${maxWaitMs}ms for condition", condition())
     }
 
     private fun fakeHttpClient(
@@ -184,7 +185,8 @@ class VlcPlaybackSyncTest {
             vlcPlaybackRepo = playbackRepo,
             vlcMediaRepo = vlcMediaRepo,
             hapticManager = HapticFeedbackManager(app),
-            dao = dao
+            dao = dao,
+            enablePeriodicUpdateChecks = false
         )
 
         // Wait for initial DB load to bind Old PC
@@ -374,7 +376,9 @@ class VlcPlaybackSyncTest {
             recordedRequests.any {
                 it.url.encodedPath == "/vlc/command" &&
                     it.url.queryParameter("command") == "subtitle_track"
-            } && recordedRequests.any { it.url.encodedPath == "/vlc/status" }
+            } &&
+                recordedRequests.any { it.url.encodedPath == "/vlc/status" } &&
+                playbackRepo.vlcStatus.value.currentSubtitleTrackId == 3
         }
 
         val subCmd = recordedRequests.first {
@@ -530,7 +534,8 @@ class VlcPlaybackSyncTest {
             vlcPlaybackRepo = playbackRepo,
             vlcMediaRepo = vlcMediaRepo,
             hapticManager = HapticFeedbackManager(app),
-            dao = dao
+            dao = dao,
+            enablePeriodicUpdateChecks = false
         )
 
         try {
@@ -816,14 +821,17 @@ class VlcPlaybackSyncTest {
 
         recordedRequests.clear()
         playbackRepo.setAspectRatio("16:9")
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "aspectratio" } }
         playbackRepo.cycleCrop()
-        playbackRepo.openMedia(path = "C:/Videos/movie.mkv", enqueue = true)
-        playbackRepo.openMedia(url = "rtsp://192.168.1.5:554/stream", enqueue = false)
         awaitCondition {
-            recordedRequests.any { it.url.queryParameter("command") == "aspectratio" } &&
-                recordedRequests.any { it.url.queryParameter("command") == "key" && it.url.queryParameter("val") == "crop" } &&
-                openBodies.size == 2
+            recordedRequests.any { it.url.queryParameter("command") == "key" && it.url.queryParameter("val") == "crop" }
         }
+        var enqueued = false
+        var openedStream = false
+        playbackRepo.openMedia(path = "C:/Videos/movie.mkv", enqueue = true) { ok, _ -> enqueued = ok }
+        awaitCondition { enqueued && openBodies.size == 1 }
+        playbackRepo.openMedia(url = "rtsp://192.168.1.5:554/stream", enqueue = false) { ok, _ -> openedStream = ok }
+        awaitCondition { openedStream && openBodies.size == 2 }
 
         val aspectCmd = recordedRequests.first { it.url.queryParameter("command") == "aspectratio" }
         assertEquals("16:9", aspectCmd.url.queryParameter("val"))
@@ -1009,8 +1017,12 @@ class VlcPlaybackSyncTest {
         assertEquals("default", playbackRepo.vlcStatus.value.aspectRatio)
 
         playbackRepo.cycleCrop()
+        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "key" && it.url.queryParameter("val") == "crop" } }
         playbackRepo.resetCrop()
-        awaitCondition { recordedRequests.any { it.url.queryParameter("command") == "crop_reset" } }
+        awaitCondition {
+            recordedRequests.any { it.url.queryParameter("command") == "crop_reset" } &&
+                playbackRepo.vlcStatus.value.cropRatio == "Default"
+        }
         assertEquals("Default", playbackRepo.vlcStatus.value.cropRatio)
 
         val expectedCropCycle = listOf("16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1", "Default")
@@ -1155,7 +1167,8 @@ class VlcPlaybackSyncTest {
             vlcPlaybackRepo = playbackRepo,
             vlcMediaRepo = vlcMediaRepo,
             hapticManager = HapticFeedbackManager(app),
-            dao = dao
+            dao = dao,
+            enablePeriodicUpdateChecks = false
         )
 
         awaitCondition { viewModel.uiState.value.isCompanionOnline && !viewModel.uiState.value.isCheckingConnection }
@@ -1197,7 +1210,8 @@ class VlcPlaybackSyncTest {
             vlcPlaybackRepo = VlcPlaybackRepository(app, manualMediaRepo),
             vlcMediaRepo = manualMediaRepo,
             hapticManager = HapticFeedbackManager(app),
-            dao = dao
+            dao = dao,
+            enablePeriodicUpdateChecks = false
         )
         try {
             awaitCondition { manualVm.uiState.value.selectedProfile != null }
@@ -1391,7 +1405,8 @@ class VlcPlaybackSyncTest {
             vlcMediaRepo = vlcMediaRepo,
             hapticManager = HapticFeedbackManager(app),
             dao = dao,
-            powerScheduleRepo = scheduleRepo
+            powerScheduleRepo = scheduleRepo,
+            enablePeriodicUpdateChecks = false
         )
 
         awaitCondition { viewModel.uiState.value.scheduledShutdownSecondsRemaining != null }
@@ -1419,16 +1434,25 @@ class VlcPlaybackSyncTest {
         simRepo.playPlaylistItem("2")
         assertEquals(1.0f, simRepo.vlcStatus.value.playbackRate)
 
-        // 2. Real mode: opening media clears rate cooldown so incoming 1.0f applies immediately
+        // 2. Real mode: opening media clears rate cooldown AND discards a delayed stale /vlc/command rate=0.67 response
+        val commandEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseCommand = java.util.concurrent.CountDownLatch(1)
+        val commandFinished = java.util.concurrent.atomic.AtomicBoolean(false)
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request()
                 val body = when (req.url.encodedPath) {
                     "/vlc/open" ->
                         """{"state":"playing","time":1,"length":600,"rate":1.0,"information":{"category":{"meta":{"filename":"NewEp.mkv"}}}}"""
-                    "/vlc/command" ->
+                    "/vlc/command" -> {
+                        commandEntered.countDown()
+                        releaseCommand.await(5, java.util.concurrent.TimeUnit.SECONDS)
                         """{"state":"playing","time":1,"length":600,"rate":0.67,"information":{"category":{"meta":{"filename":"NewEp.mkv"}}}}"""
+                    }
                     else -> "{}"
+                }
+                if (req.url.encodedPath == "/vlc/command") {
+                    commandFinished.set(true)
                 }
                 Response.Builder()
                     .request(req)
@@ -1453,12 +1477,24 @@ class VlcPlaybackSyncTest {
                 playbackRate = 1.0f
             )
         )
-        realRepo.setPlaybackRate(0.67f)
-        assertEquals(0.67f, realRepo.vlcStatus.value.playbackRate)
+        try {
+            realRepo.setPlaybackRate(0.67f)
+            assertEquals(0.67f, realRepo.vlcStatus.value.playbackRate)
+            awaitCondition { commandEntered.count == 0L }
 
-        var opened = false
-        realRepo.openMedia(path = "D:/Shows/NewEp.mkv") { ok, _ -> opened = ok }
-        awaitCondition { opened && realRepo.vlcStatus.value.playbackRate == 1.0f }
-        assertEquals(1.0f, realRepo.vlcStatus.value.playbackRate)
+            var opened = false
+            realRepo.openMedia(path = "D:/Shows/NewEp.mkv") { ok, _ -> opened = ok }
+            awaitCondition { opened && realRepo.vlcStatus.value.playbackRate == 1.0f }
+
+            // Release the older /vlc/command (rate=0.67) AFTER /vlc/open already reset rate to 1.0f
+            releaseCommand.countDown()
+            awaitCondition { commandFinished.get() }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(50)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1.0f, realRepo.vlcStatus.value.playbackRate)
+        } finally {
+            releaseCommand.countDown()
+        }
     }
 }

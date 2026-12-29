@@ -130,10 +130,13 @@ internal class VlcMediaSessionActions(
         enqueue: Boolean = false,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        if (!enqueue) {
+        val openGeneration = if (!enqueue) {
             resumeCoordinator.resetDismissedResume()
             nextEpisodeResolver.resetNextEpisodeFallback()
             host.clearRateCooldown()
+            host.advanceStatusGeneration()
+        } else {
+            host.currentStatusGeneration()
         }
         if (host.isSimulatedMode) {
             simulationController.openMedia(path, url, enqueue, onResult)
@@ -144,7 +147,10 @@ internal class VlcMediaSessionActions(
             host.mediaRepo.openMedia(profile, path, url, enqueue, devId, devName)
                 .onSuccess { returnedStatus ->
                     if (returnedStatus.errorMessage.isNullOrBlank()) {
-                        host.updateStatus(returnedStatus.copy(latencyMs = host.currentStatus.latencyMs))
+                        host.updateStatusIfCurrent(
+                            openGeneration,
+                            returnedStatus.copy(latencyMs = host.currentStatus.latencyMs)
+                        )
                     }
                     if (enqueue) {
                         host.fetchPlaylist()
