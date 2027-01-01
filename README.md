@@ -145,4 +145,4 @@ On Windows, run `gradlew.bat` instead of `./gradlew` (or invoke `gradle` directl
 
 This project is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0`). See the official terms at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-It is free to use, modify, and share for noncommercial purposes only. For commercial licensing or permission to sell or redistribute commercially, contact `isattil4@gmail.com`.
+It is free to use, modify, and share for noncommercial purposes only. For commercial licensing or permission to sell or redistribute commercially, contact `lazyassistant1@gmail.com`.
