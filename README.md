@@ -1,13 +1,13 @@
 # Lazy Assistant (Lazy Ass)
 
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/isattil4/LazyAssistant_Updates?label=Download)](https://github.com/isattil4/LazyAssistant_Updates/releases/latest)
 ![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)
 ![PC: Windows | Linux | macOS](https://img.shields.io/badge/PC-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
 
 **Control your PC's power, volume, monitor brightness, and VLC from your couch — 100% local Wi-Fi, no account, no cloud, no ads.**
 
-**Lazy Assistant** is a native **Android** remote control app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS**. Free for personal and noncommercial use (source-available under [PolyForm Noncommercial 1.0.0](LICENSE)).
+**Lazy Assistant** is a native **Android** remote control app built with **Kotlin & Jetpack Compose (Material Design 3)**, paired with a cross-platform **Python** PC companion server for **Windows, Linux, and macOS**. Free and open-source under the [GNU GPLv3](LICENSE).
 
 ## Download
 
@@ -143,6 +143,6 @@ On Windows, run `gradlew.bat` instead of `./gradlew` (or invoke `gradle` directl
 
 ## License
 
-This project is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0`). See the official terms at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
+This project is free and open-source software licensed under the [GNU General Public License v3.0](LICENSE) (`SPDX-License-Identifier: GPL-3.0-only`). See the official terms at <https://www.gnu.org/licenses/gpl-3.0.html>.
 
-It is free to use, modify, and share for noncommercial purposes only. For commercial licensing or permission to sell or redistribute commercially, contact `lazyassistant1@gmail.com`.
+Copyright (C) 2027 Lazy Assistant contributors (`lazyassistant1@gmail.com`). You are free to use, modify, and redistribute this software under the terms of the GPLv3; distributed derivative works must remain open source under GPLv3.
